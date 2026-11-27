@@ -251,7 +251,11 @@ Every change to what the model reads updates the golden files in
   not do it anyway: the sandbox shares the runtime pod, and a NetworkPolicy
   can't tell one process in a pod from another. The pod's NetworkPolicy
   limits who reaches the runtime (the server only) and who reaches the
-  package proxy (the runtime only).
+  package proxy (the runtime only), and what the runtime reaches: DNS, the
+  server's API, the model gateway, the package proxy and the workspaces'
+  bucket (`agent-egress` in the umbrella's chart). A turn that got out of
+  the sandbox into the runtime still reaches no database, Restate,
+  dashboard or Kubernetes API.
 - **The package proxy** refuses package versions published less than 7 days
   ago (`cooldown: 7d`, on the server side, so no client setting can skip
   it), which stops most freshly squatted or freshly compromised packages. It
