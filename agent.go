@@ -80,8 +80,14 @@ func New(cfg Config) (*Agent, error) {
 // Turn is the input of one Run.
 type Turn struct {
 	// History is the whole conversation, ending with a user message or tool
-	// results. Run does not change it.
+	// results. Run does not change it. A history that ends with tool
+	// results continues a turn that was paused or stopped.
 	History []Message
+	// Between, when set, is called before each model call, so after every
+	// tool call of the step before has finished. The messages it returns
+	// (a staff member's steer, as user messages) join the history there;
+	// pause ends the turn with StopPaused, after adding them.
+	Between func() (add []Message, pause bool)
 }
 
 // View returns the request the turn's first model call sends. Use it to
@@ -123,6 +129,8 @@ const (
 	StopLength      = "length"       // the output token limit cut the last answer short
 	StopDeadline    = "deadline"     // the context's deadline passed
 	StopCancelled   = "cancelled"    // the context was cancelled
+	StopPaused      = "paused"       // Between asked to pause; the history ends with the last step's results
+	StopStopped     = "stopped"      // the context was cancelled with ErrStopped: a staff member interrupted the turn
 	StopLoop        = "loop"         // the same calls gave the same results loopSteps steps in a row
 	StopContextFull = "context_full" // the history no longer fits the model's context window
 )
@@ -171,6 +179,18 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		if stop := ctxStop(ctx); stop != "" {
 			res.Stop = stop
 			return res, nil
+		}
+		if t.Between != nil {
+			add, pause := t.Between()
+			if len(add) > 0 {
+				msgs = append(msgs, add...)
+				res.Messages = append(res.Messages, add...)
+				emit(Event{Type: EventStep, Messages: add})
+			}
+			if pause {
+				res.Stop = StopPaused
+				return res, nil
+			}
 		}
 		req := a.request(msgs)
 		if a.cfg.OnRequest != nil {
@@ -229,10 +249,17 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 // the model's context window.
 var ErrContextFull = errors.New("the conversation no longer fits the model's context window")
 
+// ErrStopped is the cause a caller cancels a turn's context with when a
+// staff member interrupts it: Run then ends with StopStopped, and a running
+// command reads that it was stopped.
+var ErrStopped = errors.New("a staff member stopped the turn")
+
 func ctxStop(ctx context.Context) string {
 	switch err := ctx.Err(); {
 	case errors.Is(err, context.DeadlineExceeded):
 		return StopDeadline
+	case errors.Is(context.Cause(ctx), ErrStopped):
+		return StopStopped
 	case err != nil:
 		return StopCancelled
 	}

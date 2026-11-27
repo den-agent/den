@@ -16,6 +16,10 @@ func msgTimedOut(after time.Duration) string {
 
 const msgCancelled = "[killed: the turn ended]"
 
+// msgStopped is what a command killed by a staff member's stop reads like;
+// the turn may go on when they resume it.
+const msgStopped = "[killed: a staff member stopped the turn]"
+
 func msgWrote(n int, path string) string { return fmt.Sprintf("wrote %d bytes to %s", n, path) }
 
 func msgEdited(path string) string { return "edited " + path }

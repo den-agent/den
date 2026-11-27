@@ -213,6 +213,56 @@ func TestContextEnds(t *testing.T) {
 	}
 }
 
+// Between adds a steer after the step's tools finish, then a pause ends
+// the turn there; running again on the stored history goes on.
+func TestPauseSteerResume(t *testing.T) {
+	a, m := newAgent(t, Config{}, `tool:echo:{"text":"a"}`, `tool:echo:{"text":"b"}`, "done")
+	calls := 0
+	between := func() ([]Message, bool) {
+		calls++
+		switch calls {
+		case 2: // after the first step
+			return []Message{User("only shipped ones")}, false
+		case 3: // after the second step
+			return nil, true
+		}
+		return nil, false
+	}
+	var events []Event
+	res, err := a.Run(context.Background(), Turn{History: []Message{User("q")}, Between: between}, func(e Event) { events = append(events, e) })
+	if err != nil || res.Stop != StopPaused || roles(res.Messages) != "assistant,tool,user,assistant,tool" {
+		t.Fatalf("err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
+	}
+	if got := roles(m.reqs[1].Messages); got != "user,assistant,tool,user" {
+		t.Fatalf("second call saw %s", got)
+	}
+	steps := 0
+	for _, e := range events {
+		if e.Type == EventStep {
+			steps++
+		}
+	}
+	if steps != 3 {
+		t.Fatalf("%d step events; want the two steps and the steer", steps)
+	}
+	// Resume: the history ends with tool results, and no new message.
+	res, _, err = run(t, a, append([]Message{User("q")}, res.Messages...)...)
+	if err != nil || res.Stop != StopDone || roles(res.Messages) != "assistant" {
+		t.Fatalf("resume: err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
+	}
+}
+
+// A context cancelled with ErrStopped ends the turn as stopped.
+func TestStopped(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	stopper := NewTool("stop", "Stop.", func(context.Context, struct{}) (string, error) { cancel(ErrStopped); return "stopped", nil })
+	a, _ := newAgent(t, Config{Tools: []Tool{stopper}}, `tool:stop:{}`, "never")
+	res, err := a.Run(ctx, Turn{History: []Message{User("q")}}, nil)
+	if err != nil || res.Stop != StopStopped || roles(res.Messages) != "assistant,tool" {
+		t.Fatalf("err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
+	}
+}
+
 func TestContextFull(t *testing.T) {
 	a, _ := newAgent(t, Config{}, `tool:echo:{"text":"a"}`, "full")
 	res, events, err := run(t, a, User("go"))

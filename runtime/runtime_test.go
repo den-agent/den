@@ -177,7 +177,7 @@ func TestTurn(t *testing.T) {
 		t.Fatalf("saved %v", ws.saved)
 	}
 	sys := m.reqs[0].System
-	if !strings.HasPrefix(sys, "You are the console assistant.\n\n<harness>") || !strings.Contains(sys, "shopnexus --help") || !strings.Contains(sys, "from mirrors") {
+	if !strings.HasPrefix(sys, "You are the console assistant.\n\n<harness>") || !strings.Contains(sys, "shopnexus help <command>") || !strings.Contains(sys, "from a package proxy") {
 		t.Fatalf("system prompt:\n%s", sys)
 	}
 	if first := m.reqs[0].Messages[0].Content; first != "<context>\nstaff: Lan\n</context>\n\ngo" {
@@ -281,4 +281,77 @@ func TestModelPerTurn(t *testing.T) {
 	if _, ev := post(t, hs.URL, "", turn); ev[len(ev)-1].name != "result" || strings.Join(got, ",") != "console-agent/sk-bf-staff" {
 		t.Fatalf("events %v, models %v", ev, got)
 	}
+}
+
+func control(t *testing.T, url, conversation, action string, body ControlRequest) int {
+	t.Helper()
+	data, _ := json.Marshal(body)
+	req, _ := http.NewRequest(http.MethodPost, url+"/v1/turns/"+conversation+"/"+action, strings.NewReader(string(data)))
+	req.Header.Set("Authorization", "Bearer k")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+// Pause lets the running command finish; a steer joins before the next
+// model call; stop kills the command at once; a control for another turn
+// is 404.
+func TestControls(t *testing.T) {
+	turn := func(t *testing.T, hs *httptest.Server, steps func(), conv string) TurnResult {
+		done := make(chan []event)
+		go func() {
+			_, events := post(t, hs.URL, "k", TurnRequest{ConversationID: conv, TurnID: "t1", Instructions: "x", History: []agent.Message{agent.User("go")}, Token: "t"})
+			done <- events
+		}()
+		time.Sleep(500 * time.Millisecond) // the first command is running
+		steps()
+		events := <-done
+		var res TurnResult
+		json.Unmarshal([]byte(events[len(events)-1].data), &res)
+		return res
+	}
+
+	t.Run("pause", func(t *testing.T) {
+		m := &script{steps: []string{"$ sleep 1.5; echo slept", "$ echo two", "never"}}
+		hs, _ := setup(t, m)
+		res := turn(t, hs, func() {
+			if code := control(t, hs.URL, "c", "pause", ControlRequest{TurnID: "other"}); code != http.StatusNotFound {
+				t.Errorf("pause of another turn: %d", code)
+			}
+			if code := control(t, hs.URL, "c", "steer", ControlRequest{TurnID: "t1", Content: "only shipped"}); code != http.StatusNoContent {
+				t.Errorf("steer: %d", code)
+			}
+			if code := control(t, hs.URL, "c", "pause", ControlRequest{TurnID: "t1"}); code != http.StatusNoContent {
+				t.Errorf("pause: %d", code)
+			}
+		}, "c")
+		if res.Stop != agent.StopPaused || len(res.Messages) != 3 || res.Messages[1].Content != "slept\n[exit code 0]" ||
+			res.Messages[2].Role != agent.RoleUser || res.Messages[2].Content != "only shipped" {
+			t.Fatalf("result %+v", res)
+		}
+		if len(m.reqs) != 1 {
+			t.Fatalf("%d model calls after a pause; want 1", len(m.reqs))
+		}
+	})
+
+	t.Run("stop", func(t *testing.T) {
+		m := &script{steps: []string{"$ sleep 30", "never"}}
+		hs, _ := setup(t, m)
+		start := time.Now()
+		res := turn(t, hs, func() {
+			if code := control(t, hs.URL, "c", "stop", ControlRequest{TurnID: "t1"}); code != http.StatusNoContent {
+				t.Errorf("stop: %d", code)
+			}
+		}, "c")
+		if res.Stop != agent.StopStopped || len(res.Messages) != 2 || res.Messages[1].Content != "[killed: a staff member stopped the turn]" ||
+			time.Since(start) > 10*time.Second {
+			t.Fatalf("result %+v after %s", res, time.Since(start))
+		}
+		if code := control(t, hs.URL, "c", "stop", ControlRequest{TurnID: "t1"}); code != http.StatusNotFound {
+			t.Fatalf("stop after the turn ended: %d", code)
+		}
+	})
 }

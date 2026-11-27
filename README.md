@@ -7,7 +7,7 @@ and keeps nothing in memory between turns. The design, and why, is in
 [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ```sh
-curl -N -H "Authorization: Bearer $AGENT_KEY" http://agent-runtime:8080/v1/turns -d '{
+curl -N -H "Authorization: Bearer $AGENT_KEY" http://agent:8080/v1/turns -d '{
   "conversation_id": "c-123",
   "instructions": "You are ShopNexus'\''s console assistant.",
   "history": [{"role": "user", "context": "staff: Lan", "content": "How many orders were cancelled this week?"}],
@@ -62,7 +62,7 @@ openai/              Model for OpenAI-compatible APIs (Bifrost)
 sandbox/             bwrap sandbox, its supervisor, bash/write/edit
 workspace/           workspaces in RustFS as tar.zst, cached locally
 runtime/             POST /v1/turns, SSE, broker, egress, harness section
-cmd/agent-runtime/   the service, configured by environment
+cmd/agent/   the service, configured by environment
 eval/                real-model scenarios
 ```
 
@@ -114,14 +114,14 @@ Transcripts go to `eval/out/<model>/<scenario>-<n>.txt`, the score table to
 ## Running it
 
 ```sh
-docker build -t agent-runtime .
-# the seccomp profile lives in the umbrella: infra/stack/seccomp/agent-runtime.json
-docker run --security-opt seccomp=../infra/stack/seccomp/agent-runtime.json --security-opt systempaths=unconfined \
+docker build -t agent .
+# the seccomp profile lives in the umbrella: infra/stack/seccomp/agent.json
+docker run --security-opt seccomp=../infra/stack/seccomp/agent.json --security-opt systempaths=unconfined \
   -e AGENT_KEY=... -e MODEL_BASE_URL=http://bifrost:8080/v1 -e MODEL=deepseek-v4-flash -e MODEL_API_KEY=... \
   -e S3_ENDPOINT=rustfs:9000 -e S3_ACCESS_KEY=... -e S3_SECRET_KEY=... \
-  -p 8080:8080 agent-runtime
+  -p 8080:8080 agent
 ```
 
-In the umbrella, `docker compose --profile dev up -d agent-runtime-dev`
+In the umbrella, `docker compose --profile dev up -d agent-dev`
 runs it with package-proxy and the stack's RustFS and Bifrost. The
 settings are listed in [ARCHITECTURE.md](ARCHITECTURE.md#deployment).

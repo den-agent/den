@@ -42,6 +42,9 @@ func (s *Sandbox) Tools() []agent.Tool {
 			}
 			r, err := s.do(ctx, request{Op: "run", Name: agent.CallID(ctx), Command: in.Command, Timeout: timeout.Milliseconds()})
 			if ctx.Err() != nil {
+				if errors.Is(context.Cause(ctx), agent.ErrStopped) {
+					return msgStopped, nil
+				}
 				return msgCancelled, nil
 			}
 			if err != nil {

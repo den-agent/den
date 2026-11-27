@@ -43,7 +43,7 @@ built and what is still open.
                                           └────────────────────────────────────┘
 ```
 
-- **runtime** (`runtime/`, `cmd/agent-runtime/`): serves `POST /v1/turns`,
+- **runtime** (`runtime/`, `cmd/agent/`): serves `POST /v1/turns`,
   runs the agent loop, calls the model through Bifrost, starts and stops
   the sandbox, and syncs the workspace. Many turns run at once in one
   process.
@@ -184,7 +184,7 @@ Every change to what the model reads updates the golden files in
   namespace. Binding the pod's `/proc` instead is not an option. The sandbox
   would see every process in the pod, other turns' command lines among them,
   and since it runs as the runtime's user it could read the runtime's
-  `/proc/<pid>/environ`. The profile is `infra/stack/seccomp/agent-runtime.json` in the umbrella (Docker's
+  `/proc/<pid>/environ`. The profile is `infra/stack/seccomp/agent.json` in the umbrella (Docker's
   default plus those seven calls). `sethostname` is not in it, so the
   sandbox keeps the pod's hostname. The runtime image ran a real two-turn
   conversation under it, with RustFS and a real model.
@@ -195,7 +195,7 @@ Every change to what the model reads updates the golden files in
   namespace for the pod is also what makes the wider profile safe: root in
   the pod is an unprivileged user on the node. The chart's DaemonSet
   `seccomp-profiles` copies the profile to
-  `/var/lib/kubelet/seccomp/<namespace>/agent-runtime.json` on every node.
+  `/var/lib/kubelet/seccomp/<namespace>/agent.json` on every node.
   Tested on the cluster on 2026-11-27 (k3s v1.37.1 in k3d, kernel 7.3.6):
   the runtime image with the Deployment's exact pod spec (uid 10001, no
   capabilities, read-only root, `hostUsers: false`, the `Localhost`
@@ -311,20 +311,69 @@ The server stores `messages` (the same as the `step` events'), even when
 | A model call fails | the `step_failed` event, then `error` with the finished steps |
 | The workspace or sandbox doesn't start | `error`, with no messages |
 
+## Pause, stop, steer, resume
+
+Decided 2026-11-27. A turn is controlled through the runtime, keyed by the
+conversation and the caller's `turn_id`, so a control meant for a turn that
+ended never reaches the next one (404 then):
+
+| Control | Effect |
+|---|---|
+| `POST /v1/turns/{conversation}/pause` | Checked before each model call, so the running tool calls finish first. The turn ends with `stop: paused` |
+| `POST /v1/turns/{conversation}/stop` | At once: the context is cancelled with `agent.ErrStopped`, running commands are killed and read `[killed: a staff member stopped the turn]`. `stop: stopped` |
+| `POST /v1/turns/{conversation}/steer` | `{content, context}` joins the history as a user message before the next model call, and comes back in a `step` event. A steer that arrives after the last model call is not applied; the caller sees that no step carried it |
+| resume | No control: the caller sends `POST /v1/turns` again with the stored history, which ends with tool results, and the loop goes on |
+
+The console's button is Pause, and pressed again while pausing, Stop.
+
+## The ShopNexus API from the sandbox
+
+Decided 2026-11-27. The model reads and changes ShopNexus data through the
+server's REST API, not tools written for the agent: the console's
+endpoints, their checks and their audit serve the agent too, and the MCP
+server goes.
+
+- **The `shopnexus` CLI** (`cmd/shopnexus`, in the image under `/usr`)
+  asks the server for the operations this turn may call
+  (`GET /v1/console/agent/operations`) and calls them through the broker's
+  socket: `shopnexus` lists them, `shopnexus help <op>` shows one,
+  `shopnexus <op> name=value ... --body JSON` calls it and prints the JSON
+  answer. It needs no new build when the API changes.
+- **Capabilities.** Each console operation in the server's OpenAPI names
+  one, `x-capability` (`tickets.read`, `accounts.suspend`, ...), or `none`
+  for what an agent never calls (sign-in, members, settings, the agent's
+  own endpoints). An agent (the console's agent settings) holds a set of
+  capabilities; a turn may call an operation when its agent holds the
+  capability and the staff member's role allows the route. Parameters are
+  not looked at; the handler's own checks (a record the member may not see
+  is 404) still apply.
+- **The turn token** is minted per turn, stored hashed with the turn, and
+  valid while the turn runs and until its deadline. The broker adds it; the
+  sandbox never sees it.
+- **Every change waits for approval.** An operation that is not a GET has a
+  side effect: called with a turn token it does not run but becomes an
+  approval request (202, with its id), which a staff member approves or
+  rejects in the console. Approving runs the stored request as that staff
+  member, through the same handler. The CLI marks these operations
+  `[approval]`, and the harness tells the model to gather first and ask for
+  the changes together near the end. It is a leaning, not a rule.
+- **Calls are recorded**: every call with a turn token, with the turn, the
+  operation and the ids in its path.
+
 ## Server-side work (separate from this repository)
 
-- **The `agent` token kind**: minted for each turn, scoped to the staff
-  member, and expiring at the turn's deadline.
-- **Confirmation for writes**: a request with an `agent` token that changes
-  state (refunds, bans, edits to listings) creates a pending action that a
-  staff member confirms in the console.
-- **The `shopnexus` CLI**: built from the API description. It speaks HTTP to
-  the unix socket in `SHOPNEXUS_SOCKET` and prints JSON. It goes into the
-  runtime image, under `/usr`.
-- **The turn caller**: mints the token, calls `POST /v1/turns`, stores the
-  messages from each `step` event, and relays the events to the console.
-  It should also make sure one conversation has one turn at a time, since
-  it owns the history; the runtime's lock is per process.
+- `x-capability` on every console operation, and a test that none lacks it.
+- The turn token and its middleware on the console routes; approvals and
+  their console endpoints; `GET /v1/console/agent/operations`.
+- The turn caller: calls `POST /v1/turns`, stores each `step` event's
+  messages (the conversation's history is those messages, in order), turns
+  the events into the console's live events, and drives pause, stop, steer
+  and resume through the runtime. One conversation runs one turn at a time;
+  the runtime's lock is per process.
+- List filters on the REST API where the MCP tools had one-off reads
+  (orders, listings and tickets of an account), and removing the MCP
+  server, the old run protocol, steps, sources, documents, ask_user,
+  blocks and skills. They come back later, built on this.
 
 ## Deployment
 
@@ -346,27 +395,27 @@ runtime reads its settings from the environment:
 | `SANDBOX_READ_ONLY` | more host paths for the sandbox, `:`-separated |
 | `MAX_TURNS`, `TURN_MAX_DEADLINE` | 16, `30m` |
 
-CI (`.github/workflows/build.yml`) pushes `ghcr.io/shopnexus/agent-runtime`
+CI (`.github/workflows/build.yml`) pushes `ghcr.io/shopnexus/agent`
 (`:main`, `:sha-<commit>`).
 
 In the umbrella, following its rule that compose and the cluster stay in
 step:
 
-- **Shared settings**: `infra/stack/env/agent-runtime.env` (compose's
+- **Shared settings**: `infra/stack/env/agent.env` (compose's
   `env_file`, the chart's `.Files.Get`) and
   `infra/stack/package-proxy/config.yaml`. RustFS's address and the keys
-  differ, so they are in compose's `x-agent-runtime-env-*` blocks and in
-  `templates/agent-runtime.yaml`.
-- **compose**: `agent-runtime-*`, `package-proxy-*` and
+  differ, so they are in compose's `x-agent-env-*` blocks and in
+  `templates/agent.yaml`.
+- **compose**: `agent-*`, `package-proxy-*` and
   `objectstore-init-agent-*` in each stack, the runtime with
-  `security_opt: [seccomp=./infra/stack/seccomp/agent-runtime.json,
+  `security_opt: [seccomp=./infra/stack/seccomp/agent.json,
   systempaths=unconfined]`.
-- **chart**: `templates/agent-runtime.yaml` (one pod, `Recreate`, the
+- **chart**: `templates/agent.yaml` (one pod, `Recreate`, the
   `Localhost` profile with `procMount: Unmasked` and `hostUsers: false`,
   `WORKSPACE_CACHE` an `emptyDir`), `templates/package-proxy.yaml`, the job
-  `objectstore-init-agent-workspaces`, NetworkPolicies `to-agent-runtime`
-  and `to-package-proxy`, and the Secret `agent-runtime-secrets`
-  (`cmd/seal`). All of it is off until `agentRuntime.enabled`.
+  `objectstore-init-agent-workspaces`, NetworkPolicies `to-agent`
+  and `to-package-proxy`, and the Secret `agent-secrets`
+  (`cmd/seal`). All of it is off until `agent.enabled`.
 
 ## Status
 
@@ -396,7 +445,7 @@ installed npm and PyPI packages through package-proxy):
 
 Not built yet:
 
-- prod (`agentRuntime.enabled` is on in dev only)
+- prod (`agent.enabled` is on in dev only)
 - everything in "Server-side work"
 
 ## Open questions

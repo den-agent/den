@@ -1,4 +1,4 @@
-// Command agent-runtime serves POST /v1/turns. It is configured by
+// Command agent serves POST /v1/turns. It is configured by
 // environment variables; see README.md.
 package main
 
@@ -30,7 +30,7 @@ func main() {
 	sandbox.MaybeSupervise() // the sandbox runs this binary as its supervisor
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	if err := run(log); err != nil {
-		log.Error("agent-runtime", "error", err)
+		log.Error("agent", "error", err)
 		os.Exit(1)
 	}
 }
@@ -165,7 +165,7 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		hs.Shutdown(shut)
 	}()
-	log.Info("agent-runtime", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"), "broker", os.Getenv("SERVER_URL") != "")
+	log.Info("agent", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"), "broker", os.Getenv("SERVER_URL") != "")
 	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

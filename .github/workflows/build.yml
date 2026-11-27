@@ -1,12 +1,12 @@
 name: Build image
 
 # A push to main builds the image once and tags it :main and :sha-<commit>.
-# The image is ghcr.io/shopnexus/agent-runtime, named here rather than after
-# the repository: ghcr.io/shopnexus/agent is still the console agent of
-# shopnexus/agent-legacy, which the umbrella's chart runs as agent. Argo CD
-# Image Updater deploys :main to dev by digest; a release of the umbrella
-# tags the sha-<commit> image X.Y.Z for prod. cleanup keeps :main, every
-# X.Y.Z and the 10 newest other builds.
+# The image is ghcr.io/shopnexus/agent. The package held the console agent
+# of shopnexus/agent-legacy before; its 0.1.0, which prod's release v0.1.0
+# runs, stays until a release moves prod here. Argo CD Image Updater deploys
+# :main to dev by digest; a release of the umbrella tags the sha-<commit>
+# image X.Y.Z for prod. cleanup keeps :main, every X.Y.Z and the 10 newest
+# other builds.
 on:
   push:
     branches: [main]
@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  IMAGE: ghcr.io/shopnexus/agent-runtime
+  IMAGE: ghcr.io/shopnexus/agent
 
 jobs:
   # vet and the tests; build waits for it. The sandbox and runtime tests run
@@ -72,7 +72,7 @@ jobs:
     steps:
       - uses: dataaxiom/ghcr-cleanup-action@d52806a0dc70b430571a37da1fde39733ffd640f # v1.2.2
         with:
-          package: agent-runtime
+          package: agent
           exclude-tags: '^main$|^[0-9]+\.[0-9]+\.[0-9]+$'
           use-regex: true
           keep-n-tagged: 10

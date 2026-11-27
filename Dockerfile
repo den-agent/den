@@ -3,7 +3,8 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /agent-runtime ./cmd/agent-runtime
+RUN CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /agent ./cmd/agent \
+    && CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /shopnexus ./cmd/shopnexus
 
 # The runtime image is also the sandbox's system: bwrap mounts its /usr
 # read-only into every sandbox, so the toolchain here is the model's.
@@ -13,10 +14,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       python3 python3-pip python3-venv nodejs npm \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/go /usr/local/go
-COPY --from=build /agent-runtime /usr/local/bin/agent-runtime
+COPY --from=build /agent /usr/local/bin/agent
+# The sandbox's way to the ShopNexus API, through the broker.
+COPY --from=build /shopnexus /usr/local/bin/shopnexus
 RUN useradd --uid 10001 --create-home agent \
     && mkdir -p /var/lib/agent/workspaces && chown agent /var/lib/agent/workspaces
 USER agent
 ENV WORKSPACE_CACHE=/var/lib/agent/workspaces LISTEN=:8080
 EXPOSE 8080
-ENTRYPOINT ["agent-runtime"]
+ENTRYPOINT ["agent"]

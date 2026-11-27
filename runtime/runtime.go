@@ -97,7 +97,27 @@ type Server struct {
 	slots  chan struct{}
 
 	mu   sync.Mutex
-	busy map[string]bool // conversations with a turn running
+	busy map[string]*running // conversations with a turn running
+}
+
+// running is a turn in progress, as its controls reach it.
+type running struct {
+	turnID string
+	stop   context.CancelCauseFunc
+
+	mu     sync.Mutex
+	steers []agent.Message
+	pause  bool
+}
+
+// between hands the agent loop the steers that arrived and whether to
+// pause, once per model call.
+func (t *running) between() ([]agent.Message, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	add := t.steers
+	t.steers = nil
+	return add, t.pause
 }
 
 func New(cfg Config) (*Server, error) {
@@ -122,7 +142,7 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	s := &Server{cfg: cfg, slots: make(chan struct{}, cfg.MaxTurns), busy: map[string]bool{}}
+	s := &Server{cfg: cfg, slots: make(chan struct{}, cfg.MaxTurns), busy: map[string]*running{}}
 	if cfg.ServerURL != "" {
 		u, err := url.Parse(cfg.ServerURL)
 		if err != nil {
@@ -152,7 +172,8 @@ func New(cfg Config) (*Server, error) {
 // TurnRequest is the body of POST /v1/turns.
 type TurnRequest struct {
 	ConversationID string          `json:"conversation_id"`
-	Instructions   string          `json:"instructions"` // the server's part of the system prompt
+	TurnID         string          `json:"turn_id,omitempty"` // the caller's id for the turn, which its controls name
+	Instructions   string          `json:"instructions"`      // the server's part of the system prompt
 	History        []agent.Message `json:"history"`
 	Token          string          `json:"token"`               // the turn token the broker adds to API calls
 	Model          string          `json:"model,omitempty"`     // the model at the gateway; "" means the runtime's default
@@ -174,15 +195,75 @@ type TurnResult struct {
 	WorkspaceError string `json:"workspace_error,omitempty"`
 }
 
+// ControlRequest is the body of POST /v1/turns/{conversation_id}/pause,
+// /stop and /steer. TurnID must name the turn running, so a control meant
+// for a turn that has ended never reaches the next one.
+type ControlRequest struct {
+	TurnID  string `json:"turn_id"`
+	Content string `json:"content,omitempty"` // steer: what the staff member wrote
+	Context string `json:"context,omitempty"` // steer: as a user message's Context
+}
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	switch {
-	case r.URL.Path == "/healthz":
+	if r.URL.Path == "/healthz" {
 		w.Write([]byte("ok"))
-	case r.URL.Path == "/v1/turns" && r.Method == http.MethodPost:
+		return
+	}
+	if s.cfg.Key != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.cfg.Key)) != 1 {
+		httpError(w, http.StatusUnauthorized, "bad key")
+		return
+	}
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/turns"), "/")
+	switch {
+	case r.Method != http.MethodPost:
+		http.NotFound(w, r)
+	case len(parts) == 1 && parts[0] == "":
 		s.turn(w, r)
+	case len(parts) == 3 && parts[0] == "" && parts[1] != "":
+		s.control(w, r, parts[1], parts[2])
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// control pauses, stops or steers the turn running in a conversation.
+// Pause takes effect once the running tool calls finish, stop at once
+// (running commands are killed), and a steer joins the history before
+// the next model call. 404 means no such turn is running.
+func (s *Server) control(w http.ResponseWriter, r *http.Request, conversation, action string) {
+	var req ControlRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		httpError(w, http.StatusBadRequest, "body: "+err.Error())
+		return
+	}
+	if action == "steer" && strings.TrimSpace(req.Content) == "" {
+		httpError(w, http.StatusBadRequest, "content is empty")
+		return
+	}
+	if action != "pause" && action != "stop" && action != "steer" {
+		http.NotFound(w, r)
+		return
+	}
+	s.mu.Lock()
+	t := s.busy[conversation]
+	s.mu.Unlock()
+	if t == nil || t.turnID != req.TurnID {
+		httpError(w, http.StatusNotFound, "no such turn is running")
+		return
+	}
+	switch action {
+	case "pause":
+		t.mu.Lock()
+		t.pause = true
+		t.mu.Unlock()
+	case "stop":
+		t.stop(agent.ErrStopped)
+	case "steer":
+		t.mu.Lock()
+		t.steers = append(t.steers, agent.Message{Role: agent.RoleUser, Content: req.Content, Context: req.Context})
+		t.mu.Unlock()
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func httpError(w http.ResponseWriter, status int, msg string) {
@@ -192,10 +273,6 @@ func httpError(w http.ResponseWriter, status int, msg string) {
 }
 
 func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.Key != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.cfg.Key)) != 1 {
-		httpError(w, http.StatusUnauthorized, "bad key")
-		return
-	}
 	var req TurnRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&req); err != nil {
 		httpError(w, http.StatusBadRequest, "body: "+err.Error())
@@ -229,18 +306,20 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusServiceUnavailable, "too many turns running")
 		return
 	}
-	if !s.lock(req.ConversationID) {
-		httpError(w, http.StatusConflict, "a turn is already running in this conversation")
-		return
-	}
-	defer s.unlock(req.ConversationID)
-
 	deadline := time.Now().Add(s.cfg.MaxDeadline)
 	if !req.Deadline.IsZero() && req.Deadline.Before(deadline) {
 		deadline = req.Deadline
 	}
-	ctx, cancel := context.WithDeadline(r.Context(), deadline)
+	dctx, cancel := context.WithDeadline(r.Context(), deadline)
 	defer cancel()
+	ctx, stop := context.WithCancelCause(dctx)
+	defer stop(nil)
+	t := &running{turnID: req.TurnID, stop: stop}
+	if !s.lock(req.ConversationID, t) {
+		httpError(w, http.StatusConflict, "a turn is already running in this conversation")
+		return
+	}
+	defer s.unlock(req.ConversationID)
 
 	flusher, _ := w.(http.Flusher)
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -255,7 +334,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	}
 	log := s.cfg.Log.With("conversation", req.ConversationID)
 	start := time.Now()
-	res := s.run(ctx, log, req, func(e agent.Event) { send(e.Type, e) })
+	res := s.run(ctx, log, req, t.between, func(e agent.Event) { send(e.Type, e) })
 	if res.Messages == nil {
 		res.Messages = []agent.Message{}
 	}
@@ -265,13 +344,13 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	send("result", res)
 }
 
-func (s *Server) lock(id string) bool {
+func (s *Server) lock(id string, t *running) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.busy[id] {
+	if s.busy[id] != nil {
 		return false
 	}
-	s.busy[id] = true
+	s.busy[id] = t
 	return true
 }
 
@@ -281,7 +360,7 @@ func (s *Server) unlock(id string) {
 	delete(s.busy, id)
 }
 
-func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, emit func(agent.Event)) (res TurnResult) {
+func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, between func() ([]agent.Message, bool), emit func(agent.Event)) (res TurnResult) {
 	dir, err := s.cfg.Store.Open(ctx, req.ConversationID)
 	if err != nil {
 		return TurnResult{Error: "workspace: " + err.Error()}
@@ -343,7 +422,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, emi
 	if err != nil {
 		return TurnResult{Error: err.Error()}
 	}
-	out, err := a.Run(ctx, agent.Turn{History: req.History}, emit)
+	out, err := a.Run(ctx, agent.Turn{History: req.History, Between: between}, emit)
 	res = TurnResult{Messages: out.Messages, Usage: out.Usage, Stop: out.Stop}
 	if err != nil {
 		res.Error = err.Error()
