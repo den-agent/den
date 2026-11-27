@@ -202,6 +202,15 @@ Every change to what the model reads updates the golden files in
   profile from the DaemonSet, `procMount: Unmasked`) passes every sandbox
   test. The pod's root is an idmapped overlay, and the sandbox gets its own
   `/proc`.
+- **Memory on the cluster.** `/sys/fs/cgroup` is read-only in the pod, so
+  `SANDBOX_CGROUP` stays empty and there is no limit per sandbox, only the
+  pod's. By default the kubelet puts each container in one OOM group, so
+  one sandbox filling the pod's memory would kill the runtime and every
+  turn in it. The nodes therefore run the kubelet with
+  `singleProcessOOMKill: true` (`infra/cluster/k3d-*.yaml`, a drop-in in
+  `kubelet.conf.d`): the kernel kills the largest process, which is the
+  sandbox's. Tested in the dev pod: a 7GB allocation against the 6GiB
+  limit was killed (exit 137) and the runtime kept serving.
 
 ## Workspace
 
@@ -364,7 +373,8 @@ step:
 Built and tested (`go test -race ./...`, the eval, the image end to end
 with RustFS and a real model, and the compose dev stack: a turn through
 Bifrost that installed an npm package through package-proxy, then a
-second turn on a recreated container):
+second turn on a recreated container; and the dev cluster: a turn that
+installed npm and PyPI packages through package-proxy):
 
 - the loop with the `Stop` values above, the loop check, redaction, and
   saving long output; `ToolError`, the step limit, the final-step note, the
@@ -386,15 +396,9 @@ second turn on a recreated container):
 
 Not built yet:
 
-- running on the cluster (`agentRuntime.enabled` is off in both stacks)
+- prod (`agentRuntime.enabled` is on in dev only)
 - everything in "Server-side work"
 
 ## Open questions
 
-- Memory per sandbox. On the cluster `/sys/fs/cgroup` is read-only in the
-  pod, so `SANDBOX_CGROUP` stays empty, and the container's
-  `memory.oom.group` is 1: one sandbox that fills the pod's memory gets
-  the whole container killed, every turn in it. Ways out: kubelet's
-  `singleProcessOOMKill` (node-wide), so the kernel kills the largest
-  process; or a pod per sandbox.
 - Compaction, for when `context_full` becomes common. Left for later.
