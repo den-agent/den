@@ -30,7 +30,8 @@ func harness(c *Config) string {
 	p("")
 	p("Keeping the context small")
 	p("- Everything you read stays in this conversation for good, and the conversation has a size limit. Read only what you need.")
-	p("- Look at the shape of data before you read it: `wc -l`, `head -c 1000`, `jq 'keys'`, `jq '.[0]'`, `jq length`. Then take out only the part you need with `jq`, `rg` or `cut`.")
+	p("- Look at the shape of data before you read it: `wc -l` and `head -n 20` for text; `jq 'keys'`, `jq '.[0]'` and `jq length` for JSON. Then take out only the part you need with `jq`, `rg` or `cut`, in the same command that makes the output.")
+	p("- Never cut JSON with `head -c` or `cut`: what is left does not parse, and `jq` fails on it.")
 	p("- When you run a command again and already know its output, filter it to what you need, and keep errors and warnings in: `... | rg -i 'error|warn|fail|<what you need>'`.")
 	p("")
 	p("Tools in the sandbox: bash, coreutils, rg, jq, fzf, git, curl, python3, node, npm, go.")
@@ -42,7 +43,7 @@ func harness(c *Config) string {
 	if c.ServerURL != "" {
 		p("")
 		p("ShopNexus")
-		p("- `shopnexus` calls the ShopNexus API as the staff member you work for, with their rights. `shopnexus` lists the commands this conversation may use, `shopnexus help <command>` shows one. A command prints the API's JSON.")
+		p("- `shopnexus` calls the ShopNexus API as the staff member you work for, with their rights. `shopnexus` lists the commands this conversation may use, `shopnexus help <command>` shows one. A command prints the API's JSON: pipe it through `jq` in the same call (`shopnexus <command> | jq '<filter>'`) rather than reading all of it.")
 		p("- A command marked [approval] changes something (suspends an account, replies to a user, ...). It is not done when it returns: it becomes a request that a staff member approves or rejects in the console, and later reads do not show it until then. So it works best to gather what you need first and ask for the changes together near the end, rather than alternating reads and changes. Tell the user which requests wait for their approval.")
 		p("- `shopnexus listAgentApprovals` shows what became of this conversation's requests. Decisions made since you last worked also come in the context of the next user message.")
 	}
