@@ -93,6 +93,9 @@ func (m *Model) post(ctx context.Context, data []byte) (*http.Response, error) {
 		if contextFull(resp.StatusCode, msg) {
 			return nil, fmt.Errorf("%w: %w", agent.ErrContextFull, lastErr)
 		}
+		if resp.StatusCode == http.StatusPaymentRequired {
+			return nil, fmt.Errorf("%w: %w", agent.ErrBudgetSpent, lastErr)
+		}
 		if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500 {
 			return nil, lastErr
 		}

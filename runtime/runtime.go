@@ -108,16 +108,27 @@ type running struct {
 	mu     sync.Mutex
 	steers []agent.Message
 	pause  bool
+	closed bool // the turn takes no more controls: it is ending
 }
 
 // between hands the agent loop the steers that arrived and whether to
-// pause, once per model call.
-func (t *running) between() ([]agent.Message, bool) {
+// pause, once per model call. Once the model has answered and no steer
+// waits, the turn closes, so a later steer is refused rather than lost.
+func (t *running) between(answered bool) ([]agent.Message, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	add := t.steers
 	t.steers = nil
+	if answered && len(add) == 0 {
+		t.closed = true
+	}
 	return add, t.pause
+}
+
+func (t *running) close() {
+	t.mu.Lock()
+	t.closed = true
+	t.mu.Unlock()
 }
 
 func New(cfg Config) (*Server, error) {
@@ -251,17 +262,22 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request, conversation, a
 		httpError(w, http.StatusNotFound, "no such turn is running")
 		return
 	}
-	switch action {
-	case "pause":
-		t.mu.Lock()
+	t.mu.Lock()
+	closed := t.closed
+	switch {
+	case closed:
+	case action == "pause":
 		t.pause = true
-		t.mu.Unlock()
-	case "stop":
-		t.stop(agent.ErrStopped)
-	case "steer":
-		t.mu.Lock()
+	case action == "steer":
 		t.steers = append(t.steers, agent.Message{Role: agent.RoleUser, Content: req.Content, Context: req.Context})
-		t.mu.Unlock()
+	}
+	t.mu.Unlock()
+	if closed {
+		httpError(w, http.StatusNotFound, "the turn is ending")
+		return
+	}
+	if action == "stop" {
+		t.stop(agent.ErrStopped)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -335,6 +351,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	log := s.cfg.Log.With("conversation", req.ConversationID)
 	start := time.Now()
 	res := s.run(ctx, log, req, t.between, func(e agent.Event) { send(e.Type, e) })
+	t.close()
 	if res.Messages == nil {
 		res.Messages = []agent.Message{}
 	}
@@ -360,7 +377,7 @@ func (s *Server) unlock(id string) {
 	delete(s.busy, id)
 }
 
-func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, between func() ([]agent.Message, bool), emit func(agent.Event)) (res TurnResult) {
+func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, between func(bool) ([]agent.Message, bool), emit func(agent.Event)) (res TurnResult) {
 	dir, err := s.cfg.Store.Open(ctx, req.ConversationID)
 	if err != nil {
 		return TurnResult{Error: "workspace: " + err.Error()}

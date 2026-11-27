@@ -88,6 +88,8 @@ func TestRetryAndErrors(t *testing.T) {
 		switch n := calls.Add(1); {
 		case r.URL.Path == "/full/chat/completions":
 			http.Error(w, `{"error":{"message":"This model's maximum context length is 128000 tokens","code":"context_length_exceeded"}}`, http.StatusBadRequest)
+		case r.URL.Path == "/spent/chat/completions":
+			http.Error(w, `{"error":{"type":"budget_exceeded","message":"budget exceeded"}}`, http.StatusPaymentRequired)
 		case r.URL.Path == "/bad/chat/completions":
 			http.Error(w, `{"error":"bad model"}`, http.StatusBadRequest)
 		case r.URL.Path == "/long/chat/completions":
@@ -120,6 +122,9 @@ func TestRetryAndErrors(t *testing.T) {
 	}
 	if _, err := (&Model{BaseURL: srv.URL + "/full"}).Stream(ctx, req, noop); !errors.Is(err, agent.ErrContextFull) {
 		t.Fatalf("full context: %v", err)
+	}
+	if _, err := (&Model{BaseURL: srv.URL + "/spent"}).Stream(ctx, req, noop); !errors.Is(err, agent.ErrBudgetSpent) {
+		t.Fatalf("spent budget: %v", err)
 	}
 	if _, err := (&Model{BaseURL: srv.URL + "/cut"}).Stream(ctx, req, noop); err == nil || !strings.Contains(err.Error(), "ended before") {
 		t.Fatalf("cut stream: %v", err)

@@ -87,7 +87,13 @@ type Turn struct {
 	// tool call of the step before has finished. The messages it returns
 	// (a staff member's steer, as user messages) join the history there;
 	// pause ends the turn with StopPaused, after adding them.
-	Between func() (add []Message, pause bool)
+	//
+	// It is called once more, with answered true, when the model has just
+	// answered (or been cut short) instead of calling a tool: messages it
+	// returns then go on the turn, which calls the model again, so a steer
+	// that came while the model wrote is not lost. When it returns none the
+	// turn ends, and the caller should take no more.
+	Between func(answered bool) (add []Message, pause bool)
 }
 
 // View returns the request the turn's first model call sends. Use it to
@@ -133,6 +139,7 @@ const (
 	StopStopped     = "stopped"      // the context was cancelled with ErrStopped: a staff member interrupted the turn
 	StopLoop        = "loop"         // the same calls gave the same results loopSteps steps in a row
 	StopContextFull = "context_full" // the history no longer fits the model's context window
+	StopBudget      = "budget"       // the model gateway refused the call: the caller's budget is spent
 )
 
 // loopSteps is how many identical steps in a row make a loop.
@@ -181,7 +188,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			return res, nil
 		}
 		if t.Between != nil {
-			add, pause := t.Between()
+			add, pause := t.Between(false)
 			if len(add) > 0 {
 				msgs = append(msgs, add...)
 				res.Messages = append(res.Messages, add...)
@@ -207,6 +214,9 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			case errors.Is(err, ErrContextFull):
 				res.Stop = StopContextFull
 				return res, nil
+			case errors.Is(err, ErrBudgetSpent):
+				res.Stop = StopBudget
+				return res, nil
 			}
 			return res, err
 		}
@@ -231,6 +241,14 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		} else {
 			lastStep, same = step.String(), 1
 		}
+		if (resp.Truncated || len(msg.ToolCalls) == 0) && t.Between != nil {
+			if add, _ := t.Between(true); len(add) > 0 {
+				msgs = append(msgs, add...)
+				res.Messages = append(res.Messages, add...)
+				emit(Event{Type: EventStep, Messages: add})
+				continue
+			}
+		}
 		switch {
 		case resp.Truncated:
 			res.Stop = StopLength
@@ -248,6 +266,10 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 // ErrContextFull is what a Model's error wraps when the request does not fit
 // the model's context window.
 var ErrContextFull = errors.New("the conversation no longer fits the model's context window")
+
+// ErrBudgetSpent is what a Model's error wraps when the model gateway
+// refuses the call because the caller's budget is spent (HTTP 402).
+var ErrBudgetSpent = errors.New("the model budget is spent")
 
 // ErrStopped is the cause a caller cancels a turn's context with when a
 // staff member interrupts it: Run then ends with StopStopped, and a running

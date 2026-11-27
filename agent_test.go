@@ -32,6 +32,8 @@ func (m *scripted) Stream(_ context.Context, req Request, delta func(Delta)) (Re
 	switch {
 	case step == "full":
 		return Response{}, fmt.Errorf("openai: 400: %w", ErrContextFull)
+	case step == "budget":
+		return Response{}, fmt.Errorf("openai: 402: %w", ErrBudgetSpent)
 	case step == "error":
 		delta(Delta{Text: "partial"})
 		return Response{}, errors.New("model down")
@@ -218,7 +220,7 @@ func TestContextEnds(t *testing.T) {
 func TestPauseSteerResume(t *testing.T) {
 	a, m := newAgent(t, Config{}, `tool:echo:{"text":"a"}`, `tool:echo:{"text":"b"}`, "done")
 	calls := 0
-	between := func() ([]Message, bool) {
+	between := func(bool) ([]Message, bool) {
 		calls++
 		switch calls {
 		case 2: // after the first step
@@ -440,5 +442,35 @@ func TestSchema(t *testing.T) {
 		if got := check(a.schemas["t"], input); got != want {
 			t.Errorf("%s:\n got  %q\n want %q", input, got, want)
 		}
+	}
+}
+
+// A steer that comes while the model writes its answer is not lost: the
+// turn goes on with it, and ends once an answer finds no steer waiting.
+func TestSteerDuringAnswer(t *testing.T) {
+	a, m := newAgent(t, Config{}, "first answer", "second answer")
+	var answered []bool
+	between := func(done bool) ([]Message, bool) {
+		answered = append(answered, done)
+		if done && len(answered) == 2 {
+			return []Message{User("also the refunds")}, false
+		}
+		return nil, false
+	}
+	res, err := a.Run(context.Background(), Turn{History: []Message{User("q")}, Between: between}, nil)
+	if err != nil || res.Stop != StopDone || roles(res.Messages) != "assistant,user,assistant" || res.Messages[2].Content != "second answer" {
+		t.Fatalf("err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
+	}
+	if fmt.Sprint(answered) != "[false true false true]" || len(m.reqs) != 2 {
+		t.Fatalf("between calls %v, %d model calls", answered, len(m.reqs))
+	}
+}
+
+// A spent budget ends the turn with StopBudget, not an error.
+func TestBudgetSpent(t *testing.T) {
+	a, _ := newAgent(t, Config{}, "budget")
+	res, err := a.Run(context.Background(), Turn{History: []Message{User("q")}}, nil)
+	if err != nil || res.Stop != StopBudget {
+		t.Fatalf("err %v stop %q", err, res.Stop)
 	}
 }

@@ -354,4 +354,13 @@ func TestControls(t *testing.T) {
 			t.Fatalf("stop after the turn ended: %d", code)
 		}
 	})
+
+	// The turn is closed once the model answered with no steer waiting,
+	// though its stream has not ended yet.
+	t.Run("closed", func(t *testing.T) {
+		r := &running{turnID: "t1"}
+		if add, _ := r.between(true); len(add) != 0 || !r.closed {
+			t.Fatalf("closed %v after an answer", r.closed)
+		}
+	})
 }
