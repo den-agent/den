@@ -1,0 +1,295 @@
+// Package openai is an agent.Model for OpenAI-compatible Chat Completions
+// APIs: Bifrost, DeepSeek, OpenRouter, OpenAI and the like.
+package openai
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/shopnexus/agent"
+)
+
+type Model struct {
+	BaseURL    string // up to /chat/completions, e.g. http://bifrost:8080/v1 or https://api.deepseek.com
+	APIKey     string
+	Model      string
+	Extra      map[string]any // more request fields, e.g. {"temperature": 0.2}
+	HTTPClient *http.Client   // nil means http.DefaultClient
+}
+
+func (m *Model) Stream(ctx context.Context, req agent.Request, delta func(agent.Delta)) (agent.Response, error) {
+	body := map[string]any{
+		"model":          m.Model,
+		"messages":       wireMessages(req),
+		"stream":         true,
+		"stream_options": map[string]any{"include_usage": true},
+	}
+	if len(req.Tools) > 0 {
+		body["tools"] = wireTools(req.Tools)
+	}
+	for k, v := range m.Extra {
+		body[k] = v
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return agent.Response{}, err
+	}
+	resp, err := m.post(ctx, data)
+	if err != nil {
+		return agent.Response{}, err
+	}
+	defer resp.Body.Close()
+	return readStream(resp.Body, delta)
+}
+
+// post sends the request, retrying twice on 429, 5xx and network errors.
+// It retries only before any of the stream is read.
+func (m *Model) post(ctx context.Context, data []byte) (*http.Response, error) {
+	client := m.HTTPClient
+	if client == nil {
+		client = http.DefaultClient
+	}
+	url := strings.TrimRight(m.BaseURL, "/") + "/chat/completions"
+	var lastErr error
+	for attempt := range 3 {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Duration(attempt) * time.Second):
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "text/event-stream")
+		if m.APIKey != "" {
+			req.Header.Set("Authorization", "Bearer "+m.APIKey)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			lastErr = err
+			continue
+		}
+		if resp.StatusCode == http.StatusOK {
+			return resp, nil
+		}
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		resp.Body.Close()
+		lastErr = fmt.Errorf("openai: %s: %s", resp.Status, bytes.TrimSpace(msg))
+		if contextFull(resp.StatusCode, msg) {
+			return nil, fmt.Errorf("%w: %w", agent.ErrContextFull, lastErr)
+		}
+		if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500 {
+			return nil, lastErr
+		}
+	}
+	return nil, lastErr
+}
+
+// contextFull tells a request that is too long for the model's context
+// window from other errors. Providers word it differently; these are the
+// wordings of OpenAI, DeepSeek, Anthropic's compatible API, Gemini's and
+// vLLM, and Bifrost passes them through.
+func contextFull(status int, body []byte) bool {
+	if status != http.StatusBadRequest && status != http.StatusRequestEntityTooLarge {
+		return false
+	}
+	low := strings.ToLower(string(body))
+	for _, s := range []string{"context_length_exceeded", "maximum context length", "context window", "prompt is too long", "input is too long", "too many tokens", "exceeds the context"} {
+		if strings.Contains(low, s) {
+			return true
+		}
+	}
+	return false
+}
+
+type wireMessage struct {
+	Role             string     `json:"role"`
+	Content          *string    `json:"content"`
+	ReasoningContent string     `json:"reasoning_content,omitempty"`
+	ToolCalls        []wireCall `json:"tool_calls,omitempty"`
+	ToolCallID       string     `json:"tool_call_id,omitempty"`
+}
+
+type wireCall struct {
+	Index    *int   `json:"index,omitempty"`
+	ID       string `json:"id,omitempty"`
+	Type     string `json:"type,omitempty"`
+	Function struct {
+		Name      string `json:"name,omitempty"`
+		Arguments string `json:"arguments,omitempty"`
+	} `json:"function"`
+}
+
+func wireMessages(req agent.Request) []wireMessage {
+	out := []wireMessage{{Role: "system", Content: &req.System}}
+	for _, m := range req.Messages {
+		w := wireMessage{Role: string(m.Role), ToolCallID: m.ToolCallID, ReasoningContent: m.Reasoning}
+		content := m.Content
+		if m.IsError {
+			content = "error: " + content
+		}
+		if content != "" || len(m.ToolCalls) == 0 {
+			w.Content = &content
+		}
+		for _, c := range m.ToolCalls {
+			var wc wireCall
+			wc.ID, wc.Type = c.ID, "function"
+			wc.Function.Name = c.Name
+			wc.Function.Arguments = c.Input
+			if strings.TrimSpace(wc.Function.Arguments) == "" {
+				wc.Function.Arguments = "{}"
+			}
+			w.ToolCalls = append(w.ToolCalls, wc)
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
+func wireTools(specs []agent.ToolSpec) []any {
+	out := make([]any, len(specs))
+	for i, s := range specs {
+		params := json.RawMessage(s.Schema)
+		if len(params) == 0 {
+			params = json.RawMessage(`{"type":"object","properties":{}}`)
+		}
+		out[i] = map[string]any{"type": "function", "function": map[string]any{
+			"name": s.Name, "description": s.Description, "parameters": params,
+		}}
+	}
+	return out
+}
+
+type chunk struct {
+	Choices []struct {
+		Delta struct {
+			Content          string     `json:"content"`
+			ReasoningContent string     `json:"reasoning_content"` // DeepSeek and most others
+			Reasoning        string     `json:"reasoning"`         // OpenRouter
+			ToolCalls        []wireCall `json:"tool_calls"`
+		} `json:"delta"`
+		FinishReason string `json:"finish_reason"`
+	} `json:"choices"`
+	Usage *struct {
+		PromptTokens        int `json:"prompt_tokens"`
+		CompletionTokens    int `json:"completion_tokens"`
+		PromptCacheHit      int `json:"prompt_cache_hit_tokens"` // DeepSeek
+		PromptTokensDetails struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
+		CompletionTokensDetails struct {
+			ReasoningTokens int `json:"reasoning_tokens"`
+		} `json:"completion_tokens_details"`
+	} `json:"usage"`
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+func readStream(r io.Reader, delta func(agent.Delta)) (agent.Response, error) {
+	var (
+		msg       = agent.Message{Role: agent.RoleAssistant}
+		usage     agent.Usage
+		text      strings.Builder
+		reasoning strings.Builder
+		calls     []*agent.ToolCall
+		byIndex   = map[int]*agent.ToolCall{}
+		finish    string
+		done      bool
+	)
+	sc := bufio.NewScanner(r)
+	sc.Buffer(nil, 8<<20)
+	for sc.Scan() {
+		line, ok := strings.CutPrefix(sc.Text(), "data:")
+		if !ok {
+			continue // blank lines, comments, event: lines
+		}
+		line = strings.TrimSpace(line)
+		if line == "[DONE]" {
+			done = true
+			break
+		}
+		var c chunk
+		if err := json.Unmarshal([]byte(line), &c); err != nil {
+			return agent.Response{Usage: usage}, fmt.Errorf("openai: bad stream chunk: %w", err)
+		}
+		if c.Error != nil {
+			return agent.Response{Usage: usage}, fmt.Errorf("openai: %s", c.Error.Message)
+		}
+		if u := c.Usage; u != nil {
+			usage = agent.Usage{
+				InputTokens:     u.PromptTokens,
+				OutputTokens:    u.CompletionTokens,
+				CachedTokens:    max(u.PromptTokensDetails.CachedTokens, u.PromptCacheHit),
+				ReasoningTokens: u.CompletionTokensDetails.ReasoningTokens,
+			}
+		}
+		for _, ch := range c.Choices {
+			d := ch.Delta
+			r := d.ReasoningContent + d.Reasoning
+			if d.Content != "" || r != "" {
+				text.WriteString(d.Content)
+				reasoning.WriteString(r)
+				delta(agent.Delta{Text: d.Content, Reasoning: r})
+			}
+			for _, tc := range d.ToolCalls {
+				// Fragments of one call share an index; a fragment without
+				// one belongs to a new call if it has an id, else the last.
+				var call *agent.ToolCall
+				if tc.Index != nil {
+					call = byIndex[*tc.Index]
+				} else if tc.ID == "" && len(calls) > 0 {
+					call = calls[len(calls)-1]
+				}
+				if call == nil {
+					call = &agent.ToolCall{}
+					calls = append(calls, call)
+					if tc.Index != nil {
+						byIndex[*tc.Index] = call
+					}
+				}
+				if tc.ID != "" {
+					call.ID = tc.ID
+				}
+				call.Name += tc.Function.Name
+				call.Input += tc.Function.Arguments
+			}
+			if ch.FinishReason != "" {
+				finish = ch.FinishReason
+			}
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return agent.Response{Usage: usage}, fmt.Errorf("openai: reading stream: %w", err)
+	}
+	if !done && finish == "" {
+		return agent.Response{Usage: usage}, errors.New("openai: stream ended before the response finished")
+	}
+	if finish == "length" && len(calls) > 0 {
+		return agent.Response{Usage: usage}, errors.New("openai: response hit the output token limit in the middle of a tool call")
+	}
+	msg.Content = text.String()
+	msg.Reasoning = reasoning.String()
+	for i, c := range calls {
+		if c.ID == "" { // ids must stay unique across the whole history
+			c.ID = fmt.Sprintf("call_%d_%d", time.Now().UnixNano(), i)
+		}
+		msg.ToolCalls = append(msg.ToolCalls, *c)
+	}
+	return agent.Response{Message: msg, Usage: usage, Truncated: finish == "length"}, nil
+}

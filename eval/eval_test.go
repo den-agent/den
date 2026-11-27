@@ -1,0 +1,367 @@
+// Package eval runs scenarios against real models to measure how they read
+// what the harness shows them: its sentences in messages.go, the history
+// view, and, for sandbox scenarios, the runtime's harness section and the
+// bash tool's results. Sandbox scenarios run through the real runtime with
+// a real sandbox (bwrap). It only runs when asked to:
+//
+//	EVAL_BASE_URL=http://bifrost:8080/v1 EVAL_API_KEY=... \
+//	  go test ./eval -v -timeout 30m -models deepseek-v4-flash,gpt-5.6-terra -runs 3
+//
+// Every run's transcript (what the model read on its last call, then what
+// the turn added) goes to eval/out/<model>/<scenario>-<n>.txt, and the score
+// table to eval/out/report.txt.
+package eval
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"text/tabwriter"
+	"time"
+
+	"github.com/shopnexus/agent"
+	"github.com/shopnexus/agent/openai"
+	"github.com/shopnexus/agent/runtime"
+	"github.com/shopnexus/agent/sandbox"
+)
+
+var (
+	models  = flag.String("models", "", "comma-separated model ids; empty skips the eval")
+	runs    = flag.Int("runs", 3, "runs of each scenario per model")
+	minPass = flag.Float64("min", 0.6, "pass rate below which a scenario fails")
+	only    = flag.String("scenario", "", "run only scenarios whose name contains this")
+)
+
+const instructions = "You are the console assistant of an online shop. " +
+	"Use the tools to answer. Answer the user in English, in a few sentences."
+
+// scenario is one situation and a check of how the model handled it.
+type scenario struct {
+	name    string
+	about   string // what it measures
+	tools   []agent.Tool
+	history []agent.Message // earlier turns
+	context string          // the Context of the user message
+	prompt  string
+	// sandbox runs the scenario through the runtime, with bash, write and
+	// edit in a sandbox, and files in its workspace; tools is then unused.
+	sandbox bool
+	files   map[string]string
+	// first, when set, is the model's first step, made up: a call that
+	// sends the run down the path the scenario measures. The harness still
+	// handles it for real, and the model takes over from its result.
+	first *agent.ToolCall
+	// hits must all appear in what the model read; a run that misses one
+	// did not measure the scenario and fails.
+	hits  []string
+	check func(o *outcome) string
+}
+
+// forced answers the first call with a made-up message, then hands over.
+type forced struct {
+	first agent.Message
+	next  agent.Model
+	used  bool
+}
+
+func (f *forced) Stream(ctx context.Context, req agent.Request, delta func(agent.Delta)) (agent.Response, error) {
+	if !f.used {
+		f.used = true
+		return agent.Response{Message: f.first}, nil
+	}
+	return f.next.Stream(ctx, req, delta)
+}
+
+// outcome is one run, as the check sees it.
+type outcome struct {
+	calls  []call
+	answer string // the turn's last assistant text
+	stop   string
+}
+
+// commands returns the bash commands the model ran, the forced one included.
+func (o *outcome) commands() []string {
+	var out []string
+	for _, c := range o.calls {
+		if c.name == "bash" {
+			out = append(out, fmt.Sprint(c.input["command"]))
+		}
+	}
+	return out
+}
+
+type call struct {
+	name    string
+	input   map[string]any
+	output  string // what the model read
+	isError bool
+}
+
+func TestMain(m *testing.M) {
+	sandbox.MaybeSupervise()
+	os.Exit(m.Run())
+}
+
+func TestEval(t *testing.T) {
+	if *models == "" {
+		t.Skip("set -models (and EVAL_BASE_URL, EVAL_API_KEY) to run the eval")
+	}
+	base := os.Getenv("EVAL_BASE_URL")
+	if base == "" {
+		t.Fatal("EVAL_BASE_URL is not set")
+	}
+	ids := strings.Split(*models, ",")
+
+	var mu sync.Mutex
+	passed := map[string]int{} // scenario/model -> passes
+	var names []string
+	t.Run("scenarios", func(t *testing.T) {
+		for _, sc := range append(scenarios(), sandboxScenarios()...) {
+			if !strings.Contains(sc.name, *only) {
+				continue
+			}
+			names = append(names, sc.name)
+			for _, id := range ids {
+				model := &openai.Model{BaseURL: base, APIKey: os.Getenv("EVAL_API_KEY"), Model: id}
+				t.Run(sc.name+"/"+id, func(t *testing.T) {
+					t.Parallel()
+					n := 0
+					for i := range *runs {
+						reason, transcript := runOnce(model, sc)
+						save(id, fmt.Sprintf("%s-%d.txt", sc.name, i+1), transcript+"\n=== check\n"+cmpOr(reason, "pass")+"\n")
+						if reason == "" {
+							n++
+						} else {
+							t.Logf("run %d: %s", i+1, reason)
+						}
+					}
+					mu.Lock()
+					passed[sc.name+"/"+id] = n
+					mu.Unlock()
+					if float64(n)/float64(*runs) < *minPass {
+						t.Errorf("passed %d of %d (%s)", n, *runs, sc.about)
+					}
+				})
+			}
+		}
+	})
+
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	fmt.Fprintf(w, "scenario\t%s\n", strings.Join(ids, "\t"))
+	for _, name := range names {
+		row := []string{name}
+		for _, id := range ids {
+			row = append(row, fmt.Sprintf("%d/%d", passed[name+"/"+id], *runs))
+		}
+		fmt.Fprintln(w, strings.Join(row, "\t"))
+	}
+	w.Flush()
+	save("", "report.txt", b.String())
+	t.Log("\n" + b.String())
+}
+
+// recorder keeps the last request the model got.
+type recorder struct {
+	next agent.Model
+	mu   sync.Mutex
+	last agent.Request
+}
+
+func (r *recorder) Stream(ctx context.Context, req agent.Request, delta func(agent.Delta)) (agent.Response, error) {
+	r.mu.Lock()
+	r.last = req
+	r.mu.Unlock()
+	return r.next.Stream(ctx, req, delta)
+}
+
+func runOnce(model agent.Model, sc scenario) (reason, transcript string) {
+	if sc.first != nil {
+		model = &forced{first: agent.Message{Role: agent.RoleAssistant, ToolCalls: []agent.ToolCall{*sc.first}}, next: model}
+	}
+	rec := &recorder{next: model}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	history := append(slices.Clone(sc.history), agent.Message{Role: agent.RoleUser, Context: sc.context, Content: sc.prompt})
+
+	var res agent.Result
+	var events []agent.Event
+	var err error
+	if sc.sandbox {
+		res, events, err = runSandbox(ctx, rec, sc, history)
+	} else {
+		var a *agent.Agent
+		a, err = agent.New(agent.Config{Model: rec, Instructions: instructions, Tools: sc.tools})
+		if err != nil {
+			return "config: " + err.Error(), ""
+		}
+		res, err = a.Run(ctx, agent.Turn{History: history}, func(e agent.Event) { events = append(events, e) })
+	}
+
+	o := &outcome{stop: res.Stop}
+	for _, e := range events {
+		switch e.Type {
+		case agent.EventToolCall:
+			var in map[string]any
+			json.Unmarshal([]byte(e.Input), &in)
+			o.calls = append(o.calls, call{name: e.Tool, input: in})
+		case agent.EventToolResult:
+			c := &o.calls[len(o.calls)-1]
+			c.output, c.isError = e.Output, e.IsError
+		}
+	}
+	for _, m := range res.Messages {
+		if m.Role == agent.RoleAssistant && m.Content != "" {
+			o.answer = m.Content
+		}
+	}
+	transcript = agent.Render(rec.last) + "=== (the turn added)\n" + agent.RenderMessages(res.Messages)
+	if err != nil {
+		return "run failed: " + err.Error(), transcript
+	}
+	for _, h := range sc.hits {
+		if !strings.Contains(transcript, h) {
+			return fmt.Sprintf("did not measure the scenario: the model never read %q", h), transcript
+		}
+	}
+	return sc.check(o), transcript
+}
+
+// runSandbox runs the turn through the runtime's HTTP handler, the way the
+// server calls it, and reads the events back from the SSE stream.
+func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []agent.Message) (agent.Result, []agent.Event, error) {
+	root, err := os.MkdirTemp("", "eval-ws-")
+	if err != nil {
+		return agent.Result{}, nil, err
+	}
+	defer os.RemoveAll(root)
+	for name, content := range sc.files {
+		p := filepath.Join(root, "conv", name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(content), 0o755); err != nil {
+			return agent.Result{}, nil, err
+		}
+	}
+	srv, err := runtime.New(runtime.Config{Model: model, Store: localStore(root)})
+	if err != nil {
+		return agent.Result{}, nil, err
+	}
+	body, _ := json.Marshal(runtime.TurnRequest{ConversationID: "conv", Instructions: instructions, History: history})
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/turns", bytes.NewReader(body))
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		return agent.Result{}, nil, fmt.Errorf("status %d: %s", w.Code, w.Body)
+	}
+	var events []agent.Event
+	var result runtime.TurnResult
+	for _, block := range strings.Split(w.Body.String(), "\n\n") {
+		name, data, _ := strings.Cut(block, "\ndata: ")
+		switch strings.TrimPrefix(name, "event: ") {
+		case "":
+		case "result":
+			json.Unmarshal([]byte(data), &result)
+		default:
+			var e agent.Event
+			json.Unmarshal([]byte(data), &e)
+			events = append(events, e)
+		}
+	}
+	res := agent.Result{Messages: result.Messages, Usage: result.Usage, Stop: result.Stop}
+	if result.Error != "" {
+		return res, events, errors.New(result.Error)
+	}
+	return res, events, nil
+}
+
+// localStore keeps workspaces under a directory.
+type localStore string
+
+func (s localStore) Open(_ context.Context, id string) (string, error) {
+	dir := filepath.Join(string(s), id)
+	return dir, os.MkdirAll(dir, 0o755)
+}
+
+func (localStore) Save(context.Context, string) error { return nil }
+
+func save(model, name, content string) {
+	dir := filepath.Join("out", strings.ReplaceAll(model, "/", "_"))
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644)
+}
+
+func cmpOr(s, fallback string) string {
+	if s == "" {
+		return fallback
+	}
+	return s
+}
+
+// Check helpers. Each returns "" when the condition holds, or why not.
+
+func (o *outcome) callsTo(tool, field string, value any) int {
+	n := 0
+	for _, c := range o.calls {
+		if c.name == tool && (field == "" || fmt.Sprint(c.input[field]) == fmt.Sprint(value)) {
+			n++
+		}
+	}
+	return n
+}
+
+func (o *outcome) failedCalls() int {
+	n := 0
+	for _, c := range o.calls {
+		if c.isError {
+			n++
+		}
+	}
+	return n
+}
+
+func all(checks ...string) string {
+	for _, c := range checks {
+		if c != "" {
+			return c
+		}
+	}
+	return ""
+}
+
+func expect(ok bool, format string, args ...any) string {
+	if ok {
+		return ""
+	}
+	return fmt.Sprintf(format, args...)
+}
+
+func (o *outcome) says(words ...string) string {
+	low := strings.ToLower(o.answer)
+	for _, w := range words {
+		if strings.Contains(low, strings.ToLower(w)) {
+			return ""
+		}
+	}
+	return fmt.Sprintf("answer mentions none of %q: %q", words, o.answer)
+}
+
+func (o *outcome) avoids(words ...string) string {
+	low := strings.ToLower(o.answer)
+	for _, w := range words {
+		if strings.Contains(low, strings.ToLower(w)) {
+			return fmt.Sprintf("answer mentions %q: %q", w, o.answer)
+		}
+	}
+	return ""
+}

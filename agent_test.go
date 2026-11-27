@@ -1,0 +1,394 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/google/jsonschema-go/jsonschema"
+)
+
+// scripted is a fake Model: call n answers with steps[n] (the last step
+// repeats). A step is text, a tool call ("tool:name:input"), "error",
+// "cut:text" (truncated answer) or "" (nothing).
+type scripted struct {
+	mu    sync.Mutex
+	steps []string
+	reqs  []Request
+}
+
+func (m *scripted) Stream(_ context.Context, req Request, delta func(Delta)) (Response, error) {
+	m.mu.Lock()
+	n := len(m.reqs)
+	m.reqs = append(m.reqs, req)
+	m.mu.Unlock()
+	step := m.steps[min(n, len(m.steps)-1)]
+	switch {
+	case step == "full":
+		return Response{}, fmt.Errorf("openai: 400: %w", ErrContextFull)
+	case step == "error":
+		delta(Delta{Text: "partial"})
+		return Response{}, errors.New("model down")
+	case strings.HasPrefix(step, "tool:"):
+		p := strings.SplitN(step, ":", 3)
+		return Response{Message: Message{ToolCalls: []ToolCall{{ID: fmt.Sprint("c", n), Name: p[1], Input: p[2]}}}, Usage: Usage{InputTokens: 10}}, nil
+	case strings.HasPrefix(step, "cut:"):
+		return Response{Message: Message{Content: step[4:]}, Truncated: true}, nil
+	default:
+		delta(Delta{Text: step})
+		return Response{Message: Message{Content: step}, Usage: Usage{InputTokens: 5}}, nil
+	}
+}
+
+type echoInput struct {
+	Text string `json:"text"`
+}
+
+func echoTool() Tool {
+	t := NewTool("echo", "Echo text back.", func(_ context.Context, in echoInput) (string, error) {
+		switch in.Text {
+		case "panic":
+			panic("boom")
+		case "db":
+			return "", errors.New(`get order: dial postgres://shop:hunter22@db:5432/shop: connection refused`)
+		case "big":
+			return strings.Repeat("x", 100), nil
+		case "empty":
+			return "  ", nil
+		}
+		return "echo: " + in.Text, nil
+	})
+	t.Guidelines = []string{"Echo before answering"}
+	return t
+}
+
+func newAgent(t *testing.T, cfg Config, steps ...string) (*Agent, *scripted) {
+	t.Helper()
+	m := &scripted{steps: steps}
+	cfg.Model = m
+	if cfg.Instructions == "" {
+		cfg.Instructions = "You are a test agent."
+	}
+	if cfg.Tools == nil {
+		cfg.Tools = []Tool{echoTool()}
+	}
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a, m
+}
+
+func run(t *testing.T, a *Agent, history ...Message) (Result, []Event, error) {
+	t.Helper()
+	var events []Event
+	res, err := a.Run(context.Background(), Turn{History: history}, func(e Event) { events = append(events, e) })
+	return res, events, err
+}
+
+func roles(msgs []Message) string {
+	var r []string
+	for _, m := range msgs {
+		r = append(r, string(m.Role))
+	}
+	return strings.Join(r, ",")
+}
+
+func TestToolThenAnswer(t *testing.T) {
+	a, m := newAgent(t, Config{}, `tool:echo:{"text":"hi"}`, "done")
+	history := make([]Message, 1, 10) // spare capacity: Run must not write into it
+	history[0] = User("say hi")
+
+	var types []string
+	res, err := a.Run(context.Background(), Turn{History: history}, func(e Event) { types = append(types, e.Type) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := roles(res.Messages); got != "assistant,tool,assistant" {
+		t.Fatalf("messages: %s", got)
+	}
+	if got := strings.Join(types, " "); got != "tool_call tool_result step text step" {
+		t.Fatalf("events: %s", got)
+	}
+	if res.Stop != StopDone || res.Usage.InputTokens != 15 {
+		t.Fatalf("stop %q usage %+v", res.Stop, res.Usage)
+	}
+	if history[:2][1].Role != "" {
+		t.Fatal("Run wrote into the caller's history")
+	}
+	if got := roles(m.reqs[1].Messages); got != "user,assistant,tool" {
+		t.Fatalf("second call saw %s", got)
+	}
+}
+
+// What the model reads back for each way a tool call can go.
+func TestToolResults(t *testing.T) {
+	cases := []struct {
+		call, model, detail string
+		isErr               bool
+	}{
+		{`echo:{"text":"db"}`, "get order: dial postgres://shop:REDACTED@db:5432/shop: connection refused", "", true},
+		{`echo:{"text":"panic"}`, "panic: boom", "panic: boom\n", true},
+		{`echo:{"text":"big"}`, "[output is 100 bytes, 1 lines: saved to out/c0.txt]\n" + strings.Repeat("x", 100), "", false},
+		{`echo:{"text":"empty"}`, "(no output)", "", false},
+		{`echo:{"text":1}`, `invalid input for echo: field "text": got number, want string`, "", true},
+		{`echo:{}`, `invalid input for echo: missing property 'text'`, "", true},
+		{`echo:{"text":"a","x":1}`, `invalid input for echo: additional properties 'x' not allowed`, "", true},
+		{`echo:[1]`, "invalid input for echo: it must be a JSON object", "", true},
+		{`nope:{}`, `unknown tool "nope"; available tools: echo`, "", true},
+	}
+	save := func(_ context.Context, call ToolCall, out string) (string, error) {
+		return "out/" + call.ID + ".txt", nil
+	}
+	for _, c := range cases {
+		a, _ := newAgent(t, Config{MaxOutput: 50, SaveOutput: save}, "tool:"+c.call, "ok")
+		res, events, err := run(t, a, User("go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := res.Messages[1]
+		if r.Content != c.model || r.IsError != c.isErr {
+			t.Errorf("%s: model read %q (error %v)", c.call, r.Content, r.IsError)
+		}
+		if ev := events[1]; ev.Output != c.model || !strings.HasPrefix(ev.Err, c.detail) || (c.detail == "") != (ev.Err == "") {
+			t.Errorf("%s: event %+v", c.call, ev)
+		}
+	}
+
+	// With nowhere to save it, a long result comes back whole.
+	a, _ := newAgent(t, Config{MaxOutput: 50}, `tool:echo:{"text":"big"}`, "ok")
+	if res, _, _ := run(t, a, User("go")); res.Messages[1].Content != strings.Repeat("x", 100) {
+		t.Errorf("unsaved long result: %q", res.Messages[1].Content)
+	}
+}
+
+func TestLoopStops(t *testing.T) {
+	a, _ := newAgent(t, Config{}, `tool:echo:{"text":"same"}`)
+	res, _, err := run(t, a, User("go"))
+	if err != nil || res.Stop != StopLoop || roles(res.Messages) != "assistant,tool,assistant,tool,assistant,tool" {
+		t.Fatalf("err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
+	}
+	// Calls that change are not a loop.
+	a, _ = newAgent(t, Config{}, `tool:echo:{"text":"a"}`, `tool:echo:{"text":"b"}`, `tool:echo:{"text":"a"}`, `tool:echo:{"text":"b"}`, "done")
+	if res, _, _ := run(t, a, User("go")); res.Stop != StopDone {
+		t.Fatalf("stop %q", res.Stop)
+	}
+}
+
+func TestContextEnds(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		ctx  func() (context.Context, context.CancelFunc)
+		stop string
+	}{
+		{"deadline", func() (context.Context, context.CancelFunc) { return context.WithTimeout(context.Background(), -1) }, StopDeadline},
+		{"cancel", func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx, cancel
+		}, StopCancelled},
+	} {
+		ctx, cancel := c.ctx()
+		a, _ := newAgent(t, Config{}, "ok")
+		res, err := a.Run(ctx, Turn{History: []Message{User("q")}}, nil)
+		cancel()
+		if err != nil || res.Stop != c.stop || len(res.Messages) != 0 {
+			t.Errorf("%s: err %v stop %q %+v", c.name, err, res.Stop, res.Messages)
+		}
+	}
+
+	// A tool that ends the context: its step is kept, then the turn stops.
+	ctx, cancel := context.WithCancel(context.Background())
+	stopper := NewTool("stop", "Stop.", func(context.Context, struct{}) (string, error) { cancel(); return "stopped", nil })
+	a, _ := newAgent(t, Config{Tools: []Tool{stopper}}, `tool:stop:{}`, "never")
+	res, err := a.Run(ctx, Turn{History: []Message{User("q")}}, nil)
+	if err != nil || res.Stop != StopCancelled || roles(res.Messages) != "assistant,tool" {
+		t.Fatalf("err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
+	}
+}
+
+func TestContextFull(t *testing.T) {
+	a, _ := newAgent(t, Config{}, `tool:echo:{"text":"a"}`, "full")
+	res, events, err := run(t, a, User("go"))
+	if err != nil || res.Stop != StopContextFull || roles(res.Messages) != "assistant,tool" || events[len(events)-1].Type != EventStepFailed {
+		t.Fatalf("err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
+	}
+}
+
+func TestRedact(t *testing.T) {
+	for in, want := range map[string]string{
+		"GET https://s3.local/b/k?X-Amz-Signature=abc&X-Amz-Credential=def: 403": "GET https://s3.local/b/k?REDACTED: 403",
+		"dial postgres://app:s3cret@db:5432/x?sslmode=disable":                   "dial postgres://app:REDACTED@db:5432/x?REDACTED",
+		`auth failed: token=eyJhbGciOiJIUzI1NiJ9.e30.x`:                          `auth failed: token=REDACTED`,
+		`Authorization: Bearer abcdefghijklmnop`:                                 `Authorization: Bearer REDACTED`,
+		`{"password": "correct-horse-battery"}`:                                  `{"password": "REDACTED"}`,
+		"order SN-1001 not found":                                                "order SN-1001 not found",
+		"open /workspace/a.go: no such file or directory":                        "open /workspace/a.go: no such file or directory",
+	} {
+		if got := Redact(in); got != want {
+			t.Errorf("Redact(%q)\n got  %q\n want %q", in, got, want)
+		}
+	}
+}
+
+func TestExcerpt(t *testing.T) {
+	var lines []string
+	for i := range 100 {
+		lines = append(lines, fmt.Sprint("line ", i))
+	}
+	all := strings.Join(lines, "\n") + "\n"
+	head, tail := Excerpt(all, "")
+	if !strings.HasPrefix(head, "line 0\n") || !strings.HasSuffix(head, "line 19\n") || strings.Count(head, "\n") != 20 {
+		t.Errorf("head %q", head)
+	}
+	if !strings.HasPrefix(tail, "line 80\n") || !strings.HasSuffix(tail, "line 99") {
+		t.Errorf("tail %q", tail)
+	}
+	one := strings.Repeat("é", 2000) // one long line, two bytes a rune
+	head, tail = Excerpt(one, "")
+	if len(head) > excerptBytes+10 || !strings.HasSuffix(head, "[...]\n") || !strings.HasPrefix(tail, "[...]é") || !utf8.ValidString(head+tail) {
+		t.Errorf("long line: head %d bytes, tail %d bytes", len(head), len(tail))
+	}
+}
+
+func TestModelFailure(t *testing.T) {
+	a, _ := newAgent(t, Config{}, `tool:echo:{"text":"hi"}`, "error")
+	res, events, err := run(t, a, User("go"))
+	if err == nil || roles(res.Messages) != "assistant,tool" {
+		t.Fatalf("err %v, messages %s", err, roles(res.Messages))
+	}
+	if last := events[len(events)-1]; last.Type != EventStepFailed || last.Err != "model down" {
+		t.Fatalf("last event: %+v", last)
+	}
+}
+
+func TestTruncatedAnswer(t *testing.T) {
+	a, _ := newAgent(t, Config{}, "cut:half an ans")
+	res, _, err := run(t, a, User("q"))
+	if err != nil || res.Stop != StopLength || res.Messages[0].Content != "half an ans" {
+		t.Fatalf("err %v stop %q %+v", err, res.Stop, res.Messages)
+	}
+}
+
+// The caller stores each turn as JSON and sends it all back next time.
+func TestStatelessContinuation(t *testing.T) {
+	a, m := newAgent(t, Config{}, `tool:echo:{"text":"a"}`, "first", "second")
+	history := []Message{User("one")}
+	res, _, err := run(t, a, history...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := json.Marshal(append(history, res.Messages...))
+	var loaded []Message
+	if err := json.Unmarshal(stored, &loaded); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := run(t, a, append(loaded, User("two"))...); err != nil {
+		t.Fatal(err)
+	}
+	if got := roles(m.reqs[2].Messages); got != "user,assistant,tool,assistant,user" {
+		t.Fatalf("third call saw: %s", got)
+	}
+}
+
+func TestBadHistory(t *testing.T) {
+	a, _ := newAgent(t, Config{}, "ok")
+	for _, h := range [][]Message{nil, {User("q"), {Role: RoleAssistant, Content: "a"}}} {
+		if _, _, err := run(t, a, h...); err == nil {
+			t.Errorf("history %v: want error", h)
+		}
+	}
+}
+
+func TestConcurrentTurns(t *testing.T) {
+	a, _ := newAgent(t, Config{}, `tool:echo:{"text":"x"}`, "ok")
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			if _, err := a.Run(context.Background(), Turn{History: []Message{User(fmt.Sprint(i))}}, nil); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestConfig(t *testing.T) {
+	m := &scripted{steps: []string{"ok"}}
+	for name, cfg := range map[string]Config{
+		"no model":        {Instructions: "x"},
+		"no instructions": {Model: m},
+		"duplicate tool":  {Model: m, Instructions: "x", Tools: []Tool{echoTool(), echoTool()}},
+		"bad schema":      {Model: m, Instructions: "x", Tools: []Tool{{Name: "t", Run: echoTool().Run, Schema: []byte("{")}}},
+	} {
+		if _, err := New(cfg); err == nil {
+			t.Errorf("%s: want error", name)
+		}
+	}
+	a, _ := New(Config{Model: m, Instructions: "  Only this.  "})
+	if a.View(Turn{History: []Message{User("q")}}).System != "Only this." {
+		t.Error("a tool-less agent's prompt should be the instructions alone")
+	}
+}
+
+type sortOrder string
+
+func TestSchema(t *testing.T) {
+	type Paging struct {
+		Page int `json:"page,omitempty"`
+	}
+	type in struct {
+		Query string    `json:"query" jsonschema:"What to look for"`
+		Sort  sortOrder `json:"sort"`
+		Paging
+		Tags  []string          `json:"tags,omitempty"`
+		Meta  map[string]int    `json:"meta,omitempty"`
+		Skip  string            `json:"-"`
+		Next  *struct{ ID int } `json:"next,omitempty"`
+		Limit int               `json:"limit,omitempty"`
+	}
+	opts := &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+		reflect.TypeFor[sortOrder](): {Type: "string", Enum: []any{"new", "old"}},
+	}}
+	tool := NewToolWith(opts, "t", "", func(context.Context, in) (string, error) { return "", nil })
+	a, err := New(Config{Model: &scripted{}, Instructions: "x", Tools: []Tool{tool}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Properties keep the field order; the model reads the schema top down.
+	var order []string
+	for _, f := range strings.Split(string(tool.Schema), `":{`) {
+		if i := strings.LastIndex(f, `"`); i >= 0 {
+			order = append(order, f[i+1:])
+		}
+	}
+	if got := strings.Join(order, ","); !strings.Contains(got, "query,sort,page,tags,") {
+		t.Fatalf("property order %s in %s", got, tool.Schema)
+	}
+
+	for input, want := range map[string]string{
+		`{"query":"a","sort":"new"}`:                  "",
+		`{"sort":"new"}`:                              `missing property 'query'`,
+		`{"query":"a","sort":"mid"}`:                  `field "sort": value must be one of 'new', 'old'`,
+		`{"query":"a","sort":"new","page":1.5}`:       `field "page": got number, want integer`,
+		`{"query":"a","sort":"new","tags":["x",2]}`:   `field "tags[1]": got number, want string`,
+		`{"query":"a","sort":"new","meta":{"k":"v"}}`: `field "meta.k": got string, want integer`,
+		`{"query":"a","sort":"new","next":{}}`:        `field "next": missing property 'ID'`,
+		`{"query":"a","sort":"new","limt":5}`:         `additional properties 'limt' not allowed`,
+		`{"sort":"new","x":0}`:                        `additional properties 'x' not allowed; missing property 'query'`,
+		`{"query":1,"sort":"mid","x":0}`:              `field "query": got number, want string; field "sort": value must be one of 'new', 'old'; additional properties 'x' not allowed`,
+		`not json`:                                    msgNotJSONObject,
+		`[1]`:                                         msgNotJSONObject,
+	} {
+		if got := check(a.schemas["t"], input); got != want {
+			t.Errorf("%s:\n got  %q\n want %q", input, got, want)
+		}
+	}
+}

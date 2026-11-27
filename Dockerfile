@@ -1,0 +1,22 @@
+FROM golang:1.27.3-trixie AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /agent-runtime ./cmd/agent-runtime
+
+# The runtime image is also the sandbox's system: bwrap mounts its /usr
+# read-only into every sandbox, so the toolchain here is the model's.
+FROM debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      bubblewrap bash coreutils findutils procps ripgrep jq fzf git curl ca-certificates \
+      python3 python3-pip python3-venv nodejs npm \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /usr/local/go /usr/local/go
+COPY --from=build /agent-runtime /usr/local/bin/agent-runtime
+RUN useradd --uid 10001 --create-home agent \
+    && mkdir -p /var/lib/agent/workspaces && chown agent /var/lib/agent/workspaces
+USER agent
+ENV WORKSPACE_CACHE=/var/lib/agent/workspaces LISTEN=:8080
+EXPOSE 8080
+ENTRYPOINT ["agent-runtime"]

@@ -1,0 +1,459 @@
+// Package runtime is the agent runtime service. The server calls
+// POST /v1/turns once per turn; the runtime restores the conversation's
+// workspace, starts a sandbox, runs the agent loop, streams events back over
+// SSE, then kills the sandbox and saves the workspace. It keeps nothing in
+// memory between turns.
+package runtime
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/shopnexus/agent"
+	"github.com/shopnexus/agent/sandbox"
+	"github.com/shopnexus/agent/workspace"
+)
+
+// Workspaces keeps each conversation's workspace between turns;
+// *workspace.Store is the one in production.
+type Workspaces interface {
+	// Open returns the local directory of the conversation's workspace.
+	Open(ctx context.Context, conversation string) (string, error)
+	// Save keeps it until the next turn. Nothing runs in it by then.
+	Save(ctx context.Context, conversation string) error
+}
+
+var _ Workspaces = (*workspace.Store)(nil)
+
+type Config struct {
+	// Model is the model of a turn that names none. NewModel, when set,
+	// makes the model of a turn that names its model or gateway key, the way
+	// the server sends each caller's key, so its budgets apply.
+	Model          agent.Model
+	NewModel       func(model, key string) agent.Model
+	Store          Workspaces
+	WorkspaceLimit int64          // what the store's MaxSize is, for the harness section; 0 means 1GB
+	Sandbox        sandbox.Config // the template of every turn's sandbox: Env, ReadOnly, Cgroup, Limits, MaxInline
+
+	// Key is what the server sends as "Authorization: Bearer <Key>".
+	Key string
+	// ServerURL is the API the broker forwards the shopnexus CLI's requests
+	// to, with the turn's token added. "" means no broker and no CLI.
+	ServerURL string
+	Mirrors   []Mirror
+
+	MaxTurns    int           // turns at once; 0 means 16. One more gets 503.
+	MaxDeadline time.Duration // the longest a turn may run; 0 means 30 minutes
+	ExpireDays  int           // the bucket's lifecycle rule, for the harness section; 0 means 7
+	Log         *slog.Logger
+}
+
+// Mirror is a package registry the sandbox reaches at 127.0.0.1:Port.
+type Mirror struct {
+	Name     string            // a file name: the socket is <Name>.sock
+	Port     int               // inside the sandbox
+	Upstream string            // host:port the runtime connects to
+	Env      map[string]string // what points the package manager at it, such as npm_config_registry
+}
+
+// PackageProxyPort is where the sandbox reaches the package proxy.
+const PackageProxyPort = 4873
+
+// PackageProxy is a Mirror for a git-pkgs/proxy at upstream (host:port),
+// which serves npm, PyPI and Go modules under one address and holds back
+// versions younger than its cooldown. Its base_url must be
+// http://127.0.0.1:4873, the address the sandbox knows it by, since it
+// writes that into the download URLs it hands out.
+func PackageProxy(upstream string) Mirror {
+	base := fmt.Sprintf("http://127.0.0.1:%d", PackageProxyPort)
+	return Mirror{Name: "packages", Port: PackageProxyPort, Upstream: upstream, Env: map[string]string{
+		"npm_config_registry": base + "/npm/",
+		"PIP_INDEX_URL":       base + "/pypi/simple/",
+		"PIP_TRUSTED_HOST":    "127.0.0.1",
+		"GOPROXY":             base + "/go",
+	}}
+}
+
+// The socket the broker listens on, in the sandbox's SocketDir.
+const brokerSocket = "shopnexus.sock"
+
+type Server struct {
+	cfg    Config
+	system string // the harness section
+	server *url.URL
+	slots  chan struct{}
+
+	mu   sync.Mutex
+	busy map[string]bool // conversations with a turn running
+}
+
+func New(cfg Config) (*Server, error) {
+	if (cfg.Model == nil && cfg.NewModel == nil) || cfg.Store == nil {
+		return nil, errors.New("runtime: Model or NewModel, and Store, are required")
+	}
+	if cfg.MaxTurns <= 0 {
+		cfg.MaxTurns = 16
+	}
+	if cfg.MaxDeadline <= 0 {
+		cfg.MaxDeadline = 30 * time.Minute
+	}
+	if cfg.ExpireDays <= 0 {
+		cfg.ExpireDays = 7
+	}
+	if cfg.WorkspaceLimit <= 0 {
+		cfg.WorkspaceLimit = 1 << 30
+	}
+	if cfg.Sandbox.MaxInline <= 0 {
+		cfg.Sandbox.MaxInline = 4 << 10
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	s := &Server{cfg: cfg, slots: make(chan struct{}, cfg.MaxTurns), busy: map[string]bool{}}
+	if cfg.ServerURL != "" {
+		u, err := url.Parse(cfg.ServerURL)
+		if err != nil {
+			return nil, fmt.Errorf("runtime: ServerURL: %w", err)
+		}
+		s.server = u
+	}
+	env := map[string]string{}
+	for k, v := range cfg.Sandbox.Env {
+		env[k] = v
+	}
+	var forwards []sandbox.Forward
+	for _, m := range cfg.Mirrors {
+		forwards = append(forwards, sandbox.Forward{Port: m.Port, Socket: m.Name + ".sock"})
+		for k, v := range m.Env {
+			env[k] = v
+		}
+	}
+	if s.server != nil {
+		env["SHOPNEXUS_SOCKET"] = sandbox.SocketDir + "/" + brokerSocket
+	}
+	s.cfg.Sandbox.Env, s.cfg.Sandbox.Forwards = env, forwards
+	s.system = harness(&s.cfg)
+	return s, nil
+}
+
+// TurnRequest is the body of POST /v1/turns.
+type TurnRequest struct {
+	ConversationID string          `json:"conversation_id"`
+	Instructions   string          `json:"instructions"` // the server's part of the system prompt
+	History        []agent.Message `json:"history"`
+	Token          string          `json:"token"`               // the turn token the broker adds to API calls
+	Model          string          `json:"model,omitempty"`     // the model at the gateway; "" means the runtime's default
+	ModelKey       string          `json:"model_key,omitempty"` // the gateway key for this turn; "" means the runtime's
+	Deadline       time.Time       `json:"deadline,omitzero"`   // capped at MaxDeadline from now
+}
+
+// TurnResult is the last SSE event of a turn, "result".
+type TurnResult struct {
+	Messages []agent.Message `json:"messages"` // what the turn added, the same as the step events'
+	Usage    agent.Usage     `json:"usage"`
+	Stop     string          `json:"stop,omitempty"`
+	// Error is set when the turn failed: a model call failed, or the
+	// workspace or sandbox did not start. Messages still holds the steps
+	// that finished.
+	Error string `json:"error,omitempty"`
+	// WorkspaceError is set when the workspace could not be saved; the one
+	// saved before stays.
+	WorkspaceError string `json:"workspace_error,omitempty"`
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.URL.Path == "/healthz":
+		w.Write([]byte("ok"))
+	case r.URL.Path == "/v1/turns" && r.Method == http.MethodPost:
+		s.turn(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func httpError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Key != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.cfg.Key)) != 1 {
+		httpError(w, http.StatusUnauthorized, "bad key")
+		return
+	}
+	var req TurnRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&req); err != nil {
+		httpError(w, http.StatusBadRequest, "body: "+err.Error())
+		return
+	}
+	switch {
+	case strings.TrimSpace(req.Instructions) == "":
+		httpError(w, http.StatusBadRequest, "instructions are empty")
+		return
+	case len(req.History) == 0:
+		httpError(w, http.StatusBadRequest, "history is empty")
+		return
+	case s.server != nil && req.Token == "":
+		httpError(w, http.StatusBadRequest, "token is empty")
+		return
+	case s.cfg.Model == nil && req.Model == "":
+		httpError(w, http.StatusBadRequest, "model is empty, and the runtime has no default")
+		return
+	case s.cfg.NewModel == nil && (req.Model != "" || req.ModelKey != ""):
+		httpError(w, http.StatusBadRequest, "this runtime takes no model or model_key from the turn")
+		return
+	}
+	if last := req.History[len(req.History)-1].Role; last != agent.RoleUser && last != agent.RoleTool {
+		httpError(w, http.StatusBadRequest, fmt.Sprintf("history ends with a %s message; want user or tool", last))
+		return
+	}
+	select {
+	case s.slots <- struct{}{}:
+		defer func() { <-s.slots }()
+	default:
+		httpError(w, http.StatusServiceUnavailable, "too many turns running")
+		return
+	}
+	if !s.lock(req.ConversationID) {
+		httpError(w, http.StatusConflict, "a turn is already running in this conversation")
+		return
+	}
+	defer s.unlock(req.ConversationID)
+
+	deadline := time.Now().Add(s.cfg.MaxDeadline)
+	if !req.Deadline.IsZero() && req.Deadline.Before(deadline) {
+		deadline = req.Deadline
+	}
+	ctx, cancel := context.WithDeadline(r.Context(), deadline)
+	defer cancel()
+
+	flusher, _ := w.(http.Flusher)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	send := func(event string, v any) {
+		data, _ := json.Marshal(v)
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+	log := s.cfg.Log.With("conversation", req.ConversationID)
+	start := time.Now()
+	res := s.run(ctx, log, req, func(e agent.Event) { send(e.Type, e) })
+	if res.Messages == nil {
+		res.Messages = []agent.Message{}
+	}
+	log.Info("turn", "stop", res.Stop, "error", res.Error, "workspace_error", res.WorkspaceError,
+		"messages", len(res.Messages), "input_tokens", res.Usage.InputTokens, "cached_tokens", res.Usage.CachedTokens,
+		"output_tokens", res.Usage.OutputTokens, "took", time.Since(start).Round(time.Millisecond).String())
+	send("result", res)
+}
+
+func (s *Server) lock(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.busy[id] {
+		return false
+	}
+	s.busy[id] = true
+	return true
+}
+
+func (s *Server) unlock(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.busy, id)
+}
+
+func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, emit func(agent.Event)) (res TurnResult) {
+	dir, err := s.cfg.Store.Open(ctx, req.ConversationID)
+	if err != nil {
+		return TurnResult{Error: "workspace: " + err.Error()}
+	}
+	// Saving uses its own context: a turn that ran out of time still keeps
+	// its work.
+	defer func() {
+		saveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		if err := s.cfg.Store.Save(saveCtx, req.ConversationID); err != nil {
+			res.WorkspaceError = err.Error()
+		}
+	}()
+
+	sockets, err := os.MkdirTemp("", "agent-turn-")
+	if err != nil {
+		return TurnResult{Error: err.Error()}
+	}
+	defer os.RemoveAll(sockets)
+	var closers []func()
+	defer func() {
+		for _, c := range closers {
+			c()
+		}
+	}()
+	if s.server != nil {
+		c, err := s.broker(filepath.Join(sockets, brokerSocket), req, log)
+		if err != nil {
+			return TurnResult{Error: "broker: " + err.Error()}
+		}
+		closers = append(closers, c)
+	}
+	for _, m := range s.cfg.Mirrors {
+		c, err := egress(filepath.Join(sockets, m.Name+".sock"), m.Upstream, log.With("mirror", m.Name))
+		if err != nil {
+			return TurnResult{Error: "mirror " + m.Name + ": " + err.Error()}
+		}
+		closers = append(closers, c)
+	}
+
+	cfg := s.cfg.Sandbox
+	cfg.Workspace, cfg.Sockets = dir, sockets
+	sb, err := sandbox.Start(cfg)
+	if err != nil {
+		return TurnResult{Error: err.Error()}
+	}
+	defer sb.Close() // before the save above, which runs later
+
+	model := s.cfg.Model
+	if req.Model != "" || req.ModelKey != "" {
+		model = s.cfg.NewModel(req.Model, req.ModelKey)
+	}
+	a, err := agent.New(agent.Config{
+		Model:        model,
+		Instructions: strings.TrimSpace(req.Instructions) + "\n\n" + s.system,
+		Tools:        sb.Tools(),
+		MaxOutput:    cfg.MaxInline,
+	})
+	if err != nil {
+		return TurnResult{Error: err.Error()}
+	}
+	out, err := a.Run(ctx, agent.Turn{History: req.History}, emit)
+	res = TurnResult{Messages: out.Messages, Usage: out.Usage, Stop: out.Stop}
+	if err != nil {
+		res.Error = err.Error()
+	}
+	return res
+}
+
+// broker serves the shopnexus CLI on a unix socket: it forwards each request
+// to the server with the turn's token, so the sandbox never holds it.
+func (s *Server) broker(path string, req TurnRequest, log *slog.Logger) (func(), error) {
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(s.server)
+			r.Out.Host = s.server.Host
+			r.Out.Header.Del("Cookie")
+			r.Out.Header.Set("Authorization", "Bearer "+req.Token)
+			r.Out.Header.Set("X-Agent-Conversation", req.ConversationID)
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			log.Info("broker", "method", resp.Request.Method, "path", resp.Request.URL.Path, "status", resp.StatusCode)
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			log.Warn("broker", "method", r.Method, "path", r.URL.Path, "error", err)
+			http.Error(w, "shopnexus API unreachable: "+agent.Redact(err.Error()), http.StatusBadGateway)
+		},
+	}
+	srv := &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
+	go srv.Serve(ln)
+	return func() { srv.Close() }, nil
+}
+
+// egress passes each connection on a unix socket to upstream: the sandbox's
+// way to one registry mirror.
+func egress(path, upstream string, log *slog.Logger) (func(), error) {
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	conns := map[net.Conn]bool{}
+	track := func(c net.Conn, on bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if on {
+			conns[c] = true
+		} else {
+			delete(conns, c)
+		}
+	}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			wg.Go(func() {
+				defer c.Close()
+				u, err := net.DialTimeout("tcp", upstream, 10*time.Second)
+				if err != nil {
+					log.Warn("egress", "error", err)
+					return
+				}
+				defer u.Close()
+				track(c, true)
+				track(u, true)
+				defer track(c, false)
+				defer track(u, false)
+				pipe(c, u)
+			})
+		}
+	}()
+	return func() {
+		ln.Close()
+		mu.Lock()
+		for c := range conns {
+			c.Close()
+		}
+		mu.Unlock()
+		wg.Wait()
+	}, nil
+}
+
+func pipe(a, b net.Conn) {
+	done := make(chan struct{}, 2)
+	cp := func(dst, src net.Conn) {
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := src.Read(buf)
+			if n > 0 {
+				if _, werr := dst.Write(buf[:n]); werr != nil {
+					break
+				}
+			}
+			if err != nil {
+				break
+			}
+		}
+		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+			cw.CloseWrite()
+		}
+		done <- struct{}{}
+	}
+	go cp(a, b)
+	go cp(b, a)
+	<-done
+	<-done
+}

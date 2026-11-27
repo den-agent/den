@@ -1,0 +1,71 @@
+package agent
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Every sentence this package puts in front of the model is in this file.
+// Everything else the model reads comes from the caller: Instructions, tool
+// descriptions, schemas, tool results and errors. The sandbox package keeps
+// its own sentences in its messages.go.
+
+const msgNoOutput = "(no output)"
+
+func msgUnknownTool(name string, available []string) string {
+	if len(available) == 0 {
+		return fmt.Sprintf("unknown tool %q; no tools are available", name)
+	}
+	return fmt.Sprintf("unknown tool %q; available tools: %s", name, strings.Join(available, ", "))
+}
+
+func msgInvalidInput(tool, problem string) string {
+	return fmt.Sprintf("invalid input for %s: %s", tool, problem)
+}
+
+func msgPanic(v any) string { return fmt.Sprintf("panic: %v", v) }
+
+func withContext(context, content string) string {
+	return "<context>\n" + strings.TrimSpace(context) + "\n</context>\n\n" + content
+}
+
+// SavedOutput is what the model reads in place of an output too long to
+// show: where the whole of it is, how big it is, and its first and last
+// lines, since a failure usually shows at the end. head and tail may be
+// empty; they overlap nothing.
+func SavedOutput(path string, size, lines int, head, tail string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "[output is %s, %d lines: saved to %s]\n", kb(size), lines, path)
+	if head != "" {
+		b.WriteString(strings.TrimSuffix(head, "\n"))
+		b.WriteString("\n")
+	}
+	if tail != "" {
+		b.WriteString("[...]\n")
+		b.WriteString(strings.TrimSuffix(tail, "\n"))
+		b.WriteString("\n")
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// Input problems, as the second half of msgInvalidInput. The wording of
+// each schema problem comes from the validator (see validate.go).
+
+const (
+	msgNotJSONObject = "it must be a JSON object"
+	msgOutOfRange    = "a value is out of range for its field"
+)
+
+func msgSchemaProblem(field, problem string) string {
+	if field == "" {
+		return problem
+	}
+	return fmt.Sprintf("field %q: %s", field, problem)
+}
+
+func kb(n int) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d bytes", n)
+	}
+	return fmt.Sprintf("%dKB", (n+1023)/1024)
+}

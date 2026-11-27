@@ -1,0 +1,55 @@
+package agent
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Render prints a request the way the model meets it: system prompt, tool
+// definitions, then the messages. Use it with OnRequest to log what the
+// model read, and in golden files.
+func Render(r Request) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "=== system\n%s\n", r.System)
+	for _, t := range r.Tools {
+		fmt.Fprintf(&b, "=== tool %s\n%s\n%s\n", t.Name, t.Description, t.Schema)
+	}
+	for _, m := range r.Messages {
+		b.WriteString(renderMessage(m))
+	}
+	return b.String()
+}
+
+func renderMessage(m Message) string {
+	var b strings.Builder
+	head := string(m.Role)
+	if m.ToolCallID != "" {
+		head += " " + m.ToolCallID
+	}
+	if m.IsError {
+		head += " (error)"
+	}
+	fmt.Fprintf(&b, "=== %s\n", head)
+	if m.Context != "" {
+		fmt.Fprintf(&b, "[context] %s\n", m.Context)
+	}
+	if m.Reasoning != "" {
+		fmt.Fprintf(&b, "[reasoning] %s\n", m.Reasoning)
+	}
+	if m.Content != "" {
+		fmt.Fprintf(&b, "%s\n", m.Content)
+	}
+	for _, c := range m.ToolCalls {
+		fmt.Fprintf(&b, "[call %s] %s %s\n", c.ID, c.Name, c.Input)
+	}
+	return b.String()
+}
+
+// RenderMessages prints messages the same way, such as a turn's result.
+func RenderMessages(msgs []Message) string {
+	var b strings.Builder
+	for _, m := range msgs {
+		b.WriteString(renderMessage(m))
+	}
+	return b.String()
+}

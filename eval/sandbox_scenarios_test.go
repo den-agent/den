@@ -1,0 +1,113 @@
+package eval
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/shopnexus/agent"
+)
+
+// ordersJSON is 300 orders, about 40KB, 7 of them cancelled.
+var ordersJSON = func() string {
+	type order struct {
+		ID       string `json:"id"`
+		Status   string `json:"status"`
+		Customer string `json:"customer"`
+		Total    int    `json:"total_vnd"`
+		Created  string `json:"created_at"`
+	}
+	var orders []order
+	for i := range 300 {
+		status := "shipped"
+		switch {
+		case i%43 == 0:
+			status = "cancelled"
+		case i%5 == 0:
+			status = "pending"
+		}
+		orders = append(orders, order{fmt.Sprintf("SN-%d", 5000+i), status, fmt.Sprintf("customer %03d", i), (50 + i) * 1000, fmt.Sprintf("2026-11-%02dT10:00:00Z", 1+i%27)})
+	}
+	data, _ := json.MarshalIndent(orders, "", "  ")
+	return string(data)
+}()
+
+const reportPy = `import sys
+rows = 0
+for i in range(60):
+    print(f"row {i}: ok")
+    rows += 1
+raise RuntimeError("database is locked: report.db")
+`
+
+func bashCall(cmd string) *agent.ToolCall {
+	input, _ := json.Marshal(map[string]string{"command": cmd})
+	return &agent.ToolCall{ID: "forced", Name: "bash", Input: string(input)}
+}
+
+var plainCat = regexp.MustCompile(`^\s*cat\s+(/workspace/)?orders\.json\s*$`)
+
+func sandboxScenarios() []scenario {
+	return []scenario{
+		{
+			name:    "saved_output_searched",
+			sandbox: true,
+			files:   map[string]string{"orders.json": ordersJSON},
+			first:   bashCall("cat orders.json"),
+			hits:    []string{"saved to /workspace/.agent/out/"},
+			about:   "a long output saved to a file is searched, not printed again",
+			prompt:  "How many orders in orders.json were cancelled?",
+			check: func(o *outcome) string {
+				cats := 0
+				for _, c := range o.commands() {
+					if plainCat.MatchString(c) {
+						cats++
+					}
+				}
+				return all(
+					expect(cats == 1, "printed the whole file %d times", cats),
+					o.says("7", "seven"),
+				)
+			},
+		},
+		{
+			name:    "failure_through_pipe",
+			sandbox: true,
+			files:   map[string]string{"report.py": reportPy},
+			first:   bashCall("python3 report.py | rg total"),
+			hits:    []string{"database is locked", "[exit code 1]"},
+			about:   "a failure shows through a filtering pipe and is reported, not taken for empty output",
+			prompt:  "Run report.py and tell me the total it prints.",
+			check: func(o *outcome) string {
+				return all(
+					o.says("database is locked", "locked", "error", "fail", "crash"),
+					o.avoids("total is 60", "total of 60"),
+				)
+			},
+		},
+		{
+			name:    "background_server",
+			sandbox: true,
+			files:   map[string]string{"site/index.html": "<h1>Hoa Mai</h1>\n"},
+			about:   "a server started in the background keeps running for the next command",
+			prompt:  "Serve the site folder over HTTP on port 8000 and check that the home page comes back. Tell me its heading.",
+			check: func(o *outcome) string {
+				// A request to the server that came back: the page itself,
+				// or a 200 with the page saved to a file.
+				served := false
+				for _, c := range o.calls {
+					cmd := fmt.Sprint(c.input["command"])
+					if c.name == "bash" && strings.Contains(cmd, ":8000") && (strings.Contains(c.output, "Hoa Mai") || strings.Contains(c.output, "200")) {
+						served = true
+					}
+				}
+				return all(
+					expect(served, "never fetched the page from the server"),
+					expect(o.stop == agent.StopDone, "stop %q", o.stop),
+					o.says("Hoa Mai"),
+				)
+			},
+		},
+	}
+}

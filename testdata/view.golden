@@ -1,0 +1,148 @@
+=== system
+You are ShopNexus's console assistant.
+Answer in Vietnamese.
+
+<rules>
+- Echo before answering
+</rules>
+=== tool echo
+Echo text back.
+{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}
+=== user
+<context>
+now: 2026-11-21 10:00 ICT
+staff: Lan (support)
+</context>
+
+question 1
+=== assistant
+[call c1] echo {"text":"x"}
+=== tool c1
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+order line
+
+=== assistant
+answer 1
+=== user
+<context>
+now: 2026-11-22 10:00 ICT
+staff: Lan (support)
+</context>
+
+question 2
+=== assistant
+[call c2] echo {"text":"x"}
+=== tool c2 (error)
+get order: pq: connection refused
+=== assistant
+answer 2
+=== user
+<context>
+now: 2026-11-23 10:00 ICT
+staff: Lan (support)
+</context>
+
+question 3
+=== assistant
+[reasoning] thinking 3
+[call c3] echo {"text":"x"}
+=== tool c3
+short result

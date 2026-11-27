@@ -1,0 +1,66 @@
+package agent
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+var update = flag.Bool("update", false, "rewrite testdata/*.golden")
+
+func golden(t *testing.T, name, got string) {
+	t.Helper()
+	path := "testdata/" + name + ".golden"
+	if *update {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (run go test -update)", err)
+	}
+	if got != string(want) {
+		t.Errorf("%s changed; run go test -update and review the diff\n%s", path, got)
+	}
+}
+
+// A three-turn history, the last one mid tool loop. Every user message
+// carries its context; only the loop in progress keeps its reasoning;
+// nothing else changes, however long or old.
+func TestViewGolden(t *testing.T) {
+	big := strings.Repeat("order line\n", 100)
+	turn := func(n int, result string, isErr bool) []Message {
+		id := fmt.Sprint("c", n)
+		return []Message{
+			{Role: RoleUser, Context: fmt.Sprintf("now: 2026-11-2%d 10:00 ICT\nstaff: Lan (support)", n), Content: fmt.Sprint("question ", n)},
+			{Role: RoleAssistant, Reasoning: fmt.Sprint("thinking ", n), ToolCalls: []ToolCall{{ID: id, Name: "echo", Input: `{"text":"x"}`}}},
+			{Role: RoleTool, ToolCallID: id, Content: result, IsError: isErr},
+			{Role: RoleAssistant, Reasoning: "done thinking", Content: fmt.Sprint("answer ", n)},
+		}
+	}
+	var history []Message
+	history = append(history, turn(1, big, false)...)
+	history = append(history, turn(2, "get order: pq: connection refused", true)...)
+	history = append(history, turn(3, "short result", false)...)
+	history = history[:len(history)-1] // turn 3 is mid tool loop
+
+	a, _ := newAgent(t, Config{Instructions: "You are ShopNexus's console assistant.\nAnswer in Vietnamese."}, "ok")
+	got := a.View(Turn{History: history})
+	golden(t, "view", Render(got))
+
+	// Append-only: the view of a longer history starts with the view of the
+	// shorter one, apart from reasoning before the new user message.
+	next := a.View(Turn{History: append(slices.Clone(history), Message{Role: RoleAssistant, Content: "answer 3"}, User("question 4"))})
+	for i, m := range got.Messages {
+		m.Reasoning = ""
+		if !reflect.DeepEqual(m, next.Messages[i]) {
+			t.Fatalf("message %d changed in the next turn:\n%+v\n%+v", i, m, next.Messages[i])
+		}
+	}
+}

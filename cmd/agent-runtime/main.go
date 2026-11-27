@@ -1,0 +1,173 @@
+// Command agent-runtime serves POST /v1/turns. It is configured by
+// environment variables; see README.md.
+package main
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/minio/minio-go/v7"
+	"github.com/minio/minio-go/v7/pkg/credentials"
+
+	"github.com/shopnexus/agent"
+	"github.com/shopnexus/agent/openai"
+	"github.com/shopnexus/agent/runtime"
+	"github.com/shopnexus/agent/sandbox"
+	"github.com/shopnexus/agent/workspace"
+)
+
+func main() {
+	sandbox.MaybeSupervise() // the sandbox runs this binary as its supervisor
+	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	if err := run(log); err != nil {
+		log.Error("agent-runtime", "error", err)
+		os.Exit(1)
+	}
+}
+
+func env(name, fallback string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func need(name string) (string, error) {
+	if v := os.Getenv(name); v != "" {
+		return v, nil
+	}
+	return "", fmt.Errorf("%s is not set", name)
+}
+
+func number[T int | int64 | float64](name string, fallback T) (T, error) {
+	v := os.Getenv(name)
+	if v == "" {
+		return fallback, nil
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", name, err)
+	}
+	return T(f), nil
+}
+
+func run(log *slog.Logger) error {
+	var errs []error
+	get := func(name string) string {
+		v, err := need(name)
+		errs = append(errs, err)
+		return v
+	}
+	modelURL := get("MODEL_BASE_URL")
+	s3, s3Key, s3Secret := get("S3_ENDPOINT"), get("S3_ACCESS_KEY"), get("S3_SECRET_KEY")
+	key := get("AGENT_KEY")
+	maxBytes, err := number("WORKSPACE_MAX_BYTES", int64(1<<30))
+	errs = append(errs, err)
+	memory, err := number("SANDBOX_MEMORY_BYTES", int64(2<<30))
+	errs = append(errs, err)
+	pids, err := number("SANDBOX_PIDS", 512)
+	errs = append(errs, err)
+	cpus, err := number("SANDBOX_CPUS", 2.0)
+	errs = append(errs, err)
+	expireDays, err := number("WORKSPACE_EXPIRE_DAYS", 7)
+	errs = append(errs, err)
+	maxTurns, err := number("MAX_TURNS", 16)
+	errs = append(errs, err)
+	deadline, err := time.ParseDuration(env("TURN_MAX_DEADLINE", "30m"))
+	errs = append(errs, err)
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+
+	client, err := minio.New(s3, &minio.Options{
+		Creds:  credentials.NewStaticV4(s3Key, s3Secret, ""),
+		Secure: env("S3_SECURE", "false") == "true",
+	})
+	if err != nil {
+		return err
+	}
+	store := &workspace.Store{Client: client, Bucket: env("WORKSPACE_BUCKET", "agent-workspaces"), Cache: env("WORKSPACE_CACHE", "/var/lib/agent/workspaces"), MaxSize: maxBytes}
+	if err := os.MkdirAll(store.Cache, 0o755); err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	// The bucket, its user and its lifecycle rule are made before the
+	// runtime starts (the server's objectstore-init), so the runtime's key
+	// needs no rights on the bucket itself.
+	if ok, err := client.BucketExists(ctx, store.Bucket); err != nil || !ok {
+		return fmt.Errorf("bucket %s: missing or unreadable: %v", store.Bucket, err)
+	}
+
+	sb := sandbox.Config{Log: os.Stderr}
+	if cg := os.Getenv("SANDBOX_CGROUP"); cg != "" {
+		if err := sandbox.PrepareCgroup(cg); err != nil {
+			return fmt.Errorf("SANDBOX_CGROUP: %w", err)
+		}
+		sb.Cgroup, sb.Limits = cg, sandbox.Limits{Memory: memory, PIDs: pids, CPUs: cpus}
+	}
+	if ro := os.Getenv("SANDBOX_READ_ONLY"); ro != "" {
+		sb.ReadOnly = strings.Split(ro, ":")
+	}
+	var ms []runtime.Mirror
+	if up := os.Getenv("PACKAGE_PROXY"); up != "" {
+		ms = append(ms, runtime.PackageProxy(up))
+	}
+
+	// A turn names its model and gateway key; MODEL and MODEL_API_KEY are
+	// the default for one that doesn't.
+	defaultModel, defaultKey := os.Getenv("MODEL"), os.Getenv("MODEL_API_KEY")
+	newModel := func(model, key string) agent.Model {
+		return &openai.Model{BaseURL: modelURL, APIKey: cmp.Or(key, defaultKey), Model: cmp.Or(model, defaultModel)}
+	}
+	var model agent.Model
+	if defaultModel != "" {
+		model = newModel("", "")
+	}
+	srv, err := runtime.New(runtime.Config{
+		Model:          model,
+		NewModel:       newModel,
+		Store:          store,
+		WorkspaceLimit: maxBytes,
+		Sandbox:        sb,
+		Key:            key,
+		ServerURL:      os.Getenv("SERVER_URL"),
+		Mirrors:        ms,
+		MaxTurns:       maxTurns,
+		MaxDeadline:    deadline,
+		ExpireDays:     expireDays,
+		Log:            log,
+	})
+	if err != nil {
+		return err
+	}
+
+	go func() {
+		for range time.Tick(time.Hour) {
+			store.Prune(24 * time.Hour)
+		}
+	}()
+	hs := &http.Server{Addr: env("LISTEN", ":8080"), Handler: srv, ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		// Let running turns finish within their deadline.
+		shut, cancel := context.WithTimeout(context.Background(), deadline)
+		defer cancel()
+		hs.Shutdown(shut)
+	}()
+	log.Info("agent-runtime", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"), "broker", os.Getenv("SERVER_URL") != "")
+	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}

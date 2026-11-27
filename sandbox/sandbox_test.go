@@ -1,0 +1,226 @@
+package sandbox
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shopnexus/agent"
+)
+
+func TestMain(m *testing.M) {
+	MaybeSupervise()
+	os.Exit(m.Run())
+}
+
+func start(t *testing.T, cfg Config) (*Sandbox, map[string]agent.Tool) {
+	t.Helper()
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("no bwrap")
+	}
+	if cfg.Workspace == "" {
+		cfg.Workspace = t.TempDir()
+	}
+	s, err := Start(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	tools := map[string]agent.Tool{}
+	for _, tool := range s.Tools() {
+		tools[tool.Name] = tool
+	}
+	return s, tools
+}
+
+func call(t *testing.T, tool agent.Tool, input any) (string, error) {
+	t.Helper()
+	data, _ := json.Marshal(input)
+	return tool.Run(context.Background(), string(data))
+}
+
+func bash(t *testing.T, tools map[string]agent.Tool, command string) string {
+	t.Helper()
+	out, err := call(t, tools["bash"], map[string]any{"command": command})
+	if err != nil {
+		t.Fatalf("%s: %v", command, err)
+	}
+	return out
+}
+
+func TestBash(t *testing.T) {
+	ws := t.TempDir()
+	_, tools := start(t, Config{Workspace: ws})
+	for _, c := range []struct{ cmd, want string }{
+		{"echo hi", "hi\n[exit code 0]"},
+		{"true", "[exit code 0]"},
+		{"echo out; echo err >&2; exit 3", "out\nerr\n[exit code 3]"},
+		// pipefail, and stderr is not in the pipe
+		{"ls /nope | sort", "ls: cannot access '/nope': No such file or directory\n[exit code 2]"},
+		{"nope_cmd", "bash: line 1: nope_cmd: command not found\n[exit code 127]"},
+		// directory and exported variables carry over; plain variables do not
+		{"mkdir -p a/b && cd a/b && export X=1 && Y=2", "[exit code 0]"},
+		{`pwd; echo "$X-$Y"`, "/workspace/a/b\n1-\n[exit code 0]"},
+		{"cd /workspace; exit 0", "[exit code 0]"},
+		// the sandbox: no network, no host home, read-only system
+		{"curl -sS -m 2 http://1.1.1.1 >/dev/null 2>&1 || echo no network", "no network\n[exit code 0]"},
+		{"ls " + os.Getenv("HOME") + " 2>&1 | head -1", "ls: cannot access '" + os.Getenv("HOME") + "': No such file or directory\n[exit code 2]"},
+		{"touch /usr/x 2>&1; true", "touch: cannot touch '/usr/x': Read-only file system\n[exit code 0]"},
+		{"env | grep -c -i -E 'token|key|secret' ; true", "0\n[exit code 0]"},
+		{"echo $HOME; whoami >/dev/null && echo ok", "/workspace/.home\nok\n[exit code 0]"},
+	} {
+		if got := bash(t, tools, c.cmd); got != c.want {
+			t.Errorf("%s:\n got  %q\n want %q", c.cmd, got, c.want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(ws, "a/b")); err != nil {
+		t.Errorf("workspace not on the host: %v", err)
+	}
+}
+
+func TestLongOutputIsSaved(t *testing.T) {
+	ws := t.TempDir()
+	_, tools := start(t, Config{Workspace: ws})
+	out, _ := tools["bash"].Run(context.WithValue(context.Background(), struct{}{}, 0), `{"command":"seq 1 5000; echo boom >&2; exit 1"}`)
+	if !strings.HasPrefix(out, "[output is 24KB, 5001 lines: saved to /workspace/.agent/out/output.txt]\n1\n2\n") ||
+		!strings.HasSuffix(out, "\n4999\n5000\nboom\n[exit code 1]") || !strings.Contains(out, "\n20\n[...]\n4982\n") {
+		t.Fatalf("got:\n%s", out)
+	}
+	data, err := os.ReadFile(filepath.Join(ws, ".agent/out/output.txt"))
+	if err != nil || len(data) != 23898 {
+		t.Fatalf("saved file: %d bytes, %v", len(data), err)
+	}
+	// The next one gets its own file; short output leaves none behind.
+	bash(t, tools, "seq 1 5000")
+	bash(t, tools, "echo short")
+	if names, _ := filepath.Glob(filepath.Join(ws, ".agent/out/*")); len(names) != 2 {
+		t.Fatalf("out files: %v", names)
+	}
+}
+
+func TestBackgroundAndTimeout(t *testing.T) {
+	_, tools := start(t, Config{})
+	// A background server lives on between commands.
+	got := bash(t, tools, "python3 -m http.server 8765 >/tmp/srv.log 2>&1 &\nsleep 0.5; echo started")
+	if got != "started\n[exit code 0]" {
+		t.Fatalf("start: %q", got)
+	}
+	if got := bash(t, tools, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/"); got != "200\n[exit code 0]" {
+		t.Fatalf("server: %q", got)
+	}
+	start := time.Now()
+	out, _ := call(t, tools["bash"], map[string]any{"command": "echo before; sleep 30 & sleep 30", "timeout": 1})
+	if out != "before\n[killed after 1s: the command's timeout]" || time.Since(start) > 5*time.Second {
+		t.Fatalf("timeout: %q after %s", out, time.Since(start))
+	}
+	if got := bash(t, tools, "echo alive"); got != "alive\n[exit code 0]" {
+		t.Fatalf("after timeout: %q", got)
+	}
+}
+
+func TestWriteEdit(t *testing.T) {
+	ws := t.TempDir()
+	_, tools := start(t, Config{Workspace: ws})
+	bash(t, tools, "mkdir -p src && cd src")
+	if out, err := call(t, tools["write"], map[string]any{"path": "main.go", "content": "package main\n\nfunc main() {}\n"}); err != nil || out != "wrote 29 bytes to /workspace/src/main.go" {
+		t.Fatalf("write: %q %v", out, err)
+	}
+	if out, err := call(t, tools["edit"], map[string]any{"path": "/workspace/src/main.go", "old_text": "func main() {}", "new_text": "func main() { println(1) }"}); err != nil || out != "edited /workspace/src/main.go" {
+		t.Fatalf("edit: %q %v", out, err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(ws, "src/main.go")); !strings.Contains(string(data), "println(1)") {
+		t.Fatalf("file: %s", data)
+	}
+	for _, c := range []struct {
+		tool  string
+		input map[string]any
+		want  string
+	}{
+		{"edit", map[string]any{"path": "main.go", "old_text": "nope", "new_text": "x"}, "old_text not found in /workspace/src/main.go"},
+		{"edit", map[string]any{"path": "main.go", "old_text": "main", "new_text": "x"}, "old_text occurs 2 times in /workspace/src/main.go"},
+		{"edit", map[string]any{"path": "gone.go", "old_text": "a", "new_text": "b"}, "open /workspace/src/gone.go: no such file or directory"},
+		{"write", map[string]any{"path": "/usr/x", "content": ""}, "open /usr/x: read-only file system"},
+	} {
+		if _, err := call(t, tools[c.tool], c.input); err == nil || err.Error() != c.want {
+			t.Errorf("%s %v: %v", c.tool, c.input, err)
+		}
+	}
+}
+
+func TestForwardAndSocket(t *testing.T) {
+	sockets := t.TempDir()
+	ln, err := net.Listen("unix", filepath.Join(sockets, "mirror.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("mirror " + r.URL.Path)) })}
+	go srv.Serve(ln)
+	defer srv.Close()
+
+	_, tools := start(t, Config{Sockets: sockets, Forwards: []Forward{{Port: 4873, Socket: "mirror.sock"}}, Env: map[string]string{"npm_config_registry": "http://127.0.0.1:4873/"}})
+	if got := bash(t, tools, `curl -s "${npm_config_registry}left-pad"`); got != "mirror /left-pad\n[exit code 0]" {
+		t.Fatalf("forward: %q", got)
+	}
+	if got := bash(t, tools, "curl -s --unix-socket /run/agent/sock/mirror.sock http://x/direct"); got != "mirror /direct\n[exit code 0]" {
+		t.Fatalf("socket: %q", got)
+	}
+}
+
+func TestCloseKillsEverything(t *testing.T) {
+	s, tools := start(t, Config{})
+	bash(t, tools, "sleep 300 >/dev/null 2>&1 &")
+	pid := s.cmd.Process.Pid
+	s.Close()
+	if err := exec.Command("pgrep", "-f", "sleep 300").Run(); err == nil {
+		t.Fatal("a sleep 300 outlived the sandbox")
+	}
+	if _, err := call(t, tools["bash"], map[string]any{"command": "true"}); err == nil {
+		t.Fatalf("command after close (pid %d) worked", pid)
+	}
+}
+
+func TestCancel(t *testing.T) {
+	_, tools := start(t, Config{})
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	out, err := tools["bash"].Run(ctx, `{"command":"sleep 30"}`)
+	if err != nil || out != msgCancelled {
+		t.Fatalf("%q %v", out, err)
+	}
+}
+
+// Needs a cgroup v2 directory this process may write, such as under
+//
+//	systemd-run --user --scope -p Delegate=yes env SANDBOX_TEST_CGROUP=1 go test -run Cgroup
+func TestCgroup(t *testing.T) {
+	if os.Getenv("SANDBOX_TEST_CGROUP") == "" {
+		t.Skip("set SANDBOX_TEST_CGROUP=1 inside a delegated cgroup")
+	}
+	self, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := "/sys/fs/cgroup" + strings.TrimSpace(strings.TrimPrefix(string(self), "0::"))
+	if err := PrepareCgroup(dir); err != nil {
+		t.Fatal(err)
+	}
+	s, tools := start(t, Config{Cgroup: dir, Limits: Limits{Memory: 64 << 20, PIDs: 64}})
+	if got := bash(t, tools, `python3 -c 'b = b"x" * (200 << 20); print("allocated")'`); strings.HasPrefix(got, "allocated") || !strings.Contains(got, "Killed") {
+		t.Errorf("memory limit: %q", got)
+	}
+	if got := bash(t, tools, `for i in $(seq 100); do sleep 5 & done 2>&1 | tail -1; wait`); !strings.Contains(got, "fork") && !strings.Contains(got, "Resource temporarily unavailable") {
+		t.Errorf("pids limit: %q", got)
+	}
+	cg := s.cgroup
+	s.Close()
+	if _, err := os.Stat(cg); err == nil {
+		t.Errorf("cgroup %s left behind", cg)
+	}
+}

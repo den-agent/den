@@ -1,0 +1,127 @@
+package openai
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/shopnexus/agent"
+)
+
+func sse(chunks ...string) string {
+	var b strings.Builder
+	for _, c := range chunks {
+		fmt.Fprintf(&b, "data: %s\n\n", c)
+	}
+	return b.String()
+}
+
+func TestStream(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer k" {
+			t.Errorf("request %s %s", r.URL.Path, r.Header.Get("Authorization"))
+		}
+		raw, _ := io.ReadAll(r.Body)
+		json.Unmarshal(raw, &body)
+		io.WriteString(w, ": keepalive\n\n"+sse(
+			`{"choices":[{"delta":{"reasoning_content":"think"}}]}`,
+			`{"choices":[{"delta":{"content":"Look"}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"read","arguments":"{\"pa"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"th\":\"x\"}"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"c2","function":{"name":"bash","arguments":"{}"}}]}}]}`,
+			`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+			`{"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":80},"completion_tokens_details":{"reasoning_tokens":5}}}`,
+			`[DONE]`))
+	}))
+	defer srv.Close()
+
+	m := &Model{BaseURL: srv.URL + "/v1/", APIKey: "k", Model: "m", Extra: map[string]any{"temperature": 0.5}}
+	var deltas []string
+	resp, err := m.Stream(context.Background(), agent.Request{
+		System: "sys",
+		Messages: []agent.Message{
+			agent.User("hi"),
+			{Role: agent.RoleAssistant, Reasoning: "r", ToolCalls: []agent.ToolCall{{ID: "a", Name: "read", Input: ""}}},
+			{Role: agent.RoleTool, ToolCallID: "a", Content: "denied", IsError: true},
+		},
+		Tools: []agent.ToolSpec{{Name: "read", Description: "Read.", Schema: []byte(`{"type":"object"}`)}},
+	}, func(d agent.Delta) { deltas = append(deltas, d.Reasoning+"|"+d.Text) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, usage := resp.Message, resp.Usage
+	if msg.Content != "Look" || msg.Reasoning != "think" || len(msg.ToolCalls) != 2 ||
+		msg.ToolCalls[0] != (agent.ToolCall{ID: "c1", Name: "read", Input: `{"path":"x"}`}) ||
+		msg.ToolCalls[1] != (agent.ToolCall{ID: "c2", Name: "bash", Input: "{}"}) {
+		t.Fatalf("message: %+v", msg)
+	}
+	if strings.Join(deltas, " ") != "think| |Look" {
+		t.Fatalf("deltas: %v", deltas)
+	}
+	if usage != (agent.Usage{InputTokens: 100, OutputTokens: 20, CachedTokens: 80, ReasoningTokens: 5}) {
+		t.Fatalf("usage: %+v", usage)
+	}
+
+	got, _ := json.Marshal(body["messages"])
+	want := `[{"content":"sys","role":"system"},{"content":"hi","role":"user"},` +
+		`{"content":null,"reasoning_content":"r","role":"assistant","tool_calls":[{"function":{"arguments":"{}","name":"read"},"id":"a","type":"function"}]},` +
+		`{"content":"error: denied","role":"tool","tool_call_id":"a"}]`
+	if string(got) != want {
+		t.Fatalf("messages:\n%s\nwant\n%s", got, want)
+	}
+	if body["temperature"] != 0.5 || body["tool_choice"] != nil || body["stream"] != true || len(body["tools"].([]any)) != 1 {
+		t.Fatalf("body: %v", body)
+	}
+}
+
+func TestRetryAndErrors(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch n := calls.Add(1); {
+		case r.URL.Path == "/full/chat/completions":
+			http.Error(w, `{"error":{"message":"This model's maximum context length is 128000 tokens","code":"context_length_exceeded"}}`, http.StatusBadRequest)
+		case r.URL.Path == "/bad/chat/completions":
+			http.Error(w, `{"error":"bad model"}`, http.StatusBadRequest)
+		case r.URL.Path == "/long/chat/completions":
+			io.WriteString(w, sse(`{"choices":[{"delta":{"content":"half"},"finish_reason":"length"}]}`, `[DONE]`))
+		case r.URL.Path == "/cut/chat/completions":
+			io.WriteString(w, sse(`{"choices":[{"delta":{"content":"par"}}]}`))
+		case n == 1:
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+		default:
+			io.WriteString(w, sse(`{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`, `[DONE]`))
+		}
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+	req := agent.Request{Messages: []agent.Message{agent.User("hi")}}
+	noop := func(agent.Delta) {}
+
+	resp, err := (&Model{BaseURL: srv.URL}).Stream(ctx, req, noop)
+	if err != nil || resp.Message.Content != "ok" || resp.Truncated || calls.Load() != 2 {
+		t.Fatalf("retry: %v %+v after %d calls", err, resp, calls.Load())
+	}
+	if resp, err := (&Model{BaseURL: srv.URL + "/long"}).Stream(ctx, req, noop); err != nil || !resp.Truncated || resp.Message.Content != "half" {
+		t.Fatalf("length: %v %+v", err, resp)
+	}
+	if _, err := (&Model{BaseURL: srv.URL + "/bad"}).Stream(ctx, req, noop); err == nil || !strings.Contains(err.Error(), "400") {
+		t.Fatalf("400: %v", err)
+	}
+	if _, err := (&Model{BaseURL: srv.URL + "/bad"}).Stream(ctx, req, noop); errors.Is(err, agent.ErrContextFull) {
+		t.Fatalf("400 read as a full context: %v", err)
+	}
+	if _, err := (&Model{BaseURL: srv.URL + "/full"}).Stream(ctx, req, noop); !errors.Is(err, agent.ErrContextFull) {
+		t.Fatalf("full context: %v", err)
+	}
+	if _, err := (&Model{BaseURL: srv.URL + "/cut"}).Stream(ctx, req, noop); err == nil || !strings.Contains(err.Error(), "ended before") {
+		t.Fatalf("cut stream: %v", err)
+	}
+}
