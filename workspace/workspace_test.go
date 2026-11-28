@@ -123,30 +123,23 @@ func TestExtractStaysInside(t *testing.T) {
 	}
 }
 
-// Against a real S3 store:
+// Against a real S3 store, with a bucket the key may write:
 //
-//	WORKSPACE_TEST_S3=host:9000 WORKSPACE_TEST_KEY=... WORKSPACE_TEST_SECRET=... go test ./workspace
+//	WORKSPACE_TEST_S3=host:3900 WORKSPACE_TEST_BUCKET=... WORKSPACE_TEST_KEY=... WORKSPACE_TEST_SECRET=... go test ./workspace
 func TestStore(t *testing.T) {
 	endpoint := os.Getenv("WORKSPACE_TEST_S3")
 	if endpoint == "" {
-		t.Skip("set WORKSPACE_TEST_S3, WORKSPACE_TEST_KEY and WORKSPACE_TEST_SECRET")
+		t.Skip("set WORKSPACE_TEST_S3, WORKSPACE_TEST_BUCKET, WORKSPACE_TEST_KEY and WORKSPACE_TEST_SECRET")
 	}
-	client, err := minio.New(endpoint, &minio.Options{Creds: credentials.NewStaticV4(os.Getenv("WORKSPACE_TEST_KEY"), os.Getenv("WORKSPACE_TEST_SECRET"), "")})
+	client, err := minio.New(endpoint, &minio.Options{Creds: credentials.NewStaticV4(os.Getenv("WORKSPACE_TEST_KEY"), os.Getenv("WORKSPACE_TEST_SECRET"), ""), Region: "us-east-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	s := &Store{Client: client, Bucket: "agent-workspaces-test", Cache: t.TempDir()}
-	if err := s.EnsureBucket(ctx, 7); err != nil {
-		t.Fatal(err)
-	}
+	s := &Store{Client: client, Bucket: os.Getenv("WORKSPACE_TEST_BUCKET"), Cache: t.TempDir()}
 	t.Cleanup(func() {
 		client.RemoveObject(ctx, s.Bucket, "conv-1.tar.zst", minio.RemoveObjectOptions{})
-		client.RemoveBucket(ctx, s.Bucket)
 	})
-	if rules, err := client.GetBucketLifecycle(ctx, s.Bucket); err != nil || len(rules.Rules) != 1 || rules.Rules[0].Expiration.Days != 7 {
-		t.Fatalf("lifecycle: %+v %v", rules, err)
-	}
 
 	dir, err := s.Open(ctx, "conv-1")
 	if err != nil || list(t, dir) != "" {

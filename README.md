@@ -60,7 +60,7 @@ tool.go, validate.go Tool, NewTool; input checked against the JSON Schema
 message.go, render.go Message (the stored format), Model; Render
 openai/              Model for OpenAI-compatible APIs (Bifrost)
 sandbox/             bwrap sandbox, its supervisor, bash/write/edit
-workspace/           workspaces in RustFS as tar.zst, cached locally
+workspace/           workspaces in Garage as tar.zst, cached locally
 runtime/             POST /v1/turns, SSE, broker, egress, harness section
 cmd/agent/   the service, configured by environment
 eval/                real-model scenarios
@@ -89,8 +89,8 @@ go test -race ./...    # bwrap must be installed; the sandbox and runtime tests 
 # the cgroup test needs a delegated cgroup
 systemd-run --user --scope -p Delegate=yes env SANDBOX_TEST_CGROUP=1 go test -run Cgroup ./sandbox
 
-# the workspace store against RustFS or any S3
-WORKSPACE_TEST_S3=host:9000 WORKSPACE_TEST_KEY=... WORKSPACE_TEST_SECRET=... go test ./workspace
+# the workspace store against Garage or any S3
+WORKSPACE_TEST_S3=host:3900 WORKSPACE_TEST_BUCKET=... WORKSPACE_TEST_KEY=... WORKSPACE_TEST_SECRET=... go test ./workspace
 ```
 
 ## Eval
@@ -118,10 +118,10 @@ docker build -t agent .
 # the seccomp profile lives in the umbrella: infra/stack/seccomp/agent.json
 docker run --security-opt seccomp=../infra/stack/seccomp/agent.json --security-opt systempaths=unconfined \
   -e AGENT_KEY=... -e MODEL_BASE_URL=http://bifrost:8080/v1 -e MODEL=deepseek-v4-flash -e MODEL_API_KEY=... \
-  -e S3_ENDPOINT=rustfs:9000 -e S3_ACCESS_KEY=... -e S3_SECRET_KEY=... \
+  -e S3_ENDPOINT=garage:3900 -e S3_ACCESS_KEY=... -e S3_SECRET_KEY=... \
   -p 8080:8080 agent
 ```
 
 In the umbrella, `docker compose --profile dev up -d agent-dev`
-runs it with package-proxy and the stack's RustFS and Bifrost. The
+runs it with package-proxy and the stack's Garage and Bifrost. The
 settings are listed in [ARCHITECTURE.md](ARCHITECTURE.md#deployment).

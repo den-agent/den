@@ -14,7 +14,7 @@ built and what is still open.
 | Model tools | `bash`, `write` (a whole file) and `edit` (one exact replacement). Writing files through heredocs and `sed` breaks on quoting, so the two file tools stay |
 | Sandbox | bubblewrap, one sandbox for the whole turn, so background processes live until the turn ends |
 | Toolchain | bash, coreutils, rg, jq, fzf, git, curl, python3, node, npm, go |
-| Workspace | Stored in RustFS (bucket `agent-workspaces`) as `tar.zst`, expired by a 7-day lifecycle rule, 1GB cap |
+| Workspace | Stored in Garage (bucket `agent-workspaces`) as `tar.zst`, expired by a 7-day lifecycle rule, 1GB cap |
 | Network | The sandbox has no network. Its only ways out are unix sockets the runtime serves: the broker, and one to the package proxy |
 | Secrets | The sandbox holds none. The CLI talks to the broker socket, and the runtime adds the token |
 | Writes | Writes the agent makes (refunds, bans, ...) need a staff member to confirm on the server |
@@ -28,7 +28,7 @@ built and what is still open.
 ```
                  POST /v1/turns (history, token)            ┌──────────┐
   server  ───────────────────────────────────────────────▶  │ runtime  │──▶ Bifrost (model calls)
-          ◀───────────────── SSE events, added messages ─── │          │──▶ RustFS (workspaces)
+          ◀───────────────── SSE events, added messages ─── │          │──▶ Garage (workspaces)
      ▲                                                      │  broker  │──▶ server API (with the turn token)
      │ server API, token added by the broker                │  egress  │──▶ package-proxy (npm, PyPI, Go)
      └──────────────────────────────────────────────────────┴────┬─────┘
@@ -66,7 +66,7 @@ built and what is still open.
   directory, the exported variables and any background processes until the
   turn ends.
 - **workspace** (`workspace/`): one directory per conversation, cached on
-  local disk and stored in RustFS between turns.
+  local disk and stored in Garage between turns.
 - **agent** (the root package): the loop, the history view, tool input
   checks, and every sentence the harness writes. It has no idea of the
   sandbox and can be used on its own.
@@ -187,7 +187,7 @@ Every change to what the model reads updates the golden files in
   `/proc/<pid>/environ`. The profile is `infra/stack/seccomp/agent.json` in the umbrella (Docker's
   default plus those seven calls). `sethostname` is not in it, so the
   sandbox keeps the pod's hostname. The runtime image ran a real two-turn
-  conversation under it, with RustFS and a real model.
+  conversation under it, with an S3 store and a real model.
 - **In k3s** (the cluster runs v1.37.1), the runtime pod therefore needs
   that profile as a `Localhost` seccomp profile, installed on every node
   under `/var/lib/kubelet/seccomp/`. It also needs `procMount: Unmasked`,
@@ -215,14 +215,13 @@ Every change to what the model reads updates the golden files in
 ## Workspace
 
 - There is one workspace per conversation. It is stored as `tar.zst` in the
-  RustFS bucket `agent-workspaces`. A bucket lifecycle rule
+  Garage bucket `agent-workspaces`. A bucket lifecycle rule
   (`Expiration: Days 7`) removes it 7 days
   after its last upload, and every turn uploads it again, so the 7 days count
-  from the last turn. There is no sweeper. RustFS 1.0.4 supports the rule
-  (tested on 2026-11-27: objects carry `Expiration: expiry-date=...,
-  rule-id=...`). The server's `objectstore-init` makes the bucket, the
-  runtime's RustFS user and the rule (`OBJECT_STORE_EXPIRE_DAYS`) before the
-  runtime starts, so the runtime's key has rights on objects only; the
+  from the last turn. There is no sweeper. Garage supports the lifecycle
+  expiration rule, set through its admin API. The server's
+  `objectstore-init` makes the bucket, the runtime's Garage key and the
+  rule (`OBJECT_STORE_EXPIRE_DAYS`) before the runtime starts, so the runtime's key has rights on objects only; the
   runtime checks at startup that the bucket exists.
 - A local disk cache keeps workspaces that are in use. A turn uses the local
   copy when its ETag matches the stored object, so the next turn on the same
@@ -392,7 +391,7 @@ runtime reads its settings from the environment:
 | `AGENT_KEY` | the key the server sends |
 | `MODEL_BASE_URL` | the OpenAI-compatible endpoint (Bifrost) |
 | `MODEL`, `MODEL_API_KEY` | the model and key for a turn that names none; empty in the stacks |
-| `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_SECURE` | RustFS |
+| `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_SECURE` | Garage, `garage:3900` |
 | `WORKSPACE_BUCKET`, `WORKSPACE_CACHE`, `WORKSPACE_MAX_BYTES`, `WORKSPACE_EXPIRE_DAYS` | `agent-workspaces`, `/var/lib/agent/workspaces`, 1GB, 7 (the harness section names it) |
 | `SERVER_URL` | the API the broker forwards to; unset means no broker and no CLI |
 | `PACKAGE_PROXY` | `host:port` of package-proxy; unset means no package installs |
@@ -408,9 +407,10 @@ step:
 
 - **Shared settings**: `infra/stack/env/agent.env` (compose's
   `env_file`, the chart's `.Files.Get`) and
-  `infra/stack/package-proxy/config.yaml`. RustFS's address and the keys
-  differ, so they are in compose's `x-agent-env-*` blocks and in
-  `templates/agent.yaml`.
+  `infra/stack/package-proxy/config.yaml`. Garage answers as
+  `garage:3900` in both, so `S3_ENDPOINT` is in `agent.env`. The server's
+  address and the keys differ, so they are in compose's `x-agent-env-*`
+  blocks and in `templates/agent.yaml`.
 - **compose**: `agent-*`, `package-proxy-*` and
   `objectstore-init-agent-*` in each stack, the runtime with
   `security_opt: [seccomp=./infra/stack/seccomp/agent.json,
@@ -425,7 +425,7 @@ step:
 ## Status
 
 Built and tested (`go test -race ./...`, the eval, the image end to end
-with RustFS and a real model, and the compose dev stack: a turn through
+with an S3 store and a real model, and the compose dev stack: a turn through
 Bifrost that installed an npm package through package-proxy, then a
 second turn on a recreated container; and the dev cluster: a turn that
 installed npm and PyPI packages through package-proxy):
@@ -436,7 +436,7 @@ installed npm and PyPI packages through package-proxy):
 - `Message.Context`, the append-only view and its golden file
 - the sandbox: bash with state between calls, write, edit, timeouts,
   background processes, loopback forwards, close, cgroup limits
-- the workspace store against RustFS: lifecycle rule, local cache by ETag,
+- the workspace store against Garage (2026-11-28): local cache by ETag,
   download on another pod, expiry, size cap, safe pack and unpack
 - the runtime: the API, SSE, the lock, slots, the deadline, the broker
   (token added, sandbox headers dropped), egress to the package proxy

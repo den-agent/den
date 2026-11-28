@@ -1,7 +1,8 @@
 // Package workspace keeps one directory per conversation: on local disk
-// while the conversation is in use, and in an S3 bucket (RustFS) between
-// turns, as one tar.zst object. A lifecycle rule on the bucket removes a
-// workspace that no turn has saved for 7 days.
+// while the conversation is in use, and in an S3 bucket (Garage) between
+// turns, as one tar.zst object. The bucket's lifecycle rule, which the
+// stack's objectstore-init job sets, removes a workspace no turn has saved
+// for 7 days.
 package workspace
 
 import (
@@ -20,7 +21,6 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/lifecycle"
 )
 
 type Store struct {
@@ -48,28 +48,6 @@ func skipped(rel string, d fs.DirEntry) bool {
 func (s *Store) key(id string) string  { return id + ".tar.zst" }
 func (s *Store) dir(id string) string  { return filepath.Join(s.Cache, id) }
 func (s *Store) etag(id string) string { return filepath.Join(s.Cache, id+".etag") }
-
-// EnsureBucket creates the bucket if it is missing and sets its lifecycle
-// rule: objects expire days after they were last written.
-func (s *Store) EnsureBucket(ctx context.Context, days int) error {
-	ok, err := s.Client.BucketExists(ctx, s.Bucket)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		if err := s.Client.MakeBucket(ctx, s.Bucket, minio.MakeBucketOptions{}); err != nil {
-			return err
-		}
-	}
-	cfg := lifecycle.NewConfiguration()
-	cfg.Rules = []lifecycle.Rule{{
-		ID:         "expire-workspaces",
-		Status:     "Enabled",
-		RuleFilter: lifecycle.Filter{Prefix: ""},
-		Expiration: lifecycle.Expiration{Days: lifecycle.ExpirationDays(days)},
-	}}
-	return s.Client.SetBucketLifecycle(ctx, s.Bucket, cfg)
-}
 
 // Open returns the local directory of conversation id's workspace, the same
 // as the last one saved: the local copy if it is that one, otherwise a
