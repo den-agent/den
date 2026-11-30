@@ -6,17 +6,15 @@ import (
 )
 
 // Render formats a request as text in the order the model sees it: the
-// system prompt, the tool definitions, then the messages. Use it with
-// OnRequest to log what the model saw, or in golden files.
+// system prompt, the tool definitions, then the messages. Use it to log
+// what the model saw, or in golden files.
 func Render(r Request) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "=== system\n%s\n", r.System)
 	for _, t := range r.Tools {
 		fmt.Fprintf(&b, "=== tool %s\n%s\n%s\n", t.Name, t.Description, t.Schema)
 	}
-	for _, m := range r.Messages {
-		b.WriteString(renderMessage(m))
-	}
+	b.WriteString(RenderMessages(r.Messages))
 	return b.String()
 }
 

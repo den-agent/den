@@ -15,8 +15,8 @@ import (
 //
 // What the model sees depends on what Run does:
 //   - returns a result: the result, or "ok" if it is empty, so a tool
-//     must never return an empty result for a failure. A result longer than Config.MaxOutput is saved (see
-//     Config.SaveOutput).
+//     must never return an empty result for a failure. A tool that can
+//     print a lot keeps its output short itself, as the sandbox's bash does.
 //   - returns an error: the error text as is, with secrets redacted (see
 //     Redact). Go errors are short and carry their context, which is what
 //     the model needs to decide what to do next. Wrap errors with what was
@@ -30,7 +30,6 @@ type Tool struct {
 	Description string // the only place the model learns what the tool does
 	Schema      []byte // JSON Schema of the input object; nil accepts any object
 	Run         func(ctx context.Context, input string) (string, error)
-	Guidelines  []string // rules that span tools, listed under <rules> in the system prompt
 	// Prepare, if set, repairs a call's input before it is checked against
 	// Schema, for slips that models are known to make, such as a list sent
 	// as a JSON string. It returns input unchanged when there is nothing

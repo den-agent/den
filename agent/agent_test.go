@@ -67,7 +67,6 @@ func echoTool() Tool {
 		}
 		return "echo: " + in.Text, nil
 	})
-	t.Guidelines = []string{"Echo before answering"}
 	return t
 }
 
@@ -138,7 +137,7 @@ func TestToolResults(t *testing.T) {
 	}{
 		{`echo:{"text":"db"}`, "get order: dial postgres://shop:REDACTED@db:5432/shop: connection refused", "", true},
 		{`echo:{"text":"panic"}`, "panic: boom", "panic: boom\n", true},
-		{`echo:{"text":"big"}`, "[output is 100 bytes, 1 lines: saved to out/c0.txt]\n" + strings.Repeat("x", 100), "", false},
+		{`echo:{"text":"big"}`, strings.Repeat("x", 100), "", false},
 		{`echo:{"text":"empty"}`, "ok", "", false},
 		{`echo:{"text":1}`, `invalid input for echo: field "text": got number, want string`, "", true},
 		{`echo:{}`, `invalid input for echo: missing property 'text'`, "", true},
@@ -146,11 +145,8 @@ func TestToolResults(t *testing.T) {
 		{`echo:[1]`, "invalid input for echo: it must be a JSON object", "", true},
 		{`nope:{}`, `unknown tool "nope"; available tools: echo`, "", true},
 	}
-	save := func(_ context.Context, call ToolCall, out string) (string, error) {
-		return "out/" + call.ID + ".txt", nil
-	}
 	for _, c := range cases {
-		a, _ := newAgent(t, Config{MaxOutput: 50, SaveOutput: save}, "tool:"+c.call, "ok")
+		a, _ := newAgent(t, Config{}, "tool:"+c.call, "ok")
 		res, events, err := run(t, a, User("go"))
 		if err != nil {
 			t.Fatal(err)
@@ -162,12 +158,6 @@ func TestToolResults(t *testing.T) {
 		if ev := events[1]; ev.Output != c.model || !strings.HasPrefix(ev.Err, c.detail) || (c.detail == "") != (ev.Err == "") {
 			t.Errorf("%s: event %+v", c.call, ev)
 		}
-	}
-
-	// With no SaveOutput, a long result is returned in full.
-	a, _ := newAgent(t, Config{MaxOutput: 50}, `tool:echo:{"text":"big"}`, "ok")
-	if res, _, _ := run(t, a, User("go")); res.Messages[1].Content != strings.Repeat("x", 100) {
-		t.Errorf("unsaved long result: %q", res.Messages[1].Content)
 	}
 }
 

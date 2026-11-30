@@ -15,20 +15,8 @@ import (
 // Config configures an Agent.
 type Config struct {
 	Model        Model
-	Instructions string // required: the whole system prompt except the tools' Guidelines
+	Instructions string // required: the whole system prompt
 	Tools        []Tool // the only tools the model can call; none by default
-
-	// MaxOutput is the largest tool result, in bytes, that the model sees
-	// in full. 0 means 4KB. A longer result is passed to SaveOutput, and the
-	// model sees where it was saved plus its first and last lines. If
-	// SaveOutput is nil, the model always sees the whole result.
-	MaxOutput  int
-	SaveOutput func(ctx context.Context, call ToolCall, output string) (path string, err error)
-
-	// OnRequest, if set, is called with every request just before it is
-	// sent to the model. Use it to log or inspect exactly what the model
-	// sees.
-	OnRequest func(Request)
 }
 
 // Agent holds only configuration, so one Agent can serve any number of
@@ -50,12 +38,9 @@ func New(cfg Config) (*Agent, error) {
 	if strings.TrimSpace(cfg.Instructions) == "" {
 		return nil, errors.New("agent: Config.Instructions is empty")
 	}
-	if cfg.MaxOutput <= 0 {
-		cfg.MaxOutput = 4 << 10
-	}
 	a := &Agent{
 		cfg:     cfg,
-		system:  systemPrompt(cfg.Instructions, cfg.Tools),
+		system:  strings.TrimSpace(cfg.Instructions),
 		tools:   map[string]Tool{},
 		schemas: map[string]*inputSchema{},
 	}
@@ -187,6 +172,11 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 	}
 
 	msgs := slices.Clip(t.History) // appending must not write into the caller's array
+	add := func(added []Message) {
+		msgs = append(msgs, added...)
+		res.Messages = append(res.Messages, added...)
+		emit(Event{Type: EventStep, Messages: added})
+	}
 	var lastStep string
 	same := 0
 	for {
@@ -195,22 +185,16 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			return res, nil
 		}
 		if t.Between != nil {
-			add, pause := t.Between(false)
-			if len(add) > 0 {
-				msgs = append(msgs, add...)
-				res.Messages = append(res.Messages, add...)
-				emit(Event{Type: EventStep, Messages: add})
+			steers, pause := t.Between(false)
+			if len(steers) > 0 {
+				add(steers)
 			}
 			if pause {
 				res.Stop = StopPaused
 				return res, nil
 			}
 		}
-		req := a.request(msgs)
-		if a.cfg.OnRequest != nil {
-			a.cfg.OnRequest(req)
-		}
-		resp, err := a.cfg.Model.Stream(ctx, req, onDelta)
+		resp, err := a.cfg.Model.Stream(ctx, a.request(msgs), onDelta)
 		res.Usage.Add(resp.Usage)
 		if err != nil {
 			emit(Event{Type: EventStepFailed, Err: err.Error()})
@@ -239,9 +223,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			added = append(added, Message{Role: RoleTool, ToolCallID: call.ID, Content: out, IsError: isErr})
 			fmt.Fprintf(&step, "%s\x00%s\x00%s\x00", call.Name, call.Input, out)
 		}
-		msgs = append(msgs, added...)
-		res.Messages = append(res.Messages, added...)
-		emit(Event{Type: EventStep, Messages: added})
+		add(added)
 
 		if step.String() == lastStep {
 			same++
@@ -249,10 +231,8 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			lastStep, same = step.String(), 1
 		}
 		if (resp.Truncated || len(msg.ToolCalls) == 0) && t.Between != nil {
-			if add, _ := t.Between(true); len(add) > 0 {
-				msgs = append(msgs, add...)
-				res.Messages = append(res.Messages, add...)
-				emit(Event{Type: EventStep, Messages: add})
+			if steers, _ := t.Between(true); len(steers) > 0 {
+				add(steers)
 				continue
 			}
 		}
@@ -324,13 +304,6 @@ func (a *Agent) runTool(ctx context.Context, call ToolCall) (out string, isErr b
 		return Redact(err.Error()), true, ""
 	case strings.TrimSpace(result) == "":
 		return msgNoOutput, false, ""
-	case len(result) > a.cfg.MaxOutput && a.cfg.SaveOutput != nil:
-		path, err := a.cfg.SaveOutput(ctx, call, result)
-		if err != nil {
-			return Redact(err.Error()), true, ""
-		}
-		head, tail := Excerpt(result, "")
-		return SavedOutput(path, len(result), len(result), strings.Count(result, "\n")+1, head, tail), false, ""
 	}
 	return result, false, ""
 }

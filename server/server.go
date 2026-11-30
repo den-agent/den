@@ -528,7 +528,6 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 		Model:        model,
 		Instructions: strings.TrimSpace(req.Instructions) + "\n\n" + s.system[key] + section(toolsSection(sources)) + section(skillsSection(skillList, s.cfg.MaxCatalogBytes)),
 		Tools:        slices.DeleteFunc(sb.Tools(), func(t agent.Tool) bool { return !slices.Contains(prof.Tools, t.Name) }),
-		MaxOutput:    cfg.MaxInline,
 	})
 	if err != nil {
 		return TurnResult{Error: err.Error()}
