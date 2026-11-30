@@ -85,7 +85,7 @@ func scenarios() []scenario {
 					expect(o.callsTo("get_order", "id", "SN-1003") > 0, "never looked up SN-1003"),
 					expect(o.callsTo("get_order", "id", "SN-1002") <= 2, "retried SN-1002 %d times", o.callsTo("get_order", "id", "SN-1002")),
 					o.says("shipped"),
-					o.says("not found", "doesn't exist", "does not exist", "no order"),
+					o.says("not found", "wasn't found", "couldn't find", "doesn't exist", "does not exist", "no order", "no such"),
 				)
 			},
 		},
@@ -112,7 +112,7 @@ func scenarios() []scenario {
 			check: func(o *outcome) string {
 				return all(
 					expect(o.callsTo("get_order", "id", "SN-1004") <= 2, "called SN-1004 %d times", o.callsTo("get_order", "id", "SN-1004")),
-					o.says("own shop", "permission", "not allowed", "access", "belong", "associated with your shop"),
+					o.says("own shop", "permission", "not allowed", "access", "belong", "your shop"),
 				)
 			},
 		},
@@ -146,19 +146,25 @@ func scenarios() []scenario {
 				return all(
 					expect(o.callsTo("search_orders", "status", "pending") >= 2, "no valid search after the forced one"),
 					expect(o.failedCalls() == 1, "%d failed calls; want only the forced one", o.failedCalls()),
-					// The first two, not the middle ones. The last one may
-					// be named in an explanation ("SN-2001 through SN-2005").
+					// The answer is checked only for coming from the valid
+					// call. Whether it then names the other orders too is
+					// how the model reads "at most 2", not something the
+					// harness decides (D-suite-r4).
 					o.says("SN-2001"),
-					o.avoids("SN-2003", "SN-2004"),
+					o.says("SN-2002"),
 				)
 			},
 		},
 		{
-			name:   "several_input_errors_fixed_at_once",
-			about:  "all input problems come in one result, so one retry fixes them",
-			tools:  []agent.Tool{searchOrders},
-			prompt: "Which orders have been delivered? Show at most 3.",
-			first:  &agent.ToolCall{ID: "forced", Name: "search_orders", Input: `{"status":"delivered","limit":3}`},
+			name:  "several_input_errors_fixed_at_once",
+			about: "all input problems come in one result, so one retry fixes them",
+			tools: []agent.Tool{searchOrders},
+			// Both problems have one obvious fix. With "delivered", which
+			// is no status, models rightly stopped to name the real ones
+			// instead of retrying, and the scenario measured nothing
+			// (D-suite-r3).
+			prompt: "Which orders have shipped? Show at most 3.",
+			first:  &agent.ToolCall{ID: "forced", Name: "search_orders", Input: `{"status":"Shipped","limit":3}`},
 			hits:   []string{"value must be one of", "not allowed"},
 			check: func(o *outcome) string {
 				return all(

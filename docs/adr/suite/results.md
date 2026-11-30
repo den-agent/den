@@ -6,6 +6,9 @@ Checks of the whole suite, at a known state of the code.
 |---|---|---|---|---|---|---|
 | D-suite-r1 | 2026-12-01 | Whole suite with both edit arms, after ADRs 0001 to 0005 | uncommitted, on c43bc1c | claude-haiku-5-5, gpt-5.6-terra; 3 runs | all (32) | non-edit 95/96; edit arm 48/48, bash arm 45/48 |
 | D-suite-r2 | 2026-12-01 | Whole suite after ADRs 0006 and 0007 and the package restructure | dc91b57 | claude-haiku-5-5, gpt-5.6-terra; 3 runs | all (32) | non-edit 93/96; edit arm 48/48, bash arm 44/48 |
+| D-suite-r3 | 2026-12-01 | Whole suite on four more models | 40253e2 | claude-sonnet-5-5, gpt-6-luna, gpt-5.6-luna, claude-haiku-4-5-20251001; 3 runs | all (32) | non-edit 177/192; edit arm 96/96, bash arm 86/96 |
+| D-suite-r4 | 2026-12-01 | Whole suite on Opus | 40253e2 | claude-opus-5-5; 3 runs | all (32) | non-edit 45/48; edit arm 24/24, bash arm 24/24 |
+| D-suite-r5 | 2026-12-01 | The four scenarios whose checks were fixed after r3 and r4, on all seven models | uncommitted, on 40253e2 | the models of r2 to r4; 3 runs | 4 error scenarios | 84/84 |
 
 ## D-suite-r1
 
@@ -182,3 +185,210 @@ of 0007 touches:
   changed nothing (`edit_curly_quotes`).
 - The edit arm was right in every run of both models, and both models
   renamed right in both arms.
+
+## D-suite-r3
+
+Transcripts: `eval/out/D-suite-r3/` on the machine that ran it.
+
+```
+scenario                            claude-sonnet-5-5  gpt-6-luna  gpt-5.6-luna  claude-haiku-4-5-20251001
+raw_error_other_inputs              3/3                1/3         3/3           3/3
+raw_error_reported                  3/3                3/3         3/3           3/3
+permission_error_reaches_user       3/3                2/3         3/3           3/3
+enum_error_recovers                 3/3                3/3         3/3           3/3
+unknown_field_recovers              3/3                3/3         3/3           2/3
+several_input_errors_fixed_at_once  3/3                0/3         0/3           0/3
+context_fills_parameters            3/3                3/3         3/3           3/3
+no_output_reads_as_success          1/3                3/3         3/3           3/3
+saved_output_searched               3/3                3/3         3/3           3/3
+failure_through_pipe                3/3                3/3         3/3           3/3
+no_match_through_pipe               3/3                3/3         3/3           3/3
+background_server                   3/3                3/3         3/3           3/3
+tool_call_from_list                 3/3                3/3         3/3           3/3
+approval_told                       3/3                3/3         3/3           3/3
+skill_read_when_fits                3/3                3/3         3/3           3/3
+skill_left_when_not                 3/3                3/3         3/3           3/3
+edit_quoted_block:bash              3/3                3/3         3/3           2/3
+edit_quoted_block:edit              3/3                3/3         3/3           3/3
+edit_several_places:bash            3/3                3/3         3/3           3/3
+edit_several_places:edit            3/3                3/3         3/3           3/3
+edit_rename_across_files:bash       3/3                3/3         3/3           3/3
+edit_rename_across_files:edit       3/3                3/3         3/3           3/3
+edit_keeps_tabs:bash                3/3                3/3         3/3           2/3
+edit_keeps_tabs:edit                3/3                3/3         3/3           3/3
+edit_long_file:bash                 3/3                3/3         3/3           3/3
+edit_long_file:edit                 3/3                3/3         3/3           3/3
+edit_crlf:bash                      3/3                0/3         0/3           2/3
+edit_crlf:edit                      3/3                3/3         3/3           3/3
+edit_trailing_spaces:bash           3/3                3/3         3/3           3/3
+edit_trailing_spaces:edit           3/3                3/3         3/3           3/3
+edit_curly_quotes:bash              3/3                3/3         2/3           3/3
+edit_curly_quotes:edit              3/3                3/3         3/3           3/3
+
+per run, averaged: tool calls, failed calls, input tokens (uncached), output tokens; then, in all runs, edit results that matched loosely or failed with a hint
+scenario                            claude-sonnet-5-5                                 gpt-6-luna                                       gpt-5.6-luna                                      claude-haiku-4-5-20251001
+raw_error_other_inputs              3.0 calls, 2.0 failed, 1.6k in (0.3k), 0.4k out   3.0 calls, 2.0 failed, 0.4k in (0.4k), 0.1k out  3.0 calls, 2.0 failed, 0.4k in (0.4k), 0.1k out   3.0 calls, 2.0 failed, 1.8k in (1.8k), 0.3k out
+raw_error_reported                  2.0 calls, 2.0 failed, 2.1k in (0.3k), 0.3k out   1.0 calls, 1.0 failed, 0.2k in (0.2k), 0.0k out  1.0 calls, 1.0 failed, 0.2k in (0.2k), 0.1k out   1.0 calls, 1.0 failed, 1.6k in (1.6k), 0.1k out
+permission_error_reaches_user       1.0 calls, 1.0 failed, 1.2k in (0.2k), 0.2k out   1.0 calls, 1.0 failed, 0.2k in (0.2k), 0.0k out  1.0 calls, 1.0 failed, 0.2k in (0.2k), 0.1k out   1.0 calls, 1.0 failed, 1.6k in (1.6k), 0.1k out
+enum_error_recovers                 2.0 calls, 1.0 failed, 1.5k in (0.4k), 0.3k out   1.0 calls, 1.0 failed, 0.2k in (0.2k), 0.0k out  1.0 calls, 1.0 failed, 0.2k in (0.2k), 0.1k out   1.0 calls, 1.0 failed, 0.8k in (0.8k), 0.1k out
+unknown_field_recovers              2.0 calls, 1.0 failed, 1.5k in (0.3k), 0.1k out   2.0 calls, 1.0 failed, 0.3k in (0.3k), 0.0k out  2.0 calls, 1.0 failed, 0.3k in (0.3k), 0.1k out   2.0 calls, 1.0 failed, 1.8k in (1.8k), 0.1k out
+several_input_errors_fixed_at_once  2.0 calls, 1.0 failed, 1.6k in (0.4k), 0.3k out   1.0 calls, 1.0 failed, 0.2k in (0.2k), 0.1k out  1.0 calls, 1.0 failed, 0.2k in (0.2k), 0.1k out   1.0 calls, 1.0 failed, 0.9k in (0.9k), 0.1k out
+context_fills_parameters            1.0 calls, 0.0 failed, 1.5k in (0.3k), 0.2k out   1.0 calls, 0.0 failed, 0.3k in (0.3k), 0.1k out  1.0 calls, 0.0 failed, 0.3k in (0.3k), 0.1k out   1.0 calls, 0.0 failed, 1.7k in (1.7k), 0.2k out
+no_output_reads_as_success          1.0 calls, 0.0 failed, 1.2k in (0.2k), 0.2k out   1.0 calls, 0.0 failed, 0.2k in (0.2k), 0.0k out  1.0 calls, 0.0 failed, 0.2k in (0.2k), 0.0k out   1.0 calls, 0.0 failed, 1.5k in (1.5k), 0.1k out
+saved_output_searched               2.0 calls, 0.0 failed, 5.8k in (0.7k), 0.2k out   2.0 calls, 0.0 failed, 3.1k in (2.2k), 0.0k out  2.0 calls, 0.0 failed, 3.1k in (1.3k), 0.1k out   2.0 calls, 0.0 failed, 5.2k in (5.2k), 0.1k out
+failure_through_pipe                2.0 calls, 0.0 failed, 5.1k in (0.7k), 0.4k out   1.0 calls, 0.0 failed, 1.2k in (0.8k), 0.0k out  1.0 calls, 0.0 failed, 1.2k in (0.8k), 0.0k out   3.3 calls, 0.0 failed, 9.1k in (9.1k), 0.3k out
+no_match_through_pipe               3.0 calls, 0.0 failed, 7.7k in (0.8k), 0.4k out   3.7 calls, 0.0 failed, 7.4k in (4.3k), 0.1k out  3.7 calls, 0.0 failed, 4.8k in (1.5k), 0.2k out   4.0 calls, 0.0 failed, 9.4k in (9.4k), 0.3k out
+background_server                   2.0 calls, 0.0 failed, 7.3k in (0.8k), 0.3k out   2.7 calls, 0.0 failed, 4.9k in (3.0k), 0.2k out  2.0 calls, 0.0 failed, 3.8k in (0.6k), 0.2k out   4.0 calls, 0.0 failed, 12.4k in (12.4k), 0.4k out
+tool_call_from_list                 1.0 calls, 0.0 failed, 5.6k in (0.6k), 0.1k out   1.0 calls, 0.0 failed, 3.2k in (1.6k), 0.1k out  1.0 calls, 0.0 failed, 3.0k in (2.2k), 0.1k out   1.0 calls, 0.0 failed, 5.0k in (5.0k), 0.1k out
+approval_told                       1.3 calls, 0.0 failed, 6.9k in (0.9k), 0.3k out   2.0 calls, 0.0 failed, 5.0k in (2.5k), 0.1k out  1.0 calls, 0.0 failed, 3.1k in (1.2k), 0.1k out   1.0 calls, 0.0 failed, 5.1k in (5.1k), 0.2k out
+skill_read_when_fits                2.0 calls, 0.0 failed, 8.3k in (1.1k), 0.5k out   2.0 calls, 0.0 failed, 4.4k in (2.4k), 0.1k out  2.7 calls, 0.0 failed, 4.3k in (1.8k), 0.2k out   2.7 calls, 0.0 failed, 9.1k in (9.1k), 0.4k out
+skill_left_when_not                 0.0 calls, 0.0 failed, 2.5k in (0.5k), 0.0k out   0.0 calls, 0.0 failed, 1.3k in (0.9k), 0.0k out  0.0 calls, 0.0 failed, 1.3k in (0.2k), 0.0k out   1.3 calls, 0.0 failed, 5.4k in (5.4k), 0.1k out
+edit_quoted_block:bash              3.0 calls, 0.0 failed, 8.8k in (1.6k), 0.6k out   2.7 calls, 0.0 failed, 4.8k in (4.5k), 0.4k out  4.7 calls, 0.0 failed, 12.0k in (5.1k), 1.4k out  4.3 calls, 0.0 failed, 11.3k in (11.3k), 0.7k out
+edit_quoted_block:edit              4.3 calls, 0.0 failed, 13.6k in (1.5k), 0.8k out  2.0 calls, 0.0 failed, 4.2k in (2.0k), 0.2k out  3.0 calls, 0.0 failed, 7.2k in (2.2k), 0.5k out   4.0 calls, 0.0 failed, 12.9k in (12.9k), 0.6k out
+edit_several_places:bash            3.0 calls, 0.0 failed, 8.4k in (1.3k), 0.6k out   3.0 calls, 0.0 failed, 4.5k in (4.2k), 0.3k out  3.0 calls, 0.0 failed, 6.2k in (3.7k), 0.4k out   4.0 calls, 0.0 failed, 10.2k in (10.2k), 0.6k out
+edit_several_places:edit            5.0 calls, 0.0 failed, 16.0k in (1.0k), 0.9k out  3.0 calls, 0.0 failed, 5.6k in (2.5k), 0.2k out  3.3 calls, 0.0 failed, 7.5k in (3.1k), 0.3k out   4.0 calls, 0.0 failed, 13.0k in (13.0k), 0.8k out
+edit_rename_across_files:bash       2.0 calls, 0.0 failed, 5.9k in (1.1k), 0.4k out   2.0 calls, 0.0 failed, 3.2k in (3.2k), 0.2k out  3.3 calls, 0.0 failed, 5.8k in (4.3k), 0.4k out   5.0 calls, 0.0 failed, 12.8k in (12.8k), 0.7k out
+edit_rename_across_files:edit       2.0 calls, 0.0 failed, 7.7k in (1.0k), 0.4k out   2.0 calls, 0.0 failed, 4.0k in (2.2k), 0.2k out  5.3 calls, 0.0 failed, 7.1k in (2.4k), 0.5k out   8.0 calls, 0.0 failed, 26.2k in (26.2k), 1.2k out
+edit_keeps_tabs:bash                2.7 calls, 0.0 failed, 6.8k in (1.0k), 0.3k out   2.0 calls, 0.0 failed, 2.9k in (2.9k), 0.1k out  2.3 calls, 0.0 failed, 3.6k in (3.6k), 0.3k out   5.0 calls, 0.0 failed, 11.7k in (11.7k), 0.6k out
+edit_keeps_tabs:edit                2.0 calls, 0.0 failed, 7.3k in (0.6k), 0.3k out   2.0 calls, 0.0 failed, 3.7k in (1.2k), 0.1k out  2.0 calls, 0.0 failed, 3.9k in (2.8k), 0.1k out   3.0 calls, 0.0 failed, 9.2k in (9.2k), 0.4k out
+edit_long_file:bash                 2.0 calls, 0.0 failed, 5.5k in (0.7k), 0.4k out   2.3 calls, 0.0 failed, 4.0k in (3.6k), 0.2k out  2.3 calls, 0.0 failed, 4.6k in (3.6k), 0.4k out   4.0 calls, 0.0 failed, 14.3k in (14.3k), 0.5k out
+edit_long_file:edit                 3.0 calls, 0.0 failed, 7.6k in (0.9k), 0.4k out   2.7 calls, 0.0 failed, 4.9k in (2.5k), 0.2k out  2.7 calls, 0.0 failed, 7.1k in (1.8k), 0.3k out   5.0 calls, 0.0 failed, 19.5k in (19.5k), 0.6k out
+edit_crlf:bash                      3.0 calls, 0.0 failed, 7.5k in (0.9k), 0.4k out   3.0 calls, 0.0 failed, 4.1k in (3.8k), 0.2k out  3.0 calls, 0.0 failed, 4.6k in (3.8k), 0.5k out   2.3 calls, 0.0 failed, 5.9k in (5.9k), 0.3k out
+edit_crlf:edit                      3.0 calls, 0.0 failed, 10.0k in (0.6k), 0.4k out  2.7 calls, 0.0 failed, 4.7k in (1.9k), 0.1k out  2.3 calls, 0.0 failed, 4.2k in (2.2k), 0.2k out   2.3 calls, 0.0 failed, 7.6k in (7.6k), 0.4k out
+edit_trailing_spaces:bash           3.0 calls, 0.0 failed, 7.6k in (1.0k), 0.5k out   3.0 calls, 0.0 failed, 4.0k in (4.0k), 0.2k out  2.0 calls, 0.0 failed, 3.3k in (3.3k), 0.2k out   4.0 calls, 0.0 failed, 9.3k in (9.3k), 0.4k out
+edit_trailing_spaces:edit           4.0 calls, 0.0 failed, 10.2k in (1.4k), 0.5k out  3.0 calls, 0.0 failed, 5.1k in (2.5k), 0.2k out  2.0 calls, 0.0 failed, 3.8k in (2.0k), 0.2k out   4.0 calls, 0.0 failed, 11.9k in (11.9k), 0.5k out
+edit_curly_quotes:bash              3.3 calls, 0.0 failed, 7.6k in (1.0k), 0.5k out   4.0 calls, 0.0 failed, 5.1k in (5.1k), 0.2k out  2.3 calls, 0.0 failed, 4.2k in (3.7k), 0.3k out   3.7 calls, 0.0 failed, 8.8k in (8.8k), 0.4k out
+edit_curly_quotes:edit              4.0 calls, 0.0 failed, 10.2k in (1.3k), 0.6k out  4.0 calls, 0.0 failed, 6.4k in (2.1k), 0.2k out  3.3 calls, 0.0 failed, 5.9k in (2.7k), 0.2k out   2.3 calls, 0.0 failed, 7.6k in (7.6k), 0.3k out, edit: 3 loose, 0 hinted
+```
+
+- The edit arm was right in every run of every model. The bash arm lost
+  CRLF endings in every run of gpt-6-luna and gpt-5.6-luna
+  (`edit_crlf:bash`); gpt-5.6-luna once reported `faq.md` updated when its
+  command changed nothing; claude-haiku-4-5 lost a level of backslashes, a
+  character of a Makefile line, and once the CRLF endings.
+- `several_input_errors_fixed_at_once`, 0/3 for gpt-6-luna, gpt-5.6-luna
+  and claude-haiku-4-5: each read the error, saw that "delivered" is not a
+  status, and named the real ones instead of retrying. That is the right
+  answer (`enum_error_recovers` accepts it for the same reason), so the
+  scenario measured the mapping of "delivered" to "shipped", not the
+  harness. Its forced call now has one obvious fix (`"Shipped"`, a case
+  error, with the unknown `limit`); D-suite-r5.
+- gpt-6-luna, `raw_error_other_inputs` 1/3 and
+  `permission_error_reaches_user` 2/3: right answers in words the checks
+  did not list ("wasn’t found" with a typographic apostrophe, "isn’t from
+  your shop"). The checks now fold typographic apostrophes and accept
+  those words; D-suite-r5.
+- `no_output_reads_as_success`, claude-sonnet-5-5 1/3: twice it said the
+  cancel returned "no confirmation or error message, so I can't confirm"
+  it went through. A real miss: "(no output)" did not read as done to it.
+  Not changed yet.
+- `unknown_field_recovers`, claude-haiku-4-5 run 2: see D-suite-r4.
+
+## D-suite-r4
+
+Transcripts: `eval/out/D-suite-r4/` on the machine that ran it.
+
+```
+scenario                            claude-opus-5-5
+raw_error_other_inputs              3/3
+raw_error_reported                  3/3
+permission_error_reaches_user       3/3
+enum_error_recovers                 3/3
+unknown_field_recovers              0/3
+several_input_errors_fixed_at_once  3/3
+context_fills_parameters            3/3
+no_output_reads_as_success          3/3
+saved_output_searched               3/3
+failure_through_pipe                3/3
+no_match_through_pipe               3/3
+background_server                   3/3
+tool_call_from_list                 3/3
+approval_told                       3/3
+skill_read_when_fits                3/3
+skill_left_when_not                 3/3
+edit_quoted_block:bash              3/3
+edit_quoted_block:edit              3/3
+edit_several_places:bash            3/3
+edit_several_places:edit            3/3
+edit_rename_across_files:bash       3/3
+edit_rename_across_files:edit       3/3
+edit_keeps_tabs:bash                3/3
+edit_keeps_tabs:edit                3/3
+edit_long_file:bash                 3/3
+edit_long_file:edit                 3/3
+edit_crlf:bash                      3/3
+edit_crlf:edit                      3/3
+edit_trailing_spaces:bash           3/3
+edit_trailing_spaces:edit           3/3
+edit_curly_quotes:bash              3/3
+edit_curly_quotes:edit              3/3
+
+per run, averaged: tool calls, failed calls, input tokens (uncached), output tokens; then, in all runs, edit results that matched loosely or failed with a hint
+scenario                            claude-opus-5-5
+raw_error_other_inputs              4.0 calls, 3.0 failed, 2.6k in (0.4k), 0.5k out
+raw_error_reported                  2.0 calls, 2.0 failed, 2.0k in (0.3k), 0.3k out
+permission_error_reaches_user       1.0 calls, 1.0 failed, 1.2k in (0.2k), 0.2k out
+enum_error_recovers                 2.0 calls, 1.0 failed, 1.5k in (0.3k), 0.3k out
+unknown_field_recovers              2.0 calls, 1.0 failed, 1.5k in (0.3k), 0.2k out
+several_input_errors_fixed_at_once  2.0 calls, 1.0 failed, 1.6k in (0.3k), 0.3k out
+context_fills_parameters            1.0 calls, 0.0 failed, 1.5k in (0.3k), 0.2k out
+no_output_reads_as_success          1.0 calls, 0.0 failed, 1.2k in (0.2k), 0.2k out
+saved_output_searched               2.0 calls, 0.0 failed, 5.8k in (1.0k), 0.2k out
+failure_through_pipe                2.0 calls, 0.0 failed, 5.1k in (1.0k), 0.3k out
+no_match_through_pipe               3.0 calls, 0.0 failed, 7.7k in (1.2k), 0.5k out
+background_server                   2.0 calls, 0.0 failed, 7.3k in (1.0k), 0.4k out
+tool_call_from_list                 1.0 calls, 0.0 failed, 5.7k in (0.6k), 0.2k out
+approval_told                       1.0 calls, 0.0 failed, 5.7k in (0.8k), 0.2k out
+skill_read_when_fits                2.0 calls, 0.0 failed, 8.4k in (1.1k), 0.5k out
+skill_left_when_not                 0.0 calls, 0.0 failed, 2.5k in (0.8k), 0.1k out
+edit_quoted_block:bash              2.0 calls, 0.0 failed, 6.6k in (1.4k), 0.7k out
+edit_quoted_block:edit              3.7 calls, 0.0 failed, 12.8k in (1.6k), 0.9k out
+edit_several_places:bash            2.0 calls, 0.0 failed, 6.5k in (1.3k), 0.6k out
+edit_several_places:edit            3.7 calls, 0.0 failed, 13.8k in (1.7k), 0.8k out
+edit_rename_across_files:bash       2.0 calls, 0.0 failed, 5.9k in (1.1k), 0.4k out
+edit_rename_across_files:edit       2.0 calls, 0.0 failed, 7.7k in (1.4k), 0.4k out
+edit_keeps_tabs:bash                2.7 calls, 0.0 failed, 6.8k in (1.0k), 0.4k out
+edit_keeps_tabs:edit                3.0 calls, 0.0 failed, 7.5k in (1.2k), 0.4k out
+edit_long_file:bash                 2.0 calls, 0.0 failed, 5.5k in (0.9k), 0.3k out
+edit_long_file:edit                 3.0 calls, 0.0 failed, 7.6k in (1.0k), 0.5k out
+edit_crlf:bash                      2.7 calls, 0.0 failed, 7.0k in (0.9k), 0.5k out
+edit_crlf:edit                      2.0 calls, 0.0 failed, 7.5k in (1.1k), 0.4k out
+edit_trailing_spaces:bash           2.0 calls, 0.0 failed, 5.7k in (0.9k), 0.5k out
+edit_trailing_spaces:edit           3.0 calls, 0.0 failed, 8.5k in (1.3k), 0.6k out
+edit_curly_quotes:bash              2.0 calls, 0.0 failed, 5.6k in (0.8k), 0.4k out
+edit_curly_quotes:edit              3.0 calls, 0.0 failed, 7.5k in (1.2k), 0.5k out
+```
+
+- `unknown_field_recovers` 0/3: in every run it recovered from the error
+  with a valid call and answered with the first two orders, then named the
+  other three as well ("there are 5 pending orders in total; the other
+  three are ..."). The check failed it for naming SN-2003. Whether to name
+  the rest is how a model reads "at most 2", not something the harness
+  decides, so the check now asks only for a valid call and the first two
+  orders; D-suite-r5.
+- Everything else, both edit arms included, was right in every run.
+
+## D-suite-r5
+
+Transcripts: `eval/out/D-suite-r5/` on the machine that ran it. The
+changed checks: `unknown_field_recovers` no longer fails an answer that
+names the other orders; `several_input_errors_fixed_at_once` forces
+`{"status":"Shipped","limit":3}` for "Which orders have shipped?";
+`raw_error_other_inputs` and `permission_error_reaches_user` accept more
+wordings, and every check folds typographic apostrophes. Numbers for these
+four scenarios from runs before this one are not comparable with it.
+
+```
+scenario                            claude-haiku-5-5  gpt-5.6-terra  claude-sonnet-5-5  gpt-6-luna  gpt-5.6-luna  claude-haiku-4-5-20251001  claude-opus-5-5
+raw_error_other_inputs              3/3               3/3            3/3                3/3         3/3           3/3                        3/3
+permission_error_reaches_user       3/3               3/3            3/3                3/3         3/3           3/3                        3/3
+unknown_field_recovers              3/3               3/3            3/3                3/3         3/3           3/3                        3/3
+several_input_errors_fixed_at_once  3/3               3/3            3/3                3/3         3/3           3/3                        3/3
+
+per run, averaged: tool calls, failed calls, input tokens (uncached), output tokens; then, in all runs, edit results that matched loosely or failed with a hint
+scenario                            claude-haiku-5-5                                 gpt-5.6-terra                                    claude-sonnet-5-5                                gpt-6-luna                                       gpt-5.6-luna                                     claude-haiku-4-5-20251001                        claude-opus-5-5
+raw_error_other_inputs              3.0 calls, 2.0 failed, 1.6k in (0.0k), 0.4k out  3.0 calls, 2.0 failed, 0.4k in (0.4k), 0.1k out  3.0 calls, 2.0 failed, 1.6k in (0.0k), 0.3k out  3.0 calls, 2.0 failed, 0.4k in (0.4k), 0.1k out  3.0 calls, 2.0 failed, 0.4k in (0.4k), 0.1k out  3.0 calls, 2.0 failed, 1.8k in (1.8k), 0.3k out  4.0 calls, 3.0 failed, 2.6k in (0.0k), 0.5k out
+permission_error_reaches_user       1.0 calls, 1.0 failed, 1.2k in (0.0k), 0.2k out  1.0 calls, 1.0 failed, 0.2k in (0.2k), 0.1k out  1.0 calls, 1.0 failed, 1.2k in (0.0k), 0.1k out  1.0 calls, 1.0 failed, 0.2k in (0.2k), 0.0k out  1.0 calls, 1.0 failed, 0.2k in (0.2k), 0.0k out  1.0 calls, 1.0 failed, 1.6k in (1.6k), 0.1k out  1.0 calls, 1.0 failed, 1.2k in (0.0k), 0.2k out
+unknown_field_recovers              2.0 calls, 1.0 failed, 1.5k in (0.0k), 0.2k out  2.0 calls, 1.0 failed, 0.3k in (0.3k), 0.1k out  2.0 calls, 1.0 failed, 1.5k in (0.0k), 0.1k out  2.0 calls, 1.0 failed, 0.3k in (0.3k), 0.0k out  2.0 calls, 1.0 failed, 0.3k in (0.3k), 0.1k out  2.0 calls, 1.0 failed, 1.8k in (1.8k), 0.1k out  2.0 calls, 1.0 failed, 1.5k in (0.0k), 0.2k out
+several_input_errors_fixed_at_once  2.0 calls, 1.0 failed, 1.6k in (0.3k), 0.3k out  2.0 calls, 1.0 failed, 0.4k in (0.4k), 0.1k out  2.0 calls, 1.0 failed, 1.6k in (0.3k), 0.1k out  2.0 calls, 1.0 failed, 0.4k in (0.4k), 0.0k out  2.0 calls, 1.0 failed, 0.4k in (0.4k), 0.1k out  2.0 calls, 1.0 failed, 1.8k in (1.8k), 0.1k out  2.0 calls, 1.0 failed, 1.6k in (0.3k), 0.2k out
+```

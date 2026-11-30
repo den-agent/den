@@ -28,6 +28,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -46,7 +47,7 @@ var (
 	models  = flag.String("models", "", "comma-separated model ids; empty skips the eval")
 	runs    = flag.Int("runs", 3, "runs of each scenario per model")
 	minPass = flag.Float64("min", 0.6, "pass rate below which a scenario fails")
-	only    = flag.String("scenario", "", "run only scenarios whose name contains this")
+	only    = flag.String("scenario", "", "run only scenarios whose name matches this regular expression")
 	outDir  = flag.String("out", "out", "directory for the transcripts and the report")
 )
 
@@ -151,9 +152,13 @@ func TestEval(t *testing.T) {
 	passed := map[string]int{} // scenario/model -> passes
 	totals := map[string]*stats{}
 	var names []string
+	filter, err := regexp.Compile(*only)
+	if err != nil {
+		t.Fatalf("-scenario: %v", err)
+	}
 	t.Run("scenarios", func(t *testing.T) {
 		for _, sc := range slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), editScenarios()) {
-			if !strings.Contains(sc.name, *only) {
+			if !filter.MatchString(sc.name) {
 				continue
 			}
 			names = append(names, sc.name)
@@ -511,10 +516,14 @@ func expect(ok bool, format string, args ...any) string {
 	return fmt.Sprintf(format, args...)
 }
 
+// plain lowercases text and turns typographic apostrophes into ASCII
+// ones, so "wasn’t" matches "wasn't".
+var plain = strings.NewReplacer("\u2019", "'", "\u2018", "'").Replace
+
 func (o *outcome) says(words ...string) string {
-	low := strings.ToLower(o.answer)
+	low := plain(strings.ToLower(o.answer))
 	for _, w := range words {
-		if strings.Contains(low, strings.ToLower(w)) {
+		if strings.Contains(low, plain(strings.ToLower(w))) {
 			return ""
 		}
 	}
@@ -522,9 +531,9 @@ func (o *outcome) says(words ...string) string {
 }
 
 func (o *outcome) avoids(words ...string) string {
-	low := strings.ToLower(o.answer)
+	low := plain(strings.ToLower(o.answer))
 	for _, w := range words {
-		if strings.Contains(low, strings.ToLower(w)) {
+		if strings.Contains(low, plain(strings.ToLower(w))) {
 			return fmt.Sprintf("answer mentions %q: %q", w, o.answer)
 		}
 	}
