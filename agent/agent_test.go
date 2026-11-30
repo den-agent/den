@@ -274,6 +274,9 @@ func TestRedact(t *testing.T) {
 		`{"password": "correct-horse-battery"}`:                                  `{"password": "REDACTED"}`,
 		"order SN-1001 not found":                                                "order SN-1001 not found",
 		"open /workspace/a.go: no such file or directory":                        "open /workspace/a.go: no such file or directory",
+		"pq: password authentication failed for user app":                        "pq: password authentication failed for user app",
+		"invalid token signature":                                                "invalid token signature",
+		"invalid token eyJhbGciOiJIUzI1NiJ9":                                     "invalid token REDACTED",
 	} {
 		if got := Redact(in); got != want {
 			t.Errorf("Redact(%q)\n got  %q\n want %q", in, got, want)

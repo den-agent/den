@@ -89,7 +89,11 @@ func cutStart(s string, n int) string {
 var (
 	urlQuery    = regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s?#"']*)\?[^\s#"']*[^\s#"':,.;)]`)
 	urlPassword = regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@"']+):[^\s/@"']+@`)
-	bearer      = regexp.MustCompile(`(?i)\b(bearer|token|api[_-]?key|password|secret)(["']?\s*[:=]\s*["']?|\s+)[A-Za-z0-9._~+/=-]{8,}`)
+	// A value after "key: " or "key=" is a secret; after a space, only
+	// after "bearer", or if it looks like one (see secretLike), so that
+	// "password authentication failed" stays as it is.
+	bearer   = regexp.MustCompile(`(?i)\b(bearer|token|api[_-]?key|password|secret)(["']?\s*[:=]\s*["']?|\s+)([A-Za-z0-9._~+/=-]{8,})`)
+	hasDigit = regexp.MustCompile(`[0-9]`)
 )
 
 // Redact removes secrets from an error message before the model sees it.
@@ -98,5 +102,16 @@ var (
 func Redact(s string) string {
 	s = urlQuery.ReplaceAllString(s, "$1?REDACTED")
 	s = urlPassword.ReplaceAllString(s, "$1:REDACTED@")
-	return bearer.ReplaceAllString(s, "${1}${2}REDACTED")
+	return bearer.ReplaceAllStringFunc(s, func(m string) string {
+		g := bearer.FindStringSubmatch(m)
+		if strings.TrimSpace(g[2]) == "" && !strings.EqualFold(g[1], "bearer") && !secretLike(g[3]) {
+			return m
+		}
+		return g[1] + g[2] + "REDACTED"
+	})
 }
+
+// secretLike reports whether a word after "token" or "password" and a
+// space looks like a secret rather than a word: 16 characters or more,
+// with a digit.
+func secretLike(v string) bool { return len(v) >= 16 && hasDigit.MatchString(v) }
