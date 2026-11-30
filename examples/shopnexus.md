@@ -74,7 +74,7 @@ o := Operation{
 
 `GET /v1/console/agent/operations`, called with the turn's token, returns
 the operations that this agent's capabilities and this staff member's role
-allow, in den's catalog format (`tools.Catalog`):
+allow, in den's catalog format (`source.Catalog`):
 
 ```json
 {"operations": [
@@ -194,3 +194,78 @@ if op.Approval { // POST, PUT, PATCH, DELETE
 
 When a staff member approves it in the console, the server replays the
 stored request as that staff member.
+
+## Design notes
+
+### The ShopNexus API from the sandbox
+
+Decided 2026-11-27. The model reads and changes ShopNexus data through the
+server's REST API, not tools written for the agent: the console's
+endpoints, their checks and their audit serve the agent too, and the MCP
+server goes.
+
+- **The `shopnexus` tools** are the operations this turn may call, which
+  the broker lists from the server when the turn starts
+  (`GET /v1/console/agent/operations`, with each operation's answer
+  schema) and calls as REST (`source.HTTP` with a `source.Catalog`). The
+  source is configured in the umbrella's `infra/stack/agent/sources.yaml`
+  (`SOURCES_FILE`); den has no code of its own for it. The model runs them as
+  `shopnexus <op> name=value ...` or with one JSON object ("Tool sources
+  and secrets"). Nothing needs a new build when the API changes.
+- **Capabilities.** Each console operation in the server's OpenAPI names
+  one, `x-capability` (`tickets.read`, `accounts.suspend`, ...), or `none`
+  for what an agent never calls (sign-in, members, settings, the agent's
+  own endpoints). An agent (the console's agent settings) holds a set of
+  capabilities; a turn may call an operation when its agent holds the
+  capability and the staff member's role allows the route. Parameters are
+  not looked at; the handler's own checks (a record the member may not see
+  is 404) still apply.
+- **The turn token** is minted per turn, stored hashed with the turn, and
+  valid while the turn runs and until its deadline. The broker adds it; the
+  sandbox never sees it.
+- **Every change waits for approval.** An operation that is not a GET has a
+  side effect: called with a turn token it does not run but becomes an
+  approval request (202, with its id), which a staff member approves or
+  rejects in the console. Approving runs the stored request as that staff
+  member, through the same handler. The CLI marks these operations
+  `[approval]`, and the harness tells the model to gather first and ask for
+  the changes together near the end. It is a leaning, not a rule.
+- **Calls are recorded**: every call with a turn token, with the turn, the
+  operation and the ids in its path.
+
+### Server-side work
+
+- `x-capability` on every console operation, and a test that none lacks it.
+- The turn token and its middleware on the console routes; approvals and
+  their console endpoints; `GET /v1/console/agent/operations`.
+- The turn caller: calls `POST /v1/turns`, stores each `step` event's
+  messages (the conversation's history is those messages, in order), turns
+  the events into the console's live events, and drives pause, stop, steer
+  and resume through the runtime. One conversation runs one turn at a time;
+  the runtime's lock is per process.
+- List filters on the REST API where the MCP tools had one-off reads
+  (orders, listings and tickets of an account), and removing the MCP
+  server, the old run protocol, steps, sources, documents, ask_user,
+  blocks and skills. They come back later, built on this.
+
+### In the umbrella repository
+
+In the umbrella, following its rule that compose and the cluster stay in
+step:
+
+- **Shared settings**: `infra/stack/env/agent.env` (compose's
+  `env_file`, the chart's `.Files.Get`) and
+  `infra/stack/package-proxy/config.yaml`. Garage answers as
+  `garage:3900` in both, so `S3_ENDPOINT` is in `agent.env`. The server's
+  address and the keys differ, so they are in compose's `x-agent-env-*`
+  blocks and in `templates/agent.yaml`.
+- **compose**: `agent-*`, `package-proxy-*` and
+  `objectstore-init-agent-*` in each stack, the runtime with
+  `security_opt: [seccomp=./infra/stack/seccomp/agent.json,
+  systempaths=unconfined]`.
+- **chart**: `templates/agent.yaml` (one pod, `Recreate`, the
+  `Localhost` profile with `procMount: Unmasked` and `hostUsers: false`,
+  `WORKSPACE_CACHE` an `emptyDir`), `templates/package-proxy.yaml`, the job
+  `objectstore-init-agent-workspaces`, NetworkPolicies `to-agent`
+  and `to-package-proxy`, and the Secret `agent-secrets`
+  (`cmd/seal`). All of it is off until `agent.enabled`.

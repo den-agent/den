@@ -1,17 +1,17 @@
-package runtime
+package server
 
 import (
 	"os"
 	"strings"
 	"testing"
 
-	"github.com/den-agent/harness"
+	"github.com/den-agent/harness/agent"
 )
 
 // TestPackages installs packages through a real package proxy
 // (git-pkgs/proxy), reached the same way the sandbox reaches it:
 //
-//	PACKAGE_PROXY_TEST=127.0.0.1:18090 go test -run Packages ./runtime
+//	PACKAGE_PROXY_TEST=127.0.0.1:18090 go test -run Packages ./server
 func TestPackages(t *testing.T) {
 	upstream := os.Getenv("PACKAGE_PROXY_TEST")
 	if upstream == "" {

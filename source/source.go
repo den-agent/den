@@ -1,4 +1,4 @@
-// Package tools lets the model use tools that run outside the sandbox.
+// Package source lets the model use tools that run outside the sandbox.
 //
 // A deployment gives the runtime a set of tool sources. Each source becomes
 // one command in the sandbox (agent-tool, from cmd/agent-tool, installed
@@ -11,7 +11,7 @@
 // A tool has the same shape as an MCP tool, so a source can be an MCP
 // server, an HTTP API described by an OpenAPI document or a Catalog (see
 // HTTP), or Go code.
-package tools
+package source
 
 import (
 	"bytes"

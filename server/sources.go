@@ -1,4 +1,4 @@
-package runtime
+package server
 
 import (
 	"context"
@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/den-agent/harness"
-	"github.com/den-agent/harness/tools"
+	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/harness/source"
 )
 
 // Source is a tool source that every turn gets. It appears in the sandbox
@@ -28,7 +28,7 @@ type Source struct {
 	Token bool
 	// Open creates the source for one turn. The source may use the turn's
 	// token.
-	Open func(turn TurnRequest) tools.Source
+	Open func(turn TurnRequest) source.Source
 }
 
 // DefaultToolCommand is the path of agent-tool (cmd/agent-tool) inside the
@@ -57,18 +57,18 @@ func checkSources(sources []Source) error {
 	seen := map[string]bool{}
 	for _, s := range sources {
 		if !sourceName.MatchString(s.Name) || s.Name == "agent-tool" {
-			return fmt.Errorf("runtime: source name %q: want lowercase letters, digits and -", s.Name)
+			return fmt.Errorf("server: source name %q: want lowercase letters, digits and -", s.Name)
 		}
 		if seen[s.Name] {
-			return fmt.Errorf("runtime: two sources named %q", s.Name)
+			return fmt.Errorf("server: two sources named %q", s.Name)
 		}
 		seen[s.Name] = true
 		if s.Open == nil {
-			return fmt.Errorf("runtime: source %q has no Open", s.Name)
+			return fmt.Errorf("server: source %q has no Open", s.Name)
 		}
 		for _, dir := range systemPath {
 			if _, err := os.Stat(filepath.Join(dir, s.Name)); err == nil {
-				return fmt.Errorf("runtime: source name %q is a command the sandbox has (%s)", s.Name, dir)
+				return fmt.Errorf("server: source name %q is a command the sandbox has (%s)", s.Name, dir)
 			}
 		}
 	}
@@ -78,8 +78,8 @@ func checkSources(sources []Source) error {
 // opened is a source opened for one turn, with its tools listed once.
 type opened struct {
 	name    string
-	source  tools.Source
-	tools   []tools.Tool
+	source  source.Source
+	tools   []source.Tool
 	inputs  map[string]*agent.Schema
 	outputs map[string]*agent.Schema
 }
@@ -117,13 +117,13 @@ func (s *Server) openSources(ctx context.Context, req TurnRequest) ([]*opened, e
 	return out, nil
 }
 
-func (o *opened) find(name string) (tools.Tool, bool) {
+func (o *opened) find(name string) (source.Tool, bool) {
 	for _, t := range o.tools {
 		if t.Name == name {
 			return t, true
 		}
 	}
-	return tools.Tool{}, false
+	return source.Tool{}, false
 }
 
 // toolBroker serves agent-tool on a unix socket:
@@ -245,7 +245,7 @@ func toolsSection(sources []*opened) string {
 		p("")
 		p("%s", o.name)
 		for _, t := range o.tools {
-			p("- %s", tools.Line(t))
+			p("- %s", source.Line(t))
 		}
 	}
 	b.WriteString("</tools>")
@@ -258,7 +258,7 @@ func example(sources []*opened) (cmd, tool, field string) {
 	cmd, tool, field = sources[0].name, "<tool>", "field"
 	for _, o := range sources {
 		for _, t := range o.tools {
-			for _, f := range tools.Fields(t.InputSchema) {
+			for _, f := range source.Fields(t.InputSchema) {
 				if !strings.HasSuffix(f, "?") {
 					return o.name, t.Name, f
 				}

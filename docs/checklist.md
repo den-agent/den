@@ -1,0 +1,87 @@
+# Checklist
+
+What den should have, as an open-source harness with ShopNexus as its first user. Checked means built.
+
+## Loop
+
+- [x] One call per turn, stateless runtime, workspace per conversation
+- [x] Pause, stop, steer; deadline; loop check
+- [ ] A tool call cut at the output limit comes back to the model as a failed call, not a failed turn
+- [ ] A model stream that breaks midway is retried, not a failed turn
+- [ ] Keepalive on the SSE stream through long reasoning
+- [ ] Approval in two modes: a request the turn goes on past (ShopNexus), or a pause the turn resumes from once approved
+- [ ] Hooks for the caller's guardrails: on input, tool results and the answer
+
+## Context
+
+- [x] Append-only history, for the prompt cache
+- [x] Long output saved to a file, head and tail shown
+- [ ] Compaction (a summary) when the context is nearly full, instead of ending the turn
+- [ ] Memory: what an agent keeps across conversations
+- [ ] Images: in user messages and in tool results, released once seen
+- [ ] Workspace per branch: a snapshot per turn, so the caller can fork a conversation
+
+## Tools
+
+- [x] Tool sources as commands; input and output checked by the broker
+- [x] `[approval]` tools: the label, for an API that holds changes for a person (den holds none itself)
+- [x] HTTP sources from an OpenAPI 3 document or a catalog; sources from a YAML file
+- [ ] An MCP source
+- [ ] Untrusted sources: descriptions and results marked as data
+- [ ] Large catalogues: a capped list in the prompt, the rest behind `help`/search
+- [x] Skills: Agent Skills by digest, mounted at `/skills`, listed in the prompt
+- [ ] Skill dependencies: an environment per digest from the bundle's manifest
+
+## Security
+
+- [x] No secrets and no network in the sandbox; package proxy with a cooldown
+- [ ] Secrets as placeholders, swapped by an egress proxy bound to a host (waits on a real key detector)
+
+## Operations
+
+- [ ] Per-call attribution (user, org, department) sent to the gateway
+- [ ] Usage and cost per tool call
+
+## Eval
+
+- [x] Real-model scenarios with pass rates per model
+- [x] Runs recorded with an id, numbers in one place ([runs.md](runs.md))
+- [ ] Run after every change to what the model reads
+- [ ] Checks that accept every correct wording
+
+## How it was tested
+
+The checked items were tested with `go test -race ./...`, the eval, the image end to end
+with an S3 store and a real model, and the compose dev stack: a turn through
+Bifrost that installed an npm package through package-proxy, then a
+second turn on a recreated container; and the dev cluster: a turn that
+installed npm and PyPI packages through package-proxy. By part:
+
+- the loop with the `Stop` values above, the loop check, redaction, and
+  saving long output; `ToolError`, the step limit, the final-step note, the
+  omission of old results and the refusal of large results are gone
+- `Message.Context`, the append-only view and its golden file
+- the sandbox: bash with state between calls, write, edit, timeouts,
+  background processes, loopback forwards, close, cgroup limits
+- the workspace store against Garage (2026-11-28): local cache by ETag,
+  download on another pod, expiry, size cap, safe pack and unpack
+- tool sources (2026-11-30): `agent-tool` under each source's name, the
+  broker (input and output checked, the token added outside the sandbox),
+  `source.HTTP` with a catalog against the server's real one (every schema
+  compiles) or an OpenAPI 3 document, the sources file, the `<tools>`
+  section
+- skills (2026-11-30): the store (S3 and a directory, hash checked, cached
+  per digest, unpacking capped), the frontmatter checks, the mount at `/skills`, the
+  `<skills>` catalog with its cap, `den-requires`; the eval scenarios
+  `skill_read_when_fits` and `skill_left_when_not`
+- the runtime: the API, SSE, the lock, slots, the deadline, egress to the package proxy
+  (npm, PyPI and Go installs tested), the model and key per turn, the
+  harness section
+- the compose services, the chart templates (helm unittest), the
+  workspaces bucket job
+- the eval: the schema and error scenarios through the loop, and three
+  sandbox scenarios through the runtime (saved output searched, a failure
+  seen through a pipe, a background server), the edit scenarios in two
+  arms. Decisions measured with it and every run's numbers:
+  [runs.md](runs.md); the latest check of the whole suite is the
+  last `D-suite` run there

@@ -62,12 +62,13 @@ sources:
 Early. [ShopNexus](examples/shopnexus.md) runs den for its staff console,
 in its dev environment for now. It runs on Linux only, since the sandbox
 is bubblewrap. Context compaction and MCP sources are not built yet; the
-[checklist](checklist.md) has the rest.
+[checklist](docs/checklist.md) has the rest.
 
 ## Docs
 
-- [ARCHITECTURE.md](ARCHITECTURE.md): the design and the reasons for it,
-  settings and deployment
+- [ARCHITECTURE.md](ARCHITECTURE.md): the design and the reasons for it
+- [docs/deploy.md](docs/deploy.md): the image, its settings, and running it
+  in a container or in Kubernetes
 - [examples/shopnexus.md](examples/shopnexus.md): a real deployment, with
   the code on both sides
 - [docs/runs.md](docs/runs.md): the changes measured with the eval, and

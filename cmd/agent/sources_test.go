@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/den-agent/harness/runtime"
-	"github.com/den-agent/harness/tools"
+	"github.com/den-agent/harness/server"
+	"github.com/den-agent/harness/source"
 )
 
 func TestLoadSources(t *testing.T) {
@@ -32,11 +32,11 @@ func TestLoadSources(t *testing.T) {
 	if len(sources) != 2 || !sources[0].Token || sources[1].Token {
 		t.Fatalf("sources %+v", sources)
 	}
-	h := sources[0].Open(runtime.TurnRequest{Token: "tk", ConversationID: "c-1"}).(*tools.HTTP)
-	if h.Header.Get("Authorization") != "Bearer tk" || h.Header.Get("X-Conversation") != "c-1" || h.Base.String() != "http://server:8080" || h.List != tools.Catalog("/v1/tools") {
+	h := sources[0].Open(server.TurnRequest{Token: "tk", ConversationID: "c-1"}).(*source.HTTP)
+	if h.Header.Get("Authorization") != "Bearer tk" || h.Header.Get("X-Conversation") != "c-1" || h.Base.String() != "http://server:8080" || h.List != source.Catalog("/v1/tools") {
 		t.Fatalf("shop %+v", h)
 	}
-	if p := sources[1].Open(runtime.TurnRequest{}).(*tools.HTTP).List.(tools.OpenAPISpec); p.File != "/etc/den/pets.yaml" || p.Include[0] != "getPet" {
+	if p := sources[1].Open(server.TurnRequest{}).(*source.HTTP).List.(source.OpenAPISpec); p.File != "/etc/den/pets.yaml" || p.Include[0] != "getPet" {
 		t.Fatalf("pets %+v", p)
 	}
 

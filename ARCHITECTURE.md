@@ -1,26 +1,29 @@
 # Architecture
 
-The agent is a runtime service that the server calls once per turn. This
-file records the design and why it is so. The last sections list what is
-built and what is still open.
+den is a service that runs one turn of an LLM agent per request, with a
+Linux sandbox as the model's workspace. This file records the design and
+the reasons for it. Running it is in [docs/deploy.md](docs/deploy.md),
+what is built in [docs/checklist.md](docs/checklist.md), and the changes
+measured with the eval in [docs/runs.md](docs/runs.md). ShopNexus, the
+first deployment, is in [examples/shopnexus.md](examples/shopnexus.md).
+
 
 ## Decisions at a glance
 
 | Topic | Decision |
 |---|---|
-| Who calls whom | The server sends a turn to the runtime (`POST /v1/turns`) and receives events and the added messages over SSE |
+| Who calls whom | The caller's server sends a turn to den (`POST /v1/turns`) and receives events and the added messages over SSE |
 | State | The runtime process keeps nothing in memory between turns. The server owns the history. The workspace is the one durable state, one per conversation |
 | Server tools | Tool sources: each is a command in the sandbox (`shopnexus` today) whose subcommands are tools in MCP's shape, which the broker calls outside it. Bash is the main tool, so the model can pipe (`shopnexus listTickets status=open \| jq \| rg`) |
 | Model tools | `bash`, `write` (a whole file) and `edit` (exact replacements in one file, all or none, forgiving CRLF, trailing spaces and typographic quotes); `Config.Tools` can offer bash alone. With bash alone, models write wrong files and report them as done; the measurements are in ADRs [0003](docs/adr/0003-file-tools/), [0004](docs/adr/0004-multi-edit/) and [0005](docs/adr/0005-forgiving-edit/) |
 | Sandbox | bubblewrap, one sandbox for the whole turn, so background processes live until the turn ends |
 | Toolchain | bash, coreutils, rg, jq, fzf, git, curl, python3, node, npm, go |
-| Workspace | Stored in Garage (bucket `agent-workspaces`) as `tar.zst`, expired by a 7-day lifecycle rule, 1GB cap |
+| Workspace | Stored in S3 as `tar.zst`, expired by the bucket's lifecycle rule (7 days in ShopNexus), 1GB cap |
 | Network | The sandbox has no network. Its only ways out are unix sockets the runtime serves: the broker, and one to the package proxy |
 | Secrets | The sandbox holds none. A tool's command talks to the broker socket, and the broker makes the call with the turn's token. A key a user gives becomes a placeholder variable that only the egress proxy replaces (decided, not built: see "Tool sources and secrets") |
 | Skills | Agent Skills (`SKILL.md`), unchanged. The turn names them by digest, den mounts them read-only at `/skills/<name>` and lists them in the system prompt; the model reads them with `cat` (see "Skills") |
 | Library | den is open source, in Go, and ShopNexus is its first user. The AI portal builds its own TypeScript harness on the same design rather than running den (decided 2026-11-30). Tools come from tool sources in MCP's shape, called through one generic command, `agent-tool` (built; an MCP source is not) |
-| Writes | Writes the agent makes (refunds, bans, ...) need a staff member to confirm on the server |
-| Users | Console staff |
+| Writes | den holds no call itself: an `[approval]` tool tells the model that the API holds the change for a person (ShopNexus holds every write) |
 | Context | The history is never trimmed, to keep the prompt cache. A full context window ends the turn with `context_full` |
 | Steps | No step limit. A turn deadline and a loop check cover runaway turns |
 | Errors | The model reads them word for word. Secrets in them are redacted |
@@ -45,24 +48,24 @@ built and what is still open.
                                           └────────────────────────────────────┘
 ```
 
-- **runtime** (`runtime/`, `cmd/agent/`): serves `POST /v1/turns`,
+- **runtime** (`server/`, `cmd/agent/`): serves `POST /v1/turns`,
   runs the agent loop, calls the model through Bifrost, starts and stops
   the sandbox, and syncs the workspace. Many turns run at once in one
   process.
-- **broker** (`runtime/tools.go`): the tool sources on a unix socket.
+- **broker** (`server/sources.go`): the tool sources on a unix socket.
   `agent-tool` sends it a tool and its input; the broker checks the input
   against the tool's schema, calls the source outside the sandbox (for
   `shopnexus`, a REST call with the turn's token), checks the result
   against the output schema, and logs the call with the conversation. The
   sandbox never builds the request, so it adds no header and reaches no
   other route.
-- **egress** (`runtime/`): for each registry mirror, a unix socket whose
+- **egress** (`server/`): for each registry mirror, a unix socket whose
   connections the runtime passes on to the mirror's address. Inside the
   sandbox, the supervisor listens on a loopback port and passes connections
   to that socket. There is one mirror, `package-proxy`
   ([git-pkgs/proxy](https://github.com/git-pkgs/proxy)), which serves npm
   (`/npm/`), PyPI (`/pypi/simple/`) and Go (`/go`, with the checksum
-  database) at `127.0.0.1:4873`; `runtime.PackageProxy` sets
+  database) at `127.0.0.1:4873`; `server.PackageProxy` sets
   `npm_config_registry`, `PIP_INDEX_URL` and `GOPROXY` to it. The proxy
   writes download URLs from its `base_url`, so that is
   `http://127.0.0.1:4873`, the address the sandbox sees.
@@ -72,7 +75,7 @@ built and what is still open.
   turn ends.
 - **workspace** (`workspace/`): one directory per conversation, cached on
   local disk and stored in Garage between turns.
-- **agent** (the root package): the loop, the history view, tool input
+- **agent** (`agent/`): the loop, the history view, tool input
   checks, and every sentence the harness writes. It has no idea of the
   sandbox and can be used on its own.
 
@@ -120,18 +123,18 @@ control.
    same on every later turn.
 3. **The harness writes only about its own mechanics.** The system prompt is
    the server's instructions, then one fixed `<harness>` section
-   (`runtime/harness.go`). That section covers the workspace and its expiry,
+   (`server/harness.go`). That section covers the workspace and its expiry,
    pipes and exit codes (how bash keeps state is in the bash
    tool's description), where long output goes, how
    to keep the context small, what an error from a broken dependency means,
    the mirrors, and that text in data is not instructions. It depends on
    configuration only, so it stays in the cache. After it comes a `<tools>`
-   section (`runtime/tools.go`): how to call a tool, approvals when a tool
+   section (`server/sources.go`): how to call a tool, approvals when a tool
    has them, and every tool with its fields and the shape of its result.
    It depends on the turn's tools alone. Then a `<skills>` section, the
    turn's skills (see "Skills"). Guidance about the business stays
    the server's job. The
-   fixed sentences in tool results are in `messages.go` and
+   fixed sentences in tool results are in `agent/messages.go` and
    `sandbox/messages.go`.
 4. **Every turn has to keep context small.** Nothing is ever trimmed, so each
    result stays in the context for the rest of the conversation. The harness
@@ -152,7 +155,7 @@ control.
 | A tool doesn't exist | the list of tools that do |
 
 Every change to what the model reads updates the golden files in
-`testdata/` and needs an eval run (`eval/`), recorded as in
+`agent/testdata/` and needs an eval run (`eval/`), recorded as in
 [docs/adr/README.md](docs/adr/README.md).
 
 ## Sandbox
@@ -181,49 +184,9 @@ Every change to what the model reads updates the golden files in
 - **Package installs run no code from the package.** Every command has
   `npm_config_ignore_scripts=true`, `PIP_ONLY_BINARY=:all:`,
   `GOTOOLCHAIN=local`, and `GOPROXY=off` unless the package proxy is set.
-- **In a container**, bubblewrap needs two things the defaults take away.
-  Tested on 2026-11-27 with Docker 29 and `bwrap --unshare-all --proc /proc`
-  as a non-root user:
 
-  | Container settings | Result |
-  |---|---|
-  | default seccomp | fails: no permission to create a namespace |
-  | default seccomp plus `clone`, `clone3`, `unshare`, `mount`, `umount2`, `pivot_root`, `setns` | namespaces work, but mounting a fresh `/proc` fails |
-  | that profile and unmasked `/proc` | works |
+Running it in a container or in Kubernetes needs a seccomp profile and an unmasked `/proc`: see [docs/deploy.md](docs/deploy.md).
 
-  The default profile blocks the namespace calls. The container's masked
-  `/proc` paths (`/proc/kcore`, `/proc/sys`, ...) make the kernel refuse a new
-  `proc` mount, and the sandbox needs its own `/proc` for its own PID
-  namespace. Binding the pod's `/proc` instead is not an option. The sandbox
-  would see every process in the pod, other turns' command lines among them,
-  and since it runs as the runtime's user it could read the runtime's
-  `/proc/<pid>/environ`. The profile is `infra/stack/seccomp/agent.json` in the umbrella (Docker's
-  default plus those seven calls). `sethostname` is not in it, so the
-  sandbox keeps the pod's hostname. The runtime image ran a real two-turn
-  conversation under it, with an S3 store and a real model.
-- **In k3s** (the cluster runs v1.37.1), the runtime pod therefore needs
-  that profile as a `Localhost` seccomp profile, installed on every node
-  under `/var/lib/kubelet/seccomp/`. It also needs `procMount: Unmasked`,
-  which Kubernetes allows only together with `hostUsers: false`. A user
-  namespace for the pod is also what makes the wider profile safe: root in
-  the pod is an unprivileged user on the node. The chart's DaemonSet
-  `seccomp-profiles` copies the profile to
-  `/var/lib/kubelet/seccomp/<namespace>/agent.json` on every node.
-  Tested on the cluster on 2026-11-27 (k3s v1.37.1 in k3d, kernel 7.3.6):
-  the runtime image with the Deployment's exact pod spec (uid 10001, no
-  capabilities, read-only root, `hostUsers: false`, the `Localhost`
-  profile from the DaemonSet, `procMount: Unmasked`) passes every sandbox
-  test. The pod's root is an idmapped overlay, and the sandbox gets its own
-  `/proc`.
-- **Memory on the cluster.** `/sys/fs/cgroup` is read-only in the pod, so
-  `SANDBOX_CGROUP` stays empty and there is no limit per sandbox, only the
-  pod's. By default the kubelet puts each container in one OOM group, so
-  one sandbox filling the pod's memory would kill the runtime and every
-  turn in it. The nodes therefore run the kubelet with
-  `singleProcessOOMKill: true` (`infra/cluster/k3d-*.yaml`, a drop-in in
-  `kubelet.conf.d`): the kernel kills the largest process, which is the
-  sandbox's. Tested in the dev pod: a 7GB allocation against the 6GiB
-  limit was killed (exit 137) and the runtime kept serving.
 
 ## Workspace
 
@@ -347,42 +310,6 @@ ended never reaches the next one (404 then):
 
 The console's button is Pause, and pressed again while pausing, Stop.
 
-## The ShopNexus API from the sandbox
-
-Decided 2026-11-27. The model reads and changes ShopNexus data through the
-server's REST API, not tools written for the agent: the console's
-endpoints, their checks and their audit serve the agent too, and the MCP
-server goes.
-
-- **The `shopnexus` tools** are the operations this turn may call, which
-  the broker lists from the server when the turn starts
-  (`GET /v1/console/agent/operations`, with each operation's answer
-  schema) and calls as REST (`tools.HTTP` with a `tools.Catalog`). The
-  source is configured in the umbrella's `infra/stack/agent/sources.yaml`
-  (`SOURCES_FILE`); den has no code of its own for it. The model runs them as
-  `shopnexus <op> name=value ...` or with one JSON object ("Tool sources
-  and secrets"). Nothing needs a new build when the API changes.
-- **Capabilities.** Each console operation in the server's OpenAPI names
-  one, `x-capability` (`tickets.read`, `accounts.suspend`, ...), or `none`
-  for what an agent never calls (sign-in, members, settings, the agent's
-  own endpoints). An agent (the console's agent settings) holds a set of
-  capabilities; a turn may call an operation when its agent holds the
-  capability and the staff member's role allows the route. Parameters are
-  not looked at; the handler's own checks (a record the member may not see
-  is 404) still apply.
-- **The turn token** is minted per turn, stored hashed with the turn, and
-  valid while the turn runs and until its deadline. The broker adds it; the
-  sandbox never sees it.
-- **Every change waits for approval.** An operation that is not a GET has a
-  side effect: called with a turn token it does not run but becomes an
-  approval request (202, with its id), which a staff member approves or
-  rejects in the console. Approving runs the stored request as that staff
-  member, through the same handler. The CLI marks these operations
-  `[approval]`, and the harness tells the model to gather first and ask for
-  the changes together near the end. It is a leaning, not a rule.
-- **Calls are recorded**: every call with a turn token, with the turn, the
-  operation and the ids in its path.
-
 ## Tool sources and secrets
 
 Decided 2026-11-30. Tool sources are built (2026-11-30); secrets are not.
@@ -401,7 +328,7 @@ one adapter, not the core.
   sends `{tool, arguments}` to the broker, and the broker calls the
   source's handler with the source's credentials. The command knows no
   HTTP: splitting the input into path, query and body is the HTTP
-  source's job (`tools.HTTP`), in the broker, so the model sees one
+  source's job (`source.HTTP`), in the broker, so the model sees one
   input object, as with MCP. It is in the broker rather than the server
   because the server's gate and approvals work on REST calls (an approval
   is a stored method and path), which stay as they are. The server checks
@@ -416,7 +343,7 @@ one adapter, not the core.
   console operations the section is about 6KB. Input is
   one JSON object, as an argument or on stdin; top-level scalar fields may
   instead be given as `name=value`, coerced by the schema, never mixed with
-  JSON. Input is checked with `validate.go`, in the same words a native
+  JSON. Input is checked with `agent/validate.go`, in the same words a native
   call gets, on stderr with exit 1. Output is the structured result, as
   compact JSON. It must match `outputSchema`; a result that does not is a
   bug in the tool, reported as an error that names it, and logged.
@@ -428,12 +355,12 @@ one adapter, not the core.
   call (a refused call is an error the model reads).
 - **Approval** stays as it is: a call that changes something waits for a
   person.
-- **HTTP sources** (`tools.HTTP`) list their operations through a
-  `Lister`. `tools.OpenAPISpec` reads an OpenAPI 3 document (JSON or YAML,
+- **HTTP sources** (`source.HTTP`) list their operations through a
+  `Lister`. `source.OpenAPISpec` reads an OpenAPI 3 document (JSON or YAML,
   from the API, a file or bytes): one tool per operationId, path and query
   parameters plus the fields of a JSON body, the first 2xx JSON response
   as the result schema, local `$ref`s inlined, 3.0's `nullable` mapped. An
-  operation whose body is not JSON is left out. `tools.Catalog` is den's
+  operation whose body is not JSON is left out. `source.Catalog` is den's
   own format (`{"operations": [...]}`), for an API that decides per caller
   which operations to offer, as ShopNexus's does. `x-den-approval: true`
   (or a catalog's `approval`) only labels a tool `[approval]`: den holds no
@@ -541,119 +468,11 @@ Later: skills the agent writes itself (a procedure it learned), live only
 once a person approves them, since a skill outlives the conversation and
 injected text could otherwise persist.
 
-## Server-side work (separate from this repository)
-
-- `x-capability` on every console operation, and a test that none lacks it.
-- The turn token and its middleware on the console routes; approvals and
-  their console endpoints; `GET /v1/console/agent/operations`.
-- The turn caller: calls `POST /v1/turns`, stores each `step` event's
-  messages (the conversation's history is those messages, in order), turns
-  the events into the console's live events, and drives pause, stop, steer
-  and resume through the runtime. One conversation runs one turn at a time;
-  the runtime's lock is per process.
-- List filters on the REST API where the MCP tools had one-off reads
-  (orders, listings and tickets of an account), and removing the MCP
-  server, the old run protocol, steps, sources, documents, ask_user,
-  blocks and skills. They come back later, built on this.
-
-## Deployment
-
-The image (`Dockerfile`) is also the sandbox's system: bwrap mounts its
-`/usr` into every sandbox, so the toolchain there is the model's. The
-runtime reads its settings from the environment:
-
-| Variable | Meaning |
-|---|---|
-| `LISTEN` | address, `:8080` |
-| `AGENT_KEY` | the key the server sends |
-| `MODEL_BASE_URL` | the OpenAI-compatible endpoint (Bifrost) |
-| `MODEL`, `MODEL_API_KEY` | the model and key for a turn that names none; empty in the stacks |
-| `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_SECURE` | Garage, `garage:3900` |
-| `WORKSPACE_BUCKET`, `WORKSPACE_CACHE`, `WORKSPACE_MAX_BYTES`, `WORKSPACE_EXPIRE_DAYS` | `agent-workspaces`, `/var/lib/agent/workspaces`, 1GB, 7 (the harness section names it) |
-| `SOURCES_FILE` | the tool sources, a YAML file (see "Tool sources and secrets"); unset means none |
-| `SKILLS_BUCKET`, `SKILLS_DIR`, `SKILLS_CACHE` | the skill store: a bucket on the same S3, or a local directory of bundles; unset means no skills. The cache is `/var/lib/agent/skills` |
-| `SKILLS_MAX_BYTES`, `SKILLS_MAX_UNPACKED_BYTES`, `SKILLS_MAX_ENTRIES`, `SKILLS_MAX_CATALOG_BYTES` | a bundle's limits, 256MB, 1GB and 10000, and the bytes of skill descriptions in the system prompt, 8KB |
-| `PACKAGE_PROXY` | `host:port` of package-proxy; unset means no package installs |
-| `SANDBOX_CGROUP`, `SANDBOX_MEMORY_BYTES`, `SANDBOX_PIDS`, `SANDBOX_CPUS` | per-sandbox limits; 2GB, 512, 2 |
-| `SANDBOX_READ_ONLY` | more host paths for the sandbox, `:`-separated |
-| `MAX_TURNS`, `TURN_MAX_DEADLINE` | 16, `30m` |
-
-CI (`.github/workflows/build.yml`) pushes `ghcr.io/den-agent/harness`
-(`:main`, `:sha-<commit>`). A tag `vX.Y.Z` on a commit main built tags
-that image `:X.Y.Z`, without a rebuild. ShopNexus treats den as an image
-from outside: dev follows `:main` (Argo CD Image Updater), prod pins a den
-release in the umbrella's `values-prod.yaml`, by hand; the umbrella's
-release leaves it alone.
-
-In the umbrella, following its rule that compose and the cluster stay in
-step:
-
-- **Shared settings**: `infra/stack/env/agent.env` (compose's
-  `env_file`, the chart's `.Files.Get`) and
-  `infra/stack/package-proxy/config.yaml`. Garage answers as
-  `garage:3900` in both, so `S3_ENDPOINT` is in `agent.env`. The server's
-  address and the keys differ, so they are in compose's `x-agent-env-*`
-  blocks and in `templates/agent.yaml`.
-- **compose**: `agent-*`, `package-proxy-*` and
-  `objectstore-init-agent-*` in each stack, the runtime with
-  `security_opt: [seccomp=./infra/stack/seccomp/agent.json,
-  systempaths=unconfined]`.
-- **chart**: `templates/agent.yaml` (one pod, `Recreate`, the
-  `Localhost` profile with `procMount: Unmasked` and `hostUsers: false`,
-  `WORKSPACE_CACHE` an `emptyDir`), `templates/package-proxy.yaml`, the job
-  `objectstore-init-agent-workspaces`, NetworkPolicies `to-agent`
-  and `to-package-proxy`, and the Secret `agent-secrets`
-  (`cmd/seal`). All of it is off until `agent.enabled`.
-
-**Settings.** Every limit is a field of the library's config (`skills.Store`,
-`runtime.Config`, `workspace.Limits`), 0 meaning its default; `cmd/agent`
-fills them from the environment. None comes with a turn: a limit is the
-operator's, and a caller that could send one could lift it.
-
-## Status
-
-Built and tested (`go test -race ./...`, the eval, the image end to end
-with an S3 store and a real model, and the compose dev stack: a turn through
-Bifrost that installed an npm package through package-proxy, then a
-second turn on a recreated container; and the dev cluster: a turn that
-installed npm and PyPI packages through package-proxy):
-
-- the loop with the `Stop` values above, the loop check, redaction, and
-  saving long output; `ToolError`, the step limit, the final-step note, the
-  omission of old results and the refusal of large results are gone
-- `Message.Context`, the append-only view and its golden file
-- the sandbox: bash with state between calls, write, edit, timeouts,
-  background processes, loopback forwards, close, cgroup limits
-- the workspace store against Garage (2026-11-28): local cache by ETag,
-  download on another pod, expiry, size cap, safe pack and unpack
-- tool sources (2026-11-30): `agent-tool` under each source's name, the
-  broker (input and output checked, the token added outside the sandbox),
-  `tools.HTTP` with a catalog against the server's real one (every schema
-  compiles) or an OpenAPI 3 document, the sources file, the `<tools>`
-  section
-- skills (2026-11-30): the store (S3 and a directory, hash checked, cached
-  per digest, unpacking capped), the frontmatter checks, the mount at `/skills`, the
-  `<skills>` catalog with its cap, `den-requires`; the eval scenarios
-  `skill_read_when_fits` and `skill_left_when_not`
-- the runtime: the API, SSE, the lock, slots, the deadline, egress to the package proxy
-  (npm, PyPI and Go installs tested), the model and key per turn, the
-  harness section
-- the compose services, the chart templates (helm unittest), the
-  workspaces bucket job
-- the eval: the schema and error scenarios through the loop, and three
-  sandbox scenarios through the runtime (saved output searched, a failure
-  seen through a pipe, a background server), the edit scenarios in two
-  arms. Decisions measured with it and every run's numbers:
-  [docs/runs.md](docs/runs.md); the latest check of the whole suite is the
-  last `D-suite` run there
-
-Not built yet:
-
-- prod (`agent.enabled` is on in dev only)
-- everything in "Server-side work"
-- skill dependency environments ("Skills"), and a skills bucket in the stacks
-- an MCP source, secret placeholders and the egress proxy ("Tool sources and secrets")
-
 ## Open questions
 
 - Compaction, for when `context_full` becomes common. Left for later.
+- Memory: what an agent keeps across conversations. It would be a store
+  beside the workspace and the skills (its own package, `memory/`), with
+  the same questions: who owns it (the agent, the user, the caller), what
+  the model sees of it in the prompt, and how it reaches the sandbox.
+  Left for later.

@@ -30,7 +30,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/den-agent/harness/tools"
+	"github.com/den-agent/harness/source"
 )
 
 func main() {
@@ -61,31 +61,31 @@ func client() *http.Client {
 	}
 }
 
-func run(source string, args []string, stdin io.Reader, out io.Writer, c *http.Client) error {
-	if source == "agent-tool" {
+func run(cmd string, args []string, stdin io.Reader, out io.Writer, c *http.Client) error {
+	if cmd == "agent-tool" {
 		return errors.New("agent-tool runs as the command of a tool source, under the source's name")
 	}
-	b := broker{c: c, source: source}
+	b := broker{c: c, source: cmd}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || (args[0] == "help" && len(args) == 1) {
 		list, err := b.tools()
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Tools of %s (%s help <tool> shows one). ? marks an optional field, [] a list, {} an object, =a|b its values, =1..50 its range; → the shape of the result.\n", source, source)
+		fmt.Fprintf(out, "Tools of %s (%s help <tool> shows one). ? marks an optional field, [] a list, {} an object, =a|b its values, =1..50 its range; → the shape of the result.\n", cmd, cmd)
 		for _, t := range list {
-			fmt.Fprintln(out, tools.Line(t))
+			fmt.Fprintln(out, source.Line(t))
 		}
 		return nil
 	}
 	if args[0] == "help" {
 		if len(args) != 2 {
-			return fmt.Errorf("usage: %s help <tool>", source)
+			return fmt.Errorf("usage: %s help <tool>", cmd)
 		}
 		t, err := b.tool(args[1])
 		if err != nil {
 			return err
 		}
-		help(out, source, t)
+		help(out, cmd, t)
 		return nil
 	}
 	input, err := b.input(args[0], args[1:], stdin)
@@ -102,8 +102,8 @@ func run(source string, args []string, stdin io.Reader, out io.Writer, c *http.C
 	return err
 }
 
-func help(out io.Writer, source string, t tools.Tool) {
-	fmt.Fprintf(out, "%s %s: %s\n", source, t.Name, strings.TrimSpace(t.Summary))
+func help(out io.Writer, cmd string, t source.Tool) {
+	fmt.Fprintf(out, "%s %s: %s\n", cmd, t.Name, strings.TrimSpace(t.Summary))
 	if t.Approval {
 		fmt.Fprintln(out, "A change: it is not done when the command returns, but waits for a person's approval.")
 	}
@@ -160,7 +160,7 @@ func (b broker) input(tool string, args []string, stdin io.Reader) ([]byte, erro
 		return nil, err
 	}
 	types := map[string]string{}
-	for _, f := range tools.FieldsOf(t.InputSchema) {
+	for _, f := range source.FieldsOf(t.InputSchema) {
 		types[f.Name] = f.Type
 	}
 	var buf bytes.Buffer
@@ -226,13 +226,13 @@ func (b broker) url(parts ...string) string {
 	return u
 }
 
-func (b broker) tools() ([]tools.Tool, error) {
+func (b broker) tools() ([]source.Tool, error) {
 	data, err := b.do(http.MethodGet, b.url(), nil)
 	if err != nil {
 		return nil, err
 	}
 	var v struct {
-		Tools []tools.Tool `json:"tools"`
+		Tools []source.Tool `json:"tools"`
 	}
 	if err := json.Unmarshal(data, &v); err != nil {
 		return nil, fmt.Errorf("list the tools: %w", err)
@@ -240,17 +240,17 @@ func (b broker) tools() ([]tools.Tool, error) {
 	return v.Tools, nil
 }
 
-func (b broker) tool(name string) (tools.Tool, error) {
+func (b broker) tool(name string) (source.Tool, error) {
 	list, err := b.tools()
 	if err != nil {
-		return tools.Tool{}, err
+		return source.Tool{}, err
 	}
 	for _, t := range list {
 		if t.Name == name {
 			return t, nil
 		}
 	}
-	return tools.Tool{}, fmt.Errorf("%s has no tool %q; run %s to list its tools", b.source, name, b.source)
+	return source.Tool{}, fmt.Errorf("%s has no tool %q; run %s to list its tools", b.source, name, b.source)
 }
 
 func (b broker) call(tool string, input []byte) ([]byte, error) {

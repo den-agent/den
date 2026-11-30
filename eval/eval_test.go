@@ -35,10 +35,10 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/den-agent/harness"
+	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/openai"
-	"github.com/den-agent/harness/runtime"
 	"github.com/den-agent/harness/sandbox"
+	"github.com/den-agent/harness/server"
 	"github.com/den-agent/harness/skills"
 )
 
@@ -66,11 +66,11 @@ type scenario struct {
 	sandbox bool
 	files   map[string]string
 	// sandboxTools, if set, are the sandbox tools the turn offers
-	// (runtime.Config.Tools); nil offers all of them.
+	// (server.Config.Tools); nil offers all of them.
 	sandboxTools []string
 	// sources are the turn's tool sources, each one a command in the
 	// sandbox.
-	sources []runtime.Source
+	sources []server.Source
 	// skills are the turn's skills. Each maps a name to the files in its
 	// directory, including SKILL.md.
 	skills map[string]map[string]string
@@ -343,7 +343,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 			return agent.Result{}, nil, nil, err
 		}
 	}
-	cfg := runtime.Config{Model: model, Store: localStore(root), Sources: sc.sources, Tools: sc.sandboxTools}
+	cfg := server.Config{Model: model, Store: localStore(root), Sources: sc.sources, Tools: sc.sandboxTools}
 	if len(sc.sources) > 0 {
 		cmd, err := agentTool()
 		if err != nil {
@@ -365,18 +365,18 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		}
 		cfg.Skills = &skills.Store{Fetch: skills.Dir(bundles), Cache: filepath.Join(root, "skills")}
 	}
-	srv, err := runtime.New(cfg)
+	srv, err := server.New(cfg)
 	if err != nil {
 		return agent.Result{}, nil, nil, err
 	}
-	body, _ := json.Marshal(runtime.TurnRequest{ConversationID: "conv", Instructions: instructions, History: history, Skills: refs})
+	body, _ := json.Marshal(server.TurnRequest{ConversationID: "conv", Instructions: instructions, History: history, Skills: refs})
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/turns", bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		return agent.Result{}, nil, nil, fmt.Errorf("status %d: %s", w.Code, w.Body)
 	}
-	var result runtime.TurnResult
+	var result server.TurnResult
 	for _, block := range strings.Split(w.Body.String(), "\n\n") {
 		name, data, _ := strings.Cut(block, "\ndata: ")
 		switch strings.TrimPrefix(name, "event: ") {

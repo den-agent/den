@@ -44,7 +44,7 @@ func TestRuns(t *testing.T) {
 		known[r.id] = true
 	}
 	// Every run id cited anywhere in the docs must exist.
-	for _, file := range append(glob(t, "adr/*/*.md"), "../ARCHITECTURE.md", "../README.md", "../checklist.md") {
+	for _, file := range append(glob(t, "adr/*/*.md"), "../ARCHITECTURE.md", "../README.md", "checklist.md", "deploy.md", "../examples/shopnexus.md") {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			continue

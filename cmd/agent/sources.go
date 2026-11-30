@@ -12,8 +12,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/den-agent/harness/runtime"
-	"github.com/den-agent/harness/tools"
+	"github.com/den-agent/harness/server"
+	"github.com/den-agent/harness/source"
 )
 
 // sourcesFile is the file SOURCES_FILE names: the tool sources every turn
@@ -45,14 +45,14 @@ type sourceConfig struct {
 var placeholder = regexp.MustCompile(`\{([a-z_]+)\}`)
 
 // turnValues are the placeholders a header may use.
-var turnValues = map[string]func(runtime.TurnRequest) string{
-	"token":           func(t runtime.TurnRequest) string { return t.Token },
-	"conversation_id": func(t runtime.TurnRequest) string { return t.ConversationID },
-	"turn_id":         func(t runtime.TurnRequest) string { return t.TurnID },
+var turnValues = map[string]func(server.TurnRequest) string{
+	"token":           func(t server.TurnRequest) string { return t.Token },
+	"conversation_id": func(t server.TurnRequest) string { return t.ConversationID },
+	"turn_id":         func(t server.TurnRequest) string { return t.TurnID },
 }
 
 // loadSources reads a sources file.
-func loadSources(path string) ([]runtime.Source, error) {
+func loadSources(path string) ([]server.Source, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -74,7 +74,7 @@ func loadSources(path string) ([]runtime.Source, error) {
 	if err := dec.Decode(&f); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	var out []runtime.Source
+	var out []server.Source
 	for _, c := range f.Sources {
 		s, err := c.source()
 		if err != nil {
@@ -85,10 +85,10 @@ func loadSources(path string) ([]runtime.Source, error) {
 	return out, nil
 }
 
-func (c sourceConfig) source() (runtime.Source, error) {
+func (c sourceConfig) source() (server.Source, error) {
 	base, err := url.Parse(c.Base)
 	if err != nil || base.Scheme == "" || base.Host == "" {
-		return runtime.Source{}, fmt.Errorf("base %q: want an absolute URL", c.Base)
+		return server.Source{}, fmt.Errorf("base %q: want an absolute URL", c.Base)
 	}
 	given := 0
 	for _, v := range []string{c.OpenAPI, c.OpenAPIFile, c.Catalog} {
@@ -96,23 +96,23 @@ func (c sourceConfig) source() (runtime.Source, error) {
 			given++
 		}
 	}
-	var list tools.Lister
+	var list source.Lister
 	switch {
 	case given != 1:
-		return runtime.Source{}, errors.New("give one of openapi, openapi_file and catalog")
+		return server.Source{}, errors.New("give one of openapi, openapi_file and catalog")
 	case c.Catalog != "":
 		if len(c.Include) > 0 {
-			return runtime.Source{}, errors.New("include works with openapi and openapi_file only")
+			return server.Source{}, errors.New("include works with openapi and openapi_file only")
 		}
-		list = tools.Catalog(c.Catalog)
+		list = source.Catalog(c.Catalog)
 	default:
-		list = tools.OpenAPISpec{Path: c.OpenAPI, File: c.OpenAPIFile, Include: c.Include}
+		list = source.OpenAPISpec{Path: c.OpenAPI, File: c.OpenAPIFile, Include: c.Include}
 	}
 	token := false
 	for name, value := range c.Headers {
 		for _, m := range placeholder.FindAllStringSubmatch(value, -1) {
 			if turnValues[m[1]] == nil {
-				return runtime.Source{}, fmt.Errorf("header %s: unknown placeholder {%s}", name, m[1])
+				return server.Source{}, fmt.Errorf("header %s: unknown placeholder {%s}", name, m[1])
 			}
 			token = token || m[1] == "token"
 		}
@@ -122,13 +122,13 @@ func (c sourceConfig) source() (runtime.Source, error) {
 		timeout = 2 * time.Minute
 	}
 	client := &http.Client{Timeout: timeout}
-	return runtime.Source{Name: c.Name, Token: token, Open: func(t runtime.TurnRequest) tools.Source {
+	return server.Source{Name: c.Name, Token: token, Open: func(t server.TurnRequest) source.Source {
 		h := http.Header{}
 		for name, value := range c.Headers {
 			h.Set(name, placeholder.ReplaceAllStringFunc(value, func(m string) string {
 				return turnValues[m[1:len(m)-1]](t)
 			}))
 		}
-		return &tools.HTTP{Client: client, Base: base, Header: h, List: list}
+		return &source.HTTP{Client: client, Base: base, Header: h, List: list}
 	}}, nil
 }

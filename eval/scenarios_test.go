@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 
-	"github.com/den-agent/harness"
+	"github.com/den-agent/harness/agent"
 )
 
 // orderStatus gets its enum from TypeSchemas, the same way the ShopNexus

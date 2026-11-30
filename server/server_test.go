@@ -1,4 +1,4 @@
-package runtime
+package server
 
 import (
 	"bufio"
@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/den-agent/harness"
+	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/sandbox"
 	"github.com/den-agent/harness/skills"
-	"github.com/den-agent/harness/tools"
+	"github.com/den-agent/harness/source"
 )
 
 // toolCommand is the path of agent-tool, built for the tests and mounted
@@ -78,12 +78,12 @@ func fakeServer(t *testing.T) (*httptest.Server, func() http.Header) {
 // shopnexus returns the API at server as the shopnexus source, built the
 // same way cmd/agent builds it.
 func shopnexus(server string) Source {
-	return Source{Name: "shopnexus", Token: true, Open: func(t TurnRequest) tools.Source {
+	return Source{Name: "shopnexus", Token: true, Open: func(t TurnRequest) source.Source {
 		base, _ := url.Parse(server)
 		h := http.Header{}
 		h.Set("Authorization", "Bearer "+t.Token)
 		h.Set("X-Agent-Conversation", t.ConversationID)
-		return &tools.HTTP{Base: base, List: tools.Catalog("/v1/console/agent/operations"), Header: h}
+		return &source.HTTP{Base: base, List: source.Catalog("/v1/console/agent/operations"), Header: h}
 	}}
 }
 

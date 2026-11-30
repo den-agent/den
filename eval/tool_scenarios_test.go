@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/den-agent/harness/runtime"
-	"github.com/den-agent/harness/tools"
+	"github.com/den-agent/harness/server"
+	"github.com/den-agent/harness/source"
 )
 
 // shop is an in-memory tool source shaped like the ShopNexus API. It has 60
@@ -48,8 +48,8 @@ var openCarrier = func() int {
 	return n
 }()
 
-func (shop) Tools(context.Context) ([]tools.Tool, error) {
-	return []tools.Tool{
+func (shop) Tools(context.Context) ([]source.Tool, error) {
+	return []source.Tool{
 		{Name: "listTickets", Summary: "The ticket queue, newest first.",
 			InputSchema:  json.RawMessage(`{"type":"object","properties":{"status":{"type":"string","enum":["open","resolved"]},"kind":{"type":"string","enum":["carrier","refund","account","other"]},"limit":{"type":"integer","minimum":1,"maximum":50}},"required":["status"],"additionalProperties":false}`),
 			OutputSchema: json.RawMessage(`{"type":"object","required":["items"],"properties":{"items":{"type":"array","items":{"type":"object"}},"total":{"type":"integer"}}}`)},
@@ -88,7 +88,7 @@ func (shop) Call(_ context.Context, tool string, input json.RawMessage) (json.Ra
 	return nil, fmt.Errorf("no tool %s", tool)
 }
 
-var shopSource = []runtime.Source{{Name: "shopnexus", Open: func(runtime.TurnRequest) tools.Source { return shop{} }}}
+var shopSource = []server.Source{{Name: "shopnexus", Open: func(server.TurnRequest) source.Source { return shop{} }}}
 
 var dashFlag = regexp.MustCompile(`shopnexus \w+[^|;&\n]* --\w`)
 

@@ -1,9 +1,9 @@
-// Package runtime is the agent runtime service. The caller sends
+// Package server is den's turn service. The caller sends
 // POST /v1/turns once per turn. For each turn the runtime restores the
 // conversation's workspace, starts a sandbox, runs the agent loop and
 // streams events back over SSE. It then kills the sandbox and saves the
 // workspace. Nothing is kept in memory between turns.
-package runtime
+package server
 
 import (
 	"context"
@@ -21,7 +21,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/den-agent/harness"
+	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/sandbox"
 	"github.com/den-agent/harness/skills"
 	"github.com/den-agent/harness/workspace"
@@ -149,7 +149,7 @@ func (t *running) close() {
 // New checks cfg, fills in defaults and returns a Server.
 func New(cfg Config) (*Server, error) {
 	if (cfg.Model == nil && cfg.NewModel == nil) || cfg.Store == nil {
-		return nil, errors.New("runtime: Model or NewModel, and Store, are required")
+		return nil, errors.New("server: Model or NewModel, and Store, are required")
 	}
 	if cfg.MaxTurns <= 0 {
 		cfg.MaxTurns = 16
@@ -173,7 +173,7 @@ func New(cfg Config) (*Server, error) {
 		cfg.Tools = []string{"bash", "write", "edit"}
 	}
 	if !slices.Contains(cfg.Tools, "bash") || slices.ContainsFunc(cfg.Tools, func(n string) bool { return n != "bash" && n != "write" && n != "edit" }) {
-		return nil, fmt.Errorf("runtime: tools %v: want bash, and optionally write and edit", cfg.Tools)
+		return nil, fmt.Errorf("server: tools %v: want bash, and optionally write and edit", cfg.Tools)
 	}
 	if cfg.MaxCatalogBytes <= 0 {
 		cfg.MaxCatalogBytes = 8 << 10

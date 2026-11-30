@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/den-agent/harness"
+	"github.com/den-agent/harness/agent"
 )
 
 // Model calls an OpenAI-compatible Chat Completions API.

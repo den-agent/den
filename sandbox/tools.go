@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/den-agent/harness"
+	"github.com/den-agent/harness/agent"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 

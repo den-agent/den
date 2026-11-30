@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/den-agent/harness"
+	"github.com/den-agent/harness/agent"
 )
 
 // MaybeSupervise checks whether this process was started as a sandbox

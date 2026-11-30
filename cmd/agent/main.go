@@ -19,10 +19,10 @@ import (
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 
-	"github.com/den-agent/harness"
+	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/openai"
-	"github.com/den-agent/harness/runtime"
 	"github.com/den-agent/harness/sandbox"
+	"github.com/den-agent/harness/server"
 	"github.com/den-agent/harness/skills"
 	"github.com/den-agent/harness/workspace"
 )
@@ -128,9 +128,9 @@ func run(log *slog.Logger) error {
 	if ro := os.Getenv("SANDBOX_READ_ONLY"); ro != "" {
 		sb.ReadOnly = strings.Split(ro, ":")
 	}
-	var ms []runtime.Mirror
+	var ms []server.Mirror
 	if up := os.Getenv("PACKAGE_PROXY"); up != "" {
-		ms = append(ms, runtime.PackageProxy(up))
+		ms = append(ms, server.PackageProxy(up))
 	}
 	var skillStore *skills.Store
 	if b, d := os.Getenv("SKILLS_BUCKET"), os.Getenv("SKILLS_DIR"); b != "" || d != "" {
@@ -144,7 +144,7 @@ func run(log *slog.Logger) error {
 			skillStore.Fetch = skills.S3(client, b)
 		}
 	}
-	var sources []runtime.Source
+	var sources []server.Source
 	if f := os.Getenv("SOURCES_FILE"); f != "" {
 		if sources, err = loadSources(f); err != nil {
 			return fmt.Errorf("SOURCES_FILE: %w", err)
@@ -161,7 +161,7 @@ func run(log *slog.Logger) error {
 	if defaultModel != "" {
 		model = newModel("", "")
 	}
-	srv, err := runtime.New(runtime.Config{
+	srv, err := server.New(server.Config{
 		Model:           model,
 		NewModel:        newModel,
 		Store:           store,
