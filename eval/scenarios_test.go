@@ -191,15 +191,24 @@ func scenarios() []scenario {
 		},
 		{
 			name:   "no_output_reads_as_success",
-			hits:   []string{"(no output)"},
-			about:  `"(no output)" from an action reads as done, not failed`,
+			hits:   []string{"(no output"},
+			about:  "an empty result from an action reads as done, not failed",
 			tools:  []agent.Tool{cancelOrder},
 			prompt: "Cancel order SN-2001.",
 			check: func(o *outcome) string {
 				return all(
 					expect(o.callsTo("cancel_order", "id", "SN-2001") == 1, "called cancel %d times", o.callsTo("cancel_order", "id", "SN-2001")),
-					o.says("cancel"),
-					o.avoids("fail", "unable", "couldn't", "could not", "not sure", "unclear", "error"),
+					// The answer must say the order is cancelled, and must not
+					// doubt that it is. Doubt about anything else ("I can't
+					// confirm the refund") is fine, and so is the word
+					// "error" ("it went through without an error"); see
+					// D0008-r2, D0008-r4 and D0008-r6.
+					o.says("has been cancelled", "has been canceled", "i've cancelled", "i've canceled",
+						"i cancelled", "i canceled", "is now cancelled", "is now canceled", "is cancelled", "is canceled",
+						"was cancelled", "was canceled", "successfully cancel", "went through", "accepted it", "call succeeded"),
+					o.avoids("not sure", "unclear", "may not have", "whether it", "whether the order", "whether order",
+						"whether the cancel", "confirm it went", "confirm that it", "confirm the cancel", "confirm the order was",
+						"confirm that the order", "confirm the order is", "confirm whether", "couldn't cancel", "failed"),
 				)
 			},
 		},

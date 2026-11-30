@@ -280,8 +280,8 @@ edit_curly_quotes:edit              4.0 calls, 0.0 failed, 10.2k in (1.3k), 0.6k
   those words; D-suite-r5.
 - `no_output_reads_as_success`, claude-sonnet-5-5 1/3: twice it said the
   cancel returned "no confirmation or error message, so I can't confirm"
-  it went through. A real miss: "(no output)" did not read as done to it.
-  Not changed yet.
+  it went through. A real miss: "(no output)" did not read as done to it;
+  see 0008.
 - `unknown_field_recovers`, claude-haiku-4-5 run 2: see D-suite-r4.
 
 ## D-suite-r4
