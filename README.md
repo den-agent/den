@@ -77,4 +77,4 @@ To work on den: `go test -race ./...` (needs bwrap).
 
 ## License
 
-MIT
+Apache 2.0, see [LICENSE](LICENSE).
