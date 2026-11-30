@@ -115,8 +115,8 @@ control.
    before it plus what is new, so the provider's prompt cache keeps working.
    That rules out omitting old results, rewriting old messages, and adding
    context to a message without storing it. The one exception is reasoning:
-   only the tool loop in progress sends it back, which costs one re-read of
-   the last turn. In the end-to-end test, the second turn of a conversation
+   only the tool loop in progress sends it back (a steer does not end the
+   loop), which costs one re-read of the last turn. In the end-to-end test, the second turn of a conversation
    read 4,659 of its 5,110 input tokens from the cache.
 2. **Turn context is stored.** A user message has a `context` field (the
    time, the staff member, the shop). The server sets it and stores it, and

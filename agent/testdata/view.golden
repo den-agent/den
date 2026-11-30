@@ -142,3 +142,10 @@ question 3
 [call c3] echo {"text":"x"}
 === tool c3
 short result
+=== user
+only shipped ones
+=== assistant
+[reasoning] thinking after the steer
+[call c4] echo {"text":"y"}
+=== tool c4
+shipped result

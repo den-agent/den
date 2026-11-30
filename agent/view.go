@@ -6,21 +6,25 @@ package agent
 //
 //   - A user message's Context is put in a <context> block before its
 //     Content. Context is stored, so the block is identical on every turn.
-//   - Reasoning is sent back only for assistant messages after the last
-//     user message, which is the tool loop still in progress. Providers
-//     that want reasoning sent back only need it there. This is the one
-//     way a view can differ from an earlier request: the previous turn's
-//     reasoning is dropped once a new turn starts.
+//   - Reasoning is sent back only for the tool loop still in progress:
+//     the assistant messages after the user message that started it.
+//     Providers that want reasoning sent back only need it there, and
+//     some (Anthropic's, with thinking) refuse a tool loop without it. A
+//     user message that comes right after tool results is a steer, or a
+//     new message after a turn that was paused or stopped; the loop goes
+//     on through it. This is the one way a view can differ from an earlier
+//     request: the previous loop's reasoning is dropped once a new one
+//     starts.
 //
 // Nothing else is changed, left out or added.
 
 func view(history []Message) []Message {
 	out := make([]Message, len(history))
 	copy(out, history)
-	lastUser := -1
+	start := -1 // the user message that started the loop in progress
 	for i := len(out) - 1; i >= 0; i-- {
-		if out[i].Role == RoleUser {
-			lastUser = i
+		if out[i].Role == RoleUser && (i == 0 || out[i-1].Role != RoleTool) {
+			start = i
 			break
 		}
 	}
@@ -29,7 +33,7 @@ func view(history []Message) []Message {
 		switch {
 		case m.Role == RoleUser && m.Context != "":
 			m.Content, m.Context = withContext(m.Context, m.Content), ""
-		case m.Role == RoleAssistant && i < lastUser:
+		case m.Role == RoleAssistant && i < start:
 			m.Reasoning = ""
 		}
 	}

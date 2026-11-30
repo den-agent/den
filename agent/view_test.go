@@ -32,7 +32,7 @@ func golden(t *testing.T, name, got string) {
 
 // A three-turn history whose last turn is in the middle of a tool loop.
 // Every user message carries its context, and only the loop in progress
-// keeps its reasoning. Nothing else changes, no matter how long or old the
+// keeps its reasoning, a steer in it included. Nothing else changes, no matter how long or old the
 // history is.
 func TestViewGolden(t *testing.T) {
 	big := strings.Repeat("order line\n", 100)
@@ -49,7 +49,12 @@ func TestViewGolden(t *testing.T) {
 	history = append(history, turn(1, big, false)...)
 	history = append(history, turn(2, "get order: pq: connection refused", true)...)
 	history = append(history, turn(3, "short result", false)...)
-	history = history[:len(history)-1] // turn 3 is in the middle of a tool loop
+	// Turn 3 is in the middle of a tool loop, with a steer in it.
+	history = append(history[:len(history)-1],
+		Message{Role: RoleUser, Content: "only shipped ones"},
+		Message{Role: RoleAssistant, Reasoning: "thinking after the steer", ToolCalls: []ToolCall{{ID: "c4", Name: "echo", Input: `{"text":"y"}`}}},
+		Message{Role: RoleTool, ToolCallID: "c4", Content: "shipped result"},
+	)
 
 	a, _ := newAgent(t, Config{Instructions: "You are ShopNexus's console assistant.\nAnswer in Vietnamese."}, "ok")
 	got := a.View(Turn{History: history})
