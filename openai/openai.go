@@ -1,5 +1,5 @@
-// Package openai is an agent.Model for OpenAI-compatible Chat Completions
-// APIs: Bifrost, DeepSeek, OpenRouter, OpenAI and the like.
+// Package openai provides an agent.Model for OpenAI-compatible Chat
+// Completions APIs, such as Bifrost, DeepSeek, OpenRouter and OpenAI.
 package openai
 
 import (
@@ -17,14 +17,17 @@ import (
 	"github.com/shopnexus/agent"
 )
 
+// Model calls an OpenAI-compatible Chat Completions API.
 type Model struct {
-	BaseURL    string // up to /chat/completions, e.g. http://bifrost:8080/v1 or https://api.deepseek.com
+	BaseURL    string // the URL before /chat/completions, e.g. http://bifrost:8080/v1 or https://api.deepseek.com
 	APIKey     string
 	Model      string
-	Extra      map[string]any // more request fields, e.g. {"temperature": 0.2}
+	Extra      map[string]any // extra request fields, e.g. {"temperature": 0.2}
 	HTTPClient *http.Client   // nil means http.DefaultClient
 }
 
+// Stream sends req as a streaming chat completion. It implements
+// agent.Model.
 func (m *Model) Stream(ctx context.Context, req agent.Request, delta func(agent.Delta)) (agent.Response, error) {
 	body := map[string]any{
 		"model":          m.Model,
@@ -50,8 +53,8 @@ func (m *Model) Stream(ctx context.Context, req agent.Request, delta func(agent.
 	return readStream(resp.Body, delta)
 }
 
-// post sends the request, retrying twice on 429, 5xx and network errors.
-// It retries only before any of the stream is read.
+// post sends the request. On a 429, a 5xx or a network error it retries up
+// to twice. It only retries before any of the stream has been read.
 func (m *Model) post(ctx context.Context, data []byte) (*http.Response, error) {
 	client := m.HTTPClient
 	if client == nil {
@@ -103,10 +106,10 @@ func (m *Model) post(ctx context.Context, data []byte) (*http.Response, error) {
 	return nil, lastErr
 }
 
-// contextFull tells a request that is too long for the model's context
-// window from other errors. Providers word it differently; these are the
-// wordings of OpenAI, DeepSeek, Anthropic's compatible API, Gemini's and
-// vLLM, and Bifrost passes them through.
+// contextFull reports whether an error response means the request is too
+// long for the model's context window. Providers word this differently.
+// The phrases below cover OpenAI, DeepSeek, Anthropic's compatible API,
+// Gemini's compatible API and vLLM; Bifrost passes them through as is.
 func contextFull(status int, body []byte) bool {
 	if status != http.StatusBadRequest && status != http.StatusRequestEntityTooLarge {
 		return false
@@ -251,8 +254,9 @@ func readStream(r io.Reader, delta func(agent.Delta)) (agent.Response, error) {
 				delta(agent.Delta{Text: d.Content, Reasoning: r})
 			}
 			for _, tc := range d.ToolCalls {
-				// Fragments of one call share an index; a fragment without
-				// one belongs to a new call if it has an id, else the last.
+				// Fragments of the same call share an index. A fragment
+				// without an index starts a new call if it has an ID, and
+				// otherwise belongs to the last call.
 				var call *agent.ToolCall
 				if tc.Index != nil {
 					call = byIndex[*tc.Index]
@@ -289,7 +293,7 @@ func readStream(r io.Reader, delta func(agent.Delta)) (agent.Response, error) {
 	msg.Content = text.String()
 	msg.Reasoning = reasoning.String()
 	for i, c := range calls {
-		if c.ID == "" { // ids must stay unique across the whole history
+		if c.ID == "" { // IDs must stay unique across the whole history
 			c.ID = fmt.Sprintf("call_%d_%d", time.Now().UnixNano(), i)
 		}
 		msg.ToolCalls = append(msg.ToolCalls, *c)

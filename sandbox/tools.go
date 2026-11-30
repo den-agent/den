@@ -30,7 +30,7 @@ type editInput struct {
 	NewText string `json:"new_text" jsonschema:"Text to put in its place"`
 }
 
-// Tools returns bash, write and edit, working in this sandbox.
+// Tools returns the bash, write and edit tools, which run in this sandbox.
 func (s *Sandbox) Tools() []agent.Tool {
 	bash := agent.NewTool("bash",
 		"Run a bash script in the sandbox. It starts in the directory the last script ended in, with the variables it exported. "+

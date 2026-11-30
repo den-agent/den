@@ -30,9 +30,10 @@ func golden(t *testing.T, name, got string) {
 	}
 }
 
-// A three-turn history, the last one mid tool loop. Every user message
-// carries its context; only the loop in progress keeps its reasoning;
-// nothing else changes, however long or old.
+// A three-turn history whose last turn is in the middle of a tool loop.
+// Every user message carries its context, and only the loop in progress
+// keeps its reasoning. Nothing else changes, no matter how long or old the
+// history is.
 func TestViewGolden(t *testing.T) {
 	big := strings.Repeat("order line\n", 100)
 	turn := func(n int, result string, isErr bool) []Message {
@@ -48,14 +49,14 @@ func TestViewGolden(t *testing.T) {
 	history = append(history, turn(1, big, false)...)
 	history = append(history, turn(2, "get order: pq: connection refused", true)...)
 	history = append(history, turn(3, "short result", false)...)
-	history = history[:len(history)-1] // turn 3 is mid tool loop
+	history = history[:len(history)-1] // turn 3 is in the middle of a tool loop
 
 	a, _ := newAgent(t, Config{Instructions: "You are ShopNexus's console assistant.\nAnswer in Vietnamese."}, "ok")
 	got := a.View(Turn{History: history})
 	golden(t, "view", Render(got))
 
-	// Append-only: the view of a longer history starts with the view of the
-	// shorter one, apart from reasoning before the new user message.
+	// Append-only: the view of a longer history starts with the view of
+	// the shorter one, except for reasoning before the new user message.
 	next := a.View(Turn{History: append(slices.Clone(history), Message{Role: RoleAssistant, Content: "answer 3"}, User("question 4"))})
 	for i, m := range got.Messages {
 		m.Reasoning = ""

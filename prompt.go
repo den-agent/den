@@ -5,10 +5,11 @@ import (
 	"strings"
 )
 
-// systemPrompt is the caller's Instructions, then the tools' Guidelines under
-// <rules>. Tool descriptions are not repeated here: the model gets them once,
-// with the tool definitions. It depends on configuration alone, so it is the
-// same on every turn and stays in the provider's prompt cache.
+// systemPrompt builds the system prompt: the caller's Instructions, then
+// the tools' Guidelines under <rules>. Tool descriptions are not repeated
+// here because the model already gets them with the tool definitions. The
+// prompt depends only on configuration, so it is the same on every turn
+// and stays in the provider's prompt cache.
 func systemPrompt(instructions string, tools []Tool) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(instructions))

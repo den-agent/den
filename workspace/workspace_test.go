@@ -123,7 +123,8 @@ func TestExtractStaysInside(t *testing.T) {
 	}
 }
 
-// Against a real S3 store, with a bucket the key may write:
+// TestStore runs against a real S3 store, with a bucket the key can write
+// to:
 //
 //	WORKSPACE_TEST_S3=host:3900 WORKSPACE_TEST_BUCKET=... WORKSPACE_TEST_KEY=... WORKSPACE_TEST_SECRET=... go test ./workspace
 func TestStore(t *testing.T) {
@@ -150,16 +151,16 @@ func TestStore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Same pod, next turn: the local copy is used, cache and all.
+	// Same pod, next turn: the local copy is used, including the cache.
 	if dir, err := s.Open(ctx, "conv-1"); err != nil || list(t, dir) != ".cache/ .cache/x=cache a.txt=one" {
 		t.Fatalf("cached: %v %q", err, list(t, dir))
 	}
-	// Another pod: downloaded, without the cache.
+	// Another pod: the workspace is downloaded, without the cache.
 	other := &Store{Client: client, Bucket: s.Bucket, Cache: t.TempDir()}
 	if dir, err := other.Open(ctx, "conv-1"); err != nil || list(t, dir) != "a.txt=one" {
 		t.Fatalf("downloaded: %v %q", err, list(t, dir))
 	}
-	// The other pod saves a change; the first pod's copy is now stale.
+	// The other pod saves a change, so the first pod's copy is now stale.
 	os.WriteFile(filepath.Join(other.dir("conv-1"), "a.txt"), []byte("two"), 0o644)
 	if err := other.Save(ctx, "conv-1"); err != nil {
 		t.Fatal(err)
@@ -167,7 +168,7 @@ func TestStore(t *testing.T) {
 	if dir, err := s.Open(ctx, "conv-1"); err != nil || list(t, dir) != "a.txt=two" {
 		t.Fatalf("stale: %v %q", err, list(t, dir))
 	}
-	// Expired (gone from the bucket): an empty workspace.
+	// Expired (removed from the bucket): the workspace is empty.
 	client.RemoveObject(ctx, s.Bucket, "conv-1.tar.zst", minio.RemoveObjectOptions{})
 	if dir, err := s.Open(ctx, "conv-1"); err != nil || list(t, dir) != "" {
 		t.Fatalf("expired: %v %q", err, list(t, dir))

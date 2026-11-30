@@ -1,6 +1,6 @@
 // Package agent is a stateless agent loop. The caller owns the
-// conversation: every Run gets the whole history and returns only the
-// messages that turn added, for the caller to store.
+// conversation: each Run receives the whole history and returns only the
+// messages that turn added. Storing them is up to the caller.
 package agent
 
 import (
@@ -12,25 +12,27 @@ import (
 	"strings"
 )
 
+// Config configures an Agent.
 type Config struct {
 	Model        Model
-	Instructions string // required: the whole system prompt but for the tools' Guidelines
-	Tools        []Tool // the only tools the model gets; none by default
+	Instructions string // required: the whole system prompt except the tools' Guidelines
+	Tools        []Tool // the only tools the model can call; none by default
 
-	// MaxOutput is the most bytes of a tool result the model reads inline;
-	// 0 means 4KB. A longer result goes to SaveOutput, and the model reads
-	// where it is and its first and last lines. With no SaveOutput, the
-	// model reads the whole result.
+	// MaxOutput is the largest tool result, in bytes, that the model sees
+	// in full. 0 means 4KB. A longer result is passed to SaveOutput, and the
+	// model sees where it was saved plus its first and last lines. If
+	// SaveOutput is nil, the model always sees the whole result.
 	MaxOutput  int
 	SaveOutput func(ctx context.Context, call ToolCall, output string) (path string, err error)
 
-	// OnRequest, when set, sees every request just before it goes to the
-	// model, to log or inspect exactly what the model reads.
+	// OnRequest, if set, is called with every request just before it is
+	// sent to the model. Use it to log or inspect exactly what the model
+	// sees.
 	OnRequest func(Request)
 }
 
-// Agent holds configuration only, so one Agent serves any number of
-// concurrent turns.
+// Agent holds only configuration, so one Agent can serve any number of
+// turns at the same time.
 type Agent struct {
 	cfg     Config
 	system  string
@@ -40,6 +42,7 @@ type Agent struct {
 	names   []string
 }
 
+// New checks cfg and returns an Agent built from it.
 func New(cfg Config) (*Agent, error) {
 	if cfg.Model == nil {
 		return nil, errors.New("agent: Config.Model is nil")
@@ -79,25 +82,27 @@ func New(cfg Config) (*Agent, error) {
 
 // Turn is the input of one Run.
 type Turn struct {
-	// History is the whole conversation, ending with a user message or tool
-	// results. Run does not change it. A history that ends with tool
-	// results continues a turn that was paused or stopped.
+	// History is the whole conversation. It must end with a user message or
+	// with tool results, and Run does not modify it. A history that ends
+	// with tool results resumes a turn that was paused or stopped.
 	History []Message
-	// Between, when set, is called before each model call, so after every
-	// tool call of the step before has finished. The messages it returns
-	// (a staff member's steer, as user messages) join the history there;
-	// pause ends the turn with StopPaused, after adding them.
+	// Between, if set, is called before each model call, after all tool
+	// calls of the previous step have finished. The messages it returns
+	// (for example a steer from the user, as user messages) are added to the
+	// history at that point. If pause is true, the turn ends with
+	// StopPaused after those messages are added.
 	//
-	// It is called once more, with answered true, when the model has just
-	// answered (or been cut short) instead of calling a tool: messages it
-	// returns then go on the turn, which calls the model again, so a steer
-	// that came while the model wrote is not lost. When it returns none the
-	// turn ends, and the caller should take no more.
+	// It is also called with answered set to true when the model has just
+	// answered (or was cut short) instead of calling a tool. If it returns
+	// messages then, they are added and the model is called again, so a
+	// steer that arrived while the model was writing is not lost. If it
+	// returns none, the turn ends and the caller should accept no more
+	// messages for it.
 	Between func(answered bool) (add []Message, pause bool)
 }
 
-// View returns the request the turn's first model call sends. Use it to
-// see, test or snapshot exactly what the model reads.
+// View returns the request that the turn's first model call would send.
+// Use it to inspect, test or snapshot exactly what the model sees.
 func (a *Agent) View(t Turn) Request { return a.request(t.History) }
 
 func (a *Agent) request(history []Message) Request {
@@ -109,13 +114,14 @@ const (
 	EventText       = "text"        // Delta
 	EventReasoning  = "reasoning"   // Delta
 	EventToolCall   = "tool_call"   // ToolCallID, Tool, Input
-	EventToolResult = "tool_result" // ToolCallID, Tool, Output (what the model read), IsError, Err (more for the logs)
+	EventToolResult = "tool_result" // ToolCallID, Tool, Output (what the model sees), IsError, Err (extra detail for logs)
 	EventStep       = "step"        // Messages: what this step added, ready to store
-	EventStepFailed = "step_failed" // Err: the model call failed; drop the text and reasoning streamed since the last step
+	EventStepFailed = "step_failed" // Err: the model call failed; discard the text and reasoning streamed since the last step
 )
 
 // Event is one thing that happened during a turn. It marshals to JSON, so a
-// caller can forward it over SSE or a queue; Err is for logs, not for users.
+// caller can forward it over SSE or a queue. Err is meant for logs, not for
+// users.
 type Event struct {
 	Type       string    `json:"type"`
 	Delta      string    `json:"delta,omitempty"`
@@ -128,37 +134,38 @@ type Event struct {
 	Messages   []Message `json:"messages,omitempty"`
 }
 
-// Why a turn ended without an error. Every one of them leaves a valid
-// history: the next turn can follow it.
+// Stop reasons: why a turn ended without an error. Each of them leaves a
+// valid history that the next turn can continue from.
 const (
 	StopDone        = "done"         // the model answered
 	StopLength      = "length"       // the output token limit cut the last answer short
 	StopDeadline    = "deadline"     // the context's deadline passed
 	StopCancelled   = "cancelled"    // the context was cancelled
 	StopPaused      = "paused"       // Between asked to pause; the history ends with the last step's results
-	StopStopped     = "stopped"      // the context was cancelled with ErrStopped: a staff member interrupted the turn
-	StopLoop        = "loop"         // the same calls gave the same results loopSteps steps in a row
+	StopStopped     = "stopped"      // the context was cancelled with ErrStopped: a person interrupted the turn
+	StopLoop        = "loop"         // the same calls returned the same results loopSteps steps in a row
 	StopContextFull = "context_full" // the history no longer fits the model's context window
-	StopBudget      = "budget"       // the model gateway refused the call: the caller's budget is spent
+	StopBudget      = "budget"       // the model gateway refused the call because the caller's budget is spent
 )
 
-// loopSteps is how many identical steps in a row make a loop.
+// loopSteps is how many identical steps in a row count as a loop.
 const loopSteps = 3
 
+// Result is the outcome of one Run.
 type Result struct {
 	Messages []Message // the messages this turn added, in order
 	Usage    Usage
 	Stop     string
 }
 
-// Run runs one turn: it calls the model, runs the tools it asks for, and
-// repeats until the model answers without calling a tool. There is no step
-// limit; the context's deadline and the loop check end a runaway turn.
-// emit, which may be nil, receives events as they happen.
+// Run runs one turn. It calls the model, runs the tools the model asks for,
+// and repeats until the model answers without calling a tool. There is no
+// step limit; a runaway turn is ended by the context's deadline or by the
+// loop check. emit, which may be nil, receives events as they happen.
 //
-// Run returns an error only when a model call fails for another reason
-// than the context. Result then still holds every step that finished, so
-// the caller can store them and the history stays valid.
+// Run returns an error only when a model call fails for a reason other than
+// the context. Even then, Result holds every step that finished, so the
+// caller can store them and the history stays valid.
 func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, error) {
 	var res Result
 	if len(t.History) == 0 {
@@ -263,17 +270,17 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 	}
 }
 
-// ErrContextFull is what a Model's error wraps when the request does not fit
-// the model's context window.
+// ErrContextFull is wrapped by a Model's error when the request does not
+// fit the model's context window.
 var ErrContextFull = errors.New("the conversation no longer fits the model's context window")
 
-// ErrBudgetSpent is what a Model's error wraps when the model gateway
+// ErrBudgetSpent is wrapped by a Model's error when the model gateway
 // refuses the call because the caller's budget is spent (HTTP 402).
 var ErrBudgetSpent = errors.New("the model budget is spent")
 
-// ErrStopped is the cause a caller cancels a turn's context with when a
-// staff member interrupts it: Run then ends with StopStopped, and a running
-// command reads that it was stopped.
+// ErrStopped is the cause to cancel a turn's context with when a person
+// interrupts the turn. Run then ends with StopStopped, and a command that is
+// still running reports that it was stopped.
 var ErrStopped = errors.New("a staff member stopped the turn")
 
 func ctxStop(ctx context.Context) string {
@@ -288,8 +295,9 @@ func ctxStop(ctx context.Context) string {
 	return ""
 }
 
-// runTool runs one call and returns what the model reads, whether that is
-// an error, and more detail for the logs (a panic's stack).
+// runTool runs one tool call. It returns what the model will see, whether
+// that is an error, and extra detail for the logs (such as a panic's
+// stack).
 func (a *Agent) runTool(ctx context.Context, call ToolCall) (out string, isErr bool, detail string) {
 	t, ok := a.tools[call.Name]
 	if !ok {
@@ -327,8 +335,8 @@ func (a *Agent) runTool(ctx context.Context, call ToolCall) (out string, isErr b
 
 type callIDKey struct{}
 
-// CallID returns the id of the tool call a tool's Run is answering, such as
-// to name a file after it.
+// CallID returns the ID of the tool call that a tool's Run is handling.
+// A tool can use it, for example, to name a file after the call.
 func CallID(ctx context.Context) string {
 	id, _ := ctx.Value(callIDKey{}).(string)
 	return id

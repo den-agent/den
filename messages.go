@@ -5,10 +5,10 @@ import (
 	"strings"
 )
 
-// Every sentence this package puts in front of the model is in this file.
-// Everything else the model reads comes from the caller: Instructions, tool
+// This file holds every piece of text this package shows the model.
+// Everything else the model sees comes from the caller: Instructions, tool
 // descriptions, schemas, tool results and errors. The sandbox package keeps
-// its own sentences in its messages.go.
+// its own text in its messages.go.
 
 const msgNoOutput = "(no output)"
 
@@ -29,10 +29,11 @@ func withContext(context, content string) string {
 	return "<context>\n" + strings.TrimSpace(context) + "\n</context>\n\n" + content
 }
 
-// SavedOutput is what the model reads in place of an output too long to
-// show: where the whole of it is, how big it is, and its first and last
-// lines, since a failure usually shows at the end. head and tail may be
-// empty; they overlap nothing.
+// SavedOutput is what the model sees instead of an output that is too long
+// to show. It says where the full output was saved and how big it is, and
+// shows its first and last lines (the end matters because that is usually
+// where a failure shows up). head and tail may be empty, and they should
+// not overlap.
 func SavedOutput(path string, size, lines int, head, tail string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "[output is %s, %d lines: saved to %s]\n", kb(size), lines, path)
@@ -48,8 +49,8 @@ func SavedOutput(path string, size, lines int, head, tail string) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-// Input problems, as the second half of msgInvalidInput. The wording of
-// each schema problem comes from the validator (see validate.go).
+// Input problems, used as the second half of msgInvalidInput. The wording
+// of each schema problem comes from the validator (see validate.go).
 
 const (
 	msgNotJSONObject = "it must be a JSON object"

@@ -1,17 +1,18 @@
 package agent
 
-// The view is what the model reads of the stored history on one call. It
-// only ever adds to what the model read before, so the provider's prompt
-// cache keeps working:
+// The view is the form of the stored history that the model sees on one
+// call. Each view only adds to what the model saw before, so the
+// provider's prompt cache keeps working:
 //
-//   - A user message's Context goes in a <context> block in front of its
-//     Content. It is stored, so the block reads the same on every turn.
-//   - Reasoning goes back only for assistant messages after the last user
-//     message, the tool loop in progress. Providers that need thinking sent
-//     back need it only there. This is the one place an earlier request
-//     differs: the last turn's reasoning drops out once a new turn starts.
+//   - A user message's Context is put in a <context> block before its
+//     Content. Context is stored, so the block is identical on every turn.
+//   - Reasoning is sent back only for assistant messages after the last
+//     user message, which is the tool loop still in progress. Providers
+//     that want reasoning sent back only need it there. This is the one
+//     way a view can differ from an earlier request: the previous turn's
+//     reasoning is dropped once a new turn starts.
 //
-// Nothing else is changed, omitted or added.
+// Nothing else is changed, left out or added.
 
 func view(history []Message) []Message {
 	out := make([]Message, len(history))

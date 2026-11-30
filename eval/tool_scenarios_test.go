@@ -11,8 +11,9 @@ import (
 	"github.com/shopnexus/agent/tools"
 )
 
-// shop is a tool source in memory, shaped like the ShopNexus API: 60
-// tickets, 9 of them open and about a carrier; replies wait for approval.
+// shop is an in-memory tool source shaped like the ShopNexus API. It has 60
+// tickets, 9 of which are open and about a carrier. Replies wait for
+// approval.
 type shop struct{}
 
 type ticket struct {
@@ -36,7 +37,7 @@ var tickets = func() []ticket {
 	return out
 }()
 
-// openCarrier is the answer to "how many open carrier tickets".
+// openCarrier is the correct answer to "how many open carrier tickets".
 var openCarrier = func() int {
 	n := 0
 	for _, t := range tickets {

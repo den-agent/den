@@ -14,7 +14,8 @@ const list = `{"tools": [{"name": "listOrders", "summary": "List orders.",
   "inputSchema": {"type": "object", "properties": {"status": {"type": "string"}, "limit": {"type": "integer"}, "paid": {"type": "boolean"}, "ids": {"type": "array"}}},
   "outputSchema": {"type": "object", "properties": {"orders": {"type": "array"}}}}]}`
 
-// fake is the broker: it lists one tool and echoes a call's input.
+// fake stands in for the broker. It lists one tool and echoes back a
+// call's input.
 func fake(t *testing.T) (*http.Client, *[]string) {
 	t.Helper()
 	var calls []string

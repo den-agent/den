@@ -20,9 +20,10 @@ import (
 	"github.com/shopnexus/agent"
 )
 
-// MaybeSupervise runs the supervisor and exits when the process was started
-// as one. Call it first thing in main (and in TestMain), since the sandbox
-// runs the runtime's own binary as its supervisor.
+// MaybeSupervise checks whether this process was started as a sandbox
+// supervisor. If so, it runs the supervisor and exits; otherwise it
+// returns. Call it first thing in main (and in TestMain), because the
+// sandbox runs the runtime's own binary as its supervisor.
 func MaybeSupervise() {
 	if len(os.Args) < 3 || os.Args[1] != superviseArg {
 		return
@@ -84,24 +85,25 @@ func supervise(s setup, in io.Reader, out io.Writer) error {
 	}
 }
 
-// prelude runs before each command: back to the directory and environment
-// the last command ended with, pipefail on, and on the way out, whatever
-// way the command exits, the new directory and environment saved. The
-// command runs through eval, so bash names its errors "bash: line N", with
-// the command's own line numbers.
+// prelude runs before each command. It restores the directory and
+// environment the previous command ended with and turns on pipefail. It
+// also sets a trap so that however the command exits, its final directory
+// and environment are saved for the next one. The command runs through
+// eval, so bash reports errors as "bash: line N" using the command's own
+// line numbers.
 const prelude = `[ -f ` + stateDir + `/env ] && . ` + stateDir + `/env; ` +
 	`cd -- "$(cat ` + stateDir + `/cwd 2>/dev/null || echo ` + Workspace + `)" 2>/dev/null || cd ` + Workspace + `; ` +
 	`trap '__s=$?; pwd > ` + stateDir + `/cwd; export -p > ` + stateDir + `/env; exit $__s' EXIT; ` +
-	`set -o pipefail; __c=$(< ` + stateDir + `/cmd); eval "$__c"` // one line, so eval's line numbers are the command's
+	`set -o pipefail; __c=$(< ` + stateDir + `/cmd); eval "$__c"` // kept on one line so eval's line numbers match the command's
 
 func run(req request, maxInline int) (reply, error) {
 	if err := os.WriteFile(stateDir+"/cmd", []byte(req.Command), 0o600); err != nil {
 		return reply{}, err
 	}
 	path := outPath(req.Name)
-	// The command's stdout and stderr go straight to a file, in order. A
-	// pipe would keep Wait waiting for any background process the command
-	// starts; with a file, Wait returns when bash exits.
+	// The command's stdout and stderr go straight to one file, in order.
+	// With a pipe, Wait would also wait for any background process the
+	// command starts. With a file, Wait returns as soon as bash exits.
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|os.O_EXCL, 0o644)
 	if err != nil {
 		return reply{}, err
@@ -109,7 +111,7 @@ func run(req request, maxInline int) (reply, error) {
 	cmd := exec.Command("bash", "--noprofile", "--norc", "-c", prelude)
 	cmd.Dir = Workspace
 	cmd.Stdout, cmd.Stderr = f, f
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // its own group, so a timeout kills its children too
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // own process group, so a timeout also kills its children
 	if err := cmd.Start(); err != nil {
 		f.Close()
 		os.Remove(path)
@@ -135,8 +137,9 @@ func run(req request, maxInline int) (reply, error) {
 	return rep, describe(path, maxInline, &rep)
 }
 
-// describe fills in the output: whole when it fits maxInline, and the file
-// is then removed; otherwise the file stays and rep says where it is.
+// describe fills in the command's output in rep. If the output fits in
+// maxInline, rep gets all of it and the file is removed. Otherwise the file
+// is kept and rep says where it is, with an excerpt.
 func describe(path string, maxInline int, rep *reply) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -193,7 +196,8 @@ func describe(path string, maxInline int, rep *reply) error {
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
 
-// outPath is a new file in OutDir named after the tool call.
+// outPath returns the path of a new file in OutDir, named after the tool
+// call.
 func outPath(name string) string {
 	name = strings.Trim(unsafeName.ReplaceAllString(name, "_"), "._")
 	if name == "" {
@@ -209,8 +213,8 @@ func outPath(name string) string {
 	}
 }
 
-// resolve makes path absolute against the directory the last command ended
-// in, as the model's next command would see it.
+// resolve makes path absolute, relative to the directory the last command
+// ended in. That is how the model's next command would see it.
 func resolve(path string) string {
 	if filepath.IsAbs(path) {
 		return filepath.Clean(path)
@@ -252,8 +256,9 @@ func edit(path, old, new string) (string, error) {
 }
 
 // forward listens on a loopback port inside the sandbox and passes each
-// connection to a unix socket that the runtime serves outside. This is the
-// sandbox's only way out: it has no network of its own.
+// connection on to a unix socket that the runtime serves outside. The
+// sandbox has no network of its own, so this is how it reaches the
+// outside.
 func forward(f Forward) error {
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", f.Port))
 	if err != nil {
@@ -280,7 +285,7 @@ func forward(f Forward) error {
 	return nil
 }
 
-// pipe copies both ways until both directions are done.
+// pipe copies data in both directions until both are done.
 func pipe(a, b net.Conn) {
 	done := make(chan struct{}, 2)
 	cp := func(dst, src net.Conn) {

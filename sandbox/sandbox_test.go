@@ -62,14 +62,14 @@ func TestBash(t *testing.T) {
 		{"echo hi", "hi\n[exit code 0]"},
 		{"true", "[exit code 0]"},
 		{"echo out; echo err >&2; exit 3", "out\nerr\n[exit code 3]"},
-		// pipefail, and stderr is not in the pipe
+		// pipefail is on, and stderr does not go into the pipe
 		{"ls /nope | sort", "ls: cannot access '/nope': No such file or directory\n[exit code 2]"},
 		{"nope_cmd", "bash: line 1: nope_cmd: command not found\n[exit code 127]"},
-		// directory and exported variables carry over; plain variables do not
+		// the directory and exported variables carry over; plain variables do not
 		{"mkdir -p a/b && cd a/b && export X=1 && Y=2", "[exit code 0]"},
 		{`pwd; echo "$X-$Y"`, "/workspace/a/b\n1-\n[exit code 0]"},
 		{"cd /workspace; exit 0", "[exit code 0]"},
-		// the sandbox: no network, no host home, read-only system
+		// the sandbox has no network, no host home, and a read-only system
 		{"curl -sS -m 2 http://1.1.1.1 >/dev/null 2>&1 || echo no network", "no network\n[exit code 0]"},
 		{"ls " + os.Getenv("HOME") + " 2>&1 | head -1", "ls: cannot access '" + os.Getenv("HOME") + "': No such file or directory\n[exit code 2]"},
 		{"touch /usr/x 2>&1; true", "touch: cannot touch '/usr/x': Read-only file system\n[exit code 0]"},
@@ -97,7 +97,8 @@ func TestLongOutputIsSaved(t *testing.T) {
 	if err != nil || len(data) != 23898 {
 		t.Fatalf("saved file: %d bytes, %v", len(data), err)
 	}
-	// The next one gets its own file; short output leaves none behind.
+	// The next long output gets its own file, and a short output leaves no
+	// file behind.
 	bash(t, tools, "seq 1 5000")
 	bash(t, tools, "echo short")
 	if names, _ := filepath.Glob(filepath.Join(ws, ".agent/out/*")); len(names) != 2 {
@@ -107,7 +108,7 @@ func TestLongOutputIsSaved(t *testing.T) {
 
 func TestBackgroundAndTimeout(t *testing.T) {
 	_, tools := start(t, Config{})
-	// A background server lives on between commands.
+	// A background server keeps running between commands.
 	got := bash(t, tools, "python3 -m http.server 8765 >/tmp/srv.log 2>&1 &\nsleep 0.5; echo started")
 	if got != "started\n[exit code 0]" {
 		t.Fatalf("start: %q", got)
@@ -196,7 +197,8 @@ func TestCancel(t *testing.T) {
 	}
 }
 
-// Needs a cgroup v2 directory this process may write, such as under
+// TestCgroup needs a cgroup v2 directory this process can write to, for
+// example by running it under
 //
 //	systemd-run --user --scope -p Delegate=yes env SANDBOX_TEST_CGROUP=1 go test -run Cgroup
 func TestCgroup(t *testing.T) {
@@ -225,7 +227,8 @@ func TestCgroup(t *testing.T) {
 	}
 }
 
-// A command is on PATH after the system's, and its program sees its name.
+// A command comes after the system's on PATH, and its program receives the
+// command name as argv[0].
 func TestCommands(t *testing.T) {
 	_, tools := start(t, Config{Commands: map[string]string{"hello": "/usr/bin/bash", "ls": "/usr/bin/false"}})
 	out := bash(t, tools, `hello -c 'echo "$0 says hi"'; ls -d /workspace`)

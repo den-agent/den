@@ -19,23 +19,25 @@ import (
 	"github.com/shopnexus/agent/tools"
 )
 
-// Source is a tool source every turn gets: one command in the sandbox,
-// named Name, whose subcommands are the source's tools.
+// Source is a tool source that every turn gets. It appears in the sandbox
+// as one command, named Name, whose subcommands are the source's tools.
 type Source struct {
 	Name string
-	// Token says the source needs the turn's token; a turn without one is
-	// refused.
+	// Token means the source needs the turn's token. A turn without a
+	// token is refused.
 	Token bool
-	// Open makes the source of a turn, which may carry the turn's token.
+	// Open creates the source for one turn. The source may use the turn's
+	// token.
 	Open func(turn TurnRequest) tools.Source
 }
 
-// DefaultToolCommand is where agent-tool (cmd/agent-tool) is in the
-// sandbox, in the runtime's image.
+// DefaultToolCommand is the path of agent-tool (cmd/agent-tool) inside the
+// sandbox, as installed in the runtime's image.
 const DefaultToolCommand = "/usr/local/bin/agent-tool"
 
-// toolSocket is the broker's socket in the sandbox's SocketDir, and
-// toolSocketEnv the variable that tells agent-tool where it is.
+// toolSocket is the name of the broker's socket in the sandbox's
+// SocketDir. toolSocketEnv is the environment variable that tells
+// agent-tool where to find it.
 const (
 	toolSocket    = "tools.sock"
 	toolSocketEnv = "AGENT_TOOLS_SOCKET"
@@ -43,12 +45,14 @@ const (
 
 var sourceName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
-// systemPath is the sandbox's PATH before its own commands, as on the host,
-// whose /usr the sandbox mounts.
+// systemPath is the part of the sandbox's PATH that comes before its own
+// commands. It matches the host, since the sandbox mounts the host's /usr.
 var systemPath = []string{"/usr/local/go/bin", "/usr/local/bin", "/usr/bin", "/bin"}
 
-// checkSources refuses a source whose name is not a plain command name or
-// is a command the sandbox has already, which it would never reach.
+// checkSources rejects a source whose name is not a plain command name. It
+// also rejects a name the sandbox already has as a command, since the
+// system command would come first on PATH and the source could never be
+// reached.
 func checkSources(sources []Source) error {
 	seen := map[string]bool{}
 	for _, s := range sources {
@@ -71,7 +75,7 @@ func checkSources(sources []Source) error {
 	return nil
 }
 
-// opened is a turn's source with its tools, listed once.
+// opened is a source opened for one turn, with its tools listed once.
 type opened struct {
 	name    string
 	source  tools.Source
@@ -124,12 +128,12 @@ func (o *opened) find(name string) (tools.Tool, bool) {
 
 // toolBroker serves agent-tool on a unix socket:
 //
-//	GET  /v1/sources/{source}               {"tools": [...]}
-//	POST /v1/sources/{source}/tools/{tool}  the input; answers the result
+//	GET  /v1/sources/{source}               returns {"tools": [...]}
+//	POST /v1/sources/{source}/tools/{tool}  takes the input, returns the result
 //
-// It checks the input against the tool's schema, calls the source outside
-// the sandbox, and checks the result against the output schema. An error
-// is text/plain: what agent-tool prints for the model.
+// It checks the input against the tool's input schema, calls the source
+// outside the sandbox, and checks the result against the output schema. An
+// error is returned as text/plain, which agent-tool prints for the model.
 func toolBroker(path string, sources []*opened, log *slog.Logger) (func(), error) {
 	ln, err := net.Listen("unix", path)
 	if err != nil {
@@ -210,9 +214,10 @@ func cmpOr(a, b string) string {
 	return b
 }
 
-// toolsSection is the system prompt's part about the turn's tools, after
-// the harness. It depends on the sources' tools alone, so it reads the
-// same on every turn of a conversation whose tools stay the same.
+// toolsSection returns the system prompt's section about the turn's tools,
+// which comes after the harness section. It depends only on the sources'
+// tools, so it is the same on every turn of a conversation as long as the
+// tools do not change.
 func toolsSection(sources []*opened) string {
 	if len(sources) == 0 {
 		return ""
@@ -247,8 +252,8 @@ func toolsSection(sources []*opened) string {
 	return b.String()
 }
 
-// example is a source, its first tool with a required field, and that
-// field, for the section's examples.
+// example picks a source, its first tool that has a required field, and
+// that field, for the examples in the tools section.
 func example(sources []*opened) (cmd, tool, field string) {
 	cmd, tool, field = sources[0].name, "<tool>", "field"
 	for _, o := range sources {
@@ -266,7 +271,7 @@ func example(sources []*opened) (cmd, tool, field string) {
 	return cmd, tool, field
 }
 
-// What the broker tells the model, through agent-tool.
+// Messages the broker shows the model, through agent-tool.
 
 func msgNoSource(name string) string {
 	return fmt.Sprintf("no tool source %q in this conversation", name)

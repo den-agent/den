@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// Every sentence this package puts in front of the model is in this file,
-// apart from the tools' descriptions in tools.go.
+// This file holds every piece of text this package shows the model,
+// except for the tool descriptions in tools.go.
 
 func msgExit(code int) string { return fmt.Sprintf("[exit code %d]", code) }
 
@@ -16,8 +16,8 @@ func msgTimedOut(after time.Duration) string {
 
 const msgCancelled = "[killed: the turn ended]"
 
-// msgStopped is what a command killed by a staff member's stop reads like;
-// the turn may go on when they resume it.
+// msgStopped is what the model sees for a command that was killed because
+// a person stopped the turn. The turn may continue later if it is resumed.
 const msgStopped = "[killed: a staff member stopped the turn]"
 
 func msgWrote(n int, path string) string { return fmt.Sprintf("wrote %d bytes to %s", n, path) }

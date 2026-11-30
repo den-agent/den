@@ -15,18 +15,19 @@ import (
 	"golang.org/x/text/message"
 )
 
-// Input is checked with a full JSON Schema validator. Its error kinds carry
-// their own wording ("missing property 'id'", "value must be one of 'a',
-// 'b'"), so no case is written by hand here: every problem is that wording,
-// placed at its field.
+// Tool input is checked with a full JSON Schema validator. The validator's
+// errors already come with readable text ("missing property 'id'", "value
+// must be one of 'a', 'b'"), so no cases are hand-written here. Each
+// problem is the validator's text, labeled with the field it applies to.
 
 var english = message.NewPrinter(language.English)
 
-// maxProblems caps how many problems one result lists.
+// maxProblems is the most problems listed in one result.
 const maxProblems = 5
 
-// inputSchema is a compiled tool schema plus its top-level property order,
-// which puts the problems in the order the model reads the schema.
+// inputSchema is a compiled tool schema plus the order of its top-level
+// properties. The order is used to list problems in the same order the
+// model sees the fields in the schema.
 type inputSchema struct {
 	schema *jsonschema.Schema
 	order  map[string]int
@@ -74,12 +75,13 @@ func propertyOrder(schema []byte) map[string]int {
 	return order
 }
 
-// Schema checks JSON against a JSON Schema and words what is wrong as a
-// tool call's input problems are worded, so a tool reached another way (a
-// command in the sandbox) reads the same to the model as a native one.
+// Schema checks JSON against a JSON Schema and describes any problems in
+// the same words used for a tool call's input. That way a tool reached some
+// other way (such as a command in the sandbox) looks the same to the model
+// as a native tool.
 type Schema struct{ s *inputSchema }
 
-// CompileSchema compiles schema; name only labels it in errors.
+// CompileSchema compiles schema. name is only used to label it in errors.
 func CompileSchema(name string, schema []byte) (*Schema, error) {
 	s, err := compileSchema(name, schema)
 	if err != nil {
@@ -88,9 +90,10 @@ func CompileSchema(name string, schema []byte) (*Schema, error) {
 	return &Schema{s}, nil
 }
 
-// CheckInput returns what the model reads when input breaks the input
-// schema of tool, "invalid input for <tool>: <problems>", or "" when it
-// fits. Input must be a JSON object; a nil Schema accepts any object.
+// CheckInput checks input against the input schema of tool. If it does not
+// match, it returns the message the model sees: "invalid input for <tool>:
+// <problems>". If it matches, it returns "". input must be a JSON object; a
+// nil Schema accepts any object.
 func (s *Schema) CheckInput(tool, input string) string {
 	var is *inputSchema
 	if s != nil {
@@ -102,8 +105,9 @@ func (s *Schema) CheckInput(tool, input string) string {
 	return ""
 }
 
-// CheckValue returns every way the JSON value v breaks the schema, or ""
-// when it fits. Unlike an input, v may be any JSON value.
+// CheckValue returns every problem with the JSON value v against the
+// schema, or "" if it matches. Unlike an input, v may be any JSON value,
+// not just an object.
 func (s *Schema) CheckValue(v string) string {
 	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(v))
 	if err != nil {
@@ -112,8 +116,8 @@ func (s *Schema) CheckValue(v string) string {
 	return problems(s.s, doc)
 }
 
-// check returns every way input breaks schema, in words for the model, or
-// "" when it fits. A nil schema accepts any object.
+// check returns every problem with input against s, worded for the model,
+// or "" if it matches. A nil schema accepts any object.
 func check(s *inputSchema, input string) string {
 	v, err := jsonschema.UnmarshalJSON(strings.NewReader(input))
 	if err != nil {
@@ -125,7 +129,8 @@ func check(s *inputSchema, input string) string {
 	return problems(s, v)
 }
 
-// problems is every way the decoded value v breaks s, or "".
+// problems returns every problem with the decoded value v against s, or ""
+// if there are none.
 func problems(s *inputSchema, v any) string {
 	if s == nil {
 		return ""
@@ -145,8 +150,8 @@ func problems(s *inputSchema, v any) string {
 		}
 	}
 	walk(ve)
-	// Problems at a field come in schema order; problems with the object
-	// as a whole (missing or extra properties) come last.
+	// Problems with a field are listed in schema order. Problems with the
+	// object as a whole (missing or extra properties) come last.
 	rank := func(e *jsonschema.ValidationError) int {
 		if len(e.InstanceLocation) == 0 {
 			return len(s.order) + 1

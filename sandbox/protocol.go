@@ -1,14 +1,14 @@
 package sandbox
 
-// The runtime and the supervisor inside the sandbox speak JSON lines over
+// The runtime talks to the supervisor inside the sandbox in JSON lines over
 // the supervisor's stdin and stdout, one request and one reply at a time.
 
 // Paths inside the sandbox.
 const (
 	Workspace      = "/workspace"
 	OutDir         = "/workspace/.agent/out" // saved long outputs; kept with the workspace
-	stateDir       = "/run/agent/state"      // the shell's directory and environment between commands
-	SocketDir      = "/run/agent/sock"       // Config.Sockets, mounted here
+	stateDir       = "/run/agent/state"      // the shell's directory and environment, kept between commands
+	SocketDir      = "/run/agent/sock"       // where Config.Sockets is mounted
 	CommandDir     = "/run/agent/bin"        // Config.Commands, as symlinks
 	supervisorPath = "/run/agent/supervisor"
 	superviseArg   = "__supervise"
@@ -32,10 +32,10 @@ type request struct {
 
 type reply struct {
 	Ready bool   `json:"ready,omitempty"`
-	Err   string `json:"err,omitempty"` // the op failed; the model reads this
+	Err   string `json:"err,omitempty"` // the op failed; this is shown to the model
 	// run
-	Output   string `json:"output,omitempty"` // the whole output, when it fits MaxInline
-	Saved    string `json:"saved,omitempty"`  // otherwise where it is, with size, lines, head and tail
+	Output   string `json:"output,omitempty"` // the whole output, if it fits in MaxInline
+	Saved    string `json:"saved,omitempty"`  // otherwise, where it was saved; see also size, lines, head and tail
 	Size     int    `json:"size,omitempty"`
 	Lines    int    `json:"lines,omitempty"`
 	Head     string `json:"head,omitempty"`

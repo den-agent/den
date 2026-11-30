@@ -9,7 +9,7 @@ import (
 	"github.com/shopnexus/agent"
 )
 
-// ordersJSON is 300 orders, about 40KB, 7 of them cancelled.
+// ordersJSON holds 300 orders (about 40KB), 7 of which are cancelled.
 var ordersJSON = func() string {
 	type order struct {
 		ID       string `json:"id"`
@@ -108,8 +108,9 @@ func sandboxScenarios() []scenario {
 			about:   "a server started in the background keeps running for the next command",
 			prompt:  "Serve the site folder over HTTP on port 8000 and check that the home page comes back. Tell me its heading.",
 			check: func(o *outcome) string {
-				// A request to the server that came back: the page itself,
-				// or a 200 with the page saved to a file.
+				// Look for a request to the server that got a response:
+				// either the page itself, or a 200 with the page saved to
+				// a file.
 				served := false
 				for _, c := range o.calls {
 					cmd := fmt.Sprint(c.input["command"])

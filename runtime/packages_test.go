@@ -8,8 +8,8 @@ import (
 	"github.com/shopnexus/agent"
 )
 
-// Installs through a real package proxy (git-pkgs/proxy), reached the way
-// the sandbox reaches it:
+// TestPackages installs packages through a real package proxy
+// (git-pkgs/proxy), reached the same way the sandbox reaches it:
 //
 //	PACKAGE_PROXY_TEST=127.0.0.1:18090 go test -run Packages ./runtime
 func TestPackages(t *testing.T) {
@@ -20,7 +20,7 @@ func TestPackages(t *testing.T) {
 	m := &script{steps: []string{
 		"$ cd /tmp && npm init -y >/dev/null && npm install --no-audit --no-fund left-pad@1.3.0 2>&1 | tail -2 && ls node_modules",
 		"$ npm view typescript dist-tags.latest",
-		// No pip on every dev machine: fetch the index and a wheel the way pip would.
+		// Not every dev machine has pip, so fetch the index and a wheel the way pip would.
 		`$ url=$(curl -sf "${PIP_INDEX_URL}requests/" | grep -o 'href="[^"]*requests-2.32.3-py3-none-any.whl' | cut -d'"' -f2) && curl -sf -o /tmp/r.whl "$url" && python3 -c 'import zipfile; print(zipfile.ZipFile("/tmp/r.whl").namelist()[0])'`,
 		"$ mkdir -p /tmp/gm && cd /tmp/gm && go mod init x 2>/dev/null; go mod download -json golang.org/x/text@v0.20.0 | jq -r .Version",
 		"done",

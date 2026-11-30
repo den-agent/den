@@ -2,6 +2,7 @@ package agent
 
 import "context"
 
+// Role is who wrote a message.
 type Role string
 
 const (
@@ -10,15 +11,17 @@ const (
 	RoleTool      Role = "tool"
 )
 
-// Message is one conversation message. Its JSON form is the stored format:
-// the caller keeps these and sends them back on the next turn, unchanged.
+// Message is one message in a conversation. Its JSON form is the storage
+// format: the caller stores messages and sends them back unchanged on the
+// next turn.
 type Message struct {
 	Role Role `json:"role"`
-	// Context is facts for the turn this user message opens, such as the
-	// time or the staff member. It is stored with the message, and the model
-	// reads it in a <context> block in front of Content, so every request
-	// stays the one before it plus what is new (the prompt cache depends on
-	// that). Keep Content for what the user typed.
+	// Context holds facts for the turn this user message starts, such as
+	// the current time or who the user is. It is stored with the message,
+	// and the model sees it in a <context> block before Content. Because it
+	// is stored, each request stays the previous request plus whatever is
+	// new, which the prompt cache depends on. Keep Content for what the
+	// user typed.
 	Context    string     `json:"context,omitempty"`
 	Content    string     `json:"content,omitempty"`
 	Reasoning  string     `json:"reasoning,omitempty"`    // assistant: the model's thinking
@@ -27,6 +30,7 @@ type Message struct {
 	IsError    bool       `json:"is_error,omitempty"`     // tool: Content is an error
 }
 
+// ToolCall is one tool call the model made.
 type ToolCall struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
@@ -36,6 +40,7 @@ type ToolCall struct {
 // User returns a user message.
 func User(text string) Message { return Message{Role: RoleUser, Content: text} }
 
+// Usage counts the tokens one or more model calls used.
 type Usage struct {
 	InputTokens     int `json:"input_tokens"` // includes CachedTokens
 	OutputTokens    int `json:"output_tokens"`
@@ -43,6 +48,7 @@ type Usage struct {
 	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
 }
 
+// Add adds o's counts to u.
 func (u *Usage) Add(o Usage) {
 	u.InputTokens += o.InputTokens
 	u.OutputTokens += o.OutputTokens
@@ -50,34 +56,39 @@ func (u *Usage) Add(o Usage) {
 	u.ReasoningTokens += o.ReasoningTokens
 }
 
-// Model makes one model call. The openai package has the OpenAI-compatible
-// implementation; anything else (another API, a fake in tests) implements this.
+// Model makes one model call. The openai package provides an
+// OpenAI-compatible implementation. Anything else, such as another API or a
+// fake in tests, can implement it too.
 type Model interface {
 	// Stream passes text and reasoning to delta as they arrive and returns
-	// the complete assistant message. When the request does not fit the
+	// the complete assistant message. If the request does not fit the
 	// model's context window, the error wraps ErrContextFull.
 	Stream(ctx context.Context, req Request, delta func(Delta)) (Response, error)
 }
 
-// Request is exactly what one model call sends, apart from the wire format.
+// Request is exactly what one model call sends, apart from the wire
+// format.
 type Request struct {
 	System   string
 	Messages []Message
 	Tools    []ToolSpec
 }
 
+// ToolSpec describes one tool to the model.
 type ToolSpec struct {
 	Name        string
 	Description string
 	Schema      []byte // JSON Schema of the input object
 }
 
+// Response is the result of one model call.
 type Response struct {
 	Message   Message
 	Usage     Usage
 	Truncated bool // the output token limit cut the answer short
 }
 
+// Delta is a piece of streamed text or reasoning.
 type Delta struct {
 	Text      string
 	Reasoning string

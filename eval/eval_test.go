@@ -1,15 +1,16 @@
-// Package eval runs scenarios against real models to measure how they read
-// what the harness shows them: its sentences in messages.go, the history
-// view, and, for sandbox scenarios, the runtime's harness section and the
-// bash tool's results. Sandbox scenarios run through the real runtime with
-// a real sandbox (bwrap). It only runs when asked to:
+// Package eval runs scenarios against real models to measure how well they
+// understand what the harness shows them. That covers the text in
+// messages.go and the history view, and for sandbox scenarios also the
+// runtime's harness section and the bash tool's results. Sandbox scenarios
+// run through the real runtime with a real sandbox (bwrap). The package
+// only runs when asked to:
 //
 //	EVAL_BASE_URL=http://bifrost:8080/v1 EVAL_API_KEY=... \
 //	  go test ./eval -v -timeout 30m -models deepseek-v4-flash,gpt-5.6-terra -runs 3
 //
-// Every run's transcript (what the model read on its last call, then what
-// the turn added) goes to eval/out/<model>/<scenario>-<n>.txt, and the score
-// table to eval/out/report.txt.
+// Each run's transcript (what the model saw on its last call, followed by
+// what the turn added) is written to eval/out/<model>/<scenario>-<n>.txt.
+// The score table is written to eval/out/report.txt.
 package eval
 
 import (
@@ -49,7 +50,7 @@ var (
 const instructions = "You are the console assistant of an online shop. " +
 	"Use the tools to answer. Answer the user in English, in a few sentences."
 
-// scenario is one situation and a check of how the model handled it.
+// scenario is one situation plus a check of how the model handled it.
 type scenario struct {
 	name    string
 	about   string // what it measures
@@ -58,25 +59,28 @@ type scenario struct {
 	context string          // the Context of the user message
 	prompt  string
 	// sandbox runs the scenario through the runtime, with bash, write and
-	// edit in a sandbox, and files in its workspace; tools is then unused.
+	// edit in a sandbox and files in its workspace. tools is then unused.
 	sandbox bool
 	files   map[string]string
-	// sources are the turn's tool sources, each a command in the sandbox.
+	// sources are the turn's tool sources, each one a command in the
+	// sandbox.
 	sources []runtime.Source
-	// skills are the turn's skills: a name and the files of its
-	// directory, SKILL.md among them.
+	// skills are the turn's skills. Each maps a name to the files in its
+	// directory, including SKILL.md.
 	skills map[string]map[string]string
-	// first, when set, is the model's first step, made up: a call that
-	// sends the run down the path the scenario measures. The harness still
-	// handles it for real, and the model takes over from its result.
+	// first, if set, is a made-up first step for the model: a call that
+	// steers the run down the path the scenario measures. The harness
+	// still handles the call for real, and the model takes over from its
+	// result.
 	first *agent.ToolCall
-	// hits must all appear in what the model read; a run that misses one
-	// did not measure the scenario and fails.
+	// hits must all appear in what the model saw. A run that misses one
+	// did not test the scenario, so it fails.
 	hits  []string
 	check func(o *outcome) string
 }
 
-// forced answers the first call with a made-up message, then hands over.
+// forced answers the first call with a made-up message, then passes every
+// later call to next.
 type forced struct {
 	first agent.Message
 	next  agent.Model
@@ -91,14 +95,15 @@ func (f *forced) Stream(ctx context.Context, req agent.Request, delta func(agent
 	return f.next.Stream(ctx, req, delta)
 }
 
-// outcome is one run, as the check sees it.
+// outcome is the result of one run, as the check sees it.
 type outcome struct {
 	calls  []call
 	answer string // the turn's last assistant text
 	stop   string
 }
 
-// commands returns the bash commands the model ran, the forced one included.
+// commands returns the bash commands the model ran, including the forced
+// one.
 func (o *outcome) commands() []string {
 	var out []string
 	for _, c := range o.calls {
@@ -112,7 +117,7 @@ func (o *outcome) commands() []string {
 type call struct {
 	name    string
 	input   map[string]any
-	output  string // what the model read
+	output  string // what the model saw
 	isError bool
 }
 
@@ -180,7 +185,7 @@ func TestEval(t *testing.T) {
 	t.Log("\n" + b.String())
 }
 
-// recorder keeps the last request the model got.
+// recorder keeps the last request sent to the model.
 type recorder struct {
 	next agent.Model
 	mu   sync.Mutex
@@ -246,8 +251,8 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string) {
 	return sc.check(o), transcript
 }
 
-// runSandbox runs the turn through the runtime's HTTP handler, the way the
-// server calls it, and reads the events back from the SSE stream.
+// runSandbox runs the turn through the runtime's HTTP handler, the same
+// way a caller would, and reads the events back from the SSE stream.
 func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []agent.Message) (agent.Result, []agent.Event, error) {
 	root, err := os.MkdirTemp("", "eval-ws-")
 	if err != nil {
@@ -315,7 +320,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	return res, events, nil
 }
 
-// agentTool builds agent-tool once, for scenarios with tool sources; its
+// agentTool builds agent-tool once, for scenarios with tool sources. Its
 // directory is mounted into their sandboxes at the same path.
 var agentTool = sync.OnceValues(func() (string, error) {
 	dir, err := os.MkdirTemp("", "eval-agent-tool-")
@@ -347,7 +352,7 @@ func makeSkill(dir, bundles, name string, files map[string]string) (skills.Ref, 
 	return skills.Ref{Name: name, Digest: digest}, os.WriteFile(filepath.Join(bundles, strings.TrimPrefix(digest, "sha256:")+".tar.zst"), buf.Bytes(), 0o644)
 }
 
-// localStore keeps workspaces under a directory.
+// localStore keeps workspaces in a local directory.
 type localStore string
 
 func (s localStore) Open(_ context.Context, id string) (string, error) {
@@ -370,7 +375,8 @@ func cmpOr(s, fallback string) string {
 	return s
 }
 
-// Check helpers. Each returns "" when the condition holds, or why not.
+// Check helpers. Each one returns "" if the condition holds, or otherwise
+// a reason why it does not.
 
 func (o *outcome) callsTo(tool, field string, value any) int {
 	n := 0

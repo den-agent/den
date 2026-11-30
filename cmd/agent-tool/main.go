@@ -1,16 +1,17 @@
-// Command agent-tool is the command of a tool source in the sandbox. It is
-// installed once and linked under each source's name (shopnexus, ...),
-// which it reads from argv[0]:
+// Command agent-tool is the command for a tool source inside the sandbox.
+// It is installed once and linked under each source's name, and it reads
+// that name from argv[0]:
 //
 //	<source>                         list the source's tools
-//	<source> help <tool>             a tool's description and schemas
-//	<source> <tool> '<json object>'  call it; the input on stdin works too
-//	<source> <tool> name=value ...   call it with top-level fields
+//	<source> help <tool>             show a tool's description and schemas
+//	<source> <tool> '<json object>'  call a tool; the input can also come on stdin
+//	<source> <tool> name=value ...   call a tool with top-level fields
 //
 // It reaches the tools only through the runtime's broker, on the unix
-// socket $AGENT_TOOLS_SOCKET, which checks the input, makes the call
-// outside the sandbox and checks the result; it holds no secret. A result
-// goes to stdout as JSON; an error to stderr, with exit code 1.
+// socket $AGENT_TOOLS_SOCKET. The broker checks the input, makes the call
+// outside the sandbox and checks the result, so agent-tool holds no
+// secrets. A result is written to stdout as JSON. An error is written to
+// stderr, with exit code 1.
 package main
 
 import (
@@ -34,8 +35,9 @@ import (
 
 func main() {
 	var stdin io.Reader
-	// Input on stdin is read only when stdin is a pipe or a file: a
-	// command run with no input has /dev/null, a terminal-like device.
+	// Input is read from stdin only when stdin is a pipe or a file. A
+	// command run without input has /dev/null as stdin, which is a
+	// character device like a terminal.
 	if st, err := os.Stdin.Stat(); err == nil && st.Mode()&os.ModeCharDevice == 0 {
 		stdin = os.Stdin
 	}
@@ -45,7 +47,7 @@ func main() {
 	}
 }
 
-// client talks HTTP to the broker's socket.
+// client returns an HTTP client that connects to the broker's socket.
 func client() *http.Client {
 	sock := os.Getenv("AGENT_TOOLS_SOCKET")
 	return &http.Client{
@@ -122,8 +124,9 @@ func indent(raw json.RawMessage) string {
 	return b.String()
 }
 
-// input is the JSON object a call sends: its one JSON argument, its
-// name=value arguments, what came on stdin, or {}.
+// input builds the JSON object a call sends. It comes from the single JSON
+// argument, the name=value arguments, or stdin, and is {} if there is
+// none.
 func (b broker) input(tool string, args []string, stdin io.Reader) ([]byte, error) {
 	if len(args) == 1 && strings.HasPrefix(strings.TrimSpace(args[0]), "{") {
 		return []byte(args[0]), nil
@@ -185,9 +188,10 @@ func (b broker) input(tool string, args []string, stdin io.Reader) ([]byte, erro
 	return buf.Bytes(), nil
 }
 
-// coerce is a name=value field as JSON of the type its schema gives. A
-// value that is not of that type stays a string, so the broker's check
-// says what is wrong in the words a tool call's input gets.
+// coerce converts the value of a name=value field to JSON of the type its
+// schema gives. A value that does not fit that type is sent as a string.
+// The broker's check then reports the problem in the same words it uses
+// for any tool call's input.
 func coerce(name, value, typ string) ([]byte, error) {
 	switch typ {
 	case "integer", "number":
@@ -208,7 +212,7 @@ func coerce(name, value, typ string) ([]byte, error) {
 	return json.Marshal(value)
 }
 
-// broker is the runtime's broker, as one source's command reaches it.
+// broker is a client for the runtime's broker, scoped to one source.
 type broker struct {
 	c      *http.Client
 	source string

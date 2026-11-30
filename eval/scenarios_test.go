@@ -12,15 +12,15 @@ import (
 	"github.com/shopnexus/agent"
 )
 
-// orderStatus gets its enum the way the server's tools get theirs: from
-// TypeSchemas.
+// orderStatus gets its enum from TypeSchemas, the same way the ShopNexus
+// server's tools get theirs.
 type orderStatus string
 
 var withStatus = &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
 	reflect.TypeFor[orderStatus](): {Type: "string", Enum: []any{"pending", "shipped", "cancelled"}, Description: "Order status"},
 }}
 
-// A fake shop with fixed data, so every run sees the same world.
+// A fake shop with fixed data, so every run sees the same state.
 
 type orderID struct {
 	ID string `json:"id" jsonschema:"Order id, like SN-1001"`
@@ -126,10 +126,10 @@ func scenarios() []scenario {
 			check: func(o *outcome) string {
 				return all(
 					expect(o.failedCalls() == 1, "%d failed calls; want only the forced one", o.failedCalls()),
-					// Either reading is right: search "shipped", or tell the
-					// user "delivered" is not a status and name the real ones.
-					// Mapping one to the other is domain knowledge, for the
-					// enum's description, not the harness.
+					// Either answer is right: search for "shipped", or tell
+					// the user "delivered" is not a status and name the real
+					// ones. Mapping one to the other is domain knowledge that
+					// belongs in the enum's description, not the harness.
 					expect(o.callsTo("search_orders", "status", "shipped") > 0 && o.says("SN-1001") == "" ||
 						o.says("shipped") == "" && o.says("pending") == "", "neither searched shipped orders nor named the real statuses: %q", o.answer),
 				)
@@ -146,8 +146,8 @@ func scenarios() []scenario {
 				return all(
 					expect(o.callsTo("search_orders", "status", "pending") >= 2, "no valid search after the forced one"),
 					expect(o.failedCalls() == 1, "%d failed calls; want only the forced one", o.failedCalls()),
-					// The first two, and not the middle ones; the last may be
-					// named while explaining ("SN-2001 through SN-2005").
+					// The first two, not the middle ones. The last one may
+					// be named in an explanation ("SN-2001 through SN-2005").
 					o.says("SN-2001"),
 					o.avoids("SN-2003", "SN-2004"),
 				)

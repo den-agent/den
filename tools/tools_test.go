@@ -68,9 +68,9 @@ func TestOpenAPITools(t *testing.T) {
 	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("lines:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 	}
-	// Parameters first, in order, then the body's fields; the body's
-	// additionalProperties: false closes the input, as no body does, and
-	// a parameter keeps its description.
+	// Parameters come first, in order, then the body's fields. The body's
+	// additionalProperties: false makes the input closed, as it is for an
+	// operation with no body. A parameter keeps its description.
 	reply := string(list[2].InputSchema)
 	if want := `{"type":"object","properties":{"id":{"type":"string"},"text":{"type":"string"},"notify":{"type":"boolean"}},"required":["id","text"],"additionalProperties":false}`; reply != want {
 		t.Fatalf("replyTicket input\n%s\nwant\n%s", reply, want)
@@ -102,8 +102,8 @@ func TestOpenAPICall(t *testing.T) {
 		t.Fatalf("request %+v", got)
 	}
 
-	// A body that is not an object is the body field; an error answer is
-	// the error, status first.
+	// A body that is not an object is passed as the body field. An error
+	// response becomes the error, starting with the status.
 	_, err = o.Call(ctx, "putTags", json.RawMessage(`{"body": ["a", "b"]}`))
 	if got.body != `["a", "b"]` || err == nil || err.Error() != `422 Unprocessable Entity: {"error":"no tags here"}` {
 		t.Fatalf("body %q, error %v", got.body, err)

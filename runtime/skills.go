@@ -12,12 +12,12 @@ import (
 	"github.com/shopnexus/agent/skills"
 )
 
-// SkillDir is where the turn's skills are in the sandbox, one directory
-// each.
+// SkillDir is where the turn's skills are mounted in the sandbox, one
+// directory per skill.
 const SkillDir = "/skills"
 
-// checkSkills says what is wrong with a turn's skills before anything is
-// fetched; "" means nothing.
+// checkSkills checks a turn's skill references before anything is
+// fetched. It returns what is wrong, or "" if nothing is.
 func (s *Server) checkSkills(refs []skills.Ref) string {
 	if len(refs) > 0 && s.cfg.Skills == nil {
 		return "this runtime has no skill store, so it takes no skills"
@@ -35,8 +35,8 @@ func (s *Server) checkSkills(refs []skills.Ref) string {
 	return ""
 }
 
-// openSkills opens the turn's skills, in the turn's order, leaving out one
-// that needs a command this sandbox lacks.
+// openSkills opens the turn's skills in the order the turn lists them. A
+// skill that needs a command this sandbox does not have is left out.
 func (s *Server) openSkills(ctx context.Context, log *slog.Logger, refs []skills.Ref) ([]skills.Skill, error) {
 	var out []skills.Skill
 	for _, r := range refs {
@@ -53,7 +53,8 @@ func (s *Server) openSkills(ctx context.Context, log *slog.Logger, refs []skills
 	return out, nil
 }
 
-// missing is the first command of cmds the sandbox does not have.
+// missing returns the first command in cmds that the sandbox does not
+// have, or "" if it has them all.
 func (s *Server) missing(cmds []string) string {
 	for _, c := range cmds {
 		if _, ok := s.cfg.Sandbox.Commands[c]; ok {
@@ -84,9 +85,9 @@ func skillMounts(list []skills.Skill) []sandbox.Mount {
 	return out
 }
 
-// skillsSection is the system prompt's part about the turn's skills, after
-// the tools. It depends on the skills alone, so it reads the same on every
-// turn that sends the same list.
+// skillsSection returns the system prompt's section about the turn's
+// skills, which comes after the tools. It depends only on the skills, so it
+// is the same on every turn that sends the same list.
 func skillsSection(list []skills.Skill, max int) string {
 	if len(list) == 0 {
 		return ""

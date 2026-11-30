@@ -1,8 +1,8 @@
-// Package skills holds the skills a turn names: Agent Skills
-// (https://agentskills.io/specification), each a directory with a SKILL.md,
-// sent as a tar.zst bundle named by its sha256. A Store fetches a bundle
-// once, checks its hash and its frontmatter, and keeps it unpacked on local
-// disk for the sandbox to mount read-only.
+// Package skills provides the skills a turn names. These are Agent Skills
+// (https://agentskills.io/specification): each one is a directory with a
+// SKILL.md, sent as a tar.zst bundle named by its sha256. A Store fetches
+// each bundle once, checks its hash and its frontmatter, and keeps it
+// unpacked on local disk for the sandbox to mount read-only.
 package skills
 
 import (
@@ -26,39 +26,41 @@ import (
 	"github.com/shopnexus/agent/workspace"
 )
 
-// Ref is a skill as a turn names it.
+// Ref is how a turn names a skill.
 type Ref struct {
 	Name   string `json:"name"`
 	Digest string `json:"digest"` // sha256:<hex> of the bundle
 }
 
-// Skill is a skill unpacked and checked.
+// Skill is a skill that has been unpacked and checked.
 type Skill struct {
 	Name          string
 	Description   string
 	Compatibility string
 	Metadata      map[string]string
-	Dir           string // on local disk; it holds SKILL.md
+	Dir           string // the skill's directory on local disk, which holds SKILL.md
 }
 
-// Requires is the commands the skill says it needs, from
+// Requires returns the commands the skill says it needs, taken from
 // metadata.den-requires.
 func (s Skill) Requires() []string {
 	return strings.Fields(s.Metadata["den-requires"])
 }
 
-// Fetch reads the bundle whose sha256 is sum, in hex.
+// Fetch opens the bundle whose sha256, in hex, is sum.
 type Fetch func(ctx context.Context, sum string) (io.ReadCloser, error)
 
 // Store fetches bundles and keeps them unpacked in Cache, one directory per
-// digest. Two turns may open the same skill at once.
+// digest. It is safe for two turns to open the same skill at the same
+// time.
 type Store struct {
 	Fetch Fetch
 	Cache string
-	// The limits on a bundle, which may come from the web: MaxSize is its
-	// bytes as fetched (0 means 256MB), MaxUnpacked the bytes of its files
-	// (0 means 1GB), MaxEntries its files, directories and links (0 means
-	// 10000). A bundle past one fails, and is not cached.
+	// Limits on a bundle, which may come from the web. MaxSize is its size
+	// as fetched (0 means 256MB). MaxUnpacked is the total size of its
+	// files (0 means 1GB). MaxEntries is the number of files, directories
+	// and links (0 means 10000). A bundle that exceeds any limit fails and
+	// is not cached.
 	MaxSize     int64
 	MaxUnpacked int64
 	MaxEntries  int
@@ -71,7 +73,8 @@ func S3(client *minio.Client, bucket string) Fetch {
 		if err != nil {
 			return nil, err
 		}
-		// GetObject is lazy: Stat makes a missing object an error here.
+		// GetObject is lazy, so call Stat to report a missing object
+		// here.
 		if _, err := obj.Stat(); err != nil {
 			obj.Close()
 			return nil, err
@@ -92,8 +95,8 @@ var (
 	nameForm   = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 )
 
-// CheckRef says what is wrong with a ref's form, before anything is
-// fetched; "" means nothing.
+// CheckRef checks the form of a ref before anything is fetched. It
+// returns what is wrong, or "" if nothing is.
 func CheckRef(r Ref) string {
 	switch {
 	case !nameForm.MatchString(r.Name) || len(r.Name) > 64:
@@ -104,7 +107,8 @@ func CheckRef(r Ref) string {
 	return ""
 }
 
-// Open returns the skill a ref names, fetching its bundle the first time.
+// Open returns the skill a ref names. It fetches the bundle the first time
+// the skill is opened.
 func (s *Store) Open(ctx context.Context, r Ref) (Skill, error) {
 	if problem := CheckRef(r); problem != "" {
 		return Skill{}, errors.New(problem)
@@ -174,8 +178,8 @@ func (s *Store) fetch(ctx context.Context, sum, dir string) error {
 	if _, err := Read(root); err != nil {
 		return err
 	}
-	// Another turn may have unpacked the same digest meanwhile; its copy
-	// is the same.
+	// Another turn may have unpacked the same digest in the meantime. Its
+	// copy is identical, so that is fine.
 	if err := os.Rename(root, dir); err != nil {
 		if _, serr := os.Stat(dir); serr == nil {
 			return nil
@@ -185,7 +189,7 @@ func (s *Store) fetch(ctx context.Context, sum, dir string) error {
 	return nil
 }
 
-// or is v, or def when v is not above 0.
+// or returns v, or def if v is not greater than 0.
 func or[T int | int64](v, def T) T {
 	if v > 0 {
 		return v
@@ -193,8 +197,9 @@ func or[T int | int64](v, def T) T {
 	return def
 }
 
-// skillRoot is the directory in an unpacked bundle that holds SKILL.md: its
-// root, or its one top-level directory.
+// skillRoot returns the directory in an unpacked bundle that holds
+// SKILL.md. That is either the bundle's root or its single top-level
+// directory.
 func skillRoot(dir string) (string, error) {
 	if _, err := os.Stat(filepath.Join(dir, "SKILL.md")); err == nil {
 		return dir, nil
@@ -245,7 +250,7 @@ func Read(dir string) (Skill, error) {
 	return Skill{Name: v.Name, Description: v.Description, Compatibility: strings.TrimSpace(v.Compatibility), Metadata: v.Metadata, Dir: dir}, nil
 }
 
-// frontmatter is the YAML between a file's first two --- lines.
+// frontmatter returns the YAML between a file's first two --- lines.
 func frontmatter(data []byte) ([]byte, error) {
 	data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 	rest, ok := bytes.CutPrefix(data, []byte("---\n"))
@@ -264,8 +269,8 @@ func frontmatter(data []byte) ([]byte, error) {
 	return front, nil
 }
 
-// Bundle packs a skill's directory as a bundle into w and returns its
-// digest, the way a caller makes one.
+// Bundle packs a skill's directory into a bundle, writes it to w, and
+// returns its digest. Callers use it to create bundles.
 func Bundle(dir string, w io.Writer) (string, error) {
 	if _, err := Read(dir); err != nil {
 		return "", err

@@ -13,13 +13,13 @@ import (
 	"strings"
 )
 
-// Operation is one REST operation as an API lists it for OpenAPI: its
-// path and query parameters, its JSON body's schema, and its JSON answer's
-// schema, references resolved.
+// Operation is one REST operation, as an API lists it for OpenAPI. It has
+// the path and query parameters, the schema of the JSON request body, and
+// the schema of the JSON response, with all references resolved.
 type Operation struct {
 	Name        string          `json:"name"`
 	Method      string          `json:"method"`
-	Path        string          `json:"path"` // with {name} for a path parameter
+	Path        string          `json:"path"` // uses {name} for a path parameter
 	Summary     string          `json:"summary"`
 	Description string          `json:"description,omitempty"`
 	Approval    bool            `json:"approval"`
@@ -28,6 +28,7 @@ type Operation struct {
 	Output      json.RawMessage `json:"output,omitempty"`
 }
 
+// Parameter is a path or query parameter of an Operation.
 type Parameter struct {
 	Name        string          `json:"name"`
 	In          string          `json:"in"` // path or query
@@ -36,15 +37,16 @@ type Parameter struct {
 	Schema      json.RawMessage `json:"schema,omitempty"`
 }
 
-// OpenAPI is a source whose tools are REST operations. The model gives a
-// tool one input object; its fields are the operation's parameters, then
-// its body's fields, so the model never splits path, query and body.
-// A body that is not an object with properties is one field, body.
+// OpenAPI is a source whose tools are REST operations. The model passes a
+// tool one input object. Its fields are the operation's parameters
+// followed by the body's fields, so the model never has to split values
+// between path, query and body. A body that is not an object with
+// properties becomes a single field named body.
 type OpenAPI struct {
 	Client *http.Client // nil means http.DefaultClient
-	Base   *url.URL     // the API; operations' paths are under it
-	List   string       // the path that answers {"operations": [Operation...]}
-	Header http.Header  // added to every request: the credentials
+	Base   *url.URL     // the API's base URL; operation paths are relative to it
+	List   string       // the path that returns {"operations": [Operation...]}
+	Header http.Header  // added to every request; this is where credentials go
 
 	ops map[string]route
 }
@@ -52,9 +54,11 @@ type OpenAPI struct {
 type route struct {
 	op     Operation
 	params map[string]Parameter
-	merged bool // the body's fields are fields of the input; otherwise the input's body field is the body
+	merged bool // the body's fields are top-level input fields; otherwise the input's body field is the body
 }
 
+// Tools fetches the operation list from List and returns one tool per
+// operation, sorted by name.
 func (o *OpenAPI) Tools(ctx context.Context) ([]Tool, error) {
 	data, err := o.do(ctx, http.MethodGet, o.List, nil)
 	if err != nil {
@@ -83,7 +87,7 @@ func (o *OpenAPI) Tools(ctx context.Context) ([]Tool, error) {
 	return out, nil
 }
 
-// toTool is op as a tool: one input object, parameters first.
+// toTool turns op into a tool with one input object, parameters first.
 func toTool(op Operation) (Tool, route, error) {
 	r := route{op: op, params: map[string]Parameter{}}
 	var props []prop
@@ -129,7 +133,8 @@ func toTool(op Operation) (Tool, route, error) {
 	}, r, nil
 }
 
-// described is schema with description added, when it has none.
+// described returns schema with description added, unless it already has
+// one.
 func described(schema json.RawMessage, description string) json.RawMessage {
 	if description == "" {
 		return cmpRaw(schema)
@@ -152,7 +157,7 @@ func cmpRaw(schema json.RawMessage) json.RawMessage {
 	return schema
 }
 
-// objectSchema writes an object schema with props in their order.
+// objectSchema builds an object schema with props in the given order.
 func objectSchema(props []prop, required []string, closed bool) json.RawMessage {
 	var b bytes.Buffer
 	b.WriteString(`{"type":"object","properties":{`)
@@ -183,6 +188,8 @@ func objectSchema(props []prop, required []string, closed bool) json.RawMessage 
 	return b.Bytes()
 }
 
+// Call sends the operation's request, built from input, and returns the
+// response body.
 func (o *OpenAPI) Call(ctx context.Context, tool string, input json.RawMessage) (json.RawMessage, error) {
 	r, ok := o.ops[tool]
 	if !ok {
@@ -226,8 +233,9 @@ func (o *OpenAPI) Call(ctx context.Context, tool string, input json.RawMessage) 
 	return o.do(ctx, r.op.Method, path, body)
 }
 
-// text is a parameter's value as URL text: a string as it is, a number or
-// boolean as JSON writes it, an array as one value per item.
+// text converts a parameter's value to URL text. A string is used as is, a
+// number or boolean as JSON writes it, and an array gives one value per
+// item.
 func text(v json.RawMessage) ([]string, error) {
 	var list []json.RawMessage
 	if json.Unmarshal(v, &list) == nil {
@@ -261,12 +269,12 @@ func scalar(v json.RawMessage) (string, error) {
 	return "", errors.New("a parameter takes a string, a number, a boolean or a list of them")
 }
 
-// maxAnswer bounds an answer the broker reads.
+// maxAnswer is the largest response body that is read.
 const maxAnswer = 32 << 20
 
 func (o *OpenAPI) do(ctx context.Context, method, path string, body []byte) (json.RawMessage, error) {
-	// path is escaped already: parameters went through url.PathEscape
-	// and the query through url.Values.
+	// path is already escaped: parameters went through url.PathEscape and
+	// the query through url.Values.
 	u := strings.TrimSuffix(o.Base.String(), "/") + path
 	var rd io.Reader
 	if body != nil {

@@ -1,13 +1,15 @@
-// Package tools is how tools that run outside the sandbox reach the model.
-// A deployment gives the runtime tool sources; each becomes one command in
-// the sandbox (agent-tool, cmd/agent-tool, under the source's name), and
-// its tools that command's subcommands. The command talks to the broker,
-// which checks the input, calls the source with the source's credentials,
-// and checks the result, so the sandbox holds no secret and knows no
-// transport.
+// Package tools lets the model use tools that run outside the sandbox.
 //
-// A tool has the shape of an MCP tool, so a source can be an MCP server,
-// an OpenAPI (see OpenAPI), or Go code.
+// A deployment gives the runtime a set of tool sources. Each source becomes
+// one command in the sandbox (agent-tool, from cmd/agent-tool, installed
+// under the source's name), and the source's tools become that command's
+// subcommands. The command talks to a broker outside the sandbox. The
+// broker checks the input, calls the source with the source's own
+// credentials, and checks the result. This way the sandbox holds no
+// secrets and does not need to know how the source is reached.
+//
+// A tool has the same shape as an MCP tool, so a source can be an MCP
+// server, an OpenAPI description (see OpenAPI), or Go code.
 package tools
 
 import (
@@ -19,34 +21,36 @@ import (
 	"strings"
 )
 
-// Tool is one tool of a source, in MCP's shape.
+// Tool is one tool from a source, in the same shape as an MCP tool.
 type Tool struct {
 	Name        string `json:"name"`
-	Summary     string `json:"summary"` // one line, for the list in the system prompt
+	Summary     string `json:"summary"` // one line, for the tool list in the system prompt
 	Description string `json:"description,omitempty"`
-	// InputSchema is a JSON Schema of an object; its properties are the
-	// tool's fields, in the order the model reads them.
+	// InputSchema is the JSON Schema of an object. Its properties are the
+	// tool's fields, in the order the model sees them.
 	InputSchema json.RawMessage `json:"inputSchema"`
-	// OutputSchema, when set, is what every result must match.
+	// OutputSchema, if set, is a schema that every result must match.
 	OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
-	// Approval marks a tool whose call does not do the change but asks a
-	// person to approve it. The deployment says so, not the tool.
+	// Approval marks a tool whose call does not make the change itself but
+	// asks a person to approve it. The deployment sets this, not the tool.
 	Approval bool `json:"approval,omitempty"`
 }
 
-// Source is a set of tools and the way to call them. The runtime lists its
-// tools once, when a turn starts.
+// Source is a set of tools and a way to call them. The runtime lists a
+// source's tools once, when a turn starts.
 type Source interface {
+	// Tools lists the source's tools.
 	Tools(ctx context.Context) ([]Tool, error)
-	// Call runs tool with input, which has passed its InputSchema. The
-	// result is JSON, or empty when the tool returns nothing. An error's
-	// text reaches the model word for word, after redaction.
+	// Call runs tool with input, which has already been checked against
+	// the tool's InputSchema. The result is JSON, or empty if the tool
+	// returns nothing. An error's text is shown to the model as is, after
+	// secrets are redacted.
 	Call(ctx context.Context, tool string, input json.RawMessage) (json.RawMessage, error)
 }
 
-// Line is how a tool reads in a list: its name, its fields (? marks an
-// optional one), what it returns, whether it waits for approval, and its
-// summary.
+// Line formats a tool as one line of a tool list. The line has its name,
+// its fields (? marks an optional one), the shape of its result, whether it
+// waits for approval, and its summary.
 //
 //	listOrders status? limit? → {orders[], next_cursor?}: List orders.
 func Line(t Tool) string {
@@ -71,8 +75,8 @@ func Line(t Tool) string {
 	return b.String()
 }
 
-// Fields are the top-level properties of an object schema, in order, ?
-// after an optional one.
+// Fields returns the names of the top-level properties of an object
+// schema, in order, with ? after each optional one.
 func Fields(schema json.RawMessage) []string {
 	var out []string
 	for _, f := range FieldsOf(schema) {
@@ -86,15 +90,15 @@ func Fields(schema json.RawMessage) []string {
 }
 
 // Field is a top-level property of an object schema. Type is its JSON
-// Schema type ("" when the schema names none); of a list such as
-// ["string","null"], the first that is not null.
+// Schema type, or "" if the schema gives none. For a type list such as
+// ["string","null"], Type is the first entry that is not null.
 type Field struct {
 	Name     string
 	Type     string
 	Required bool
 }
 
-// FieldsOf are the top-level properties of an object schema, in order.
+// FieldsOf returns the top-level properties of an object schema, in order.
 func FieldsOf(schema json.RawMessage) []Field {
 	var out []Field
 	o := parse(schema)
@@ -104,9 +108,9 @@ func FieldsOf(schema json.RawMessage) []Field {
 	return out
 }
 
-// Shape is a short picture of a result schema: an object's fields, []
-// after an array, {} after an object, ? after an optional field. It is ""
-// for no schema.
+// Shape returns a short outline of a result schema. It lists an object's
+// fields, with [] after an array field, {} after an object field, and ?
+// after an optional field. It returns "" if there is no schema.
 //
 //	{orders[], next_cursor?}
 func Shape(schema json.RawMessage) string {
@@ -144,11 +148,11 @@ type prop struct {
 
 type object struct {
 	typ      string
-	props    []prop // in the schema's order
+	props    []prop // in schema order
 	required []string
 }
 
-// parse reads what Line needs of a schema. A type list such as
+// parse reads the parts of a schema that Line needs. A type list such as
 // ["string","null"] counts as its first type that is not null.
 func parse(schema json.RawMessage) object {
 	var raw struct {
@@ -181,7 +185,7 @@ func parse(schema json.RawMessage) object {
 	return o
 }
 
-// ordered reads a JSON object's members in their order.
+// ordered returns a JSON object's members in the order they appear.
 func ordered(data json.RawMessage) []prop {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {

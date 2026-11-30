@@ -5,9 +5,9 @@ import (
 	"strings"
 )
 
-// Render prints a request the way the model meets it: system prompt, tool
-// definitions, then the messages. Use it with OnRequest to log what the
-// model read, and in golden files.
+// Render formats a request as text in the order the model sees it: the
+// system prompt, the tool definitions, then the messages. Use it with
+// OnRequest to log what the model saw, or in golden files.
 func Render(r Request) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "=== system\n%s\n", r.System)
@@ -45,7 +45,8 @@ func renderMessage(m Message) string {
 	return b.String()
 }
 
-// RenderMessages prints messages the same way, such as a turn's result.
+// RenderMessages formats messages the same way as Render, for example the
+// messages a turn added.
 func RenderMessages(msgs []Message) string {
 	var b strings.Builder
 	for _, m := range msgs {

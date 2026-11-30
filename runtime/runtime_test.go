@@ -23,8 +23,8 @@ import (
 	"github.com/shopnexus/agent/tools"
 )
 
-// toolCommand is agent-tool, built for the tests and mounted into their
-// sandboxes at the same path.
+// toolCommand is the path of agent-tool, built for the tests and mounted
+// into their sandboxes at the same path.
 var toolCommand string
 
 func TestMain(m *testing.M) {
@@ -44,8 +44,8 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// operations is what the fake server lists for a turn: one read, and one
-// whose answer breaks its output schema.
+// operations is what the fake server lists for a turn: one read operation,
+// and one whose response does not match its output schema.
 const operations = `{"operations": [
  {"name": "listOrders", "method": "GET", "path": "/v1/orders", "summary": "List orders.", "approval": false,
   "parameters": [{"name": "limit", "in": "query", "required": false, "schema": {"type": "integer"}}],
@@ -54,8 +54,9 @@ const operations = `{"operations": [
   "output": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}}}
 ]}`
 
-// fakeServer is the API: it lists operations and answers any other call
-// with the URI it was called at. It keeps the headers of the last call.
+// fakeServer stands in for the API. It lists operations and answers any
+// other call with the URI that was called. It keeps the headers of the last
+// call.
 func fakeServer(t *testing.T) (*httptest.Server, func() http.Header) {
 	t.Helper()
 	var mu sync.Mutex
@@ -74,8 +75,8 @@ func fakeServer(t *testing.T) (*httptest.Server, func() http.Header) {
 	return server, func() http.Header { mu.Lock(); defer mu.Unlock(); return last }
 }
 
-// shopnexus is the API at server as the shopnexus source, the way
-// cmd/agent makes it.
+// shopnexus returns the API at server as the shopnexus source, built the
+// same way cmd/agent builds it.
 func shopnexus(server string) Source {
 	return Source{Name: "shopnexus", Token: true, Open: func(t TurnRequest) tools.Source {
 		base, _ := url.Parse(server)
@@ -86,7 +87,7 @@ func shopnexus(server string) Source {
 	}}
 }
 
-// withTools is cfg with the fake server as a source and agent-tool
+// withTools returns cfg with the fake server as a source and agent-tool
 // mounted.
 func withTools(cfg Config, server string) Config {
 	cfg.Sources = []Source{shopnexus(server)}
@@ -95,13 +96,13 @@ func withTools(cfg Config, server string) Config {
 	return cfg
 }
 
-// script is a fake model: each call answers with the next step, a bash
-// command ("$ ...") or a final answer.
+// script is a fake model. Each call answers with the next step, which is
+// either a bash command ("$ ...") or a final answer.
 type script struct {
 	mu    sync.Mutex
 	steps []string
 	reqs  []agent.Request
-	wait  chan struct{} // when set, a call waits for it
+	wait  chan struct{} // if set, each call waits for it
 }
 
 func (m *script) Stream(ctx context.Context, req agent.Request, delta func(agent.Delta)) (agent.Response, error) {
@@ -125,7 +126,7 @@ func (m *script) Stream(ctx context.Context, req agent.Request, delta func(agent
 	return agent.Response{Message: agent.Message{Content: step}}, nil
 }
 
-// dirs is a Workspaces on local disk.
+// dirs is a Workspaces implementation on local disk.
 type dirs struct {
 	root  string
 	mu    sync.Mutex
@@ -268,7 +269,7 @@ func TestTurn(t *testing.T) {
 	}
 }
 
-// The broker adds the turn's token; the sandbox never has it.
+// The broker adds the turn's token, so the sandbox never sees it.
 func TestBrokerAddsToken(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -292,7 +293,8 @@ func TestBrokerAddsToken(t *testing.T) {
 	}
 }
 
-// A source named after a command the sandbox has is refused.
+// A source with an invalid name, or one named after a command the sandbox
+// already has, is refused.
 func TestSourceNames(t *testing.T) {
 	for _, name := range []string{"bash", "Shop", "a/b", "agent-tool", ""} {
 		if _, err := New(Config{Model: &script{}, Store: &dirs{}, Sources: []Source{{Name: name, Open: shopnexus("").Open}}}); err == nil {
@@ -322,7 +324,8 @@ func TestRequests(t *testing.T) {
 		}
 	}
 
-	// A second turn in the same conversation while one runs: 409.
+	// A second turn in the same conversation while one is running gets a
+	// 409.
 	done := make(chan []event)
 	go func() { _, ev := post(t, hs.URL, "k", good); done <- ev }()
 	time.Sleep(300 * time.Millisecond)
@@ -388,9 +391,9 @@ func control(t *testing.T, url, conversation, action string, body ControlRequest
 	return resp.StatusCode
 }
 
-// Pause lets the running command finish; a steer joins before the next
-// model call; stop kills the command at once; a control for another turn
-// is 404.
+// Pause lets the running command finish. A steer is added before the next
+// model call. Stop kills the command at once. A control for a different
+// turn gets a 404.
 func TestControls(t *testing.T) {
 	turn := func(t *testing.T, hs *httptest.Server, steps func(), conv string) TurnResult {
 		done := make(chan []event)
@@ -398,7 +401,7 @@ func TestControls(t *testing.T) {
 			_, events := post(t, hs.URL, "k", TurnRequest{ConversationID: conv, TurnID: "t1", Instructions: "x", History: []agent.Message{agent.User("go")}, Token: "t"})
 			done <- events
 		}()
-		time.Sleep(500 * time.Millisecond) // the first command is running
+		time.Sleep(500 * time.Millisecond) // let the first command start running
 		steps()
 		events := <-done
 		var res TurnResult
@@ -447,8 +450,8 @@ func TestControls(t *testing.T) {
 		}
 	})
 
-	// The turn is closed once the model answered with no steer waiting,
-	// though its stream has not ended yet.
+	// The turn is closed as soon as the model answers with no steer
+	// waiting, even though its stream has not ended yet.
 	t.Run("closed", func(t *testing.T) {
 		r := &running{turnID: "t1"}
 		if add, _ := r.between(true); len(add) != 0 || !r.closed {
@@ -457,8 +460,8 @@ func TestControls(t *testing.T) {
 	})
 }
 
-// skillRef makes a skill with this SKILL.md and files in the store
-// directory bundles.
+// skillRef creates a skill with this SKILL.md and files, bundles it into
+// the bundle directory bundles, and returns its ref.
 func skillRef(t *testing.T, bundles, name, skillMD string, files map[string]string) skills.Ref {
 	t.Helper()
 	dir := t.TempDir()
@@ -477,7 +480,7 @@ func skillRef(t *testing.T, bundles, name, skillMD string, files map[string]stri
 }
 
 // A turn's skills are mounted read-only at /skills and listed in the
-// system prompt; one that needs a missing command is left out.
+// system prompt. A skill that needs a missing command is left out.
 func TestSkills(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -520,7 +523,7 @@ func TestSkills(t *testing.T) {
 	}
 }
 
-// Past the cap, skills are listed by name only.
+// Skills beyond the catalog cap are listed by name only.
 func TestSkillCatalogCap(t *testing.T) {
 	list := []skills.Skill{{Name: "a", Description: "A."}, {Name: "b", Description: "B."}, {Name: "c", Description: "C."}}
 	got := skillsSection(list, 1)

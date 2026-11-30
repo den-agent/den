@@ -14,9 +14,10 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
-// scripted is a fake Model: call n answers with steps[n] (the last step
-// repeats). A step is text, a tool call ("tool:name:input"), "error",
-// "cut:text" (truncated answer) or "" (nothing).
+// scripted is a fake Model. Call n answers with steps[n], and the last step
+// repeats once the list runs out. A step is plain text, a tool call
+// ("tool:name:input"), "error", "cut:text" (a truncated answer) or ""
+// (an empty answer).
 type scripted struct {
 	mu    sync.Mutex
 	steps []string
@@ -104,7 +105,7 @@ func roles(msgs []Message) string {
 
 func TestToolThenAnswer(t *testing.T) {
 	a, m := newAgent(t, Config{}, `tool:echo:{"text":"hi"}`, "done")
-	history := make([]Message, 1, 10) // spare capacity: Run must not write into it
+	history := make([]Message, 1, 10) // spare capacity that Run must not write into
 	history[0] = User("say hi")
 
 	var types []string
@@ -129,7 +130,7 @@ func TestToolThenAnswer(t *testing.T) {
 	}
 }
 
-// What the model reads back for each way a tool call can go.
+// What the model sees for each possible outcome of a tool call.
 func TestToolResults(t *testing.T) {
 	cases := []struct {
 		call, model, detail string
@@ -163,7 +164,7 @@ func TestToolResults(t *testing.T) {
 		}
 	}
 
-	// With nowhere to save it, a long result comes back whole.
+	// With no SaveOutput, a long result is returned in full.
 	a, _ := newAgent(t, Config{MaxOutput: 50}, `tool:echo:{"text":"big"}`, "ok")
 	if res, _, _ := run(t, a, User("go")); res.Messages[1].Content != strings.Repeat("x", 100) {
 		t.Errorf("unsaved long result: %q", res.Messages[1].Content)
@@ -176,7 +177,7 @@ func TestLoopStops(t *testing.T) {
 	if err != nil || res.Stop != StopLoop || roles(res.Messages) != "assistant,tool,assistant,tool,assistant,tool" {
 		t.Fatalf("err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
 	}
-	// Calls that change are not a loop.
+	// Calls that keep changing are not a loop.
 	a, _ = newAgent(t, Config{}, `tool:echo:{"text":"a"}`, `tool:echo:{"text":"b"}`, `tool:echo:{"text":"a"}`, `tool:echo:{"text":"b"}`, "done")
 	if res, _, _ := run(t, a, User("go")); res.Stop != StopDone {
 		t.Fatalf("stop %q", res.Stop)
@@ -205,7 +206,8 @@ func TestContextEnds(t *testing.T) {
 		}
 	}
 
-	// A tool that ends the context: its step is kept, then the turn stops.
+	// A tool that cancels the context: its step is kept, then the turn
+	// stops.
 	ctx, cancel := context.WithCancel(context.Background())
 	stopper := NewTool("stop", "Stop.", func(context.Context, struct{}) (string, error) { cancel(); return "stopped", nil })
 	a, _ := newAgent(t, Config{Tools: []Tool{stopper}}, `tool:stop:{}`, "never")
@@ -215,8 +217,8 @@ func TestContextEnds(t *testing.T) {
 	}
 }
 
-// Between adds a steer after the step's tools finish, then a pause ends
-// the turn there; running again on the stored history goes on.
+// Between adds a steer after a step's tools finish, and a later pause ends
+// the turn at that point. Running again on the stored history resumes it.
 func TestPauseSteerResume(t *testing.T) {
 	a, m := newAgent(t, Config{}, `tool:echo:{"text":"a"}`, `tool:echo:{"text":"b"}`, "done")
 	calls := 0
@@ -247,7 +249,7 @@ func TestPauseSteerResume(t *testing.T) {
 	if steps != 3 {
 		t.Fatalf("%d step events; want the two steps and the steer", steps)
 	}
-	// Resume: the history ends with tool results, and no new message.
+	// Resume: the history ends with tool results and has no new message.
 	res, _, err = run(t, a, append([]Message{User("q")}, res.Messages...)...)
 	if err != nil || res.Stop != StopDone || roles(res.Messages) != "assistant" {
 		t.Fatalf("resume: err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
@@ -302,7 +304,7 @@ func TestExcerpt(t *testing.T) {
 	if !strings.HasPrefix(tail, "line 80\n") || !strings.HasSuffix(tail, "line 99") {
 		t.Errorf("tail %q", tail)
 	}
-	one := strings.Repeat("é", 2000) // one long line, two bytes a rune
+	one := strings.Repeat("é", 2000) // one long line, two bytes per rune
 	head, tail = Excerpt(one, "")
 	if len(head) > excerptBytes+10 || !strings.HasSuffix(head, "[...]\n") || !strings.HasPrefix(tail, "[...]é") || !utf8.ValidString(head+tail) {
 		t.Errorf("long line: head %d bytes, tail %d bytes", len(head), len(tail))
@@ -328,7 +330,8 @@ func TestTruncatedAnswer(t *testing.T) {
 	}
 }
 
-// The caller stores each turn as JSON and sends it all back next time.
+// The caller stores each turn as JSON and sends the whole history back on
+// the next turn.
 func TestStatelessContinuation(t *testing.T) {
 	a, m := newAgent(t, Config{}, `tool:echo:{"text":"a"}`, "first", "second")
 	history := []Message{User("one")}
@@ -414,7 +417,8 @@ func TestSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Properties keep the field order; the model reads the schema top down.
+	// Properties keep the field order, since the model reads the schema
+	// from top to bottom.
 	var order []string
 	for _, f := range strings.Split(string(tool.Schema), `":{`) {
 		if i := strings.LastIndex(f, `"`); i >= 0 {
@@ -445,8 +449,9 @@ func TestSchema(t *testing.T) {
 	}
 }
 
-// A steer that comes while the model writes its answer is not lost: the
-// turn goes on with it, and ends once an answer finds no steer waiting.
+// A steer that arrives while the model is writing its answer is not lost.
+// The turn continues with it, and ends once the model answers and no steer
+// is waiting.
 func TestSteerDuringAnswer(t *testing.T) {
 	a, m := newAgent(t, Config{}, "first answer", "second answer")
 	var answered []bool

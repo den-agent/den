@@ -15,14 +15,15 @@ import (
 	"github.com/shopnexus/agent/workspace"
 )
 
-// bundleDir packs dir as it is, with no check, and returns its digest.
+// bundleDir packs dir as it is, without checking it, and returns its
+// digest.
 func bundleDir(dir string, w io.Writer) (string, error) {
 	h := sha256.New()
 	err := workspace.Pack(dir, io.MultiWriter(w, h), 1<<20)
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), err
 }
 
-// write makes a skill directory with these files under root.
+// write creates files under root to make a skill directory.
 func write(t *testing.T, root string, files map[string]string) string {
 	t.Helper()
 	for name, content := range files {
@@ -35,7 +36,7 @@ func write(t *testing.T, root string, files map[string]string) string {
 	return root
 }
 
-// bundle packs dir into the store directory bundles and returns its ref.
+// bundle packs dir into the bundle directory bundles and returns its ref.
 func bundle(t *testing.T, bundles, name, dir string) Ref {
 	t.Helper()
 	var buf bytes.Buffer
@@ -93,7 +94,8 @@ func TestOpen(t *testing.T) {
 	}
 }
 
-// A bundle of the skill's directory itself, as tar -C parent name makes.
+// A bundle that contains the skill's directory itself, as
+// `tar -C parent name` produces.
 func TestTopLevelDir(t *testing.T) {
 	bundles := t.TempDir()
 	parent := t.TempDir()
@@ -114,7 +116,7 @@ func TestTopLevelDir(t *testing.T) {
 func TestBadBundles(t *testing.T) {
 	bundles := t.TempDir()
 	ref := bundle(t, bundles, "docx", write(t, t.TempDir(), map[string]string{"SKILL.md": docx}))
-	// A bundle whose bytes are not its digest's.
+	// A bundle whose bytes do not match its digest.
 	sum := strings.TrimPrefix(ref.Digest, "sha256:")
 	data, _ := os.ReadFile(filepath.Join(bundles, sum+".tar.zst"))
 	other := strings.Repeat("a", 64)
@@ -157,7 +159,8 @@ func TestRead(t *testing.T) {
 	}
 }
 
-// A bundle that unpacks past the store's limits fails and is not cached.
+// A bundle that exceeds the store's limits when unpacked fails and is not
+// cached.
 func TestLimits(t *testing.T) {
 	bundles := t.TempDir()
 	ref := bundle(t, bundles, "docx", write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "zeros": strings.Repeat("\x00", 2<<20), "a": "1", "b": "2"}))

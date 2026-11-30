@@ -11,20 +11,22 @@ const (
 	excerptBytes = 1536
 )
 
-// Excerpt returns the first lines of start and the last lines of end, at
-// most 20 lines and 1.5KB each, for SavedOutput. For a whole output in
-// memory, end is "" and the tail comes from what follows the head; for a
-// big file, start and end are its first and last few KB.
+// Excerpt returns the first lines of start and the last lines of end, for
+// SavedOutput. Each part is at most 20 lines and 1.5KB.
+//
+// When the whole output is in memory, pass it as start and leave end
+// empty; the tail is then taken from whatever follows the head. For a large
+// file, pass its first and last few KB as start and end.
 func Excerpt(start, end string) (head, tail string) {
 	lines := strings.SplitAfter(start, "\n")
 	var b strings.Builder
-	used := 0 // bytes of start that head shows
+	used := 0 // bytes of start included in head
 	for i, l := range lines {
 		if i == excerptLines {
 			break
 		}
 		if used+len(l) > excerptBytes {
-			if used == 0 { // one long line: show its start
+			if used == 0 { // a single long line: show its beginning
 				c := cut(l, excerptBytes)
 				b.WriteString(c + "[...]\n")
 				used = len(c)
@@ -90,9 +92,9 @@ var (
 	bearer      = regexp.MustCompile(`(?i)\b(bearer|token|api[_-]?key|password|secret)(["']?\s*[:=]\s*["']?|\s+)[A-Za-z0-9._~+/=-]{8,}`)
 )
 
-// Redact takes secrets out of an error before the model reads it: URL query
-// strings (signed URLs, keys in queries), passwords in URLs and DSNs, and
-// values after words like "token" or "password".
+// Redact removes secrets from an error message before the model sees it.
+// It hides URL query strings (signed URLs, keys in queries), passwords in
+// URLs and DSNs, and values that follow words like "token" or "password".
 func Redact(s string) string {
 	s = urlQuery.ReplaceAllString(s, "$1?REDACTED")
 	s = urlPassword.ReplaceAllString(s, "$1:REDACTED@")

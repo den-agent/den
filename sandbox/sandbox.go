@@ -1,11 +1,13 @@
 // Package sandbox runs the model's commands in a bubblewrap sandbox that
-// lives for one turn. A supervisor inside (the runtime's own binary, see
-// MaybeSupervise) runs each command and keeps the shell's directory, its
-// environment and any background processes until the sandbox is closed.
+// lasts for one turn. A supervisor process inside the sandbox (the
+// runtime's own binary; see MaybeSupervise) runs each command. It keeps the
+// shell's current directory and environment between commands, and keeps
+// background processes running until the sandbox is closed.
 //
-// Inside, the system is read-only, /workspace (Config.Workspace) is
-// read-write, /tmp is empty, and the sandbox has no network and no secrets.
-// Its only ways out are the unix sockets in Config.Sockets.
+// Inside the sandbox the system is read-only, /workspace (Config.Workspace)
+// is writable, and /tmp starts empty. There is no network access and no
+// secrets. The only way to reach anything outside is through the unix
+// sockets in Config.Sockets.
 package sandbox
 
 import (
@@ -28,51 +30,54 @@ import (
 	"time"
 )
 
+// Config configures a sandbox.
 type Config struct {
 	Workspace string            // host directory, mounted read-write at /workspace
-	Env       map[string]string // environment on top of the defaults, such as registry mirrors
+	Env       map[string]string // extra environment on top of the defaults, such as registry mirrors
 	Sockets   string            // host directory of unix sockets, mounted at /run/agent/sock; "" for none
-	Forwards  []Forward         // loopback ports inside that lead to sockets in Sockets
-	ReadOnly  []string          // more host paths to mount read-only at the same path, such as /opt/go
-	Mounts    []Mount           // host paths to mount read-only elsewhere, such as the turn's skills
-	// Commands are more commands on PATH, after the system's: a name and
-	// the program it runs, a path inside the sandbox. The program sees the
-	// name as argv[0], as a busybox applet does.
+	Forwards  []Forward         // loopback ports inside the sandbox that connect to sockets in Sockets
+	ReadOnly  []string          // extra host paths to mount read-only at the same path, such as /opt/go
+	Mounts    []Mount           // host paths to mount read-only at a different path, such as the turn's skills
+	// Commands adds commands to PATH, after the system's own. Each key is
+	// a command name and each value is the program it runs, as a path
+	// inside the sandbox. The program receives the name as argv[0], the
+	// way a busybox applet does.
 	Commands map[string]string
 
-	MaxInline int // output bytes the model reads inline; 0 means 4KB. Longer output is saved.
+	MaxInline int // the most output bytes the model sees in full; 0 means 4KB. Longer output is saved.
 
-	// Cgroup, when set, is a cgroup v2 directory the runtime may write. The
-	// sandbox gets its own cgroup under it with Limits.
+	// Cgroup, if set, is a cgroup v2 directory the runtime can write to.
+	// The sandbox gets its own cgroup under it, with Limits applied.
 	Cgroup string
 	Limits Limits
 
 	Bwrap      string    // "" means bwrap from PATH
-	Supervisor string    // a binary that calls MaybeSupervise first; "" means this process's own
-	Log        io.Writer // the supervisor's stderr; nil discards it
+	Supervisor string    // a binary that calls MaybeSupervise first; "" means this process's own binary
+	Log        io.Writer // receives the supervisor's stderr; nil discards it
 }
 
+// Limits caps the resources a sandbox can use.
 type Limits struct {
 	Memory int64   // bytes; 0 means no limit
 	PIDs   int     // 0 means no limit
 	CPUs   float64 // 0 means no limit
 }
 
-// Mount puts the host path Host at Path inside, read-only.
+// Mount mounts the host path Host read-only at Path inside the sandbox.
 type Mount struct {
 	Host string
 	Path string
 }
 
-// Forward makes 127.0.0.1:Port inside the sandbox reach the unix socket
-// Socket, a file name in Config.Sockets.
+// Forward connects 127.0.0.1:Port inside the sandbox to the unix socket
+// Socket, which is a file name in Config.Sockets.
 type Forward struct {
 	Port   int    `json:"port"`
 	Socket string `json:"socket"`
 }
 
-// defaultEnv is the environment of every command. Caches live under
-// /workspace/.cache, which the workspace store leaves out of uploads.
+// defaultEnv is the environment every command starts with. Caches live
+// under /workspace/.cache, which the workspace store does not upload.
 var defaultEnv = map[string]string{
 	"PATH":             "/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin",
 	"HOME":             Workspace + "/.home",
@@ -88,15 +93,15 @@ var defaultEnv = map[string]string{
 	"NO_COLOR":         "1",
 	"PAGER":            "cat",
 	"GIT_PAGER":        "cat",
-	// Package installs run no code from the package; a mirror's settings
-	// add the registry itself.
+	// Installing a package never runs code from the package. No registry
+	// is set here; a mirror's settings in Config.Env add one.
 	"npm_config_ignore_scripts": "true",
 	"PIP_ONLY_BINARY":           ":all:",
 	"GOPROXY":                   "off",
 	"GOTOOLCHAIN":               "local",
 }
 
-// etc is what the sandbox sees of the host's /etc.
+// etc lists the parts of the host's /etc that the sandbox can see.
 var etc = []string{
 	"/etc/alternatives", "/etc/ssl", "/etc/ca-certificates", "/etc/ld.so.cache",
 	"/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/localtime", "/etc/nsswitch.conf",
@@ -104,6 +109,7 @@ var etc = []string{
 	"/etc/python3", "/etc/mime.types",
 }
 
+// Sandbox is a running sandbox. It handles one request at a time.
 type Sandbox struct {
 	cfg     Config
 	cmd     *exec.Cmd
@@ -111,15 +117,15 @@ type Sandbox struct {
 	replies chan reply
 	stderr  *tail
 	cgroup  string
-	child   chan int // the PID of bwrap's child, PID 1 of the sandbox
+	child   chan int // the PID of bwrap's child, which is PID 1 in the sandbox
 
-	mu        sync.Mutex // one request at a time
+	mu        sync.Mutex // allows one request at a time
 	closeOnce sync.Once
-	closing   chan struct{} // closed when Close starts: a late reply has no one to go to
+	closing   chan struct{} // closed when Close starts, since a late reply has no one to receive it
 	exited    chan struct{}
 }
 
-// Start starts a sandbox. Close it when the turn ends; that kills every
+// Start starts a sandbox. Close it when the turn ends, which kills every
 // process in it.
 func Start(cfg Config) (*Sandbox, error) {
 	if cfg.MaxInline <= 0 {
@@ -194,7 +200,7 @@ func Start(cfg Config) (*Sandbox, error) {
 
 	s := &Sandbox{cfg: cfg, child: make(chan int, 1), replies: make(chan reply), closing: make(chan struct{}), exited: make(chan struct{}), stderr: &tail{max: 4 << 10}}
 	s.cmd = exec.Command(cfg.Bwrap, args...)
-	s.cmd.Env = []string{} // nothing of the runtime's environment reaches bwrap
+	s.cmd.Env = []string{} // none of the runtime's environment reaches bwrap
 	s.cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	var logw io.Writer = s.stderr
 	if cfg.Log != nil {
@@ -266,7 +272,7 @@ func Start(cfg Config) (*Sandbox, error) {
 	return nil, fmt.Errorf("sandbox: did not start: %s", bytes.TrimSpace(s.stderr.bytes()))
 }
 
-// errClosed is what a request gets once the sandbox is gone.
+// errClosed is returned for a request made after the sandbox is gone.
 var errClosed = errors.New("sandbox: closed")
 
 func (s *Sandbox) do(ctx context.Context, req request) (reply, error) {
@@ -282,18 +288,19 @@ func (s *Sandbox) do(ctx context.Context, req request) (reply, error) {
 	case <-s.exited:
 		return reply{}, fmt.Errorf("sandbox: exited: %s", bytes.TrimSpace(s.stderr.bytes()))
 	case <-ctx.Done():
-		// The turn is over; nothing more runs in this sandbox.
+		// The turn is over, so nothing else will run in this sandbox.
 		s.Close()
 		return reply{}, ctx.Err()
 	}
 }
 
-// Close kills every process in the sandbox and waits for them to go. It is
-// safe to call more than once.
+// Close kills every process in the sandbox and waits for them to exit. It
+// is safe to call more than once.
 //
 // It kills PID 1 of the sandbox. The kernel then kills every other process
-// in its PID namespace and waits for them before PID 1 is gone, and bwrap
-// exits only after that, so when Close returns, nothing in the sandbox runs.
+// in that PID namespace and waits for them before PID 1 is gone, and bwrap
+// exits only after that. So when Close returns, nothing in the sandbox is
+// still running.
 func (s *Sandbox) Close() error {
 	s.closeOnce.Do(func() {
 		close(s.closing)
@@ -347,7 +354,7 @@ func (s *Sandbox) removeCgroup() {
 	if s.cgroup == "" {
 		return
 	}
-	// Processes take a moment to leave after the kill.
+	// Processes take a moment to leave the cgroup after being killed.
 	for i := 0; i < 50 && os.Remove(s.cgroup) != nil; i++ {
 		os.WriteFile(filepath.Join(s.cgroup, "cgroup.kill"), []byte("1"), 0)
 		time.Sleep(20 * time.Millisecond)
@@ -377,11 +384,12 @@ func (t *tail) bytes() []byte {
 	return bytes.Clone(t.buf)
 }
 
-// PrepareCgroup makes dir, a cgroup v2 directory the process may write, fit
-// for Config.Cgroup. cgroup v2 lets only leaf cgroups hold processes, so it
-// moves every process in dir (in a container, the runtime and anything
-// started with it) into dir/runtime, then turns on the memory, pids and cpu
-// controllers for dir's children. Call it once, at startup.
+// PrepareCgroup sets up dir, a cgroup v2 directory this process can write
+// to, so it can be used as Config.Cgroup. In cgroup v2 only leaf cgroups
+// can hold processes, so it moves every process in dir into dir/runtime.
+// (In a container, that is the runtime and anything started with it.) It
+// then enables the memory, pids and cpu controllers for dir's children.
+// Call it once, at startup.
 func PrepareCgroup(dir string) error {
 	leaf := filepath.Join(dir, "runtime")
 	if err := os.MkdirAll(leaf, 0o755); err != nil {

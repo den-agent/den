@@ -1,4 +1,4 @@
-// Command agent serves POST /v1/turns. It is configured by
+// Command agent serves POST /v1/turns. It is configured through
 // environment variables; see README.md.
 package main
 
@@ -113,9 +113,9 @@ func run(log *slog.Logger) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	// The bucket, its user and its lifecycle rule are made before the
-	// runtime starts (the server's objectstore-init), so the runtime's key
-	// needs no rights on the bucket itself.
+	// The bucket, its user and its lifecycle rule are created before the
+	// runtime starts (by the server's objectstore-init job), so the
+	// runtime's key needs no permissions on the bucket itself.
 	if ok, err := client.BucketExists(ctx, store.Bucket); err != nil || !ok {
 		return fmt.Errorf("bucket %s: missing or unreadable: %v", store.Bucket, err)
 	}
@@ -155,8 +155,8 @@ func run(log *slog.Logger) error {
 		sources = append(sources, shopnexus(api))
 	}
 
-	// A turn names its model and gateway key; MODEL and MODEL_API_KEY are
-	// the default for one that doesn't.
+	// A turn can name its model and gateway key. MODEL and MODEL_API_KEY
+	// are the defaults for a turn that doesn't.
 	defaultModel, defaultKey := os.Getenv("MODEL"), os.Getenv("MODEL_API_KEY")
 	newModel := func(model, key string) agent.Model {
 		return &openai.Model{BaseURL: modelURL, APIKey: cmp.Or(key, defaultKey), Model: cmp.Or(model, defaultModel)}
@@ -205,9 +205,10 @@ func run(log *slog.Logger) error {
 	return nil
 }
 
-// shopnexus is the ShopNexus API as a tool source: the console operations
-// the turn's agent may call, as the server lists them, called with the
-// turn's token. A change answers 202 with the approval it waits on.
+// shopnexus returns the ShopNexus API as a tool source. Its tools are the
+// console operations the turn's agent may call, as the server lists them,
+// and they are called with the turn's token. An operation that makes a
+// change returns 202 with the approval it is waiting for.
 func shopnexus(api *url.URL) runtime.Source {
 	return runtime.Source{Name: "shopnexus", Token: true, Open: func(t runtime.TurnRequest) tools.Source {
 		h := http.Header{}

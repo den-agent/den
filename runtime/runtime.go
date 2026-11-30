@@ -1,8 +1,8 @@
-// Package runtime is the agent runtime service. The server calls
-// POST /v1/turns once per turn; the runtime restores the conversation's
-// workspace, starts a sandbox, runs the agent loop, streams events back over
-// SSE, then kills the sandbox and saves the workspace. It keeps nothing in
-// memory between turns.
+// Package runtime is the agent runtime service. The caller sends
+// POST /v1/turns once per turn. For each turn the runtime restores the
+// conversation's workspace, starts a sandbox, runs the agent loop and
+// streams events back over SSE. It then kills the sandbox and saves the
+// workspace. Nothing is kept in memory between turns.
 package runtime
 
 import (
@@ -26,64 +26,69 @@ import (
 	"github.com/shopnexus/agent/workspace"
 )
 
-// Workspaces keeps each conversation's workspace between turns;
-// *workspace.Store is the one in production.
+// Workspaces keeps each conversation's workspace between turns.
+// *workspace.Store is the production implementation.
 type Workspaces interface {
 	// Open returns the local directory of the conversation's workspace.
 	Open(ctx context.Context, conversation string) (string, error)
-	// Save keeps it until the next turn. Nothing runs in it by then.
+	// Save stores the workspace until the next turn. By the time Save is
+	// called, nothing is running in it anymore.
 	Save(ctx context.Context, conversation string) error
 }
 
 var _ Workspaces = (*workspace.Store)(nil)
 
+// Config configures a Server.
 type Config struct {
-	// Model is the model of a turn that names none. NewModel, when set,
-	// makes the model of a turn that names its model or gateway key, the way
-	// the server sends each caller's key, so its budgets apply.
+	// Model is used for turns that do not name a model. NewModel, if set,
+	// builds the model for a turn that names its own model or gateway key.
+	// That lets the caller send a separate gateway key per user, so that
+	// key's budget applies.
 	Model          agent.Model
 	NewModel       func(model, key string) agent.Model
 	Store          Workspaces
-	WorkspaceLimit int64          // what the store's MaxSize is, for the harness section; 0 means 1GB
-	Sandbox        sandbox.Config // the template of every turn's sandbox: Env, ReadOnly, Cgroup, Limits, MaxInline
+	WorkspaceLimit int64          // the store's MaxSize, stated in the harness section; 0 means 1GB
+	Sandbox        sandbox.Config // template for every turn's sandbox: Env, ReadOnly, Cgroup, Limits, MaxInline
 
-	// Key is what the server sends as "Authorization: Bearer <Key>".
+	// Key is the secret the caller sends as "Authorization: Bearer <Key>".
 	Key string
-	// Sources are the tool sources of every turn, each a command in the
-	// sandbox (see Source).
+	// Sources are the tool sources every turn gets. Each one is a command
+	// in the sandbox (see Source).
 	Sources []Source
-	// ToolCommand is agent-tool's path in the sandbox; "" means
+	// ToolCommand is the path of agent-tool in the sandbox. "" means
 	// DefaultToolCommand.
 	ToolCommand string
 	Mirrors     []Mirror
-	// Skills is where the skills a turn names come from; nil means turns
-	// take none. MaxCatalog is how many the system prompt lists with their
-	// descriptions; 0 means 50, and the rest are listed by name.
+	// Skills is where the skills a turn names are loaded from. If it is
+	// nil, turns cannot use skills. MaxCatalog is how many skills the
+	// system prompt lists with their descriptions; 0 means 50. Any skills
+	// beyond that are listed by name only.
 	Skills     *skills.Store
 	MaxCatalog int
 
-	MaxTurns    int           // turns at once; 0 means 16. One more gets 503.
+	MaxTurns    int           // turns running at once; 0 means 16. One more gets a 503.
 	MaxDeadline time.Duration // the longest a turn may run; 0 means 30 minutes
-	ExpireDays  int           // the bucket's lifecycle rule, for the harness section; 0 means 7
+	ExpireDays  int           // days the bucket's lifecycle rule keeps an unused workspace, stated in the harness section; 0 means 7
 	Log         *slog.Logger
 }
 
-// Mirror is a package registry the sandbox reaches at 127.0.0.1:Port.
+// Mirror is a package registry that the sandbox reaches at
+// 127.0.0.1:Port.
 type Mirror struct {
-	Name     string            // a file name: the socket is <Name>.sock
-	Port     int               // inside the sandbox
+	Name     string            // used as a file name: the socket is <Name>.sock
+	Port     int               // the port inside the sandbox
 	Upstream string            // host:port the runtime connects to
-	Env      map[string]string // what points the package manager at it, such as npm_config_registry
+	Env      map[string]string // variables that point the package manager at it, such as npm_config_registry
 }
 
-// PackageProxyPort is where the sandbox reaches the package proxy.
+// PackageProxyPort is the port the sandbox reaches the package proxy on.
 const PackageProxyPort = 4873
 
-// PackageProxy is a Mirror for a git-pkgs/proxy at upstream (host:port),
-// which serves npm, PyPI and Go modules under one address and holds back
-// versions younger than its cooldown. Its base_url must be
-// http://127.0.0.1:4873, the address the sandbox knows it by, since it
-// writes that into the download URLs it hands out.
+// PackageProxy returns a Mirror for a git-pkgs/proxy at upstream
+// (host:port). The proxy serves npm, PyPI and Go modules from one address
+// and holds back versions newer than its cooldown. Its base_url must be set
+// to http://127.0.0.1:4873, the address the sandbox uses for it, because
+// the proxy writes that address into the download URLs it returns.
 func PackageProxy(upstream string) Mirror {
 	base := fmt.Sprintf("http://127.0.0.1:%d", PackageProxyPort)
 	return Mirror{Name: "packages", Port: PackageProxyPort, Upstream: upstream, Env: map[string]string{
@@ -94,6 +99,7 @@ func PackageProxy(upstream string) Mirror {
 	}}
 }
 
+// Server is the runtime's HTTP handler.
 type Server struct {
 	cfg    Config
 	system string // the harness section
@@ -103,7 +109,8 @@ type Server struct {
 	busy map[string]*running // conversations with a turn running
 }
 
-// running is a turn in progress, as its controls reach it.
+// running is a turn in progress. It holds the state that the turn's
+// controls (pause, stop, steer) change.
 type running struct {
 	turnID string
 	stop   context.CancelCauseFunc
@@ -111,12 +118,13 @@ type running struct {
 	mu     sync.Mutex
 	steers []agent.Message
 	pause  bool
-	closed bool // the turn takes no more controls: it is ending
+	closed bool // the turn is ending and accepts no more controls
 }
 
-// between hands the agent loop the steers that arrived and whether to
-// pause, once per model call. Once the model has answered and no steer
-// waits, the turn closes, so a later steer is refused rather than lost.
+// between is called before each model call. It returns the steers that
+// arrived since the last call and whether to pause. Once the model has
+// answered and no steer is waiting, the turn closes, so a late steer is
+// refused instead of silently lost.
 func (t *running) between(answered bool) ([]agent.Message, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -134,6 +142,7 @@ func (t *running) close() {
 	t.mu.Unlock()
 }
 
+// New checks cfg, fills in defaults and returns a Server.
 func New(cfg Config) (*Server, error) {
 	if (cfg.Model == nil && cfg.NewModel == nil) || cfg.Store == nil {
 		return nil, errors.New("runtime: Model or NewModel, and Store, are required")
@@ -195,39 +204,41 @@ func New(cfg Config) (*Server, error) {
 // TurnRequest is the body of POST /v1/turns.
 type TurnRequest struct {
 	ConversationID string          `json:"conversation_id"`
-	TurnID         string          `json:"turn_id,omitempty"` // the caller's id for the turn, which its controls name
-	Instructions   string          `json:"instructions"`      // the server's part of the system prompt
+	TurnID         string          `json:"turn_id,omitempty"` // the caller's ID for the turn, which controls must name
+	Instructions   string          `json:"instructions"`      // the caller's part of the system prompt
 	History        []agent.Message `json:"history"`
 	Token          string          `json:"token,omitempty"`     // the turn's token, which a source may add to its calls (see Source.Token)
 	Skills         []skills.Ref    `json:"skills,omitempty"`    // the turn's skills, mounted at /skills and listed in the system prompt
-	Model          string          `json:"model,omitempty"`     // the model at the gateway; "" means the runtime's default
-	ModelKey       string          `json:"model_key,omitempty"` // the gateway key for this turn; "" means the runtime's
+	Model          string          `json:"model,omitempty"`     // the model name at the gateway; "" means the runtime's default
+	ModelKey       string          `json:"model_key,omitempty"` // the gateway key for this turn; "" means the runtime's own
 	Deadline       time.Time       `json:"deadline,omitzero"`   // capped at MaxDeadline from now
 }
 
-// TurnResult is the last SSE event of a turn, "result".
+// TurnResult is the data of a turn's last SSE event, "result".
 type TurnResult struct {
-	Messages []agent.Message `json:"messages"` // what the turn added, the same as the step events'
+	Messages []agent.Message `json:"messages"` // what the turn added; the same messages as in the step events
 	Usage    agent.Usage     `json:"usage"`
 	Stop     string          `json:"stop,omitempty"`
-	// Error is set when the turn failed: a model call failed, or the
-	// workspace or sandbox did not start. Messages still holds the steps
-	// that finished.
+	// Error is set when the turn failed, because a model call failed or
+	// the workspace or sandbox did not start. Messages still holds the
+	// steps that finished.
 	Error string `json:"error,omitempty"`
-	// WorkspaceError is set when the workspace could not be saved; the one
-	// saved before stays.
+	// WorkspaceError is set when the workspace could not be saved. The
+	// previously saved workspace is kept.
 	WorkspaceError string `json:"workspace_error,omitempty"`
 }
 
 // ControlRequest is the body of POST /v1/turns/{conversation_id}/pause,
-// /stop and /steer. TurnID must name the turn running, so a control meant
-// for a turn that has ended never reaches the next one.
+// /stop and /steer. TurnID must name the turn that is running, so a
+// control meant for a turn that has already ended never affects the next
+// one.
 type ControlRequest struct {
 	TurnID  string `json:"turn_id"`
-	Content string `json:"content,omitempty"` // steer: what the staff member wrote
-	Context string `json:"context,omitempty"` // steer: as a user message's Context
+	Content string `json:"content,omitempty"` // steer: what the user wrote
+	Context string `json:"context,omitempty"` // steer: used as the user message's Context
 }
 
+// ServeHTTP serves POST /v1/turns, the turn controls and /healthz.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/healthz" {
 		w.Write([]byte("ok"))
@@ -251,9 +262,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // control pauses, stops or steers the turn running in a conversation.
-// Pause takes effect once the running tool calls finish, stop at once
-// (running commands are killed), and a steer joins the history before
-// the next model call. 404 means no such turn is running.
+// A pause takes effect once the running tool calls finish. A stop takes
+// effect at once and kills running commands. A steer is added to the
+// history before the next model call. A 404 means no such turn is running.
 func (s *Server) control(w http.ResponseWriter, r *http.Request, conversation, action string) {
 	var req ControlRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
@@ -398,8 +409,8 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 	if err != nil {
 		return TurnResult{Error: "workspace: " + err.Error()}
 	}
-	// Saving uses its own context: a turn that ran out of time still keeps
-	// its work.
+	// Saving uses its own context, so a turn that ran out of time still
+	// keeps its work.
 	defer func() {
 		saveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
@@ -449,7 +460,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 	if err != nil {
 		return TurnResult{Error: err.Error()}
 	}
-	defer sb.Close() // before the save above, which runs later
+	defer sb.Close() // runs before the deferred save above
 
 	model := s.cfg.Model
 	if req.Model != "" || req.ModelKey != "" {
@@ -472,7 +483,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 	return res
 }
 
-// needsToken says a source needs the turn's token.
+// needsToken reports whether any source needs the turn's token.
 func (s *Server) needsToken() bool {
 	for _, src := range s.cfg.Sources {
 		if src.Token {
@@ -482,8 +493,8 @@ func (s *Server) needsToken() bool {
 	return false
 }
 
-// section is text as a part of the system prompt after another: "" for
-// none.
+// section formats text as a system prompt section that follows another
+// one. Empty text gives "".
 func section(text string) string {
 	if text == "" {
 		return ""
@@ -491,8 +502,8 @@ func section(text string) string {
 	return "\n\n" + text
 }
 
-// egress passes each connection on a unix socket to upstream: the sandbox's
-// way to one registry mirror.
+// egress passes each connection on a unix socket on to upstream. This is
+// how the sandbox reaches one registry mirror.
 func egress(path, upstream string, log *slog.Logger) (func(), error) {
 	ln, err := net.Listen("unix", path)
 	if err != nil {

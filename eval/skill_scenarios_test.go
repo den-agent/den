@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-// Two skills: one for invoice reports, whose answer has a form no model
-// would guess, and one the tasks here never need.
+// Two skills: one for invoice reports, whose answer has a format no model
+// would guess, and one that the tasks here never need.
 var routingSkills = map[string]map[string]string{
 	"invoice-summary": {
 		"SKILL.md": `---

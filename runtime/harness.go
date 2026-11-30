@@ -5,10 +5,11 @@ import (
 	"strings"
 )
 
-// harness is the fixed section of the system prompt that explains how the
-// harness works. It depends on configuration only, so it reads the same on
-// every turn and stays in the prompt cache. Guidance about the business is
-// the server's, in the turn's instructions; this is only the mechanics.
+// harness returns the fixed section of the system prompt that explains how
+// the harness works. It depends only on configuration, so it is the same on
+// every turn and stays in the prompt cache. It covers only the mechanics;
+// guidance about the business comes from the caller, in the turn's
+// instructions.
 func harness(c *Config) string {
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
