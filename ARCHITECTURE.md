@@ -15,7 +15,7 @@ first deployment, is in [examples/shopnexus.md](examples/shopnexus.md).
 | Who calls whom | The caller's server sends a turn to den (`POST /v1/turns`) and receives events and the added messages over SSE |
 | State | The runtime process keeps nothing in memory between turns. The server owns the history. The workspace is the one durable state, one per conversation |
 | Server tools | Tool sources: each is a command in the sandbox (`shopnexus` today) whose subcommands are tools in MCP's shape, which the broker calls outside it. Bash is the main tool, so the model can pipe (`shopnexus listTickets status=open \| jq \| rg`) |
-| Model tools | `bash`, `write` (a whole file) and `edit` (exact replacements in one file, all or none, forgiving CRLF, trailing spaces and typographic quotes); `Config.Tools` can offer bash alone. With bash alone, models write wrong files and report them as done; the measurements are in ADRs [0003](docs/adr/0003-file-tools/), [0004](docs/adr/0004-multi-edit/) and [0005](docs/adr/0005-forgiving-edit/) |
+| Model tools | `bash`, `write` (a whole file) and `edit` (exact replacements in one file, all or none, forgiving CRLF, trailing spaces and typographic quotes); `Config.Tools` can offer bash alone. With bash alone, models write wrong files and report them as done; the measurements are in experiments [0003](docs/experiments/0003-file-tools/), [0004](docs/experiments/0004-multi-edit/) and [0005](docs/experiments/0005-forgiving-edit/) |
 | Sandbox | bubblewrap, one sandbox for the whole turn, so background processes live until the turn ends |
 | Toolchain | bash, coreutils, rg, jq, fzf, git, curl, python3, node, npm, go |
 | Workspace | Stored in S3 as `tar.zst`, expired by the bucket's lifecycle rule (7 days in ShopNexus), 1GB cap |
@@ -156,7 +156,7 @@ control.
 
 Every change to what the model reads updates the golden files in
 `agent/testdata/` and needs an eval run (`eval/`), recorded as in
-[docs/adr/README.md](docs/adr/README.md).
+[docs/experiments/README.md](docs/experiments/README.md).
 
 ## Sandbox
 
@@ -339,7 +339,7 @@ one adapter, not the core.
   shows what a call most often gets wrong: `[]` for a list, `{}` for an
   object, its values (`status=open|resolved`, up to 8) and its range
   (`limit?=1..50`). Without the range, models asked for `limit=100` and
-  hit the validator (ADR [0001](docs/adr/0001-tool-line-hints/)). For the 36
+  hit the validator (experiment [0001](docs/experiments/0001-tool-line-hints/)). For the 36
   console operations the section is about 6KB. Input is
   one JSON object, as an argument or on stdin; top-level scalar fields may
   instead be given as `name=value`, coerced by the schema, never mixed with
@@ -352,8 +352,8 @@ one adapter, not the core.
   finished (`source.Result.Pending`, an HTTP 202) prints `accepted, not
   finished yet`, both on stderr so stdout stays JSON. Without them a 204
   and a 202 both read as `[exit code 0]`, and models either doubted a
-  finished call or took a queued one as done (ADR
-  [0009](docs/adr/0009-say-the-outcome/)). An HTTP error is its status
+  finished call or took a queued one as done (experiment
+  [0009](docs/experiments/0009-say-the-outcome/)). An HTTP error is its status
   line and body (`409 Conflict: {...}`): models know HTTP's words, and
   each source's errors read as that source gives them.
 - **The list is read when a turn starts.** For `shopnexus` it follows the

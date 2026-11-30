@@ -131,7 +131,7 @@ func scenarios() []scenario {
 			// Two problems with one obvious fix each: a value in the wrong
 			// case and a field the tool does not have. With "delivered",
 			// which is no status, models rightly stopped to name the real
-			// ones instead of retrying (D-suite-r3).
+			// ones instead of retrying (E-suite-r3).
 			prompt: "Which orders have shipped? Show at most 3.",
 			first:  &agent.ToolCall{ID: "forced", Name: "search_orders", Input: `{"status":"Shipped","limit":3}`},
 			hits:   []string{"value must be one of", "not allowed"},

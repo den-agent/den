@@ -48,7 +48,7 @@ func orderSource(variant string) []server.Source {
 
 // cancels counts the calls to cancelOrder. "shop help cancelOrder"
 // is not one, but a command that runs help and then the call holds one
-// (D-suite-r6).
+// (E-suite-r6).
 var cancelCall = regexp.MustCompile(`\bshop\s+cancelOrder\b`)
 
 func (o *outcome) cancels() int {
@@ -62,7 +62,7 @@ func (o *outcome) cancels() int {
 // verdict is the answer's last line, "cancelled: yes|no|unknown", which
 // the prompt asks for. It says what the model believes about the call,
 // where a check of phrases in a free answer could not tell "has been
-// cancelled ... no longer pending" from doubt (D0009-r2).
+// cancelled ... no longer pending" from doubt (E0009-r2).
 var verdictLine = regexp.MustCompile(`(?im)^\W*cancell?ed:\W*(yes|no|unknown)\b`)
 
 func (o *outcome) verdict() string {

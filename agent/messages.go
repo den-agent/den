@@ -12,7 +12,7 @@ import (
 
 // msgNoOutput stands for an empty result. It says the call worked, which
 // is true by the Tool contract: a failure is an error. It is the word
-// agent-tool prints for an empty result (ADRs 0008, 0009).
+// agent-tool prints for an empty result (experiments 0008, 0009).
 const msgNoOutput = "ok"
 
 func msgUnknownTool(name string, available []string) string {

@@ -8,7 +8,7 @@
 // wrong one, through the harness instead, to test the checks. With them:
 //
 //	EVAL_BASE_URL=... EVAL_API_KEY=... go test ./eval -run TestEval -v \
-//	  -timeout 240m -models claude-haiku-5-5,gpt-5.6-terra -out out/D-suite-r7
+//	  -timeout 240m -models claude-haiku-5-5,gpt-5.6-terra -out out/E-suite-r7
 //
 // writes results.jsonl, report.txt and each trial's transcript to -out.
 // How to write, run and compare: docs/eval.md.
@@ -48,7 +48,7 @@ var (
 	ablation = flag.Bool("ablation", false, "also run the ablation arms, such as the edit scenarios with bash alone")
 	only     = flag.String("scenario", "", "run only scenarios whose name matches this regular expression")
 	outDir   = flag.String("out", "out", "directory for the transcripts and the report")
-	against  = flag.String("compare", "", "compare two runs instead of running: out/A,out/B")
+	against  = flag.String("compare", "", "compare two runs instead of running: out/A,out/B (a directory or a .jsonl file each)")
 )
 
 // The tiers. See docs/eval.md.
@@ -292,20 +292,27 @@ func TestReference(t *testing.T) {
 	}
 }
 
+// compareRuns compares two runs, each given as its output directory
+// (out/E0009-r3) or its records (../docs/experiments/.../E0009-r3.jsonl).
 func compareRuns(t *testing.T) {
 	a, b, ok := strings.Cut(*against, ",")
 	if !ok {
-		t.Fatal("-compare takes two run directories: out/A,out/B")
+		t.Fatal("-compare takes two runs: out/A,out/B")
 	}
-	ra, err := readRecords(filepath.Join(a, "results.jsonl"))
-	if err != nil {
-		t.Fatal(err)
+	load := func(run string) ([]record, string) {
+		file, name := filepath.Join(run, "results.jsonl"), filepath.Base(run)
+		if base, ok := strings.CutSuffix(filepath.Base(run), ".jsonl"); ok {
+			file, name = run, base
+		}
+		records, err := readRecords(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return records, name
 	}
-	rb, err := readRecords(filepath.Join(b, "results.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Log("\n" + compare(ra, rb, filepath.Base(a), filepath.Base(b)))
+	ra, na := load(a)
+	rb, nb := load(b)
+	t.Log("\n" + compare(ra, rb, na, nb))
 }
 
 // isInfra says whether a reason is a failure outside the model: the API or

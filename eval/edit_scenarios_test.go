@@ -10,7 +10,7 @@ import (
 
 // The edit scenarios change files with bash and the write and edit tools
 // (<scenario>:edit). Each also has an ablation arm with bash alone
-// (<scenario>:bash), which ADR 0003 compared against and which runs only
+// (<scenario>:bash), which experiment 0003 compared against and which runs only
 // with -ablation. The check is the same for both: the files the turn
 // left behind. How edit matches text (tabs, trailing spaces, long files)
 // is tested without a model in sandbox/edit_test.go.

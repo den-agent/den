@@ -14,7 +14,7 @@
 // stderr, with exit code 1. A call that returns nothing writes "ok" to
 // stderr, and one the source accepted but has not finished writes
 // "accepted, not finished yet", so that stdout stays JSON for jq and the
-// model still sees what happened (ADR 0009).
+// model still sees what happened (experiment 0009).
 package main
 
 import (

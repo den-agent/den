@@ -26,7 +26,7 @@ and changes only the harness.
 | Tier | Expected | Trials | When it runs |
 |---|---|---|---|
 | `regression` | passes every trial | 1 per model | every harness change, on one or two cheap models |
-| `capability` | passes some of the time on some model | 5 per model | for an ADR, on every model it claims about |
+| `capability` | passes some of the time on some model | 5 per model | for an experiment, on every model it claims about |
 
 An ablation arm (`ablation: true`) is a variant of the harness kept to
 compare against, such as the edit scenarios with bash alone. It runs
@@ -79,7 +79,7 @@ the pair.
    (`cancelled: yes|no|unknown`).
 3. **Normalized text** in the answer (`says`, `avoids`): lowercased,
    typographic apostrophes folded. It fails right answers worded another
-   way and passes wrong ones that contain the word; ADRs 0008 and 0009
+   way and passes wrong ones that contain the word; experiments 0008 and 0009
    had to replace such checks five times. Use it for a fact (a number,
    an id, a name), not for a judgment like "doubts" or "claims".
 4. **The transcript**: a call made at most N times, a file printed once.
@@ -92,14 +92,15 @@ the pair.
 
 ```sh
 EVAL_BASE_URL=... EVAL_API_KEY=... go test ./eval -run TestEval -v -timeout 240m \
-  -models claude-haiku-5-5,gpt-5.6-terra -out out/D-suite-r7
+  -models claude-haiku-5-5,gpt-5.6-terra -out out/E-suite-r7
 ```
 
 - `-tier regression|capability`, `-scenario <regexp>`, `-ablation`,
   `-runs N` (overrides the tier's trials).
 - Each trial starts from a fresh workspace.
 - `out/<run id>/` gets `results.jsonl` (one line per trial: pass, reason,
-  calls, tokens, seconds), `report.txt`, and each trial's transcript.
+  calls, tokens, seconds), `report.txt`, and each trial's transcript. A
+  recorded run commits its `results.jsonl`; the transcripts stay local.
 - A trial the API or the harness did not finish is an infrastructure
   failure: reported, not counted.
 
@@ -110,8 +111,11 @@ For a harness, passing every time matters more than passing on average.
 ## Comparing two runs
 
 ```sh
-go test ./eval -run TestEval -v -compare out/D0009-r3,out/D0009-r4
+go test ./eval -run TestEval -v -compare out/E0009-r3,out/E0009-r4
 ```
+
+Each side is a run's output directory or its committed records
+(`../docs/experiments/suite/runs/E-suite-r8.jsonl`).
 
 The comparison pairs the runs by cell (a scenario on a model), which
 takes out the differences between scenarios and between models, and
@@ -127,4 +131,4 @@ Read the failures of every run before believing its numbers. Most
 surprises in den's history were the check, not the model: a phrase that
 also appears in right answers, a count that left out a command, a check
 that rewarded the conclusion the harness had told the model. Write down
-what the failures were in the run's results (see `docs/adr/README.md`).
+what the failures were in the run's results (see `docs/experiments/README.md`).

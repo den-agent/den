@@ -1,5 +1,6 @@
-// Package docs checks the records of decisions and eval runs in docs/adr
-// and generates their index, docs/runs.md. See docs/adr/README.md.
+// Package docs checks the records of experiments and eval runs in
+// docs/experiments and generates their index, docs/runs.md. See
+// docs/experiments/README.md.
 //
 //	go test ./docs           # fails when an id is wrong or runs.md is stale
 //	go test ./docs -update   # rewrites runs.md
@@ -19,7 +20,7 @@ import (
 
 var update = flag.Bool("update", false, "rewrite runs.md")
 
-type adr struct {
+type experiment struct {
 	dir, number, title, status string
 	runs                       []string // the rows of its results.md
 	cited                      []string // the runs its Results section names
@@ -30,27 +31,35 @@ type run struct {
 }
 
 var (
-	runID   = regexp.MustCompile(`^D(\d{4}|-suite)-r(\d+)$`)
-	cited   = regexp.MustCompile(`\bD(?:\d{4}|-suite)-r\d+\b`)
+	runID   = regexp.MustCompile(`^E(\d{4}|-suite)-r(\d+)$`)
+	cited   = regexp.MustCompile(`\bE(?:\d{4}|-suite)-r\d+\b`)
 	heading = regexp.MustCompile(`^# (\d{4}) (.+)$`)
 	status  = regexp.MustCompile(`^Status: (proposed|accepted|rejected)\b`)
-	span    = regexp.MustCompile(`\bD(\d{4}|-suite)-r(\d+)(?: to D(?:\d{4}|-suite)-r(\d+))?\b`)
+	span    = regexp.MustCompile(`\bE(\d{4}|-suite)-r(\d+)(?: to E(?:\d{4}|-suite)-r(\d+))?\b`)
 )
 
 func TestRuns(t *testing.T) {
-	adrs, runs, problems := read("adr")
-	known := map[string]bool{}
+	exps, runs, problems := read("experiments")
+	known := map[string]string{} // id -> folder
 	for _, r := range runs {
-		known[r.id] = true
+		known[r.id] = r.folder
+	}
+	// A run's records, runs/<id>.jsonl, sit in the folder of its row.
+	for _, file := range glob(t, "experiments/*/runs/*") {
+		folder := filepath.Base(filepath.Dir(filepath.Dir(file)))
+		id, ok := strings.CutSuffix(filepath.Base(file), ".jsonl")
+		if !ok || known[id] != folder {
+			problems = append(problems, fmt.Sprintf("%s: not <id>.jsonl for a run in %s/results.md", file, folder))
+		}
 	}
 	// Every run id cited anywhere in the docs must exist.
-	for _, file := range append(glob(t, "adr/*/*.md"), "../ARCHITECTURE.md", "../README.md", "checklist.md", "deploy.md", "../examples/shopnexus.md") {
+	for _, file := range append(glob(t, "experiments/*/*.md"), "../ARCHITECTURE.md", "../README.md", "checklist.md", "deploy.md", "eval.md", "../CONTRIBUTING.md", "../examples/shopnexus.md") {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			continue
 		}
 		for _, id := range cited.FindAllString(string(data), -1) {
-			if !known[id] {
+			if known[id] == "" {
 				problems = append(problems, fmt.Sprintf("%s cites %s, which is not in any results.md", file, id))
 			}
 		}
@@ -59,7 +68,7 @@ func TestRuns(t *testing.T) {
 		t.Error(p)
 	}
 
-	want := index(adrs, runs)
+	want := index(exps, runs)
 	if *update {
 		if err := os.WriteFile("runs.md", []byte(want), 0o644); err != nil {
 			t.Fatal(err)
@@ -71,9 +80,10 @@ func TestRuns(t *testing.T) {
 	}
 }
 
-// read collects the ADRs and the run rows of every results.md under dir.
-func read(dir string) ([]adr, []run, []string) {
-	var adrs []adr
+// read collects the experiments and the run rows of every results.md
+// under dir.
+func read(dir string) ([]experiment, []run, []string) {
+	var exps []experiment
 	var runs []run
 	var problems []string
 	entries, _ := os.ReadDir(dir)
@@ -83,7 +93,7 @@ func read(dir string) ([]adr, []run, []string) {
 			continue
 		}
 		folder := e.Name()
-		a := adr{dir: folder}
+		a := experiment{dir: folder}
 		if folder != "suite" {
 			data, err := os.ReadFile(filepath.Join(dir, folder, "README.md"))
 			lines := strings.Split(string(data), "\n")
@@ -121,14 +131,15 @@ func read(dir string) ([]adr, []run, []string) {
 					problems = append(problems, fmt.Sprintf("%s: the Results section of README.md does not name %s", folder, id))
 				}
 			}
-			adrs = append(adrs, a)
+			exps = append(exps, a)
 		}
 	}
-	return adrs, runs, problems
+	return exps, runs, problems
 }
 
-// resultsCites returns the run ids named in an ADR's Results section, in
-// order. A range ("D0001-r1 to D0001-r4") names the runs between. A section
+// resultsCites returns the run ids named in an experiment's Results
+// section, in order. A range ("E0001-r1 to E0001-r4") names the runs
+// between. A section
 // that starts "Not measured" names none.
 func resultsCites(readme string) []string {
 	_, section, _ := strings.Cut(readme, "\n## Results\n")
@@ -150,7 +161,7 @@ func resultsCites(readme string) []string {
 		from, _ := strconv.Atoi(m[2])
 		to, _ := strconv.Atoi(m[3])
 		for n := from; n <= to; n++ {
-			add(fmt.Sprintf("D%s-r%d", m[1], n))
+			add(fmt.Sprintf("E%s-r%d", m[1], n))
 		}
 	}
 	return out
@@ -191,22 +202,22 @@ func table(folder, text string) ([]run, []string) {
 	return rows, problems
 }
 
-func index(adrs []adr, runs []run) string {
+func index(exps []experiment, runs []run) string {
 	var b strings.Builder
-	b.WriteString("# Decisions and runs\n\n")
-	b.WriteString("Generated by `go test ./docs -update` from `docs/adr`; do not edit. The numbers are in each run's `results.md`; elsewhere a run is cited by its id. How to record a run: [adr/README.md](adr/README.md).\n\n")
-	b.WriteString("## Decisions\n\n| ADR | Change | Status | Runs |\n|---|---|---|---|\n")
-	for _, a := range adrs {
-		fmt.Fprintf(&b, "| [%s](adr/%s/) | %s | %s | %s |\n", a.number, a.dir, a.title, a.status, cmpOr(strings.Join(a.cited, ", "), "not measured"))
+	b.WriteString("# Experiments and runs\n\n")
+	b.WriteString("Generated by `go test ./docs -update` from `docs/experiments`; do not edit. The numbers are in each run's `results.md`; elsewhere a run is cited by its id. How to record a run: [experiments/README.md](experiments/README.md).\n\n")
+	b.WriteString("## Experiments\n\n| Experiment | Change | Status | Runs |\n|---|---|---|---|\n")
+	for _, a := range exps {
+		fmt.Fprintf(&b, "| [%s](experiments/%s/) | %s | %s | %s |\n", a.number, a.dir, a.title, a.status, cmpOr(strings.Join(a.cited, ", "), "not measured"))
 	}
-	b.WriteString("\n## Runs\n\n| Run | Date | ADR | What |\n|---|---|---|---|\n")
+	b.WriteString("\n## Runs\n\n| Run | Date | Experiment | What |\n|---|---|---|---|\n")
 	slices.SortStableFunc(runs, func(x, y run) int { return strings.Compare(x.date, y.date) })
 	for _, r := range runs {
 		label := r.folder
 		if label != "suite" {
 			label = label[:4]
 		}
-		fmt.Fprintf(&b, "| [%s](adr/%s/results.md) | %s | %s | %s |\n", r.id, r.folder, r.date, label, r.what)
+		fmt.Fprintf(&b, "| [%s](experiments/%s/results.md) | %s | %s | %s |\n", r.id, r.folder, r.date, label, r.what)
 	}
 	return b.String()
 }

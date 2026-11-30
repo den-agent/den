@@ -55,7 +55,7 @@ type Result struct {
 	JSON json.RawMessage
 	// Pending marks a call the source accepted but has not finished, such
 	// as an HTTP 202: what it asked for may still fail. The model is told
-	// so (ADR 0009).
+	// so (experiment 0009).
 	Pending bool
 }
 

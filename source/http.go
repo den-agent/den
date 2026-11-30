@@ -352,7 +352,7 @@ func (o *HTTP) do(ctx context.Context, method, path string, body []byte) (json.R
 //	409 Conflict: {"message":"order is in state shipped"}
 //
 // HTTP's status line is already a set of words models know well, so it is
-// shown as is (ADR 0009).
+// shown as is (experiment 0009).
 type StatusError struct {
 	Code int
 	Body string
