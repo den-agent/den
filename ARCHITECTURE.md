@@ -147,6 +147,8 @@ control.
 |---|---|
 | A command's output fits within 4KB | the output (stdout and stderr in order) and `[exit code N]` |
 | The output is longer | `[output is 24KB, 5001 lines: saved to /workspace/.agent/out/<call>.txt]`, its first 20 lines, `[...]`, its last 20 lines (a failure usually shows at the end), and the exit code |
+| The output is longer than 64MB | the same, with `its first 65536KB saved to ...`: the file keeps the first 64MB, the count and the last lines cover all of it |
+| A background process prints after its command ended | nothing: its output is dropped, so it cannot fill the disk |
 | A command fails | its stderr and exit code. Bash runs with `set -o pipefail`, and stderr never goes into a pipe, so `failing \| rg x` still shows the failure |
 | A command runs past its timeout (120s unless set) | what it printed, then `[killed after 2m0s: the command's timeout]` |
 | The turn ends during a command | `[killed: the turn ended]`. The step is stored, so the history stays valid |
