@@ -131,6 +131,21 @@ func TestBadBundles(t *testing.T) {
 	if _, err := s.Open(context.Background(), Ref{Name: "docx", Digest: "sha256:" + strings.Repeat("b", 64)}); err == nil {
 		t.Fatal("a missing bundle opened")
 	}
+	// A SKILL.md that links outside the bundle is not read: the runtime
+	// would read a host file, and a link to /dev/zero would never end.
+	for _, target := range []string{write(t, t.TempDir(), map[string]string{"x.md": docx}) + "/x.md", "/dev/zero"} {
+		dir := t.TempDir()
+		os.Symlink(target, filepath.Join(dir, "SKILL.md"))
+		var buf bytes.Buffer
+		digest, err := bundleDir(dir, &buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(bundles, strings.TrimPrefix(digest, "sha256:")+".tar.zst"), buf.Bytes(), 0o644)
+		if _, err := s.Open(context.Background(), Ref{Name: "docx", Digest: digest}); err == nil {
+			t.Errorf("SKILL.md linked to %s opened", target)
+		}
+	}
 	for _, r := range []Ref{{"Docx", ref.Digest}, {"a--b", ref.Digest}, {"docx", "sha256:xyz"}, {"docx", sum}} {
 		if CheckRef(r) == "" {
 			t.Errorf("ref %+v passed", r)

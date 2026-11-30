@@ -201,7 +201,7 @@ func or[T int | int64](v, def T) T {
 // SKILL.md. That is either the bundle's root or its single top-level
 // directory.
 func skillRoot(dir string) (string, error) {
-	if _, err := os.Stat(filepath.Join(dir, "SKILL.md")); err == nil {
+	if isFile(filepath.Join(dir, "SKILL.md")) {
 		return dir, nil
 	}
 	entries, err := os.ReadDir(dir)
@@ -210,18 +210,40 @@ func skillRoot(dir string) (string, error) {
 	}
 	if len(entries) == 1 && entries[0].IsDir() {
 		sub := filepath.Join(dir, entries[0].Name())
-		if _, err := os.Stat(filepath.Join(sub, "SKILL.md")); err == nil {
+		if isFile(filepath.Join(sub, "SKILL.md")) {
 			return sub, nil
 		}
 	}
 	return "", errors.New("bundle has no SKILL.md at its root or in its one top-level directory")
 }
 
+// isFile reports whether path is a regular file itself, not a link to one:
+// a bundle's links are followed only in the sandbox, never by the runtime.
+func isFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// maxSkillFile is the most of SKILL.md that is read.
+const maxSkillFile = 1 << 20
+
 // Read reads and checks the frontmatter of dir/SKILL.md.
 func Read(dir string) (Skill, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	path := filepath.Join(dir, "SKILL.md")
+	if !isFile(path) {
+		return Skill{}, errors.New("SKILL.md is not a file")
+	}
+	f, err := os.Open(path)
 	if err != nil {
 		return Skill{}, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxSkillFile+1))
+	if err != nil {
+		return Skill{}, err
+	}
+	if len(data) > maxSkillFile {
+		return Skill{}, fmt.Errorf("SKILL.md is over %dKB", maxSkillFile>>10)
 	}
 	front, err := frontmatter(data)
 	if err != nil {
