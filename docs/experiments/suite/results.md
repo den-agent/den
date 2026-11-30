@@ -15,6 +15,7 @@ Checks of the whole suite, at a known state of the code.
 | E-suite-r9 | 2026-12-01 | approval_told after its check read jq's output | uncommitted, on d281249 | the seven models of E-suite-r5; 5 trials | approval_told | 35/35 |
 | E-suite-r10 | 2026-12-01 | Whole suite after the review fixes: drain on shutdown, edit's line-end whitespace, output through a pipe, workspace save, cleanup, Redact, output schemas | 1901ffa | claude-haiku-5-5, gpt-5.6-terra; regression 1 trial, capability 5 | all (21) | regression 32/32; capability 47/50 |
 | E-suite-r11 | 2026-12-01 | The regression tier of r10 on the other five models | 1901ffa | claude-sonnet-5-5, gpt-6-luna, gpt-5.6-luna, claude-haiku-4-5-20251001, claude-opus-5-5; 1 trial | regression (16) | 80/80 |
+| E-suite-r12 | 2026-12-01 | edit_crlf:edit on gpt-5.6-terra after its miss in E0011-r4 | acbdb66 | gpt-5.6-terra; 10 trials | edit_crlf:edit | 10/10 |
 
 ## E-suite-r1
 
@@ -810,4 +811,30 @@ outcome_refused                     1.0 calls, 0.0 failed, 5.3k in (1.7k), 0.1k 
 ```
 
 - Every scenario passed on every model.
+
+## E-suite-r12
+
+Transcripts: `eval/out/E-suite-r12/` on the machine that ran it.
+gpt-5.6-terra missed `edit_crlf:edit` once in E0011-r4 by rewriting the
+file with Python's `read_text`, which turns CRLF into LF. Its prompt
+there was the same, byte for byte, as in E-suite-r10.
+
+```
+regression: expected to pass every trial; a failure is a regression
+scenario        gpt-5.6-terra
+edit_crlf:edit  10/10
+
+per model: passed trials with a 95% Wilson interval; then scenarios passed in every trial (pass^k)
+model          regression
+gpt-5.6-terra  10/10 100% [72-100], every trial 1/1
+
+per trial, averaged: tool calls, failed calls, input tokens (uncached), output tokens; then, in all trials, edit results that matched loosely or failed with a hint
+scenario        gpt-5.6-terra
+edit_crlf:edit  3.0 calls, 0.0 failed, 5.1k in (5.1k), 0.2k out
+```
+
+- Every trial changed the file with edit. With the earlier runs, terra
+  has passed 23 of 24: the scenario stays in the regression tier, and
+  its check stays strict, since a file whose line endings all changed is
+  a real fault.
 
