@@ -17,6 +17,7 @@ built and what is still open.
 | Workspace | Stored in Garage (bucket `agent-workspaces`) as `tar.zst`, expired by a 7-day lifecycle rule, 1GB cap |
 | Network | The sandbox has no network. Its only ways out are unix sockets the runtime serves: the broker, and one to the package proxy |
 | Secrets | The sandbox holds none. A tool's command talks to the broker socket, and the broker makes the call with the turn's token. A key a user gives becomes a placeholder variable that only the egress proxy replaces (decided, not built: see "Tool sources and secrets") |
+| Skills | Agent Skills (`SKILL.md`), unchanged. The turn names them by digest, den mounts them read-only at `/skills/<name>` and lists them in the system prompt; the model reads them with `cat` (see "Skills") |
 | Library | The harness is meant for ShopNexus and the AI portal alike: tools come from tool sources in MCP's shape, called through one generic command, `agent-tool` (built; an MCP source and the AI portal's sources are not) |
 | Writes | Writes the agent makes (refunds, bans, ...) need a staff member to confirm on the server |
 | Users | Console staff |
@@ -88,7 +89,8 @@ built and what is still open.
    last saved (the ETag matches), and otherwise downloads and unpacks
    `agent-workspaces/<id>.tar.zst`.
 4. It **lists each source's tools** (for `shopnexus`, from the server with
-   the turn's token) and **starts the broker and the egress sockets** in a new directory for the
+   the turn's token), **opens the turn's skills** (fetched once per digest)
+   and **starts the broker and the egress sockets** in a new directory for the
    turn, then **the sandbox**, with `/workspace` read-write, `/usr`
    read-only and that directory at `/run/agent/sock`.
 5. It runs the **loop**: call the model, run the tools it asks for, and
@@ -126,7 +128,8 @@ control.
    configuration only, so it stays in the cache. After it comes a `<tools>`
    section (`runtime/tools.go`): how to call a tool, approvals when a tool
    has them, and every tool with its fields and the shape of its result.
-   It depends on the turn's tools alone. Guidance about the business stays
+   It depends on the turn's tools alone. Then a `<skills>` section, the
+   turn's skills (see "Skills"). Guidance about the business stays
    the server's job. The
    fixed sentences in tool results are in `messages.go` and
    `sandbox/messages.go`.
@@ -287,11 +290,15 @@ Every change to what the model reads updates the golden files in
   "instructions": "You are ShopNexus's console assistant. ...",
   "history": [{"role": "user", "context": "now: 2026-11-27 10:00 ICT\nstaff: Lan", "content": "..."}],
   "token": "<turn token>",
+  "skills": [{"name": "docx", "digest": "sha256:9f2c..."}],
   "model": "console-agent",
   "model_key": "<the turn's Bifrost virtual key>",
   "deadline": "2026-11-27T10:30:00+07:00"
 }
 ```
+
+`skills` are the turn's skills (see "Skills"); a runtime with no skill
+store refuses a turn that names any.
 
 `model` and `model_key` name the model and the gateway key for the turn,
 as the server does for the console agent; a runtime with `MODEL` set uses
@@ -439,6 +446,75 @@ one adapter, not the core.
   through that proxy and nothing else. This opens a way out for whatever
   the sandbox holds, so it is the AI portal's choice and never a default.
 
+## Skills
+
+Decided and built 2026-11-30 (the MVP; dependency environments are
+next). Skills are the
+[Agent Skills](https://agentskills.io/specification) format, unchanged, so
+a skill from the web (Anthropic's `docx`, `pdf`, ...) works as it is.
+
+- **A skill is a directory**: `SKILL.md` (YAML frontmatter with `name` and
+  `description`, then Markdown) and any scripts, references and assets.
+  It is for a kind of task that comes up now and then. Guidance that
+  always applies (tone, rules of the business) belongs in the
+  instructions, not in a skill: a skill is read only when the model
+  decides a task needs it.
+- **The caller owns them; den only runs them.** Writing, importing,
+  versions, who sees which skill, and which skills an agent has are the
+  caller's (the server, the AI portal). A turn names its skills as
+  `{"name", "digest"}`; the digest is `sha256:<hex>` of the bundle, a
+  `tar.zst` of the skill's directory (`SKILL.md` at its root or in its one
+  top-level directory). den fetches a digest it has not seen from its
+  skill store (`skills.Store`: S3 at `<bucket>/<hex>.tar.zst`, or a local
+  directory), checks the hash, unpacks it once into its cache, and checks
+  the frontmatter against the spec (the name's form and that it matches
+  the turn's name, the lengths of `description` and `compatibility`).
+  A bundle may come from the web, so its size as fetched, the bytes of its
+  files, its number of entries and the zstd window are capped (256MB, 1GB,
+  10000, 128MB), and a bundle past one is not cached. A bundle that fails
+  fails the turn: the caller is meant to check it when
+  it is imported. Being content-addressed, a version never changes under
+  a conversation, and a cached one never needs to be fetched again.
+- **In the sandbox** each skill is mounted read-only at `/skills/<name>`.
+  The model reads it with `cat` and runs its scripts with bash; there is
+  no `load_skill` tool, since the sandbox is already a computer.
+- **The catalog is in the system prompt**, after `<tools>`: a `<skills>`
+  section that says how to use a skill, then one line per skill, its name
+  and its description, in the turn's order. It depends on the turn's
+  skills alone, so it stays in the prompt cache while the caller sends the
+  same list; a change misses the cache once. Past `MaxCatalog` (50) skills,
+  the rest are listed by name only, and the model searches their
+  descriptions with `rg` over `/skills/*/SKILL.md`. The model is the
+  router: a ranking (BM25, embeddings) put in front of it would be a
+  weaker router choosing for a stronger one, and suggestions pushed into
+  each turn's context would steer it toward skills that do not fit and
+  stay in the history for good.
+- **`metadata.den-requires`** (space-separated commands, such as a tool
+  source's name) hides a skill from a turn whose sandbox lacks one of
+  them. The spec's `compatibility` field is prose, for people and the
+  model.
+- **A skill the user picks** (`/docx` in the UI) is the caller's to put in
+  the user message's `context`; den needs nothing for it.
+- **Trust.** A skill from the web is text that steers the model, and its
+  text cannot be marked as data, since it is instructions by nature. The
+  sandbox (no network, no secrets) bounds what its scripts can do, and an
+  `[approval]` tool still waits for a person. The section says the
+  turn's instructions win over a skill's.
+
+**Dependencies, in three layers** (the spec has no manifest: a script
+"should be self-contained or clearly document dependencies", and
+Anthropic's skills name theirs in prose and expect them installed):
+
+| Layer | Example | Where it comes from |
+|---|---|---|
+| System packages | LibreOffice, pandoc, poppler | the image, which carries what the common published skills expect |
+| Language packages, when the bundle has a standard manifest | `requirements.txt`, `pyproject.toml` with `uv.lock`, `package.json` with a lockfile, PEP 723 headers | built once per digest through the package proxy, in a sandbox (installs run code), cached and mounted read-only. Node finds `/skills/<name>/node_modules` by itself; Python gets `/skills/<name>/.venv`, which the catalog names. **Not built yet** |
+| No manifest | most skills on the web | what the image has, as with Claude |
+
+Later: skills the agent writes itself (a procedure it learned), live only
+once a person approves them, since a skill outlives the conversation and
+injected text could otherwise persist.
+
 ## Server-side work (separate from this repository)
 
 - `x-capability` on every console operation, and a test that none lacks it.
@@ -469,6 +545,8 @@ runtime reads its settings from the environment:
 | `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_SECURE` | Garage, `garage:3900` |
 | `WORKSPACE_BUCKET`, `WORKSPACE_CACHE`, `WORKSPACE_MAX_BYTES`, `WORKSPACE_EXPIRE_DAYS` | `agent-workspaces`, `/var/lib/agent/workspaces`, 1GB, 7 (the harness section names it) |
 | `SERVER_URL` | the ShopNexus API, the `shopnexus` tool source; unset means no tool source |
+| `SKILLS_BUCKET`, `SKILLS_DIR`, `SKILLS_CACHE` | the skill store: a bucket on the same S3, or a local directory of bundles; unset means no skills. The cache is `/var/lib/agent/skills` |
+| `SKILLS_MAX_BYTES`, `SKILLS_MAX_UNPACKED_BYTES`, `SKILLS_MAX_ENTRIES`, `SKILLS_MAX_CATALOG` | a bundle's limits, 256MB, 1GB and 10000, and the skills the system prompt lists with descriptions, 50 |
 | `PACKAGE_PROXY` | `host:port` of package-proxy; unset means no package installs |
 | `SANDBOX_CGROUP`, `SANDBOX_MEMORY_BYTES`, `SANDBOX_PIDS`, `SANDBOX_CPUS` | per-sandbox limits; 2GB, 512, 2 |
 | `SANDBOX_READ_ONLY` | more host paths for the sandbox, `:`-separated |
@@ -497,6 +575,11 @@ step:
   and `to-package-proxy`, and the Secret `agent-secrets`
   (`cmd/seal`). All of it is off until `agent.enabled`.
 
+**Settings.** Every limit is a field of the library's config (`skills.Store`,
+`runtime.Config`, `workspace.Limits`), 0 meaning its default; `cmd/agent`
+fills them from the environment. None comes with a turn: a limit is the
+operator's, and a caller that could send one could lift it.
+
 ## Status
 
 Built and tested (`go test -race ./...`, the eval, the image end to end
@@ -517,6 +600,11 @@ installed npm and PyPI packages through package-proxy):
   broker (input and output checked, the token added outside the sandbox),
   `tools.OpenAPI` against the server's real catalog (every schema
   compiles), the `<tools>` section
+- skills (2026-11-30): the store (S3 and a directory, hash checked, cached
+  per digest, unpacking capped), the frontmatter checks, the mount at `/skills`, the
+  `<skills>` catalog with its cap, `den-requires`; the eval scenarios
+  `skill_read_when_fits` and `skill_left_when_not` (3/3 on
+  claude-haiku-5-5 and gpt-5.6-terra)
 - the runtime: the API, SSE, the lock, slots, the deadline, egress to the package proxy
   (npm, PyPI and Go installs tested), the model and key per turn, the
   harness section
@@ -532,6 +620,7 @@ Not built yet:
 
 - prod (`agent.enabled` is on in dev only)
 - everything in "Server-side work"
+- skill dependency environments ("Skills"), and a skills bucket in the stacks
 - an MCP source, secret placeholders and the egress proxy ("Tool sources and secrets")
 
 ## Open questions

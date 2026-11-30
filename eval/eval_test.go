@@ -19,6 +19,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,6 +36,7 @@ import (
 	"github.com/shopnexus/agent/openai"
 	"github.com/shopnexus/agent/runtime"
 	"github.com/shopnexus/agent/sandbox"
+	"github.com/shopnexus/agent/skills"
 )
 
 var (
@@ -61,6 +63,9 @@ type scenario struct {
 	files   map[string]string
 	// sources are the turn's tool sources, each a command in the sandbox.
 	sources []runtime.Source
+	// skills are the turn's skills: a name and the files of its
+	// directory, SKILL.md among them.
+	skills map[string]map[string]string
 	// first, when set, is the model's first step, made up: a call that
 	// sends the run down the path the scenario measures. The harness still
 	// handles it for real, and the model takes over from its result.
@@ -130,7 +135,7 @@ func TestEval(t *testing.T) {
 	passed := map[string]int{} // scenario/model -> passes
 	var names []string
 	t.Run("scenarios", func(t *testing.T) {
-		for _, sc := range slices.Concat(scenarios(), sandboxScenarios(), toolScenarios()) {
+		for _, sc := range slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios()) {
 			if !strings.Contains(sc.name, *only) {
 				continue
 			}
@@ -265,11 +270,24 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		cfg.ToolCommand = cmd
 		cfg.Sandbox.ReadOnly = []string{filepath.Dir(cmd)}
 	}
+	var refs []skills.Ref
+	if len(sc.skills) > 0 {
+		bundles := filepath.Join(root, "bundles")
+		os.MkdirAll(bundles, 0o755)
+		for _, name := range slices.Sorted(maps.Keys(sc.skills)) {
+			ref, err := makeSkill(filepath.Join(root, "skill-"+name), bundles, name, sc.skills[name])
+			if err != nil {
+				return agent.Result{}, nil, err
+			}
+			refs = append(refs, ref)
+		}
+		cfg.Skills = &skills.Store{Fetch: skills.Dir(bundles), Cache: filepath.Join(root, "skills")}
+	}
 	srv, err := runtime.New(cfg)
 	if err != nil {
 		return agent.Result{}, nil, err
 	}
-	body, _ := json.Marshal(runtime.TurnRequest{ConversationID: "conv", Instructions: instructions, History: history})
+	body, _ := json.Marshal(runtime.TurnRequest{ConversationID: "conv", Instructions: instructions, History: history, Skills: refs})
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/turns", bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
@@ -312,6 +330,22 @@ var agentTool = sync.OnceValues(func() (string, error) {
 	}
 	return path, nil
 })
+
+// makeSkill writes a skill's files to dir and its bundle to bundles.
+func makeSkill(dir, bundles, name string, files map[string]string) (skills.Ref, error) {
+	for p, content := range files {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o755)
+		if err := os.WriteFile(filepath.Join(dir, p), []byte(content), 0o755); err != nil {
+			return skills.Ref{}, err
+		}
+	}
+	var buf bytes.Buffer
+	digest, err := skills.Bundle(dir, &buf)
+	if err != nil {
+		return skills.Ref{}, err
+	}
+	return skills.Ref{Name: name, Digest: digest}, os.WriteFile(filepath.Join(bundles, strings.TrimPrefix(digest, "sha256:")+".tar.zst"), buf.Bytes(), 0o644)
+}
 
 // localStore keeps workspaces under a directory.
 type localStore string

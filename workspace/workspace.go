@@ -85,7 +85,10 @@ func (s *Store) Open(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := extract(obj, tmp); err != nil {
+	// A workspace is the runtime's own upload, so it has no limit but the
+	// decoder's window: a lower MaxSize must not lock a conversation out of
+	// what it saved before.
+	if err := Extract(obj, tmp, Limits{}); err != nil {
 		removeAll(tmp)
 		return "", fmt.Errorf("workspace: restore %s: %w", id, err)
 	}
@@ -104,18 +107,30 @@ func (s *Store) Save(ctx context.Context, id string) error {
 	if !validID.MatchString(id) {
 		return fmt.Errorf("workspace: bad conversation id %q", id)
 	}
-	max := s.MaxSize
-	if max <= 0 {
-		max = 1 << 30
-	}
+	max := s.maxSize()
 	pr, pw := io.Pipe()
-	go func() { pw.CloseWithError(pack(s.dir(id), pw, max)) }()
+	go func() { pw.CloseWithError(Pack(s.dir(id), pw, max)) }()
 	info, err := s.Client.PutObject(ctx, s.Bucket, s.key(id), pr, -1, minio.PutObjectOptions{ContentType: "application/zstd"})
 	pr.CloseWithError(err) // stop pack if the upload failed first
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(s.etag(id), []byte(info.ETag), 0o644)
+}
+
+func (s *Store) maxSize() int64 {
+	if s.MaxSize <= 0 {
+		return 1 << 30
+	}
+	return s.MaxSize
+}
+
+// humanSize is n bytes in MB, or KB below one MB.
+func humanSize(n int64) string {
+	if n >= 1<<20 {
+		return fmt.Sprintf("%dMB", n>>20)
+	}
+	return fmt.Sprintf("%dKB", n>>10)
 }
 
 // Prune removes local copies that no turn opened for maxAge. Saved
@@ -153,10 +168,12 @@ func removeAll(dir string) error {
 	return os.RemoveAll(dir)
 }
 
-// pack writes dir as tar.zst. It does not follow symlinks: they are stored
+// Pack writes dir as tar.zst, the form of a saved workspace and of a skill
+// bundle, leaving out caches (see skipped) and stopping with ErrTooLarge
+// past max bytes of file content. It does not follow symlinks: they are stored
 // as links, and files are opened through an os.Root, so nothing outside
 // dir is read.
-func pack(dir string, w io.Writer, max int64) error {
+func Pack(dir string, w io.Writer, max int64) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
@@ -228,16 +245,30 @@ func pack(dir string, w io.Writer, max int64) error {
 	return zw.Close()
 }
 
-// extract unpacks tar.zst into dir, an empty directory. Every write goes
-// through an os.Root, so no entry, and no symlink an entry made, can reach
-// outside dir.
-func extract(r io.Reader, dir string) error {
+// Limits bound what Extract unpacks, so that a small archive cannot fill
+// the disk or the memory: an archive past one is ErrTooLarge. A zero field
+// means no limit.
+type Limits struct {
+	Bytes   int64 // bytes of file content
+	Entries int   // files, directories and links
+	// Window is the largest zstd window the decoder takes, its memory per
+	// stream; 0 means 128MB, what zstd's --long=27 makes.
+	Window uint64
+}
+
+// Extract unpacks tar.zst into dir, an empty directory, within limits.
+// Every write goes through an os.Root, so no entry, and no symlink an entry
+// made, can reach outside dir.
+func Extract(r io.Reader, dir string, limits Limits) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	zr, err := zstd.NewReader(r)
+	if limits.Window == 0 {
+		limits.Window = 128 << 20
+	}
+	zr, err := zstd.NewReader(r, zstd.WithDecoderMaxWindow(limits.Window), zstd.WithDecoderConcurrency(1))
 	if err != nil {
 		return err
 	}
@@ -249,6 +280,8 @@ func extract(r io.Reader, dir string) error {
 		mode fs.FileMode
 	}
 	var dirs []stamp
+	var total int64
+	entries := 0
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
@@ -256,6 +289,14 @@ func extract(r io.Reader, dir string) error {
 		}
 		if err != nil {
 			return err
+		}
+		if entries++; limits.Entries > 0 && entries > limits.Entries {
+			return fmt.Errorf("%w: more than %d entries", ErrTooLarge, limits.Entries)
+		}
+		if h.Typeflag == tar.TypeReg {
+			if total += h.Size; limits.Bytes > 0 && total > limits.Bytes {
+				return fmt.Errorf("%w: more than %s of files", ErrTooLarge, humanSize(limits.Bytes))
+			}
 		}
 		name := path.Clean(h.Name)
 		if !fs.ValidPath(name) || name == "." {

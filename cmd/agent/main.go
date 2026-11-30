@@ -24,6 +24,7 @@ import (
 	"github.com/shopnexus/agent/openai"
 	"github.com/shopnexus/agent/runtime"
 	"github.com/shopnexus/agent/sandbox"
+	"github.com/shopnexus/agent/skills"
 	"github.com/shopnexus/agent/tools"
 	"github.com/shopnexus/agent/workspace"
 )
@@ -87,6 +88,14 @@ func run(log *slog.Logger) error {
 	errs = append(errs, err)
 	deadline, err := time.ParseDuration(env("TURN_MAX_DEADLINE", "30m"))
 	errs = append(errs, err)
+	skillBytes, err := number("SKILLS_MAX_BYTES", int64(0))
+	errs = append(errs, err)
+	skillUnpacked, err := number("SKILLS_MAX_UNPACKED_BYTES", int64(0))
+	errs = append(errs, err)
+	skillEntries, err := number("SKILLS_MAX_ENTRIES", 0)
+	errs = append(errs, err)
+	maxCatalog, err := number("SKILLS_MAX_CATALOG", 0)
+	errs = append(errs, err)
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
@@ -125,6 +134,18 @@ func run(log *slog.Logger) error {
 	if up := os.Getenv("PACKAGE_PROXY"); up != "" {
 		ms = append(ms, runtime.PackageProxy(up))
 	}
+	var skillStore *skills.Store
+	if b, d := os.Getenv("SKILLS_BUCKET"), os.Getenv("SKILLS_DIR"); b != "" || d != "" {
+		skillStore = &skills.Store{Cache: env("SKILLS_CACHE", "/var/lib/agent/skills"), MaxSize: skillBytes, MaxUnpacked: skillUnpacked, MaxEntries: skillEntries}
+		if d != "" {
+			skillStore.Fetch = skills.Dir(d)
+		} else {
+			if ok, err := client.BucketExists(ctx, b); err != nil || !ok {
+				return fmt.Errorf("bucket %s: missing or unreadable: %v", b, err)
+			}
+			skillStore.Fetch = skills.S3(client, b)
+		}
+	}
 	var sources []runtime.Source
 	if v := os.Getenv("SERVER_URL"); v != "" {
 		api, err := url.Parse(v)
@@ -153,6 +174,8 @@ func run(log *slog.Logger) error {
 		Key:            key,
 		Sources:        sources,
 		Mirrors:        ms,
+		Skills:         skillStore,
+		MaxCatalog:     maxCatalog,
 		MaxTurns:       maxTurns,
 		MaxDeadline:    deadline,
 		ExpireDays:     expireDays,
@@ -175,7 +198,7 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		hs.Shutdown(shut)
 	}()
-	log.Info("agent", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"), "sources", len(sources))
+	log.Info("agent", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"), "sources", len(sources), "skills", skillStore != nil)
 	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

@@ -19,6 +19,7 @@ import (
 
 	"github.com/shopnexus/agent"
 	"github.com/shopnexus/agent/sandbox"
+	"github.com/shopnexus/agent/skills"
 	"github.com/shopnexus/agent/tools"
 )
 
@@ -454,4 +455,76 @@ func TestControls(t *testing.T) {
 			t.Fatalf("closed %v after an answer", r.closed)
 		}
 	})
+}
+
+// skillRef makes a skill with this SKILL.md and files in the store
+// directory bundles.
+func skillRef(t *testing.T, bundles, name, skillMD string, files map[string]string) skills.Ref {
+	t.Helper()
+	dir := t.TempDir()
+	files["SKILL.md"] = skillMD
+	for p, content := range files {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o755)
+		os.WriteFile(filepath.Join(dir, p), []byte(content), 0o755)
+	}
+	var buf strings.Builder
+	digest, err := skills.Bundle(dir, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(bundles, strings.TrimPrefix(digest, "sha256:")+".tar.zst"), []byte(buf.String()), 0o644)
+	return skills.Ref{Name: name, Digest: digest}
+}
+
+// A turn's skills are mounted read-only at /skills and listed in the
+// system prompt; one that needs a missing command is left out.
+func TestSkills(t *testing.T) {
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("no bwrap")
+	}
+	bundles := t.TempDir()
+	report := skillRef(t, bundles, "report", "---\nname: report\ndescription: >\n  Monthly reports.\n  Use for reports.\n---\nRun scripts/run.sh.\n", map[string]string{"scripts/run.sh": "#!/bin/sh\necho report-ok\n"})
+	gone := skillRef(t, bundles, "gone", "---\nname: gone\ndescription: Needs a command.\nmetadata:\n  den-requires: no-such-command\n---\n", map[string]string{})
+	m := &script{steps: []string{"$ ls /skills && /skills/report/scripts/run.sh && touch /skills/report/x", "ok"}}
+	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Fetch: skills.Dir(bundles), Cache: t.TempDir()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := httptest.NewServer(srv)
+	defer hs.Close()
+	_, events := post(t, hs.URL, "", TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Skills: []skills.Ref{report, gone}})
+	var res TurnResult
+	json.Unmarshal([]byte(events[len(events)-1].data), &res)
+	if res.Error != "" || len(res.Messages) < 2 {
+		t.Fatalf("result %+v", res)
+	}
+	if got := res.Messages[1].Content; got != "report\nreport-ok\ntouch: cannot touch '/skills/report/x': Read-only file system\n[exit code 1]" {
+		t.Fatalf("output %q", got)
+	}
+	sys := m.reqs[0].System
+	if !strings.HasSuffix(sys, "\n\n- report: Monthly reports. Use for reports.\n</skills>") || strings.Contains(sys, "- gone") {
+		t.Fatalf("system prompt:\n%s", sys)
+	}
+
+	for _, refs := range [][]skills.Ref{{report, report}, {{Name: "report", Digest: "sha256:1"}}} {
+		resp, _ := post(t, hs.URL, "", TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Skills: refs})
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("skills %v: status %d", refs, resp.StatusCode)
+		}
+	}
+	none, _ := New(Config{Model: m, Store: &dirs{root: t.TempDir()}})
+	hs2 := httptest.NewServer(none)
+	defer hs2.Close()
+	if resp, _ := post(t, hs2.URL, "", TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Skills: []skills.Ref{report}}); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("no store: status %d", resp.StatusCode)
+	}
+}
+
+// Past the cap, skills are listed by name only.
+func TestSkillCatalogCap(t *testing.T) {
+	list := []skills.Skill{{Name: "a", Description: "A."}, {Name: "b", Description: "B."}, {Name: "c", Description: "C."}}
+	got := skillsSection(list, 1)
+	if !strings.Contains(got, "\n- a: A.\n\n2 more skills, by name only: b, c. ") || strings.Contains(got, "B.") {
+		t.Fatalf("section:\n%s", got)
+	}
 }

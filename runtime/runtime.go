@@ -22,6 +22,7 @@ import (
 
 	"github.com/shopnexus/agent"
 	"github.com/shopnexus/agent/sandbox"
+	"github.com/shopnexus/agent/skills"
 	"github.com/shopnexus/agent/workspace"
 )
 
@@ -55,6 +56,11 @@ type Config struct {
 	// DefaultToolCommand.
 	ToolCommand string
 	Mirrors     []Mirror
+	// Skills is where the skills a turn names come from; nil means turns
+	// take none. MaxCatalog is how many the system prompt lists with their
+	// descriptions; 0 means 50, and the rest are listed by name.
+	Skills     *skills.Store
+	MaxCatalog int
 
 	MaxTurns    int           // turns at once; 0 means 16. One more gets 503.
 	MaxDeadline time.Duration // the longest a turn may run; 0 means 30 minutes
@@ -150,6 +156,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
+	if cfg.MaxCatalog <= 0 {
+		cfg.MaxCatalog = 50
+	}
 	if cfg.ToolCommand == "" {
 		cfg.ToolCommand = DefaultToolCommand
 	}
@@ -190,6 +199,7 @@ type TurnRequest struct {
 	Instructions   string          `json:"instructions"`      // the server's part of the system prompt
 	History        []agent.Message `json:"history"`
 	Token          string          `json:"token,omitempty"`     // the turn's token, which a source may add to its calls (see Source.Token)
+	Skills         []skills.Ref    `json:"skills,omitempty"`    // the turn's skills, mounted at /skills and listed in the system prompt
 	Model          string          `json:"model,omitempty"`     // the model at the gateway; "" means the runtime's default
 	ModelKey       string          `json:"model_key,omitempty"` // the gateway key for this turn; "" means the runtime's
 	Deadline       time.Time       `json:"deadline,omitzero"`   // capped at MaxDeadline from now
@@ -307,6 +317,9 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	case req.Token == "" && s.needsToken():
 		httpError(w, http.StatusBadRequest, "token is empty")
 		return
+	case s.checkSkills(req.Skills) != "":
+		httpError(w, http.StatusBadRequest, s.checkSkills(req.Skills))
+		return
 	case s.cfg.Model == nil && req.Model == "":
 		httpError(w, http.StatusBadRequest, "model is empty, and the runtime has no default")
 		return
@@ -410,6 +423,10 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 	if err != nil {
 		return TurnResult{Error: err.Error()}
 	}
+	skillList, err := s.openSkills(ctx, log, req.Skills)
+	if err != nil {
+		return TurnResult{Error: err.Error()}
+	}
 	if len(sources) > 0 {
 		c, err := toolBroker(filepath.Join(sockets, toolSocket), sources, log)
 		if err != nil {
@@ -427,6 +444,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 
 	cfg := s.cfg.Sandbox
 	cfg.Workspace, cfg.Sockets = dir, sockets
+	cfg.Mounts = append(cfg.Mounts[:len(cfg.Mounts):len(cfg.Mounts)], skillMounts(skillList)...)
 	sb, err := sandbox.Start(cfg)
 	if err != nil {
 		return TurnResult{Error: err.Error()}
@@ -439,7 +457,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 	}
 	a, err := agent.New(agent.Config{
 		Model:        model,
-		Instructions: strings.TrimSpace(req.Instructions) + "\n\n" + s.system + section(toolsSection(sources)),
+		Instructions: strings.TrimSpace(req.Instructions) + "\n\n" + s.system + section(toolsSection(sources)) + section(skillsSection(skillList, s.cfg.MaxCatalog)),
 		Tools:        sb.Tools(),
 		MaxOutput:    cfg.MaxInline,
 	})

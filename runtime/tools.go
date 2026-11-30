@@ -43,6 +43,10 @@ const (
 
 var sourceName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
+// systemPath is the sandbox's PATH before its own commands, as on the host,
+// whose /usr the sandbox mounts.
+var systemPath = []string{"/usr/local/go/bin", "/usr/local/bin", "/usr/bin", "/bin"}
+
 // checkSources refuses a source whose name is not a plain command name or
 // is a command the sandbox has already, which it would never reach.
 func checkSources(sources []Source) error {
@@ -58,7 +62,7 @@ func checkSources(sources []Source) error {
 		if s.Open == nil {
 			return fmt.Errorf("runtime: source %q has no Open", s.Name)
 		}
-		for _, dir := range []string{"/usr/local/go/bin", "/usr/local/bin", "/usr/bin", "/bin"} {
+		for _, dir := range systemPath {
 			if _, err := os.Stat(filepath.Join(dir, s.Name)); err == nil {
 				return fmt.Errorf("runtime: source name %q is a command the sandbox has (%s)", s.Name, dir)
 			}

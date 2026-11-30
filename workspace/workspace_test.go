@@ -70,11 +70,11 @@ func TestPackExtract(t *testing.T) {
 	})
 	os.Chmod(filepath.Join(src, "main.go"), 0o755)
 	var buf bytes.Buffer
-	if err := pack(src, &buf, 1<<20); err != nil {
+	if err := Pack(src, &buf, 1<<20); err != nil {
 		t.Fatal(err)
 	}
 	dst := t.TempDir()
-	if err := extract(&buf, dst); err != nil {
+	if err := Extract(&buf, dst, Limits{}); err != nil {
 		t.Fatal(err)
 	}
 	want := ".agent/ .agent/out/ .agent/out/call_1.txt=long output escape->/etc/passwd link->main.go main.go=package main " +
@@ -86,7 +86,7 @@ func TestPackExtract(t *testing.T) {
 		t.Errorf("mode %v", info.Mode())
 	}
 
-	if err := pack(src, &bytes.Buffer{}, 10); !errors.Is(err, ErrTooLarge) {
+	if err := Pack(src, &bytes.Buffer{}, 10); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("over the limit: %v", err)
 	}
 }
@@ -111,7 +111,7 @@ func TestExtractStaysInside(t *testing.T) {
 		parent := t.TempDir()
 		dst := filepath.Join(parent, "a", "b")
 		os.MkdirAll(dst, 0o755)
-		if err := extract(&buf, dst); err == nil {
+		if err := Extract(&buf, dst, Limits{}); err == nil {
 			t.Errorf("%s: extracted", name)
 		}
 		if _, err := os.Stat(filepath.Join(parent, "x")); err == nil {

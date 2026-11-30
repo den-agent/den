@@ -34,6 +34,7 @@ type Config struct {
 	Sockets   string            // host directory of unix sockets, mounted at /run/agent/sock; "" for none
 	Forwards  []Forward         // loopback ports inside that lead to sockets in Sockets
 	ReadOnly  []string          // more host paths to mount read-only at the same path, such as /opt/go
+	Mounts    []Mount           // host paths to mount read-only elsewhere, such as the turn's skills
 	// Commands are more commands on PATH, after the system's: a name and
 	// the program it runs, a path inside the sandbox. The program sees the
 	// name as argv[0], as a busybox applet does.
@@ -55,6 +56,12 @@ type Limits struct {
 	Memory int64   // bytes; 0 means no limit
 	PIDs   int     // 0 means no limit
 	CPUs   float64 // 0 means no limit
+}
+
+// Mount puts the host path Host at Path inside, read-only.
+type Mount struct {
+	Host string
+	Path string
 }
 
 // Forward makes 127.0.0.1:Port inside the sandbox reach the unix socket
@@ -146,6 +153,12 @@ func Start(cfg Config) (*Sandbox, error) {
 	}
 	for _, p := range append(etc, cfg.ReadOnly...) {
 		args = append(args, "--ro-bind-try", p, p)
+	}
+	for _, m := range cfg.Mounts {
+		if !filepath.IsAbs(m.Path) || filepath.Clean(m.Path) != m.Path || m.Path == "/" {
+			return nil, fmt.Errorf("sandbox: mount path %q", m.Path)
+		}
+		args = append(args, "--ro-bind", m.Host, m.Path)
 	}
 	args = append(args,
 		"--bind", ws, Workspace,
