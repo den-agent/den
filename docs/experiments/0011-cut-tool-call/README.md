@@ -1,5 +1,5 @@
 # 0011 A tool call the output limit cuts goes back to the model
-Status: proposed
+Status: accepted
 
 ## Why
 When the output token limit cut a reply in the middle of a tool call (a
@@ -30,10 +30,16 @@ and the user saw an error for a task the model could do in parts.
 - A model that cuts twice ends the turn where one more try would work.
 
 ## Results
-Runs: E0011-r1, in results.md: the old code only. The proxy the eval uses
-cannot measure the new code: for Claude it drops a tool call the limit
-cut and sends an empty reply with `finish_reason: length`, and the GPT
-models ignore `max_tokens`. The change is tested without a model
-(`agent.TestCutCall`, `openai.TestRetryAndErrors`).
+Runs: E0011-r1 to E0011-r4, in results.md. `long_write_split` on two
+Claude models before and after, five trials, and the regression tier
+after. The GPT models were not run on it: through the eval's proxy they
+ignore `max_tokens`.
 
 ## Decision
+Accepted. Before, no trial wrote the file (E0011-r1); after, 7 of 10 did
+(E0011-r3), and the regression tier's one miss is not in what changed
+(E0011-r4). Two things decided the result, both seen in E0011-r2: the
+result must say how big the limit is, or the model's parts stay too big,
+and only a cut in two steps in a row may end the turn, or a model that is
+writing in parts is stopped. Uncertain: one scenario, two models, and a
+limit (1200 tokens) far below a real one.
