@@ -26,6 +26,15 @@ func msgInvalidInput(tool, problem string) string {
 	return fmt.Sprintf("invalid input for %s: %s", tool, problem)
 }
 
+// msgNotRun is the result of a call the turn ended before. It says why in
+// the words the sandbox uses for a command killed at that moment.
+func msgNotRun(stopped bool) string {
+	if stopped {
+		return "[not run: the user stopped the turn]"
+	}
+	return "[not run: the turn ended]"
+}
+
 func msgPanic(v any) string { return fmt.Sprintf("panic: %v", v) }
 
 func withContext(context, content string) string {

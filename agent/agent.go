@@ -278,7 +278,13 @@ func ctxStop(ctx context.Context) string {
 // runTool runs one tool call. It returns what the model will see, whether
 // that is an error, and extra detail for the logs (such as a panic's
 // stack).
+//
+// Once the turn's context is done, a call is not run: a step's calls run
+// one after another, and those after a stop must not start.
 func (a *Agent) runTool(ctx context.Context, call ToolCall) (out string, isErr bool, detail string) {
+	if stop := ctxStop(ctx); stop != "" {
+		return msgNotRun(stop == StopStopped), true, ""
+	}
 	t, ok := a.tools[call.Name]
 	if !ok {
 		return msgUnknownTool(call.Name, a.names), true, ""

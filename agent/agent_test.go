@@ -39,8 +39,12 @@ func (m *scripted) Stream(_ context.Context, req Request, delta func(Delta)) (Re
 		delta(Delta{Text: "partial"})
 		return Response{}, errors.New("model down")
 	case strings.HasPrefix(step, "tool:"):
-		p := strings.SplitN(step, ":", 3)
-		return Response{Message: Message{ToolCalls: []ToolCall{{ID: fmt.Sprint("c", n), Name: p[1], Input: p[2]}}}, Usage: Usage{InputTokens: 10}}, nil
+		var calls []ToolCall
+		for i, line := range strings.Split(step, "\n") {
+			p := strings.SplitN(line, ":", 3)
+			calls = append(calls, ToolCall{ID: fmt.Sprint("c", n, "-", i), Name: p[1], Input: p[2]})
+		}
+		return Response{Message: Message{ToolCalls: calls}, Usage: Usage{InputTokens: 10}}, nil
 	case strings.HasPrefix(step, "cut:"):
 		return Response{Message: Message{Content: step[4:]}, Truncated: true}, nil
 	default:
@@ -254,6 +258,22 @@ func TestStopped(t *testing.T) {
 	res, err := a.Run(ctx, Turn{History: []Message{User("q")}}, nil)
 	if err != nil || res.Stop != StopStopped || roles(res.Messages) != "assistant,tool" {
 		t.Fatalf("err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
+	}
+
+	// The calls of the step after the one that stopped it are not run, and
+	// their results say so.
+	ctx, cancel = context.WithCancelCause(context.Background())
+	ran := 0
+	counter := NewTool("count", "Count.", func(context.Context, struct{}) (string, error) { ran++; return "counted", nil })
+	a, _ = newAgent(t, Config{Tools: []Tool{stopper, counter}}, "tool:count:{}\ntool:stop:{}\ntool:count:{}\ntool:count:{}", "never")
+	res, err = a.Run(ctx, Turn{History: []Message{User("q")}}, nil)
+	if err != nil || res.Stop != StopStopped || roles(res.Messages) != "assistant,tool,tool,tool,tool" || ran != 1 {
+		t.Fatalf("err %v stop %q messages %s, ran %d", err, res.Stop, roles(res.Messages), ran)
+	}
+	for _, m := range res.Messages[3:] {
+		if m.Content != "[not run: the user stopped the turn]" || !m.IsError {
+			t.Fatalf("result of a call after the stop: %+v", m)
+		}
 	}
 }
 

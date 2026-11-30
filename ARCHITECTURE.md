@@ -337,7 +337,7 @@ ended never reaches the next one (404 then):
 | Control | Effect |
 |---|---|
 | `POST /v1/turns/{conversation}/pause` | Checked before each model call, so the running tool calls finish first. The turn ends with `stop: paused` |
-| `POST /v1/turns/{conversation}/stop` | At once: the context is cancelled with `agent.ErrStopped`, running commands are killed and read `[killed: the user stopped the turn]`. `stop: stopped` |
+| `POST /v1/turns/{conversation}/stop` | At once: the context is cancelled with `agent.ErrStopped`, running commands are killed and read `[killed: the user stopped the turn]`, and the step's calls not started yet are not run and read `[not run: the user stopped the turn]`. `stop: stopped` |
 | `POST /v1/turns/{conversation}/steer` | `{content, context}` joins the history as a user message before the next model call, and comes back in a `step` event. A steer that arrives while the model writes its answer makes the turn go on: the model is called again with it. Once an answer finds no steer waiting, the turn takes no more controls (404), so a steer that comes before an answer is never dropped. A turn that ends another way (stop, deadline, loop, an error) drops the steers still waiting; the caller sees that no step carried them |
 | resume | No control: the caller sends `POST /v1/turns` again with the stored history, which ends with tool results, and the loop goes on |
 

@@ -277,6 +277,9 @@ var errClosed = errors.New("sandbox: closed")
 func (s *Sandbox) do(ctx context.Context, req request) (reply, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return reply{}, err // the turn is over: do not start anything more
+	}
 	data, _ := json.Marshal(req)
 	if _, err := s.stdin.Write(append(data, '\n')); err != nil {
 		return reply{}, errClosed
