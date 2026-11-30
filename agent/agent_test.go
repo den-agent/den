@@ -262,11 +262,13 @@ func TestStopped(t *testing.T) {
 
 	// The calls of the step after the one that stopped it are not run, and
 	// their results say so.
-	ctx, cancel = context.WithCancelCause(context.Background())
+	ctx2, cancel2 := context.WithCancelCause(context.Background())
+	defer cancel2(nil)
 	ran := 0
+	stopper = NewTool("stop", "Stop.", func(context.Context, struct{}) (string, error) { cancel2(ErrStopped); return "stopped", nil })
 	counter := NewTool("count", "Count.", func(context.Context, struct{}) (string, error) { ran++; return "counted", nil })
 	a, _ = newAgent(t, Config{Tools: []Tool{stopper, counter}}, "tool:count:{}\ntool:stop:{}\ntool:count:{}\ntool:count:{}", "never")
-	res, err = a.Run(ctx, Turn{History: []Message{User("q")}}, nil)
+	res, err = a.Run(ctx2, Turn{History: []Message{User("q")}}, nil)
 	if err != nil || res.Stop != StopStopped || roles(res.Messages) != "assistant,tool,tool,tool,tool" || ran != 1 {
 		t.Fatalf("err %v stop %q messages %s, ran %d", err, res.Stop, roles(res.Messages), ran)
 	}
