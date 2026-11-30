@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -23,6 +24,7 @@ import (
 	"github.com/shopnexus/agent/openai"
 	"github.com/shopnexus/agent/runtime"
 	"github.com/shopnexus/agent/sandbox"
+	"github.com/shopnexus/agent/tools"
 	"github.com/shopnexus/agent/workspace"
 )
 
@@ -123,6 +125,14 @@ func run(log *slog.Logger) error {
 	if up := os.Getenv("PACKAGE_PROXY"); up != "" {
 		ms = append(ms, runtime.PackageProxy(up))
 	}
+	var sources []runtime.Source
+	if v := os.Getenv("SERVER_URL"); v != "" {
+		api, err := url.Parse(v)
+		if err != nil {
+			return fmt.Errorf("SERVER_URL: %w", err)
+		}
+		sources = append(sources, shopnexus(api))
+	}
 
 	// A turn names its model and gateway key; MODEL and MODEL_API_KEY are
 	// the default for one that doesn't.
@@ -141,7 +151,7 @@ func run(log *slog.Logger) error {
 		WorkspaceLimit: maxBytes,
 		Sandbox:        sb,
 		Key:            key,
-		ServerURL:      os.Getenv("SERVER_URL"),
+		Sources:        sources,
 		Mirrors:        ms,
 		MaxTurns:       maxTurns,
 		MaxDeadline:    deadline,
@@ -165,9 +175,22 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		hs.Shutdown(shut)
 	}()
-	log.Info("agent", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"), "broker", os.Getenv("SERVER_URL") != "")
+	log.Info("agent", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"), "sources", len(sources))
 	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
+}
+
+// shopnexus is the ShopNexus API as a tool source: the console operations
+// the turn's agent may call, as the server lists them, called with the
+// turn's token. A change answers 202 with the approval it waits on.
+func shopnexus(api *url.URL) runtime.Source {
+	return runtime.Source{Name: "shopnexus", Token: true, Open: func(t runtime.TurnRequest) tools.Source {
+		h := http.Header{}
+		h.Set("Authorization", "Bearer "+t.Token)
+		h.Set("X-Requested-With", "shopnexus-console") // the console API's CSRF header
+		h.Set("X-Agent-Conversation", t.ConversationID)
+		return &tools.OpenAPI{Client: &http.Client{Timeout: 2 * time.Minute}, Base: api, List: "/v1/console/agent/operations", Header: h}
+	}}
 }

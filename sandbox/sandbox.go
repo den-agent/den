@@ -16,9 +16,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +34,10 @@ type Config struct {
 	Sockets   string            // host directory of unix sockets, mounted at /run/agent/sock; "" for none
 	Forwards  []Forward         // loopback ports inside that lead to sockets in Sockets
 	ReadOnly  []string          // more host paths to mount read-only at the same path, such as /opt/go
+	// Commands are more commands on PATH, after the system's: a name and
+	// the program it runs, a path inside the sandbox. The program sees the
+	// name as argv[0], as a busybox applet does.
+	Commands map[string]string
 
 	MaxInline int // output bytes the model reads inline; 0 means 4KB. Longer output is saved.
 
@@ -148,6 +154,15 @@ func Start(cfg Config) (*Sandbox, error) {
 	if cfg.Sockets != "" {
 		args = append(args, "--ro-bind", cfg.Sockets, SocketDir)
 	}
+	if len(cfg.Commands) > 0 {
+		args = append(args, "--dir", CommandDir)
+		for _, name := range slices.Sorted(maps.Keys(cfg.Commands)) {
+			if name == "" || strings.ContainsAny(name, "/\x00") || name == "." || name == ".." {
+				return nil, fmt.Errorf("sandbox: command name %q", name)
+			}
+			args = append(args, "--symlink", cfg.Commands[name], CommandDir+"/"+name)
+		}
+	}
 	args = append(args, "--chdir", Workspace, "--clearenv")
 	env := map[string]string{}
 	for k, v := range defaultEnv {
@@ -155,6 +170,9 @@ func Start(cfg Config) (*Sandbox, error) {
 	}
 	for k, v := range cfg.Env {
 		env[k] = v
+	}
+	if len(cfg.Commands) > 0 {
+		env["PATH"] += ":" + CommandDir
 	}
 	for k, v := range env {
 		args = append(args, "--setenv", k, v)

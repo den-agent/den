@@ -1,0 +1,114 @@
+package main
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+const list = `{"tools": [{"name": "listOrders", "summary": "List orders.",
+  "inputSchema": {"type": "object", "properties": {"status": {"type": "string"}, "limit": {"type": "integer"}, "paid": {"type": "boolean"}, "ids": {"type": "array"}}},
+  "outputSchema": {"type": "object", "properties": {"orders": {"type": "array"}}}}]}`
+
+// fake is the broker: it lists one tool and echoes a call's input.
+func fake(t *testing.T) (*http.Client, *[]string) {
+	t.Helper()
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/v1/sources/shopnexus":
+			io.WriteString(w, list)
+		case r.Method == "POST" && r.URL.Path == "/v1/sources/shopnexus/tools/listOrders":
+			body, _ := io.ReadAll(r.Body)
+			calls = append(calls, string(body))
+			io.WriteString(w, `{"orders":[]}`)
+		default:
+			http.Error(w, "invalid input for x: field \"limit\": got string, want integer", http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+	return &http.Client{Transport: rewrite{u}}, &calls
+}
+
+type rewrite struct{ to *url.URL }
+
+func (r rewrite) RoundTrip(req *http.Request) (*http.Response, error) {
+	req.URL.Scheme, req.URL.Host = r.to.Scheme, r.to.Host
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+func TestInput(t *testing.T) {
+	for name, c := range map[string]struct {
+		args  []string
+		stdin string
+		want  string
+	}{
+		"json":       {[]string{"listOrders", `{"limit": 5}`}, "", `{"limit": 5}`},
+		"stdin":      {[]string{"listOrders"}, `{"status": "open"}`, `{"status": "open"}`},
+		"nothing":    {[]string{"listOrders"}, "", `{}`},
+		"fields":     {[]string{"listOrders", "status=open", "limit=5", "paid=true", `ids=["a"]`}, "", `{"status":"open","limit":5,"paid":true,"ids":["a"]}`},
+		"not typed":  {[]string{"listOrders", "limit=five", "paid=yes", "other=1"}, "", `{"limit":"five","paid":"yes","other":"1"}`},
+		"empty text": {[]string{"listOrders", "status="}, "", `{"status":""}`},
+	} {
+		c2, calls := fake(t)
+		var stdin io.Reader
+		if c.stdin != "" {
+			stdin = strings.NewReader(c.stdin)
+		}
+		var out bytes.Buffer
+		if err := run("shopnexus", c.args, stdin, &out, c2); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if len(*calls) != 1 || (*calls)[0] != c.want || out.String() != "{\"orders\":[]}\n" {
+			t.Errorf("%s: sent %q, printed %q", name, *calls, out.String())
+		}
+	}
+}
+
+func TestInputErrors(t *testing.T) {
+	for name, c := range map[string]struct {
+		args []string
+		want string
+	}{
+		"flag":        {[]string{"listOrders", "--limit", "5"}, `takes no option "--limit"`},
+		"positional":  {[]string{"listOrders", "open"}, `"open" is not name=value`},
+		"mixed":       {[]string{"listOrders", "limit=5", `{"a":1}`}, "not both"},
+		"twice":       {[]string{"listOrders", "limit=5", "limit=6"}, "given twice"},
+		"bad list":    {[]string{"listOrders", "ids=a,b"}, "field ids is a list"},
+		"no tool":     {[]string{"help", "nope"}, `shopnexus has no tool "nope"; run shopnexus to list its tools`},
+		"broker says": {[]string{"other"}, `invalid input for x: field "limit": got string, want integer`},
+	} {
+		c2, _ := fake(t)
+		err := run("shopnexus", c.args, nil, io.Discard, c2)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: error %v, want %q", name, err, c.want)
+		}
+	}
+	if err := run("agent-tool", nil, nil, io.Discard, nil); err == nil {
+		t.Error("ran as agent-tool")
+	}
+}
+
+func TestListAndHelp(t *testing.T) {
+	c, _ := fake(t)
+	var out bytes.Buffer
+	if err := run("shopnexus", nil, nil, &out, c); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(out.String(), "listOrders status? limit? paid? ids? → {orders[]?}: List orders.\n") {
+		t.Fatalf("list:\n%s", out.String())
+	}
+	out.Reset()
+	if err := run("shopnexus", []string{"help", "listOrders"}, nil, &out, c); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.HasPrefix(got, "shopnexus listOrders: List orders.\n\nInput, one JSON object (JSON Schema):\n{\n") || !strings.Contains(got, "\nResult (JSON Schema):\n{\n") {
+		t.Fatalf("help:\n%s", got)
+	}
+}

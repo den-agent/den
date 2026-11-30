@@ -1,0 +1,133 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+const operations = `{"operations": [
+ {"name": "listOrders", "method": "GET", "path": "/v1/orders", "summary": "List orders.", "approval": false,
+  "parameters": [{"name": "status", "in": "query", "required": false, "description": "Only these.", "schema": {"type": "array", "items": {"type": "string"}}},
+                 {"name": "limit", "in": "query", "required": false, "schema": {"type": "integer"}}],
+  "output": {"type": "object", "required": ["orders"], "properties": {"orders": {"type": "array"}, "next": {"type": ["string", "null"]}}}},
+ {"name": "replyTicket", "method": "POST", "path": "/v1/tickets/{id}/replies", "summary": "Reply to a ticket.", "approval": true,
+  "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+  "body": {"type": "object", "required": ["text"], "additionalProperties": false, "properties": {"text": {"type": "string"}, "notify": {"type": "boolean"}}}},
+ {"name": "putTags", "method": "PUT", "path": "/v1/tags", "summary": "Set the tags.", "approval": true, "parameters": [],
+  "body": {"type": "array", "items": {"type": "string"}}}
+]}`
+
+type seen struct {
+	method, uri, body string
+	header            http.Header
+}
+
+func api(t *testing.T) (*OpenAPI, *seen) {
+	t.Helper()
+	var got seen
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/list" {
+			io.WriteString(w, operations)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		got = seen{r.Method, r.URL.RequestURI(), string(body), r.Header.Clone()}
+		if r.URL.Path == "/api/v1/tags" {
+			http.Error(w, `{"error":"no tags here"}`, http.StatusUnprocessableEntity)
+			return
+		}
+		io.WriteString(w, `{"orders": []}`+"\n")
+	}))
+	t.Cleanup(srv.Close)
+	base, _ := url.Parse(srv.URL + "/api/")
+	o := &OpenAPI{Base: base, List: "/list", Header: http.Header{"Authorization": {"Bearer t"}}}
+	return o, &got
+}
+
+func TestOpenAPITools(t *testing.T) {
+	o, _ := api(t)
+	list, err := o.Tools(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, tool := range list {
+		lines = append(lines, Line(tool))
+	}
+	want := []string{
+		"listOrders status? limit? → {orders[], next?}: List orders.",
+		"putTags body: [approval] Set the tags.",
+		"replyTicket id text notify?: [approval] Reply to a ticket.",
+	}
+	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("lines:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+	// Parameters first, in order, then the body's fields; the body's
+	// additionalProperties: false closes the input, as no body does, and
+	// a parameter keeps its description.
+	reply := string(list[2].InputSchema)
+	if want := `{"type":"object","properties":{"id":{"type":"string"},"text":{"type":"string"},"notify":{"type":"boolean"}},"required":["id","text"],"additionalProperties":false}`; reply != want {
+		t.Fatalf("replyTicket input\n%s\nwant\n%s", reply, want)
+	}
+	if !strings.Contains(string(list[0].InputSchema), `"description":"Only these."`) || !strings.HasSuffix(string(list[0].InputSchema), `"additionalProperties":false}`) {
+		t.Fatalf("listOrders input %s", list[0].InputSchema)
+	}
+}
+
+func TestOpenAPICall(t *testing.T) {
+	o, got := api(t)
+	if _, err := o.Tools(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	res, err := o.Call(ctx, "listOrders", json.RawMessage(`{"status": ["open", "paid"], "limit": 5}`))
+	if err != nil || string(res) != `{"orders": []}` {
+		t.Fatalf("result %q, %v", res, err)
+	}
+	if got.method != "GET" || got.uri != "/api/v1/orders?limit=5&status=open&status=paid" || got.body != "" || got.header.Get("Authorization") != "Bearer t" {
+		t.Fatalf("request %+v", got)
+	}
+
+	if _, err := o.Call(ctx, "replyTicket", json.RawMessage(`{"id": "T 1/2", "text": "hi", "notify": true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got.method != "POST" || got.uri != "/api/v1/tickets/T%201%2F2/replies" || got.body != `{"notify":true,"text":"hi"}` || got.header.Get("Content-Type") != "application/json" {
+		t.Fatalf("request %+v", got)
+	}
+
+	// A body that is not an object is the body field; an error answer is
+	// the error, status first.
+	_, err = o.Call(ctx, "putTags", json.RawMessage(`{"body": ["a", "b"]}`))
+	if got.body != `["a", "b"]` || err == nil || err.Error() != `422 Unprocessable Entity: {"error":"no tags here"}` {
+		t.Fatalf("body %q, error %v", got.body, err)
+	}
+}
+
+func TestCollision(t *testing.T) {
+	_, _, err := toTool(Operation{Name: "x", Method: "POST", Path: "/x/{id}",
+		Parameters: []Parameter{{Name: "id", In: "path", Required: true}},
+		Body:       json.RawMessage(`{"type": "object", "properties": {"id": {"type": "string"}}}`)})
+	if err == nil || !strings.Contains(err.Error(), "id is both a parameter and a body field") {
+		t.Fatalf("error %v", err)
+	}
+}
+
+func TestShape(t *testing.T) {
+	for schema, want := range map[string]string{
+		``:                   "",
+		`{"type": "array"}`:  "[]",
+		`{"type": "string"}`: "string",
+		`{"type": "object", "required": ["a"], "properties": {"a": {"type": "object"}, "b": {"type": "integer"}}}`: "{a{}, b?}",
+	} {
+		if got := Shape(json.RawMessage(schema)); got != want {
+			t.Errorf("Shape(%s) = %q, want %q", schema, got, want)
+		}
+	}
+}

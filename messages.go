@@ -53,6 +53,7 @@ func SavedOutput(path string, size, lines int, head, tail string) string {
 
 const (
 	msgNotJSONObject = "it must be a JSON object"
+	msgNotJSON       = "it is not JSON"
 	msgOutOfRange    = "a value is out of range for its field"
 )
 

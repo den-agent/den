@@ -14,8 +14,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,10 +48,13 @@ type Config struct {
 
 	// Key is what the server sends as "Authorization: Bearer <Key>".
 	Key string
-	// ServerURL is the API the broker forwards the shopnexus CLI's requests
-	// to, with the turn's token added. "" means no broker and no CLI.
-	ServerURL string
-	Mirrors   []Mirror
+	// Sources are the tool sources of every turn, each a command in the
+	// sandbox (see Source).
+	Sources []Source
+	// ToolCommand is agent-tool's path in the sandbox; "" means
+	// DefaultToolCommand.
+	ToolCommand string
+	Mirrors     []Mirror
 
 	MaxTurns    int           // turns at once; 0 means 16. One more gets 503.
 	MaxDeadline time.Duration // the longest a turn may run; 0 means 30 minutes
@@ -87,13 +88,9 @@ func PackageProxy(upstream string) Mirror {
 	}}
 }
 
-// The socket the broker listens on, in the sandbox's SocketDir.
-const brokerSocket = "shopnexus.sock"
-
 type Server struct {
 	cfg    Config
 	system string // the harness section
-	server *url.URL
 	slots  chan struct{}
 
 	mu   sync.Mutex
@@ -153,14 +150,13 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	s := &Server{cfg: cfg, slots: make(chan struct{}, cfg.MaxTurns), busy: map[string]*running{}}
-	if cfg.ServerURL != "" {
-		u, err := url.Parse(cfg.ServerURL)
-		if err != nil {
-			return nil, fmt.Errorf("runtime: ServerURL: %w", err)
-		}
-		s.server = u
+	if cfg.ToolCommand == "" {
+		cfg.ToolCommand = DefaultToolCommand
 	}
+	if err := checkSources(cfg.Sources); err != nil {
+		return nil, err
+	}
+	s := &Server{cfg: cfg, slots: make(chan struct{}, cfg.MaxTurns), busy: map[string]*running{}}
 	env := map[string]string{}
 	for k, v := range cfg.Sandbox.Env {
 		env[k] = v
@@ -172,10 +168,17 @@ func New(cfg Config) (*Server, error) {
 			env[k] = v
 		}
 	}
-	if s.server != nil {
-		env["SHOPNEXUS_SOCKET"] = sandbox.SocketDir + "/" + brokerSocket
+	commands := map[string]string{}
+	for k, v := range cfg.Sandbox.Commands {
+		commands[k] = v
 	}
-	s.cfg.Sandbox.Env, s.cfg.Sandbox.Forwards = env, forwards
+	if len(cfg.Sources) > 0 {
+		env[toolSocketEnv] = sandbox.SocketDir + "/" + toolSocket
+		for _, src := range cfg.Sources {
+			commands[src.Name] = cfg.ToolCommand
+		}
+	}
+	s.cfg.Sandbox.Env, s.cfg.Sandbox.Forwards, s.cfg.Sandbox.Commands = env, forwards, commands
 	s.system = harness(&s.cfg)
 	return s, nil
 }
@@ -186,7 +189,7 @@ type TurnRequest struct {
 	TurnID         string          `json:"turn_id,omitempty"` // the caller's id for the turn, which its controls name
 	Instructions   string          `json:"instructions"`      // the server's part of the system prompt
 	History        []agent.Message `json:"history"`
-	Token          string          `json:"token"`               // the turn token the broker adds to API calls
+	Token          string          `json:"token,omitempty"`     // the turn's token, which a source may add to its calls (see Source.Token)
 	Model          string          `json:"model,omitempty"`     // the model at the gateway; "" means the runtime's default
 	ModelKey       string          `json:"model_key,omitempty"` // the gateway key for this turn; "" means the runtime's
 	Deadline       time.Time       `json:"deadline,omitzero"`   // capped at MaxDeadline from now
@@ -301,7 +304,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	case len(req.History) == 0:
 		httpError(w, http.StatusBadRequest, "history is empty")
 		return
-	case s.server != nil && req.Token == "":
+	case req.Token == "" && s.needsToken():
 		httpError(w, http.StatusBadRequest, "token is empty")
 		return
 	case s.cfg.Model == nil && req.Model == "":
@@ -403,10 +406,14 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 			c()
 		}
 	}()
-	if s.server != nil {
-		c, err := s.broker(filepath.Join(sockets, brokerSocket), req, log)
+	sources, err := s.openSources(ctx, req)
+	if err != nil {
+		return TurnResult{Error: err.Error()}
+	}
+	if len(sources) > 0 {
+		c, err := toolBroker(filepath.Join(sockets, toolSocket), sources, log)
 		if err != nil {
-			return TurnResult{Error: "broker: " + err.Error()}
+			return TurnResult{Error: "tool broker: " + err.Error()}
 		}
 		closers = append(closers, c)
 	}
@@ -432,7 +439,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 	}
 	a, err := agent.New(agent.Config{
 		Model:        model,
-		Instructions: strings.TrimSpace(req.Instructions) + "\n\n" + s.system,
+		Instructions: strings.TrimSpace(req.Instructions) + "\n\n" + s.system + section(toolsSection(sources)),
 		Tools:        sb.Tools(),
 		MaxOutput:    cfg.MaxInline,
 	})
@@ -447,33 +454,23 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 	return res
 }
 
-// broker serves the shopnexus CLI on a unix socket: it forwards each request
-// to the server with the turn's token, so the sandbox never holds it.
-func (s *Server) broker(path string, req TurnRequest, log *slog.Logger) (func(), error) {
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		return nil, err
+// needsToken says a source needs the turn's token.
+func (s *Server) needsToken() bool {
+	for _, src := range s.cfg.Sources {
+		if src.Token {
+			return true
+		}
 	}
-	proxy := &httputil.ReverseProxy{
-		Rewrite: func(r *httputil.ProxyRequest) {
-			r.SetURL(s.server)
-			r.Out.Host = s.server.Host
-			r.Out.Header.Del("Cookie")
-			r.Out.Header.Set("Authorization", "Bearer "+req.Token)
-			r.Out.Header.Set("X-Agent-Conversation", req.ConversationID)
-		},
-		ModifyResponse: func(resp *http.Response) error {
-			log.Info("broker", "method", resp.Request.Method, "path", resp.Request.URL.Path, "status", resp.StatusCode)
-			return nil
-		},
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			log.Warn("broker", "method", r.Method, "path", r.URL.Path, "error", err)
-			http.Error(w, "shopnexus API unreachable: "+agent.Redact(err.Error()), http.StatusBadGateway)
-		},
+	return false
+}
+
+// section is text as a part of the system prompt after another: "" for
+// none.
+func section(text string) string {
+	if text == "" {
+		return ""
 	}
-	srv := &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
-	go srv.Serve(ln)
-	return func() { srv.Close() }, nil
+	return "\n\n" + text
 }
 
 // egress passes each connection on a unix socket to upstream: the sandbox's

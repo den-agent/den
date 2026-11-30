@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -58,6 +59,8 @@ type scenario struct {
 	// edit in a sandbox, and files in its workspace; tools is then unused.
 	sandbox bool
 	files   map[string]string
+	// sources are the turn's tool sources, each a command in the sandbox.
+	sources []runtime.Source
 	// first, when set, is the model's first step, made up: a call that
 	// sends the run down the path the scenario measures. The harness still
 	// handles it for real, and the model takes over from its result.
@@ -127,7 +130,7 @@ func TestEval(t *testing.T) {
 	passed := map[string]int{} // scenario/model -> passes
 	var names []string
 	t.Run("scenarios", func(t *testing.T) {
-		for _, sc := range append(scenarios(), sandboxScenarios()...) {
+		for _, sc := range slices.Concat(scenarios(), sandboxScenarios(), toolScenarios()) {
 			if !strings.Contains(sc.name, *only) {
 				continue
 			}
@@ -253,7 +256,16 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 			return agent.Result{}, nil, err
 		}
 	}
-	srv, err := runtime.New(runtime.Config{Model: model, Store: localStore(root)})
+	cfg := runtime.Config{Model: model, Store: localStore(root), Sources: sc.sources}
+	if len(sc.sources) > 0 {
+		cmd, err := agentTool()
+		if err != nil {
+			return agent.Result{}, nil, err
+		}
+		cfg.ToolCommand = cmd
+		cfg.Sandbox.ReadOnly = []string{filepath.Dir(cmd)}
+	}
+	srv, err := runtime.New(cfg)
 	if err != nil {
 		return agent.Result{}, nil, err
 	}
@@ -284,6 +296,22 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	}
 	return res, events, nil
 }
+
+// agentTool builds agent-tool once, for scenarios with tool sources; its
+// directory is mounted into their sandboxes at the same path.
+var agentTool = sync.OnceValues(func() (string, error) {
+	dir, err := os.MkdirTemp("", "eval-agent-tool-")
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "agent-tool")
+	build := exec.Command("go", "build", "-o", path, "../cmd/agent-tool")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("build agent-tool: %v: %s", err, out)
+	}
+	return path, nil
+})
 
 // localStore keeps workspaces under a directory.
 type localStore string

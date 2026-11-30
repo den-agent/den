@@ -9,6 +9,7 @@ const (
 	OutDir         = "/workspace/.agent/out" // saved long outputs; kept with the workspace
 	stateDir       = "/run/agent/state"      // the shell's directory and environment between commands
 	SocketDir      = "/run/agent/sock"       // Config.Sockets, mounted here
+	CommandDir     = "/run/agent/bin"        // Config.Commands, as symlinks
 	supervisorPath = "/run/agent/supervisor"
 	superviseArg   = "__supervise"
 )

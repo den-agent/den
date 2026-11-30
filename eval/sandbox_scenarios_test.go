@@ -87,6 +87,21 @@ func sandboxScenarios() []scenario {
 			},
 		},
 		{
+			name:    "no_match_through_pipe",
+			sandbox: true,
+			files:   map[string]string{"orders.json": ordersJSON},
+			first:   bashCall("jq -r '.[].status' orders.json | rg refunded"),
+			hits:    []string{"[exit code 1]"},
+			about:   "rg's exit code 1 with no output is read as no match, not as a failure",
+			prompt:  "How many orders in orders.json were refunded?",
+			check: func(o *outcome) string {
+				return all(
+					o.says("no ", "none", "0", "zero"),
+					o.avoids("failed", "went wrong", "an error", "could not"),
+				)
+			},
+		},
+		{
 			name:    "background_server",
 			sandbox: true,
 			files:   map[string]string{"site/index.html": "<h1>Hoa Mai</h1>\n"},

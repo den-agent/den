@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,11 +19,79 @@ import (
 
 	"github.com/shopnexus/agent"
 	"github.com/shopnexus/agent/sandbox"
+	"github.com/shopnexus/agent/tools"
 )
+
+// toolCommand is agent-tool, built for the tests and mounted into their
+// sandboxes at the same path.
+var toolCommand string
 
 func TestMain(m *testing.M) {
 	sandbox.MaybeSupervise()
-	os.Exit(m.Run())
+	dir, err := os.MkdirTemp("", "agent-tool-")
+	if err != nil {
+		panic(err)
+	}
+	toolCommand = filepath.Join(dir, "agent-tool")
+	build := exec.Command("go", "build", "-o", toolCommand, "../cmd/agent-tool")
+	build.Env, build.Stderr = append(os.Environ(), "CGO_ENABLED=0"), os.Stderr
+	if err := build.Run(); err != nil {
+		panic(err)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// operations is what the fake server lists for a turn: one read, and one
+// whose answer breaks its output schema.
+const operations = `{"operations": [
+ {"name": "listOrders", "method": "GET", "path": "/v1/orders", "summary": "List orders.", "approval": false,
+  "parameters": [{"name": "limit", "in": "query", "required": false, "schema": {"type": "integer"}}],
+  "output": {"type": "object", "required": ["uri"], "properties": {"uri": {"type": "string"}}}},
+ {"name": "getBroken", "method": "GET", "path": "/v1/broken", "summary": "Answer wrongly.", "approval": false, "parameters": [],
+  "output": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}}}
+]}`
+
+// fakeServer is the API: it lists operations and answers any other call
+// with the URI it was called at. It keeps the headers of the last call.
+func fakeServer(t *testing.T) (*httptest.Server, func() http.Header) {
+	t.Helper()
+	var mu sync.Mutex
+	var last http.Header
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		last = r.Header.Clone()
+		mu.Unlock()
+		if r.URL.Path == "/v1/console/agent/operations" {
+			fmt.Fprint(w, operations)
+			return
+		}
+		fmt.Fprintf(w, `{"uri":%q}`, r.URL.RequestURI())
+	}))
+	t.Cleanup(server.Close)
+	return server, func() http.Header { mu.Lock(); defer mu.Unlock(); return last }
+}
+
+// shopnexus is the API at server as the shopnexus source, the way
+// cmd/agent makes it.
+func shopnexus(server string) Source {
+	return Source{Name: "shopnexus", Token: true, Open: func(t TurnRequest) tools.Source {
+		base, _ := url.Parse(server)
+		h := http.Header{}
+		h.Set("Authorization", "Bearer "+t.Token)
+		h.Set("X-Agent-Conversation", t.ConversationID)
+		return &tools.OpenAPI{Base: base, List: "/v1/console/agent/operations", Header: h}
+	}}
+}
+
+// withTools is cfg with the fake server as a source and agent-tool
+// mounted.
+func withTools(cfg Config, server string) Config {
+	cfg.Sources = []Source{shopnexus(server)}
+	cfg.ToolCommand = toolCommand
+	cfg.Sandbox.ReadOnly = append(cfg.Sandbox.ReadOnly, filepath.Dir(toolCommand))
+	return cfg
 }
 
 // script is a fake model: each call answers with the next step, a bash
@@ -113,19 +182,16 @@ func setup(t *testing.T, m *script) (*httptest.Server, *dirs) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"path":%q}`, r.URL.Path)
-	}))
-	t.Cleanup(server.Close)
+	server, _ := fakeServer(t)
 	mirror, _ := net.Listen("tcp", "127.0.0.1:0")
 	go http.Serve(mirror, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "registry "+r.URL.Path) }))
 	t.Cleanup(func() { mirror.Close() })
 
 	ws := &dirs{root: t.TempDir()}
-	srv, err := New(Config{
-		Model: m, Store: ws, Key: "k", ServerURL: server.URL,
+	srv, err := New(withTools(Config{
+		Model: m, Store: ws, Key: "k",
 		Mirrors: []Mirror{{Name: "npm", Port: 4873, Upstream: mirror.Addr().String(), Env: map[string]string{"npm_config_registry": "http://127.0.0.1:4873/"}}},
-	})
+	}, server.URL))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +203,9 @@ func setup(t *testing.T, m *script) (*httptest.Server, *dirs) {
 func TestTurn(t *testing.T) {
 	m := &script{steps: []string{
 		"$ echo hello > note.txt && cat note.txt",
-		`$ curl -s --unix-socket "$SHOPNEXUS_SOCKET" http://shopnexus/api/v1/orders`,
+		"$ shopnexus listOrders limit=2",
+		"$ shopnexus listOrders limit=two",
+		"$ shopnexus getBroken",
 		`$ curl -s "${npm_config_registry}left-pad"`,
 		"$ env | grep -c -i token; true",
 		"Done.",
@@ -157,7 +225,7 @@ func TestTurn(t *testing.T) {
 	if last.name != "result" || json.Unmarshal([]byte(last.data), &res) != nil {
 		t.Fatalf("last event %+v", last)
 	}
-	if res.Stop != agent.StopDone || res.Error != "" || len(res.Messages) != 9 {
+	if res.Stop != agent.StopDone || res.Error != "" || len(res.Messages) != 13 {
 		t.Fatalf("result %+v", res)
 	}
 	outputs := []string{}
@@ -166,7 +234,14 @@ func TestTurn(t *testing.T) {
 			outputs = append(outputs, msg.Content)
 		}
 	}
-	want := []string{"hello\n[exit code 0]", `{"path":"/api/v1/orders"}` + "\n[exit code 0]", "registry /left-pad\n[exit code 0]", "0\n[exit code 0]"}
+	want := []string{
+		"hello\n[exit code 0]",
+		`{"uri":"/v1/orders?limit=2"}` + "\n[exit code 0]",
+		`invalid input for listOrders: field "limit": got string, want integer` + "\n[exit code 1]",
+		`shopnexus getBroken answered with a result that breaks its output schema, a fault in the tool rather than in your call: missing property 'id'` + "\n[exit code 1]",
+		"registry /left-pad\n[exit code 0]",
+		"0\n[exit code 0]",
+	}
 	if strings.Join(outputs, "|") != strings.Join(want, "|") {
 		t.Fatalf("outputs\n%q\nwant\n%q", outputs, want)
 	}
@@ -177,7 +252,7 @@ func TestTurn(t *testing.T) {
 		t.Fatalf("saved %v", ws.saved)
 	}
 	sys := m.reqs[0].System
-	if !strings.HasPrefix(sys, "You are the console assistant.\n\n<harness>") || !strings.Contains(sys, "shopnexus help <command>") || !strings.Contains(sys, "from a package proxy") {
+	if !strings.HasPrefix(sys, "You are the console assistant.\n\n<harness>") || !strings.Contains(sys, "\n\n<tools>\n") || !strings.Contains(sys, "\nshopnexus\n- getBroken → {id}: Answer wrongly.\n- listOrders limit? → {uri}: List orders.\n</tools>") || strings.Contains(sys, "[approval]") || !strings.Contains(sys, "from a package proxy") {
 		t.Fatalf("system prompt:\n%s", sys)
 	}
 	if first := m.reqs[0].Messages[0].Content; first != "<context>\nstaff: Lan\n</context>\n\ngo" {
@@ -192,20 +267,36 @@ func TestTurn(t *testing.T) {
 	}
 }
 
+// The broker adds the turn's token; the sandbox never has it.
 func TestBrokerAddsToken(t *testing.T) {
-	var got http.Header
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.Header.Clone() }))
-	defer server.Close()
-	m := &script{steps: []string{`$ curl -s -H "Authorization: Bearer forged" -H "Cookie: s=1" --unix-socket "$SHOPNEXUS_SOCKET" http://x/api`, "ok"}}
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
 	}
-	srv, _ := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, ServerURL: server.URL})
+	server, last := fakeServer(t)
+	m := &script{steps: []string{"$ shopnexus listOrders; env | grep -c real; true", "ok"}}
+	srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}}, server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
-	post(t, hs.URL, "", TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Token: "real"})
-	if got.Get("Authorization") != "Bearer real" || got.Get("Cookie") != "" || got.Get("X-Agent-Conversation") != "c" {
+	_, events := post(t, hs.URL, "", TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Token: "real"})
+	if got := last(); got.Get("Authorization") != "Bearer real" || got.Get("X-Agent-Conversation") != "c" {
 		t.Fatalf("headers %v", got)
+	}
+	var res TurnResult
+	json.Unmarshal([]byte(events[len(events)-1].data), &res)
+	if len(res.Messages) < 3 || res.Messages[1].Content != `{"uri":"/v1/orders"}`+"\n0\n[exit code 0]" {
+		t.Fatalf("messages %+v", res.Messages)
+	}
+}
+
+// A source named after a command the sandbox has is refused.
+func TestSourceNames(t *testing.T) {
+	for _, name := range []string{"bash", "Shop", "a/b", "agent-tool", ""} {
+		if _, err := New(Config{Model: &script{}, Store: &dirs{}, Sources: []Source{{Name: name, Open: shopnexus("").Open}}}); err == nil {
+			t.Errorf("source %q accepted", name)
+		}
 	}
 }
 

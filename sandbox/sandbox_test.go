@@ -224,3 +224,12 @@ func TestCgroup(t *testing.T) {
 		t.Errorf("cgroup %s left behind", cg)
 	}
 }
+
+// A command is on PATH after the system's, and its program sees its name.
+func TestCommands(t *testing.T) {
+	_, tools := start(t, Config{Commands: map[string]string{"hello": "/usr/bin/bash", "ls": "/usr/bin/false"}})
+	out := bash(t, tools, `hello -c 'echo "$0 says hi"'; ls -d /workspace`)
+	if out != "hello says hi\n/workspace\n[exit code 0]" {
+		t.Fatalf("got %q", out)
+	}
+}

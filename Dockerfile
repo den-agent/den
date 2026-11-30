@@ -4,7 +4,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /agent ./cmd/agent \
-    && CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /shopnexus ./cmd/shopnexus
+    && CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /agent-tool ./cmd/agent-tool
 
 # The runtime image is also the sandbox's system: bwrap mounts its /usr
 # read-only into every sandbox, so the toolchain here is the model's.
@@ -15,8 +15,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/go /usr/local/go
 COPY --from=build /agent /usr/local/bin/agent
-# The sandbox's way to the ShopNexus API, through the broker.
-COPY --from=build /shopnexus /usr/local/bin/shopnexus
+# The command of every tool source in the sandbox (shopnexus, ...), which
+# reaches the tools through the broker.
+COPY --from=build /agent-tool /usr/local/bin/agent-tool
 RUN useradd --uid 10001 --create-home agent \
     && mkdir -p /var/lib/agent/workspaces && chown agent /var/lib/agent/workspaces
 USER agent

@@ -18,9 +18,10 @@ curl -N -H "Authorization: Bearer $AGENT_KEY" http://agent:8080/v1/turns -d '{
 ```
 
 The model gets three tools, `bash`, `write` and `edit`, in a bubblewrap
-sandbox with no network and no secrets. Server tools are the `shopnexus`
-CLI inside it, which reaches the API through a broker that adds the turn's
-token.
+sandbox with no network and no secrets. Tools from outside come from tool
+sources: each is a command inside it (`shopnexus`, the console API) whose
+subcommands are tools in MCP's shape, which the runtime's broker calls
+with the source's credentials, here the turn's token.
 
 ## What the model reads
 
@@ -61,8 +62,10 @@ message.go, render.go Message (the stored format), Model; Render
 openai/              Model for OpenAI-compatible APIs (Bifrost)
 sandbox/             bwrap sandbox, its supervisor, bash/write/edit
 workspace/           workspaces in Garage as tar.zst, cached locally
-runtime/             POST /v1/turns, SSE, broker, egress, harness section
-cmd/agent/   the service, configured by environment
+tools/               Tool and Source (MCP's shape); OpenAPI, a source of REST operations
+runtime/             POST /v1/turns, SSE, the tool broker, egress, harness and tools sections
+cmd/agent/           the service, configured by environment
+cmd/agent-tool/      a tool source's command in the sandbox
 eval/                real-model scenarios
 ```
 

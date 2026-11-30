@@ -74,6 +74,44 @@ func propertyOrder(schema []byte) map[string]int {
 	return order
 }
 
+// Schema checks JSON against a JSON Schema and words what is wrong as a
+// tool call's input problems are worded, so a tool reached another way (a
+// command in the sandbox) reads the same to the model as a native one.
+type Schema struct{ s *inputSchema }
+
+// CompileSchema compiles schema; name only labels it in errors.
+func CompileSchema(name string, schema []byte) (*Schema, error) {
+	s, err := compileSchema(name, schema)
+	if err != nil {
+		return nil, err
+	}
+	return &Schema{s}, nil
+}
+
+// CheckInput returns what the model reads when input breaks the input
+// schema of tool, "invalid input for <tool>: <problems>", or "" when it
+// fits. Input must be a JSON object; a nil Schema accepts any object.
+func (s *Schema) CheckInput(tool, input string) string {
+	var is *inputSchema
+	if s != nil {
+		is = s.s
+	}
+	if problem := check(is, input); problem != "" {
+		return msgInvalidInput(tool, problem)
+	}
+	return ""
+}
+
+// CheckValue returns every way the JSON value v breaks the schema, or ""
+// when it fits. Unlike an input, v may be any JSON value.
+func (s *Schema) CheckValue(v string) string {
+	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(v))
+	if err != nil {
+		return msgNotJSON
+	}
+	return problems(s.s, doc)
+}
+
 // check returns every way input breaks schema, in words for the model, or
 // "" when it fits. A nil schema accepts any object.
 func check(s *inputSchema, input string) string {
@@ -84,6 +122,11 @@ func check(s *inputSchema, input string) string {
 	if _, ok := v.(map[string]any); !ok {
 		return msgNotJSONObject
 	}
+	return problems(s, v)
+}
+
+// problems is every way the decoded value v breaks s, or "".
+func problems(s *inputSchema, v any) string {
 	if s == nil {
 		return ""
 	}

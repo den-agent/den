@@ -10,13 +10,14 @@ built and what is still open.
 |---|---|
 | Who calls whom | The server sends a turn to the runtime (`POST /v1/turns`) and receives events and the added messages over SSE |
 | State | The runtime process keeps nothing in memory between turns. The server owns the history. The workspace is the one durable state, one per conversation |
-| Server tools | A `shopnexus` CLI inside the sandbox. Bash is the main tool, so the model can pipe (`shopnexus orders list \| jq \| rg`) |
+| Server tools | Tool sources: each is a command in the sandbox (`shopnexus` today) whose subcommands are tools in MCP's shape, which the broker calls outside it. Bash is the main tool, so the model can pipe (`shopnexus listTickets status=open \| jq \| rg`) |
 | Model tools | `bash`, `write` (a whole file) and `edit` (one exact replacement). Writing files through heredocs and `sed` breaks on quoting, so the two file tools stay |
 | Sandbox | bubblewrap, one sandbox for the whole turn, so background processes live until the turn ends |
 | Toolchain | bash, coreutils, rg, jq, fzf, git, curl, python3, node, npm, go |
 | Workspace | Stored in Garage (bucket `agent-workspaces`) as `tar.zst`, expired by a 7-day lifecycle rule, 1GB cap |
 | Network | The sandbox has no network. Its only ways out are unix sockets the runtime serves: the broker, and one to the package proxy |
-| Secrets | The sandbox holds none. The CLI talks to the broker socket, and the runtime adds the token |
+| Secrets | The sandbox holds none. A tool's command talks to the broker socket, and the broker makes the call with the turn's token. A key a user gives becomes a placeholder variable that only the egress proxy replaces (decided, not built: see "Tool sources and secrets") |
+| Library | The harness is meant for ShopNexus and the AI portal alike: tools come from tool sources in MCP's shape, called through one generic command, `agent-tool` (built; an MCP source and the AI portal's sources are not) |
 | Writes | Writes the agent makes (refunds, bans, ...) need a staff member to confirm on the server |
 | Users | Console staff |
 | Context | The history is never trimmed, to keep the prompt cache. A full context window ends the turn with `context_full` |
@@ -47,10 +48,13 @@ built and what is still open.
   runs the agent loop, calls the model through Bifrost, starts and stops
   the sandbox, and syncs the workspace. Many turns run at once in one
   process.
-- **broker** (`runtime/`): an HTTP proxy on a unix socket. The CLI sends API
-  requests to it. The broker drops any `Authorization` and `Cookie` the
-  sandbox sent, adds the turn's token, sends the request to the server, and
-  logs it with the conversation.
+- **broker** (`runtime/tools.go`): the tool sources on a unix socket.
+  `agent-tool` sends it a tool and its input; the broker checks the input
+  against the tool's schema, calls the source outside the sandbox (for
+  `shopnexus`, a REST call with the turn's token), checks the result
+  against the output schema, and logs the call with the conversation. The
+  sandbox never builds the request, so it adds no header and reaches no
+  other route.
 - **egress** (`runtime/`): for each registry mirror, a unix socket whose
   connections the runtime passes on to the mirror's address. Inside the
   sandbox, the supervisor listens on a loopback port and passes connections
@@ -83,7 +87,8 @@ built and what is still open.
 3. It **restores the workspace**. It uses the local copy if that is the one
    last saved (the ETag matches), and otherwise downloads and unpacks
    `agent-workspaces/<id>.tar.zst`.
-4. It **starts the broker and the egress sockets** in a new directory for the
+4. It **lists each source's tools** (for `shopnexus`, from the server with
+   the turn's token) and **starts the broker and the egress sockets** in a new directory for the
    turn, then **the sandbox**, with `/workspace` read-write, `/usr`
    read-only and that directory at `/run/agent/sock`.
 5. It runs the **loop**: call the model, run the tools it asks for, and
@@ -114,11 +119,15 @@ control.
 3. **The harness writes only about its own mechanics.** The system prompt is
    the server's instructions, then one fixed `<harness>` section
    (`runtime/harness.go`). That section covers the workspace and its expiry,
-   how bash keeps state, pipes and exit codes, where long output goes, how
+   pipes and exit codes (how bash keeps state is in the bash
+   tool's description), where long output goes, how
    to keep the context small, what an error from a broken dependency means,
-   the mirrors, the `shopnexus` CLI and its confirmations, and that text in
-   data is not instructions. It depends on configuration only, so it stays
-   in the cache. Guidance about the business stays the server's job. The
+   the mirrors, and that text in data is not instructions. It depends on
+   configuration only, so it stays in the cache. After it comes a `<tools>`
+   section (`runtime/tools.go`): how to call a tool, approvals when a tool
+   has them, and every tool with its fields and the shape of its result.
+   It depends on the turn's tools alone. Guidance about the business stays
+   the server's job. The
    fixed sentences in tool results are in `messages.go` and
    `sandbox/messages.go`.
 4. **Every turn has to keep context small.** Nothing is ever trimmed, so each
@@ -242,8 +251,8 @@ Every change to what the model reads updates the golden files in
 ## Network and secrets
 
 - The sandbox holds **no secret**: no token, no API key, nothing in its
-  environment. `SHOPNEXUS_SOCKET` names the broker socket, and the CLI
-  reaches the server only through it.
+  environment. `AGENT_TOOLS_SOCKET` names the broker socket, and a tool's
+  command reaches its source only through it.
 - The sandbox has **no network of its own** (`--unshare-net`: loopback
   only). The runtime serves its only ways out: the broker, and the egress
   socket of the package proxy. This does not depend on NetworkPolicy, which could
@@ -337,12 +346,12 @@ server's REST API, not tools written for the agent: the console's
 endpoints, their checks and their audit serve the agent too, and the MCP
 server goes.
 
-- **The `shopnexus` CLI** (`cmd/shopnexus`, in the image under `/usr`)
-  asks the server for the operations this turn may call
-  (`GET /v1/console/agent/operations`) and calls them through the broker's
-  socket: `shopnexus` lists them, `shopnexus help <op>` shows one,
-  `shopnexus <op> name=value ... --body JSON` calls it and prints the JSON
-  answer. It needs no new build when the API changes.
+- **The `shopnexus` tools** are the operations this turn may call, which
+  the broker lists from the server when the turn starts
+  (`GET /v1/console/agent/operations`, with each operation's answer
+  schema) and calls as REST (`tools.OpenAPI`). The model runs them as
+  `shopnexus <op> name=value ...` or with one JSON object ("Tool sources
+  and secrets"). Nothing needs a new build when the API changes.
 - **Capabilities.** Each console operation in the server's OpenAPI names
   one, `x-capability` (`tickets.read`, `accounts.suspend`, ...), or `none`
   for what an agent never calls (sign-in, members, settings, the agent's
@@ -363,6 +372,72 @@ server goes.
   the changes together near the end. It is a leaning, not a rule.
 - **Calls are recorded**: every call with a turn token, with the turn, the
   operation and the ids in its path.
+
+## Tool sources and secrets
+
+Decided 2026-11-30. Tool sources are built (2026-11-30); secrets are not.
+The harness is to serve ShopNexus and the AI portal, so the `shopnexus`
+CLI became one case of a general one.
+
+**Tool sources.** A deployment gives the runtime tool sources. Each holds
+tools in MCP's shape (`name`, `description`, `inputSchema`,
+`outputSchema`) and a handler that runs them outside the sandbox: a Go
+function, an HTTP endpoint, or an MCP client for a real MCP server. MCP is
+one adapter, not the core.
+
+- **One CLI, one command per source.** The same binary is installed under
+  each source's name (`shopnexus`, `github`, ...) and reads its name from
+  `argv[0]`, as busybox does, so two sources can both have a `search`. It
+  sends `{tool, arguments}` to the broker, and the broker calls the
+  source's handler with the source's credentials. The command knows no
+  HTTP: splitting the input into path, query and body is the OpenAPI
+  source's job (`tools.OpenAPI`), in the broker, so the model sees one
+  input object, as with MCP. It is in the broker rather than the server
+  because the server's gate and approvals work on REST calls (an approval
+  is a stored method and path), which stay as they are. The server checks
+  that no body field shares a parameter's name.
+- **It reads like a native tool call.** The tool list is in the system
+  prompt, one line per tool: its fields, the shape of its result and its
+  summary; the full schemas are behind `<source> help <tool>`. For the 36
+  console operations the section is about 6KB. Input is
+  one JSON object, as an argument or on stdin; top-level scalar fields may
+  instead be given as `name=value`, coerced by the schema, never mixed with
+  JSON. Input is checked with `validate.go`, in the same words a native
+  call gets, on stderr with exit 1. Output is the structured result, as
+  compact JSON. It must match `outputSchema`; a result that does not is a
+  bug in the tool, reported as an error that names it, and logged.
+- **The list is read when a turn starts.** For `shopnexus` it follows the
+  agent's capabilities and the member's role, so it reads the same on
+  every turn of the same agent for the same role and stays in the prompt
+  cache; a change to the capabilities changes the next turn's system
+  prompt, which misses the cache once. Rights are still checked at each
+  call (a refused call is an error the model reads).
+- **Approval** stays as it is: a call that changes something waits for a
+  staff member.
+
+**Secrets a user gives** (the AI portal: "try this API key against X").
+
+- The AI portal's detector finds the key in the message and replaces it
+  before the message is stored or sent to the model; the model never reads
+  the value. A key the detector misses reaches the model and the history,
+  so redaction stays as a second layer.
+- The key is bound to the host it is for, which the user states or
+  confirms. It is never bound by its first use: injected text could make
+  that first use an attacker's host.
+- In the sandbox the key is a variable whose value is a placeholder
+  (`OPENWEATHER_API_KEY=__secret:1__`), so the model writes
+  `curl ... $OPENWEATHER_API_KEY` as usual. The message's context names the
+  variable and its host.
+- The real value is only in the egress proxy, outside the sandbox. It
+  replaces the placeholder in the headers and query of requests to the
+  bound host only, and replaces the real value with the placeholder in
+  responses, since some APIs echo keys in errors. HTTPS means the proxy
+  terminates TLS with its own CA, which the sandbox trusts
+  (`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`).
+- **Egress is a deployment's policy.** ShopNexus keeps none. The AI portal
+  may reach the hosts bound to its secrets and hosts the user allows,
+  through that proxy and nothing else. This opens a way out for whatever
+  the sandbox holds, so it is the AI portal's choice and never a default.
 
 ## Server-side work (separate from this repository)
 
@@ -393,7 +468,7 @@ runtime reads its settings from the environment:
 | `MODEL`, `MODEL_API_KEY` | the model and key for a turn that names none; empty in the stacks |
 | `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_SECURE` | Garage, `garage:3900` |
 | `WORKSPACE_BUCKET`, `WORKSPACE_CACHE`, `WORKSPACE_MAX_BYTES`, `WORKSPACE_EXPIRE_DAYS` | `agent-workspaces`, `/var/lib/agent/workspaces`, 1GB, 7 (the harness section names it) |
-| `SERVER_URL` | the API the broker forwards to; unset means no broker and no CLI |
+| `SERVER_URL` | the ShopNexus API, the `shopnexus` tool source; unset means no tool source |
 | `PACKAGE_PROXY` | `host:port` of package-proxy; unset means no package installs |
 | `SANDBOX_CGROUP`, `SANDBOX_MEMORY_BYTES`, `SANDBOX_PIDS`, `SANDBOX_CPUS` | per-sandbox limits; 2GB, 512, 2 |
 | `SANDBOX_READ_ONLY` | more host paths for the sandbox, `:`-separated |
@@ -438,20 +513,26 @@ installed npm and PyPI packages through package-proxy):
   background processes, loopback forwards, close, cgroup limits
 - the workspace store against Garage (2026-11-28): local cache by ETag,
   download on another pod, expiry, size cap, safe pack and unpack
-- the runtime: the API, SSE, the lock, slots, the deadline, the broker
-  (token added, sandbox headers dropped), egress to the package proxy
+- tool sources (2026-11-30): `agent-tool` under each source's name, the
+  broker (input and output checked, the token added outside the sandbox),
+  `tools.OpenAPI` against the server's real catalog (every schema
+  compiles), the `<tools>` section
+- the runtime: the API, SSE, the lock, slots, the deadline, egress to the package proxy
   (npm, PyPI and Go installs tested), the model and key per turn, the
   harness section
 - the compose services, the chart templates (helm unittest), the
   workspaces bucket job
 - the eval: the schema and error scenarios through the loop, and three
   sandbox scenarios through the runtime (saved output searched, a failure
-  seen through a pipe, a background server)
+  seen through a pipe, a background server). Not yet run on a real model:
+  `no_match_through_pipe`, and the tool scenarios (`tool_call_from_list`,
+  `approval_told`)
 
 Not built yet:
 
 - prod (`agent.enabled` is on in dev only)
 - everything in "Server-side work"
+- an MCP source, secret placeholders and the egress proxy ("Tool sources and secrets")
 
 ## Open questions
 
