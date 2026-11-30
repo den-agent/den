@@ -185,9 +185,22 @@ func FieldsOf(schema json.RawMessage) []Field {
 // after an optional field. It returns "" if there is no schema.
 //
 //	{orders[], next_cursor?}
+//
+// A result that may take one of several shapes (anyOf) shows each, with |
+// between them.
 func Shape(schema json.RawMessage) string {
 	if len(bytes.TrimSpace(schema)) == 0 {
 		return ""
+	}
+	var alt struct {
+		AnyOf []json.RawMessage `json:"anyOf"`
+	}
+	if json.Unmarshal(schema, &alt) == nil && len(alt.AnyOf) > 0 {
+		var shapes []string
+		for _, s := range alt.AnyOf {
+			shapes = append(shapes, Shape(s))
+		}
+		return strings.Join(shapes, " | ")
 	}
 	o := parse(schema)
 	switch {

@@ -52,6 +52,8 @@ const operations = `{"operations": [
   "parameters": [{"name": "limit", "in": "query", "required": false, "schema": {"type": "integer"}}],
   "output": {"type": "object", "required": ["uri"], "properties": {"uri": {"type": "string"}}}},
  {"name": "getBroken", "method": "GET", "path": "/v1/broken", "summary": "Answer wrongly.", "approval": false, "parameters": [],
+  "output": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}}},
+ {"name": "closeTicket", "method": "POST", "path": "/v1/close", "summary": "Close a ticket.", "approval": false, "parameters": [],
   "output": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}}}
 ]}`
 
@@ -66,8 +68,12 @@ func fakeServer(t *testing.T) (*httptest.Server, func() http.Header) {
 		mu.Lock()
 		last = r.Header.Clone()
 		mu.Unlock()
-		if r.URL.Path == "/v1/console/agent/operations" {
+		switch r.URL.Path {
+		case "/v1/console/agent/operations":
 			fmt.Fprint(w, operations)
+			return
+		case "/v1/close":
+			w.WriteHeader(http.StatusNoContent) // done, with no body, though a body has a schema
 			return
 		}
 		fmt.Fprintf(w, `{"uri":%q}`, r.URL.RequestURI())
@@ -209,6 +215,7 @@ func TestTurn(t *testing.T) {
 		"$ shopnexus listOrders limit=2",
 		"$ shopnexus listOrders limit=two",
 		"$ shopnexus getBroken",
+		"$ shopnexus closeTicket",
 		`$ curl -s "${npm_config_registry}left-pad"`,
 		"$ env | grep -c -i token; true",
 		"Done.",
@@ -228,7 +235,7 @@ func TestTurn(t *testing.T) {
 	if last.name != "result" || json.Unmarshal([]byte(last.data), &res) != nil {
 		t.Fatalf("last event %+v", last)
 	}
-	if res.Stop != agent.StopDone || res.Error != "" || len(res.Messages) != 13 {
+	if res.Stop != agent.StopDone || res.Error != "" || len(res.Messages) != 15 {
 		t.Fatalf("result %+v", res)
 	}
 	outputs := []string{}
@@ -242,6 +249,7 @@ func TestTurn(t *testing.T) {
 		`{"uri":"/v1/orders?limit=2"}` + "\n[exit code 0]",
 		`invalid input for listOrders: field "limit": got string, want integer` + "\n[exit code 1]",
 		`shopnexus getBroken answered with a result that breaks its output schema, a fault in the tool rather than in your call: missing property 'id'` + "\n[exit code 1]",
+		"ok\n[exit code 0]",
 		"registry /npm/left-pad\n[exit code 0]",
 		"0\n[exit code 0]",
 	}
@@ -255,7 +263,7 @@ func TestTurn(t *testing.T) {
 		t.Fatalf("saved %v", ws.saved)
 	}
 	sys := m.reqs[0].System
-	if !strings.HasPrefix(sys, "You are the console assistant.\n\n<harness>") || !strings.Contains(sys, "\n\n<tools>\n") || !strings.Contains(sys, "\nshopnexus\n- getBroken → {id}: Answer wrongly.\n- listOrders limit? → {uri}: List orders.\n</tools>") || strings.Contains(sys, "[approval]") || !strings.Contains(sys, "from a package proxy") {
+	if !strings.HasPrefix(sys, "You are the console assistant.\n\n<harness>") || !strings.Contains(sys, "\n\n<tools>\n") || !strings.Contains(sys, "\nshopnexus\n- closeTicket → {id}: Close a ticket.\n- getBroken → {id}: Answer wrongly.\n- listOrders limit? → {uri}: List orders.\n</tools>") || strings.Contains(sys, "[approval]") || !strings.Contains(sys, "from a package proxy") {
 		t.Fatalf("system prompt:\n%s", sys)
 	}
 	if first := m.reqs[0].Messages[0].Content; first != "<context>\nstaff: Lan\n</context>\n\ngo" {

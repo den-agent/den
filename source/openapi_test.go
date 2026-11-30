@@ -38,6 +38,11 @@ paths:
       requestBody:
         $ref: "#/components/requestBodies/PetChange"
       responses:
+        "201":
+          description: changed now
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Pet"}
         "202":
           description: waiting
           content:
@@ -90,7 +95,8 @@ func TestParseOpenAPI(t *testing.T) {
 	if got := string(get.Output); got != `{"properties":{"id":{"type":"integer"},"parent":{},"tag":{"type":["string","null"]}},"required":["id"],"type":"object"}` {
 		t.Fatalf("getPet output %s", got)
 	}
-	if !patch.Approval || patch.Method != "PATCH" || string(patch.Output) != `{"properties":{"approval_id":{"type":"string"}},"type":"object"}` {
+	// Two success responses with different bodies: the result may be either.
+	if !patch.Approval || patch.Method != "PATCH" || string(patch.Output) != `{"anyOf":[`+string(get.Output)+`,{"properties":{"approval_id":{"type":"string"}},"type":"object"}]}` {
 		t.Fatalf("updatePet %+v", patch)
 	}
 	if got := string(patch.Body); got != `{"additionalProperties":false,"properties":{"age":{"exclusiveMinimum":0,"type":"integer"},"name":{"type":"string"}},"type":"object"}` {
@@ -122,7 +128,7 @@ func TestOpenAPISource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 2 || Line(list[0]) != "getPet petId fields?[] → {id, parent?, tag?}: Get one pet." || Line(list[1]) != "updatePet petId age?=1.. name? → {approval_id?}: [approval] Change a pet." {
+	if len(list) != 2 || Line(list[0]) != "getPet petId fields?[] → {id, parent?, tag?}: Get one pet." || Line(list[1]) != "updatePet petId age?=1.. name? → {id, parent?, tag?} | {approval_id?}: [approval] Change a pet." {
 		t.Fatalf("tools %q / %q", Line(list[0]), Line(list[1]))
 	}
 	if _, err := h.Call(context.Background(), "updatePet", json.RawMessage(`{"petId": 7, "name": "Rex"}`)); err != nil || got != `PATCH /pets/7 {"name":"Rex"}` {

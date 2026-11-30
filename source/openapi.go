@@ -1,6 +1,7 @@
 package source
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -176,6 +177,9 @@ func (r resolver) operation(path, method string, item, op map[string]any) (Opera
 		}
 	}
 	slices.Sort(codes) // 200 before 201 before 2XX
+	// The result is checked against every success response's schema: one,
+	// or anyOf them when they differ. An empty body is not checked.
+	var outputs []json.RawMessage
 	for _, code := range codes {
 		resp, _ := r.deref(responses[code]).(map[string]any)
 		if media, found := jsonMedia(resp["content"]); found {
@@ -183,9 +187,17 @@ func (r resolver) operation(path, method string, item, op map[string]any) (Opera
 			if err != nil {
 				return Operation{}, false, fmt.Errorf("openapi: %s: response %s: %w", name, code, err)
 			}
-			o.Output = schema
-			break
+			if !slices.ContainsFunc(outputs, func(s json.RawMessage) bool { return bytes.Equal(s, schema) }) {
+				outputs = append(outputs, schema)
+			}
 		}
+	}
+	switch len(outputs) {
+	case 0:
+	case 1:
+		o.Output = outputs[0]
+	default:
+		o.Output, _ = json.Marshal(map[string]any{"anyOf": outputs})
 	}
 	return o, true, nil
 }

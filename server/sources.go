@@ -1,7 +1,6 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -193,8 +192,9 @@ func toolBroker(path string, sources []*opened, log *slog.Logger) (func(), error
 			http.Error(w, msg, http.StatusBadGateway)
 			return
 		}
-		if sch := o.outputs[t.Name]; sch != nil && !result.Pending {
-			if problem := sch.CheckValue(cmp.Or(strings.TrimSpace(string(result.JSON)), "null")); problem != "" {
+		// A pending result, or an empty one (a 204), has no body to check.
+		if sch := o.outputs[t.Name]; sch != nil && !result.Pending && strings.TrimSpace(string(result.JSON)) != "" {
+			if problem := sch.CheckValue(string(result.JSON)); problem != "" {
 				log.Warn("tool", "source", o.name, "tool", name, "output_schema", problem, "took", took)
 				http.Error(w, msgBadOutput(o.name, name, problem), http.StatusBadGateway)
 				return
