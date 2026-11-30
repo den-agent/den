@@ -105,10 +105,10 @@ func TestHTTPCall(t *testing.T) {
 	}
 
 	// A body that is not an object is passed as the body field. An error
-	// response becomes the error, starting with what its status means.
+	// response becomes the error, starting with the status.
 	_, err = o.Call(ctx, "putTags", json.RawMessage(`{"body": ["a", "b"]}`))
 	var se *StatusError
-	if got.body != `["a", "b"]` || !errors.As(err, &se) || se.Code != 422 || err.Error() != `invalid input: {"error":"no tags here"}` {
+	if got.body != `["a", "b"]` || !errors.As(err, &se) || se.Code != 422 || err.Error() != `422 Unprocessable Entity: {"error":"no tags here"}` {
 		t.Fatalf("body %q, error %v", got.body, err)
 	}
 }
@@ -120,11 +120,9 @@ func TestHTTPStatus(t *testing.T) {
 	}{
 		200: {}, 201: {}, 204: {},
 		202: {pending: true},
-		403: {err: "not allowed: why"},
-		409: {err: "conflict: why"},
-		418: {err: "refused: why"},
-		503: {err: "unavailable: why"},
-		599: {err: "failed: why"},
+		403: {err: "403 Forbidden: why"},
+		409: {err: "409 Conflict: why"},
+		599: {err: "599: why"},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/catalog" {

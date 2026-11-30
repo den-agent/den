@@ -24,25 +24,34 @@ conclusion, so it could not show whether the model read the outcome.
   note on stderr: `accepted, not finished yet` for a pending call, `ok`
   for one that returns nothing. stdout stays JSON, so `| jq` still works,
   and the note still reaches the model through a pipe.
-- An HTTP error says what its status means without HTTP's numbers, then
-  the body: `conflict: {"message":"order is in state shipped"}`,
-  `not allowed: ...`, `unavailable`. A status not listed falls back to its
-  class (`refused`, `failed`). The code goes to the log.
 - The loop shows a tool's empty result as `ok`, the same word, instead of
   0008's `(no output; the call succeeded)`.
+- An HTTP error stays the status line and the body (`409 Conflict:
+  {"message":"order is in state shipped"}`), now from a
+  `source.StatusError` whose code also goes to the log.
 
-The words are not in the system prompt. Only HTTP has codes to turn into
-them; an MCP tool's error is free text and a command's exit code has no
-agreed meaning, so a list in the prompt would promise what other sources
-do not give. Each word reads on its own.
+The notes are not explained in the system prompt: each reads on its own,
+and they are the same for any source.
+
+Errors were tried in words without HTTP's numbers too (`conflict: ...`,
+`not allowed: ...`, `unavailable`, with `refused` and `failed` for a
+status not listed), so that they would read the same whatever the source.
+That was dropped before this was committed. The 409 was read right in
+every run either way (D0009-r3, D0009-r4), so the words bought nothing
+measured. HTTP's status line is already a standard set of words that
+models know well, it is exact for every status where a table of words
+merged some (400 and 422, 502 and 503) and lost others (418, 423), and
+no one compares errors across sources: an MCP tool's error is free text
+and a command's exit code has no agreed meaning, so each source's errors
+read as that source gives them. Words are kept where a code is not
+enough: `202 Accepted` reads like done, and an empty result from a Go
+tool or an MCP tool has no code at all.
 
 ## Risks
 - A tool that returns nothing on failure now reads `ok`; it breaks the
   Tool contract already.
 - A pending call has no way to be checked unless the source offers one;
   a model may run it again to see (D0009-r4).
-- Without the code, a model cannot tell apart statuses that share a word
-  (409 and 412 are both `conflict`); the body usually says more.
 
 ## Results
 Runs: D0009-r1 to D0009-r4, in results.md. The three outcome scenarios
@@ -55,7 +64,9 @@ the final check.
 Accepted. Under the final check, the finished cancel and the queued one
 are both read right by every model far more often (D0009-r3 to
 D0009-r4), the 409 is read right with the new words as with the old, and
-the cancel is run twice much less often. What is left: claude-opus-5-5
+the cancel is run twice much less often. D0009-r4 ran with errors in
+words; the committed code shows the status line, as D0009-r3 did, for
+the reasons in Change. What is left: claude-opus-5-5
 twice ran a queued cancel again to see whether it had finished, and
 gpt-5.6-terra twice ran a finished one again after piping the first to
 `jq`.

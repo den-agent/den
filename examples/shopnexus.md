@@ -173,10 +173,10 @@ A bad call reads as a native tool call's would, on stderr with exit code 1:
 invalid input for listTickets: field "limit": maximum: got 100, want 50
 ```
 
-A call the API refuses reads as what its status means, then the body:
+A call the API refuses reads as its status line, then the body:
 
 ```
-conflict: {"code":"ORDER_STATE","message":"order is in state shipped"}
+409 Conflict: {"code":"ORDER_STATE","message":"order is in state shipped"}
 ```
 
 An empty answer reads `ok`, and a 202 `accepted, not finished yet`, so a

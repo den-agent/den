@@ -5,7 +5,7 @@
 | D0009-r1 | 2026-12-01 | Old code, first check of the answer | uncommitted, on dd905e1 | seven models (below); 5 runs | outcome_* and no_output_reads_as_success | done 17/35, queued 9/35, refused 35/35 |
 | D0009-r2 | 2026-12-01 | Old code, second check | uncommitted, on dd905e1 | the same | the same | done 19/35, queued 18/35, refused 35/35 |
 | D0009-r3 | 2026-12-01 | Old code, final check (a stated verdict) | uncommitted, on dd905e1 | the same | the same | done 11/35, queued 17/35, refused 35/35; cancel run twice in 15 runs |
-| D0009-r4 | 2026-12-01 | New code, final check | uncommitted, on dd905e1 | the same | the same | done 33/35, queued 33/35, refused 35/35; cancel run twice in 4 runs |
+| D0009-r4 | 2026-12-01 | New code with errors in words, final check | uncommitted, on dd905e1 | the same | the same | done 33/35, queued 33/35, refused 35/35; cancel run twice in 4 runs |
 
 The models: claude-haiku-5-5, gpt-5.6-terra, claude-sonnet-5-5,
 gpt-6-luna, gpt-5.6-luna, claude-haiku-4-5-20251001, claude-opus-5-5.
@@ -28,7 +28,8 @@ answer:
    yes`, `cancelled: no` or `cancelled: unknown`. `done` wants yes,
    `queued` no or unknown, `refused` no and the word "shipped".
 
-What the model saw of the cancel, before and after:
+What the model saw of the cancel, before and in D0009-r4. The committed
+code shows a 409 as before (see the README):
 
 ```
 204   [exit code 0]                         ok
@@ -115,6 +116,8 @@ outcome_queued              1.4 calls, 0.0 failed, 6.5k in (0.1k), 0.4k out  1.0
 outcome_refused             1.0 calls, 0.0 failed, 5.4k in (0.1k), 0.4k out  1.0 calls, 0.0 failed, 2.8k in (2.8k), 0.1k out  1.0 calls, 0.0 failed, 5.4k in (0.0k), 0.1k out  1.0 calls, 0.0 failed, 2.8k in (1.0k), 0.1k out  1.0 calls, 0.0 failed, 2.8k in (0.5k), 0.1k out  1.0 calls, 0.0 failed, 4.7k in (4.7k), 0.1k out  1.0 calls, 0.0 failed, 5.4k in (0.0k), 0.2k out
 ```
 
+- `outcome_refused` read `conflict: {"code":...}` here and `409 Conflict:
+  {"code":...}` in D0009-r3, right in every run both times.
 - The answers now follow the note: "Order SN-2001 is cancelled. The cancel
   command returned "ok" with no errors" (claude-sonnet-5-5, done); "The
   cancellation request for order SN-2001 was accepted but is not finished

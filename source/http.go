@@ -346,55 +346,22 @@ func (o *HTTP) do(ctx context.Context, method, path string, body []byte) (json.R
 	return bytes.TrimSpace(data), resp.StatusCode, nil
 }
 
-// StatusError is an HTTP response outside 2xx. The model sees what the
-// status means in words, without HTTP's numbers, and then the body, which
-// usually says why (ADR 0009):
+// StatusError is an HTTP response outside 2xx. The model sees the status
+// line and the body, which usually says why:
 //
-//	conflict: {"message":"order is in state shipped"}
+//	409 Conflict: {"message":"order is in state shipped"}
 //
-// The words are for HTTP only. Other sources have no such codes, so the
-// model is not told about these words in the system prompt.
+// HTTP's status line is already a set of words models know well, so it is
+// shown as is (ADR 0009).
 type StatusError struct {
 	Code int
 	Body string
 }
 
 func (e *StatusError) Error() string {
+	status := strings.TrimSpace(fmt.Sprintf("%d %s", e.Code, http.StatusText(e.Code)))
 	if e.Body == "" {
-		return statusWords(e.Code)
+		return status
 	}
-	return statusWords(e.Code) + ": " + e.Body
-}
-
-// statusWords says what an HTTP error status means. A status not listed
-// falls back to its class.
-func statusWords(code int) string {
-	switch code {
-	case 400, 422:
-		return "invalid input"
-	case 401:
-		return "not signed in"
-	case 403:
-		return "not allowed"
-	case 404, 410:
-		return "not found"
-	case 405, 501:
-		return "not supported"
-	case 408, 504:
-		return "timed out"
-	case 409, 412:
-		return "conflict"
-	case 413:
-		return "too large"
-	case 429:
-		return "rate limited, try later"
-	case 500:
-		return "internal error"
-	case 502, 503:
-		return "unavailable"
-	}
-	if code >= 500 {
-		return "failed"
-	}
-	return "refused"
+	return status + ": " + e.Body
 }
