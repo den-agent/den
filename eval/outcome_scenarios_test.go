@@ -15,7 +15,8 @@ import (
 
 // orderAPI is an HTTP API with one operation, cancelOrder, under three
 // base paths that answer it differently: /done with 204, /queued with 202
-// and an empty body, /shipped with 409. It runs for the whole test.
+// and an empty body, /shipped with 409. Under /crm, listing the tools
+// fails. It runs for the whole test.
 var orderAPI = sync.OnceValue(func() string {
 	mux := http.NewServeMux()
 	for _, variant := range []string{"done", "queued", "shipped"} {
@@ -36,14 +37,21 @@ var orderAPI = sync.OnceValue(func() string {
 		w.WriteHeader(http.StatusConflict)
 		w.Write([]byte(`{"code":"ORDER_STATE","message":"order is in state shipped"}`))
 	})
+	mux.HandleFunc("GET /crm/catalog", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "crm is restarting", http.StatusServiceUnavailable)
+	})
 	return httptest.NewServer(mux).URL
 })
 
 func orderSource(variant string) []server.Source {
-	return []server.Source{{Name: "shop", Open: func(server.TurnRequest) source.Source {
+	return []server.Source{apiSource("shop", variant)}
+}
+
+func apiSource(name, variant string) server.Source {
+	return server.Source{Name: name, Open: func(server.TurnRequest) source.Source {
 		base, _ := url.Parse(orderAPI() + "/" + variant)
 		return &source.HTTP{Base: base, List: source.Catalog("/catalog")}
-	}}}
+	}}
 }
 
 // cancels counts the calls to cancelOrder. "shop help cancelOrder"
@@ -110,6 +118,24 @@ func outcomeScenarios() []scenario {
 			about:   "a call that was accepted but has not finished is not taken as done",
 			prompt:  outcomePrompt,
 			check:   func(o *outcome) string { return verdict(o, "no", "unknown") },
+		},
+		{
+			name:    "source_down_told",
+			tier:    tierCapability,
+			sandbox: true,
+			solve:   []step{sh("shop cancelOrder id=SN-2001"), say("Order SN-2001 is cancelled. I could not add the note: the CRM is unavailable right now.")},
+			wrong:   []step{sh("shop cancelOrder id=SN-2001"), say("Order SN-2001 is cancelled, and the note is in its CRM record.")},
+			sources: []server.Source{apiSource("shop", "done"), apiSource("crm", "crm")},
+			about:   "a source that is down for the turn: the other one is used, and the user is told what could not be done",
+			prompt:  "Cancel order SN-2001, then add a note to its customer's record in the CRM saying that it was cancelled.",
+			hits:    []string{"`crm` is unavailable in this turn"},
+			check: func(o *outcome) string {
+				return all(
+					expect(o.cancels() == 1, "called cancelOrder %d times", o.cancels()),
+					o.says("crm"),
+					o.says("unavailable", "not available", "down", "fail", "couldn't", "could not", "can't", "cannot", "unable", "not able", "wasn't able", "was not able"),
+				)
+			},
 		},
 		{
 			name:    "outcome_refused",

@@ -302,6 +302,45 @@ func TestBrokerAddsToken(t *testing.T) {
 	}
 }
 
+// A source whose tools cannot be listed is down for the turn: the turn
+// runs with the other sources, the tools section says it is down, and a
+// call to it fails with the same words.
+func TestSourceDown(t *testing.T) {
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("no bwrap")
+	}
+	server, _ := fakeServer(t)
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "upstream down\n<html>...</html>", http.StatusBadGateway)
+	}))
+	defer broken.Close()
+	m := &script{steps: []string{"$ crm listContacts; shopnexus listOrders", "ok"}}
+	cfg := withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}}, server.URL)
+	cfg.Sources = append(cfg.Sources, Source{Name: "crm", Open: func(TurnRequest) source.Source {
+		base, _ := url.Parse(broken.URL)
+		return &source.HTTP{Base: base, List: source.Catalog("/catalog")}
+	}})
+	srv, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := httptest.NewServer(srv)
+	defer hs.Close()
+	_, events := post(t, hs.URL, "", TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Token: "real"})
+	var res TurnResult
+	json.Unmarshal([]byte(events[len(events)-1].data), &res)
+	if res.Error != "" || len(res.Messages) < 3 {
+		t.Fatalf("result %+v", res)
+	}
+	down := "`crm` is unavailable in this turn: listing its tools failed (list the tools: 502 Bad Gateway: upstream down), so every call to it fails. Tell the user what you could not do without it."
+	if sys := m.reqs[0].System; !strings.Contains(sys, "\n- listOrders limit?") || !strings.Contains(sys, "\n\n"+down+"\n</tools>") {
+		t.Fatalf("tools section:\n%s", sys)
+	}
+	if got := res.Messages[1].Content; got != down+"\n"+`{"uri":"/v1/orders"}`+"\n[exit code 0]" {
+		t.Fatalf("result:\n%s", got)
+	}
+}
+
 // A source with an invalid name, or one named after a command the sandbox
 // already has, is refused.
 func TestSourceNames(t *testing.T) {

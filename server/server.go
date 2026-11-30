@@ -487,10 +487,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 			c()
 		}
 	}()
-	sources, err := s.openSources(ctx, req)
-	if err != nil {
-		return TurnResult{Error: err.Error()}
-	}
+	sources := s.openSources(ctx, log, req)
 	skillList, err := s.openSkills(ctx, log, req.Skills)
 	if err != nil {
 		return TurnResult{Error: err.Error()}

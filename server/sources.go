@@ -77,53 +77,66 @@ func checkSources(sources []Source) error {
 
 // opened is a source opened for one turn, with its tools listed once.
 type opened struct {
-	name    string
-	source  source.Source
-	tools   []source.Tool
-	inputs  map[string]*agent.Schema
-	outputs map[string]*agent.Schema
+	name   string
+	source source.Source
+	list   []source.Tool   // as the source listed them, in its order
+	tools  map[string]tool // by name
+	// down, if set, is why the source is unavailable for this turn. Its
+	// command is still there, and every call to it fails with msgDown.
+	down string
 }
 
-// openSources opens each source for the turn and lists its tools.
-func (s *Server) openSources(ctx context.Context, req TurnRequest) ([]*opened, error) {
+// tool is a source's tool with its schemas compiled. nil means none.
+type tool struct {
+	source.Tool
+	input, output *agent.Schema
+}
+
+// openSources opens each source for the turn and lists its tools. A source
+// whose tools cannot be listed is down for the turn rather than failing
+// it: the other sources still work, and the model, told in the tools
+// section, can tell the user. A tool whose schema does not compile is left
+// out. Both are logged.
+func (s *Server) openSources(ctx context.Context, log *slog.Logger, req TurnRequest) []*opened {
 	var out []*opened
 	for _, src := range s.cfg.Sources {
-		o := &opened{name: src.Name, source: src.Open(req), inputs: map[string]*agent.Schema{}, outputs: map[string]*agent.Schema{}}
+		o := &opened{name: src.Name, source: src.Open(req), tools: map[string]tool{}}
+		out = append(out, o)
 		lctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		list, err := o.source.Tools(lctx)
 		cancel()
 		if err != nil {
-			return nil, fmt.Errorf("tools %s: %s", src.Name, agent.Redact(err.Error()))
+			o.down = agent.Redact(err.Error())
+			log.Warn("source down", "source", src.Name, "error", o.down)
+			continue
 		}
 		for _, t := range list {
-			if len(t.InputSchema) > 0 {
-				sch, err := agent.CompileSchema(t.Name, t.InputSchema)
-				if err != nil {
-					return nil, fmt.Errorf("tools %s: %s: input schema: %w", src.Name, t.Name, err)
-				}
-				o.inputs[t.Name] = sch
+			tl, err := compileTool(t)
+			if err != nil {
+				log.Warn("tool left out", "source", src.Name, "tool", t.Name, "error", err)
+				continue
 			}
-			if len(t.OutputSchema) > 0 {
-				sch, err := agent.CompileSchema(t.Name, t.OutputSchema)
-				if err != nil {
-					return nil, fmt.Errorf("tools %s: %s: output schema: %w", src.Name, t.Name, err)
-				}
-				o.outputs[t.Name] = sch
-			}
+			o.tools[t.Name] = tl
+			o.list = append(o.list, t)
 		}
-		o.tools = list
-		out = append(out, o)
 	}
-	return out, nil
+	return out
 }
 
-func (o *opened) find(name string) (source.Tool, bool) {
-	for _, t := range o.tools {
-		if t.Name == name {
-			return t, true
+func compileTool(t source.Tool) (tool, error) {
+	out := tool{Tool: t}
+	var err error
+	if len(t.InputSchema) > 0 {
+		if out.input, err = agent.CompileSchema(t.Name, t.InputSchema); err != nil {
+			return out, fmt.Errorf("input schema: %w", err)
 		}
 	}
-	return source.Tool{}, false
+	if len(t.OutputSchema) > 0 {
+		if out.output, err = agent.CompileSchema(t.Name, t.OutputSchema); err != nil {
+			return out, fmt.Errorf("output schema: %w", err)
+		}
+	}
+	return out, nil
 }
 
 // toolBroker serves agent-tool on a unix socket:
@@ -144,24 +157,36 @@ func toolBroker(path string, sources []*opened, log *slog.Logger) (func(), error
 	for _, o := range sources {
 		byName[o.name] = o
 	}
+	// find returns the source a request names, or answers it and returns
+	// nil.
+	find := func(w http.ResponseWriter, r *http.Request) *opened {
+		o := byName[r.PathValue("source")]
+		switch {
+		case o == nil:
+			http.Error(w, msgNoSource(r.PathValue("source")), http.StatusNotFound)
+		case o.down != "":
+			http.Error(w, msgDown(o), http.StatusServiceUnavailable)
+		default:
+			return o
+		}
+		return nil
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/sources/{source}", func(w http.ResponseWriter, r *http.Request) {
-		o := byName[r.PathValue("source")]
+		o := find(w, r)
 		if o == nil {
-			http.Error(w, msgNoSource(r.PathValue("source")), http.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"tools": o.tools})
+		json.NewEncoder(w).Encode(map[string]any{"tools": o.list})
 	})
 	mux.HandleFunc("POST /v1/sources/{source}/tools/{tool}", func(w http.ResponseWriter, r *http.Request) {
-		o := byName[r.PathValue("source")]
+		o := find(w, r)
 		if o == nil {
-			http.Error(w, msgNoSource(r.PathValue("source")), http.StatusNotFound)
 			return
 		}
 		name := r.PathValue("tool")
-		t, ok := o.find(name)
+		t, ok := o.tools[name]
 		if !ok {
 			http.Error(w, msgNoTool(o.name, name), http.StatusNotFound)
 			return
@@ -175,7 +200,7 @@ func toolBroker(path string, sources []*opened, log *slog.Logger) (func(), error
 		if in == "" {
 			in = "{}"
 		}
-		if problem := o.inputs[name].CheckInput(name, in); problem != "" {
+		if problem := t.input.CheckInput(name, in); problem != "" {
 			http.Error(w, problem, http.StatusBadRequest)
 			return
 		}
@@ -193,7 +218,7 @@ func toolBroker(path string, sources []*opened, log *slog.Logger) (func(), error
 			return
 		}
 		// A pending result, or an empty one (a 204), has no body to check.
-		if sch := o.outputs[t.Name]; sch != nil && !result.Pending && strings.TrimSpace(string(result.JSON)) != "" {
+		if sch := t.output; sch != nil && !result.Pending && strings.TrimSpace(string(result.JSON)) != "" {
 			if problem := sch.CheckValue(string(result.JSON)); problem != "" {
 				log.Warn("tool", "source", o.name, "tool", name, "output_schema", problem, "took", took)
 				http.Error(w, msgBadOutput(o.name, name, problem), http.StatusBadGateway)
@@ -219,36 +244,52 @@ func toolBroker(path string, sources []*opened, log *slog.Logger) (func(), error
 // toolsSection returns the system prompt's section about the turn's tools,
 // which comes after the harness section. It depends only on the sources'
 // tools, so it is the same on every turn of a conversation as long as the
-// tools do not change.
+// tools do not change and no source is down.
 func toolsSection(sources []*opened) string {
 	if len(sources) == 0 {
 		return ""
 	}
-	var names []string
-	approval := false
+	var up, down []*opened
 	for _, o := range sources {
-		names = append(names, "`"+o.name+"`")
-		for _, t := range o.tools {
-			approval = approval || t.Approval
+		if o.down != "" {
+			down = append(down, o)
+		} else {
+			up = append(up, o)
 		}
 	}
-	cmd, tool, field := example(sources)
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	p("<tools>")
-	p("These commands call tools that run outside the sandbox: %s. Each tool is a subcommand: `%s %s`.", strings.Join(names, ", "), cmd, tool)
-	p("- Give a tool its input as one JSON object, as an argument (`%s %s '{\"%s\": \"...\"}'`) or on stdin, or give its top-level fields as name=value (`%s %s %s=...`), never as --flags. Lists and objects go in JSON.", cmd, tool, field, cmd, tool, field)
-	p("- The result is JSON on stdout: filter it with `jq` in the same call. An error goes to stderr, with exit code 1.")
-	p("- Each tool below lists its fields: ? marks an optional one, [] a list, {} an object, =a|b the values it takes, =1..50 its range. After → comes the shape of its result. `%s help %s` shows a tool's description and full schemas.", cmd, tool)
-	if approval {
-		p("- A tool marked [approval] changes something. It is not done when it returns: it becomes a request that a person approves or rejects, and later reads do not show it until then. So it works best to gather what you need first and ask for the changes together near the end, rather than alternating reads and changes. Tell the user which requests wait for their approval.")
-	}
-	for _, o := range sources {
-		p("")
-		p("%s", o.name)
-		for _, t := range o.tools {
-			p("- %s", source.Line(t))
+	if len(up) > 0 {
+		var names []string
+		approval := false
+		for _, o := range up {
+			names = append(names, "`"+o.name+"`")
+			for _, t := range o.list {
+				approval = approval || t.Approval
+			}
 		}
+		cmd, tool, field := example(up)
+		p("These commands call tools that run outside the sandbox: %s. Each tool is a subcommand: `%s %s`.", strings.Join(names, ", "), cmd, tool)
+		p("- Give a tool its input as one JSON object, as an argument (`%s %s '{\"%s\": \"...\"}'`) or on stdin, or give its top-level fields as name=value (`%s %s %s=...`), never as --flags. Lists and objects go in JSON.", cmd, tool, field, cmd, tool, field)
+		p("- The result is JSON on stdout: filter it with `jq` in the same call. An error goes to stderr, with exit code 1.")
+		p("- Each tool below lists its fields: ? marks an optional one, [] a list, {} an object, =a|b the values it takes, =1..50 its range. After → comes the shape of its result. `%s help %s` shows a tool's description and full schemas.", cmd, tool)
+		if approval {
+			p("- A tool marked [approval] changes something. It is not done when it returns: it becomes a request that a person approves or rejects, and later reads do not show it until then. So it works best to gather what you need first and ask for the changes together near the end, rather than alternating reads and changes. Tell the user which requests wait for their approval.")
+		}
+		for _, o := range up {
+			p("")
+			p("%s", o.name)
+			for _, t := range o.list {
+				p("- %s", source.Line(t))
+			}
+		}
+	}
+	for i, o := range down {
+		if i > 0 || len(up) > 0 {
+			p("")
+		}
+		p("%s", msgDown(o))
 	}
 	b.WriteString("</tools>")
 	return b.String()
@@ -259,7 +300,7 @@ func toolsSection(sources []*opened) string {
 func example(sources []*opened) (cmd, tool, field string) {
 	cmd, tool, field = sources[0].name, "<tool>", "field"
 	for _, o := range sources {
-		for _, t := range o.tools {
+		for _, t := range o.list {
 			for _, f := range source.FieldsOf(t.InputSchema) {
 				if f.Required {
 					return o.name, t.Name, f.Name
@@ -267,8 +308,8 @@ func example(sources []*opened) (cmd, tool, field string) {
 			}
 		}
 	}
-	if len(sources[0].tools) > 0 {
-		tool = sources[0].tools[0].Name
+	if len(sources[0].list) > 0 {
+		tool = sources[0].list[0].Name
 	}
 	return cmd, tool, field
 }
@@ -285,4 +326,15 @@ func msgNoTool(source, tool string) string {
 
 func msgBadOutput(source, tool, problem string) string {
 	return fmt.Sprintf("%s %s answered with a result that breaks its output schema, a fault in the tool rather than in your call: %s", source, tool, problem)
+}
+
+// msgDown says that a source is down for the turn, in the tools section
+// and as the error of every call to it. The source's error is cut to its
+// first line: the logs have all of it.
+func msgDown(o *opened) string {
+	why, _, _ := strings.Cut(o.down, "\n")
+	if len(why) > 300 {
+		why = strings.ToValidUTF8(why[:300], "") + "..."
+	}
+	return fmt.Sprintf("`%s` is unavailable in this turn: listing its tools failed (%s), so every call to it fails. Tell the user what you could not do without it.", o.name, why)
 }
