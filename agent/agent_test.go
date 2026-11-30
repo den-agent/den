@@ -139,7 +139,7 @@ func TestToolResults(t *testing.T) {
 		{`echo:{"text":"db"}`, "get order: dial postgres://shop:REDACTED@db:5432/shop: connection refused", "", true},
 		{`echo:{"text":"panic"}`, "panic: boom", "panic: boom\n", true},
 		{`echo:{"text":"big"}`, "[output is 100 bytes, 1 lines: saved to out/c0.txt]\n" + strings.Repeat("x", 100), "", false},
-		{`echo:{"text":"empty"}`, "(no output; the call succeeded)", "", false},
+		{`echo:{"text":"empty"}`, "ok", "", false},
 		{`echo:{"text":1}`, `invalid input for echo: field "text": got number, want string`, "", true},
 		{`echo:{}`, `invalid input for echo: missing property 'text'`, "", true},
 		{`echo:{"text":"a","x":1}`, `invalid input for echo: additional properties 'x' not allowed`, "", true},

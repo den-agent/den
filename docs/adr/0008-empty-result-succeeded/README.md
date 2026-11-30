@@ -37,3 +37,8 @@ claude-opus-5-5 in every run. The first two checks looked for words
 The answers that still fail in D0008-r6 doubt whether the order now shows
 as cancelled, or say the cancellation "may not have applied" if the order
 had shipped, which is caution about the shop rather than the call.
+
+The text is now `ok`, the word agent-tool prints for an empty result
+(ADR 0009). The wording of this ADR told the model what to conclude, and
+its check rewarded the conclusion; 0009 measures whether the model tells
+a finished call from a queued one instead.

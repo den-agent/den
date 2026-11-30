@@ -173,6 +173,15 @@ A bad call reads as a native tool call's would, on stderr with exit code 1:
 invalid input for listTickets: field "limit": maximum: got 100, want 50
 ```
 
+A call the API refuses reads as what its status means, then the body:
+
+```
+conflict: {"code":"ORDER_STATE","message":"order is in state shipped"}
+```
+
+An empty answer reads `ok`, and a 202 `accepted, not finished yet`, so a
+queued change is not reported as done.
+
 ## 6. Holding changes for approval
 
 den only labels a tool `[approval]`; holding the change is the API's job.

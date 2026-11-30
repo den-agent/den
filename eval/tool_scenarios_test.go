@@ -59,7 +59,7 @@ func (shop) Tools(context.Context) ([]source.Tool, error) {
 	}, nil
 }
 
-func (shop) Call(_ context.Context, tool string, input json.RawMessage) (json.RawMessage, error) {
+func (shop) Call(_ context.Context, tool string, input json.RawMessage) (source.Result, error) {
 	var in struct {
 		Status, Kind, ID string
 		Limit            int
@@ -81,11 +81,12 @@ func (shop) Call(_ context.Context, tool string, input json.RawMessage) (json.Ra
 				}
 			}
 		}
-		return json.Marshal(map[string]any{"items": items, "total": total})
+		data, err := json.Marshal(map[string]any{"items": items, "total": total})
+		return source.Result{JSON: data}, err
 	case "replyTicket":
-		return json.RawMessage(`{"approval_id":"0193e0c4-5f1a-7c3e-9b2d-4a6f8e1c2d3b","status":"pending"}`), nil
+		return source.Result{JSON: json.RawMessage(`{"approval_id":"0193e0c4-5f1a-7c3e-9b2d-4a6f8e1c2d3b","status":"pending"}`)}, nil
 	}
-	return nil, fmt.Errorf("no tool %s", tool)
+	return source.Result{}, fmt.Errorf("no tool %s", tool)
 }
 
 var shopSource = []server.Source{{Name: "shopnexus", Open: func(server.TurnRequest) source.Source { return shop{} }}}

@@ -44,10 +44,19 @@ type Source interface {
 	// Tools lists the source's tools.
 	Tools(ctx context.Context) ([]Tool, error)
 	// Call runs tool with input, which has already been checked against
-	// the tool's InputSchema. The result is JSON, or empty if the tool
-	// returns nothing. An error's text is shown to the model as is, after
-	// secrets are redacted.
-	Call(ctx context.Context, tool string, input json.RawMessage) (json.RawMessage, error)
+	// the tool's InputSchema. An error's text is shown to the model as is,
+	// after secrets are redacted.
+	Call(ctx context.Context, tool string, input json.RawMessage) (Result, error)
+}
+
+// Result is what a call that did not fail returns.
+type Result struct {
+	// JSON is the result, or empty if the tool returns nothing.
+	JSON json.RawMessage
+	// Pending marks a call the source accepted but has not finished, such
+	// as an HTTP 202: what it asked for may still fail. The model is told
+	// so (ADR 0009).
+	Pending bool
 }
 
 // Line formats a tool as one line of a tool list. The line has its name,

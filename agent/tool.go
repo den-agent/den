@@ -14,9 +14,8 @@ import (
 // itself.
 //
 // What the model sees depends on what Run does:
-//   - returns a result: the result, or "(no output; the call succeeded)"
-//     if it is empty, so a tool must never return an empty result for a
-//     failure. A result longer than Config.MaxOutput is saved (see
+//   - returns a result: the result, or "ok" if it is empty, so a tool
+//     must never return an empty result for a failure. A result longer than Config.MaxOutput is saved (see
 //     Config.SaveOutput).
 //   - returns an error: the error text as is, with secrets redacted (see
 //     Redact). Go errors are short and carry their context, which is what

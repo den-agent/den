@@ -134,6 +134,7 @@ func (o *opened) find(name string) (source.Tool, bool) {
 // It checks the input against the tool's input schema, calls the source
 // outside the sandbox, and checks the result against the output schema. An
 // error is returned as text/plain, which agent-tool prints for the model.
+// A pending result has the header Agent-Pending: true.
 func toolBroker(path string, sources []*opened, log *slog.Logger) (func(), error) {
 	ln, err := net.Listen("unix", path)
 	if err != nil {
@@ -183,20 +184,27 @@ func toolBroker(path string, sources []*opened, log *slog.Logger) (func(), error
 		took := time.Since(start).Round(time.Millisecond).String()
 		if err != nil {
 			msg := agent.Redact(err.Error())
-			log.Info("tool", "source", o.name, "tool", name, "error", msg, "took", took)
+			attrs := []any{"source", o.name, "tool", name, "error", msg, "took", took}
+			if se := (*source.StatusError)(nil); errors.As(err, &se) {
+				attrs = append(attrs, "status", se.Code)
+			}
+			log.Info("tool", attrs...)
 			http.Error(w, msg, http.StatusBadGateway)
 			return
 		}
-		if sch := o.outputs[t.Name]; sch != nil {
-			if problem := sch.CheckValue(cmpOr(strings.TrimSpace(string(result)), "null")); problem != "" {
+		if sch := o.outputs[t.Name]; sch != nil && !result.Pending {
+			if problem := sch.CheckValue(cmpOr(strings.TrimSpace(string(result.JSON)), "null")); problem != "" {
 				log.Warn("tool", "source", o.name, "tool", name, "output_schema", problem, "took", took)
 				http.Error(w, msgBadOutput(o.name, name, problem), http.StatusBadGateway)
 				return
 			}
 		}
-		log.Info("tool", "source", o.name, "tool", name, "took", took)
+		log.Info("tool", "source", o.name, "tool", name, "pending", result.Pending, "took", took)
 		w.Header().Set("Content-Type", "application/json")
-		w.Write(result)
+		if result.Pending {
+			w.Header().Set("Agent-Pending", "true")
+		}
+		w.Write(result.JSON)
 	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {

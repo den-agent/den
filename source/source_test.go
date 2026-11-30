@@ -3,6 +3,8 @@ package source
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -88,8 +90,8 @@ func TestHTTPCall(t *testing.T) {
 	ctx := context.Background()
 
 	res, err := o.Call(ctx, "listOrders", json.RawMessage(`{"status": ["open", "paid"], "limit": 5}`))
-	if err != nil || string(res) != `{"orders": []}` {
-		t.Fatalf("result %q, %v", res, err)
+	if err != nil || string(res.JSON) != `{"orders": []}` || res.Pending {
+		t.Fatalf("result %+v, %v", res, err)
 	}
 	if got.method != "GET" || got.uri != "/api/v1/orders?limit=5&status=open&status=paid" || got.body != "" || got.header.Get("Authorization") != "Bearer t" {
 		t.Fatalf("request %+v", got)
@@ -103,10 +105,47 @@ func TestHTTPCall(t *testing.T) {
 	}
 
 	// A body that is not an object is passed as the body field. An error
-	// response becomes the error, starting with the status.
+	// response becomes the error, starting with what its status means.
 	_, err = o.Call(ctx, "putTags", json.RawMessage(`{"body": ["a", "b"]}`))
-	if got.body != `["a", "b"]` || err == nil || err.Error() != `422 Unprocessable Entity: {"error":"no tags here"}` {
+	var se *StatusError
+	if got.body != `["a", "b"]` || !errors.As(err, &se) || se.Code != 422 || err.Error() != `invalid input: {"error":"no tags here"}` {
 		t.Fatalf("body %q, error %v", got.body, err)
+	}
+}
+
+func TestHTTPStatus(t *testing.T) {
+	for code, want := range map[int]struct {
+		pending bool
+		err     string
+	}{
+		200: {}, 201: {}, 204: {},
+		202: {pending: true},
+		403: {err: "not allowed: why"},
+		409: {err: "conflict: why"},
+		418: {err: "refused: why"},
+		503: {err: "unavailable: why"},
+		599: {err: "failed: why"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/catalog" {
+				w.Write([]byte(`{"operations":[{"name":"x","method":"POST","path":"/x"}]}`))
+				return
+			}
+			w.WriteHeader(code)
+			if code >= 300 {
+				w.Write([]byte("why"))
+			}
+		}))
+		base, _ := url.Parse(srv.URL)
+		o := &HTTP{Base: base, List: Catalog("/catalog")}
+		if _, err := o.Tools(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		res, err := o.Call(context.Background(), "x", json.RawMessage(`{}`))
+		srv.Close()
+		if fmt.Sprint(err) != cmpOr(want.err, "<nil>") || res.Pending != want.pending {
+			t.Errorf("%d: pending %v, error %v; want %+v", code, res.Pending, err, want)
+		}
 	}
 }
 

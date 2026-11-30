@@ -62,7 +62,7 @@ func TestInput(t *testing.T) {
 			stdin = strings.NewReader(c.stdin)
 		}
 		var out bytes.Buffer
-		if err := run("shopnexus", c.args, stdin, &out, c2); err != nil {
+		if err := run("shopnexus", c.args, stdin, &out, io.Discard, c2); err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
@@ -86,12 +86,12 @@ func TestInputErrors(t *testing.T) {
 		"broker says": {[]string{"other"}, `invalid input for x: field "limit": got string, want integer`},
 	} {
 		c2, _ := fake(t)
-		err := run("shopnexus", c.args, nil, io.Discard, c2)
+		err := run("shopnexus", c.args, nil, io.Discard, io.Discard, c2)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: error %v, want %q", name, err, c.want)
 		}
 	}
-	if err := run("agent-tool", nil, nil, io.Discard, nil); err == nil {
+	if err := run("agent-tool", nil, nil, io.Discard, io.Discard, nil); err == nil {
 		t.Error("ran as agent-tool")
 	}
 }
@@ -99,17 +99,48 @@ func TestInputErrors(t *testing.T) {
 func TestListAndHelp(t *testing.T) {
 	c, _ := fake(t)
 	var out bytes.Buffer
-	if err := run("shopnexus", nil, nil, &out, c); err != nil {
+	if err := run("shopnexus", nil, nil, &out, io.Discard, c); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasSuffix(out.String(), "listOrders status? limit? paid? ids?[] → {orders[]?}: List orders.\n") {
 		t.Fatalf("list:\n%s", out.String())
 	}
 	out.Reset()
-	if err := run("shopnexus", []string{"help", "listOrders"}, nil, &out, c); err != nil {
+	if err := run("shopnexus", []string{"help", "listOrders"}, nil, &out, io.Discard, c); err != nil {
 		t.Fatal(err)
 	}
 	if got := out.String(); !strings.HasPrefix(got, "shopnexus listOrders: List orders.\n\nInput, one JSON object (JSON Schema):\n{\n") || !strings.Contains(got, "\nResult (JSON Schema):\n{\n") {
 		t.Fatalf("help:\n%s", got)
+	}
+}
+
+// TestNotes checks what is written to stderr about a call's outcome when
+// the result does not say it.
+func TestNotes(t *testing.T) {
+	for name, c := range map[string]struct {
+		body, header, out, notes string
+	}{
+		"result":         {`{"orders":[]}`, "", "{\"orders\":[]}\n", ""},
+		"empty":          {"", "", "", "ok\n"},
+		"pending":        {"", "true", "", "accepted, not finished yet\n"},
+		"pending result": {`{"job":"J-1"}`, "true", "{\"job\":\"J-1\"}\n", "accepted, not finished yet\n"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "GET" {
+				io.WriteString(w, list)
+				return
+			}
+			if c.header != "" {
+				w.Header().Set("Agent-Pending", c.header)
+			}
+			io.WriteString(w, c.body)
+		}))
+		u, _ := url.Parse(srv.URL)
+		var out, notes bytes.Buffer
+		err := run("shopnexus", []string{"listOrders"}, nil, &out, &notes, &http.Client{Transport: rewrite{u}})
+		srv.Close()
+		if err != nil || out.String() != c.out || notes.String() != c.notes {
+			t.Errorf("%s: printed %q, noted %q, error %v", name, out.String(), notes.String(), err)
+		}
 	}
 }

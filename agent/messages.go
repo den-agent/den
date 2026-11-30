@@ -10,9 +10,10 @@ import (
 // descriptions, schemas, tool results and errors. The sandbox package keeps
 // its own text in its messages.go.
 
-// msgNoOutput stands for an empty result. It says the call succeeded,
-// which is true by the Tool contract: a failure is an error (ADR 0008).
-const msgNoOutput = "(no output; the call succeeded)"
+// msgNoOutput stands for an empty result. It says the call worked, which
+// is true by the Tool contract: a failure is an error. It is the word
+// agent-tool prints for an empty result (ADRs 0008, 0009).
+const msgNoOutput = "ok"
 
 func msgUnknownTool(name string, available []string) string {
 	if len(available) == 0 {

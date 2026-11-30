@@ -157,7 +157,7 @@ func TestEval(t *testing.T) {
 		t.Fatalf("-scenario: %v", err)
 	}
 	t.Run("scenarios", func(t *testing.T) {
-		for _, sc := range slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), editScenarios()) {
+		for _, sc := range slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), editScenarios(), outcomeScenarios()) {
 			if !filter.MatchString(sc.name) {
 				continue
 			}

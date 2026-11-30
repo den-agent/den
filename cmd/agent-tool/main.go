@@ -11,7 +11,10 @@
 // socket $AGENT_TOOLS_SOCKET. The broker checks the input, makes the call
 // outside the sandbox and checks the result, so agent-tool holds no
 // secrets. A result is written to stdout as JSON. An error is written to
-// stderr, with exit code 1.
+// stderr, with exit code 1. A call that returns nothing writes "ok" to
+// stderr, and one the source accepted but has not finished writes
+// "accepted, not finished yet", so that stdout stays JSON for jq and the
+// model still sees what happened (ADR 0009).
 package main
 
 import (
@@ -41,7 +44,7 @@ func main() {
 	if st, err := os.Stdin.Stat(); err == nil && st.Mode()&os.ModeCharDevice == 0 {
 		stdin = os.Stdin
 	}
-	if err := run(filepath.Base(os.Args[0]), os.Args[1:], stdin, os.Stdout, client()); err != nil {
+	if err := run(filepath.Base(os.Args[0]), os.Args[1:], stdin, os.Stdout, os.Stderr, client()); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -61,7 +64,7 @@ func client() *http.Client {
 	}
 }
 
-func run(cmd string, args []string, stdin io.Reader, out io.Writer, c *http.Client) error {
+func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *http.Client) error {
 	if cmd == "agent-tool" {
 		return errors.New("agent-tool runs as the command of a tool source, under the source's name")
 	}
@@ -92,15 +95,29 @@ func run(cmd string, args []string, stdin io.Reader, out io.Writer, c *http.Clie
 	if err != nil {
 		return err
 	}
-	result, err := b.call(args[0], input)
+	result, pending, err := b.call(args[0], input)
 	if err != nil {
 		return err
 	}
 	if len(result) > 0 {
-		_, err = out.Write(append(result, '\n'))
+		if _, err := out.Write(append(result, '\n')); err != nil {
+			return err
+		}
 	}
-	return err
+	switch {
+	case pending:
+		fmt.Fprintln(notes, msgPending)
+	case len(result) == 0:
+		fmt.Fprintln(notes, msgDone)
+	}
+	return nil
 }
+
+// What agent-tool says about a call's outcome when its result does not.
+const (
+	msgDone    = "ok"
+	msgPending = "accepted, not finished yet"
+)
 
 func help(out io.Writer, cmd string, t source.Tool) {
 	fmt.Fprintf(out, "%s %s: %s\n", cmd, t.Name, strings.TrimSpace(t.Summary))
@@ -253,18 +270,24 @@ func (b broker) tool(name string) (source.Tool, error) {
 	return source.Tool{}, fmt.Errorf("%s has no tool %q; run %s to list its tools", b.source, name, b.source)
 }
 
-func (b broker) call(tool string, input []byte) ([]byte, error) {
-	return b.do(http.MethodPost, b.url(tool), input)
+func (b broker) call(tool string, input []byte) ([]byte, bool, error) {
+	data, h, err := b.send(http.MethodPost, b.url(tool), input)
+	return data, h.Get("Agent-Pending") == "true", err
 }
 
 func (b broker) do(method, u string, body []byte) ([]byte, error) {
+	data, _, err := b.send(method, u, body)
+	return data, err
+}
+
+func (b broker) send(method, u string, body []byte) ([]byte, http.Header, error) {
 	var rd io.Reader
 	if body != nil {
 		rd = bytes.NewReader(body)
 	}
 	req, err := http.NewRequest(method, u, rd)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	resp, err := b.c.Do(req)
 	if err != nil {
@@ -272,15 +295,15 @@ func (b broker) do(method, u string, body []byte) ([]byte, error) {
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, errors.New(strings.TrimSpace(string(data)))
+		return nil, nil, errors.New(strings.TrimSpace(string(data)))
 	}
-	return bytes.TrimRight(data, "\n"), nil
+	return bytes.TrimRight(data, "\n"), resp.Header, nil
 }

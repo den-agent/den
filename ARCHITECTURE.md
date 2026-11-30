@@ -347,6 +347,16 @@ one adapter, not the core.
   call gets, on stderr with exit 1. Output is the structured result, as
   compact JSON. It must match `outputSchema`; a result that does not is a
   bug in the tool, reported as an error that names it, and logged.
+- **The outcome is said when the result does not say it.** A call that
+  returns nothing prints `ok`, and one the source accepted but has not
+  finished (`source.Result.Pending`, an HTTP 202) prints `accepted, not
+  finished yet`, both on stderr so stdout stays JSON. Without them a 204
+  and a 202 both read as `[exit code 0]`, and models either doubted a
+  finished call or took a queued one as done (ADR
+  [0009](docs/adr/0009-say-the-outcome/)). An HTTP error says what its
+  status means without HTTP's numbers (`not allowed`, `conflict`,
+  `unavailable`, ...), then the body; the code goes to the log. These words
+  are HTTP's only, so the system prompt does not list them.
 - **The list is read when a turn starts.** For `shopnexus` it follows the
   agent's capabilities and the member's role, so it reads the same on
   every turn of the same agent for the same role and stays in the prompt

@@ -81,7 +81,8 @@ func (c Catalog) Operations(ctx context.Context, h *HTTP) ([]Operation, error) {
 
 // Get fetches a path under the API's base URL with the source's headers.
 func (h *HTTP) Get(ctx context.Context, path string) ([]byte, error) {
-	return h.do(ctx, http.MethodGet, path, nil)
+	data, _, err := h.do(ctx, http.MethodGet, path, nil)
+	return data, err
 }
 
 type route struct {
@@ -219,15 +220,16 @@ func objectSchema(props []prop, required []string, closed bool) json.RawMessage 
 }
 
 // Call sends the operation's request, built from input, and returns the
-// response body.
-func (o *HTTP) Call(ctx context.Context, tool string, input json.RawMessage) (json.RawMessage, error) {
+// response body. A 202 is a pending result. Any status outside 2xx is a
+// *StatusError.
+func (o *HTTP) Call(ctx context.Context, tool string, input json.RawMessage) (Result, error) {
 	r, ok := o.ops[tool]
 	if !ok {
-		return nil, fmt.Errorf("no tool %s", tool)
+		return Result{}, fmt.Errorf("no tool %s", tool)
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(input, &fields); err != nil {
-		return nil, err
+		return Result{}, err
 	}
 	path := r.op.Path
 	query := url.Values{}
@@ -239,11 +241,11 @@ func (o *HTTP) Call(ctx context.Context, tool string, input json.RawMessage) (js
 		delete(fields, name)
 		values, err := text(v)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
+			return Result{}, fmt.Errorf("%s: %w", name, err)
 		}
 		if p.In == "path" {
 			if len(values) != 1 {
-				return nil, fmt.Errorf("%s: a path parameter takes one value", name)
+				return Result{}, fmt.Errorf("%s: a path parameter takes one value", name)
 			}
 			path = strings.ReplaceAll(path, "{"+name+"}", url.PathEscape(values[0]))
 		} else {
@@ -260,7 +262,8 @@ func (o *HTTP) Call(ctx context.Context, tool string, input json.RawMessage) (js
 	case len(bytes.TrimSpace(r.op.Body)) > 0:
 		body = fields["body"]
 	}
-	return o.do(ctx, r.op.Method, path, body)
+	data, status, err := o.do(ctx, r.op.Method, path, body)
+	return Result{JSON: data, Pending: status == http.StatusAccepted}, err
 }
 
 // text converts a parameter's value to URL text. A string is used as is, a
@@ -302,7 +305,8 @@ func scalar(v json.RawMessage) (string, error) {
 // maxAnswer is the largest response body that is read.
 const maxAnswer = 32 << 20
 
-func (o *HTTP) do(ctx context.Context, method, path string, body []byte) (json.RawMessage, error) {
+// do sends a request and returns the response body and status.
+func (o *HTTP) do(ctx context.Context, method, path string, body []byte) (json.RawMessage, int, error) {
 	// path is already escaped: parameters went through url.PathEscape and
 	// the query through url.Values.
 	u := strings.TrimSuffix(o.Base.String(), "/") + path
@@ -312,7 +316,7 @@ func (o *HTTP) do(ctx context.Context, method, path string, body []byte) (json.R
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, rd)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	for k, vs := range o.Header {
 		req.Header[k] = slices.Clone(vs)
@@ -326,18 +330,71 @@ func (o *HTTP) do(ctx context.Context, method, path string, body []byte) (json.R
 	}
 	resp, err := c.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if len(data) > maxAnswer {
-		return nil, fmt.Errorf("the answer is over %dMB", maxAnswer>>20)
+		return nil, 0, fmt.Errorf("the answer is over %dMB", maxAnswer>>20)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(data)))
+		return nil, resp.StatusCode, &StatusError{Code: resp.StatusCode, Body: strings.TrimSpace(string(data))}
 	}
-	return bytes.TrimSpace(data), nil
+	return bytes.TrimSpace(data), resp.StatusCode, nil
+}
+
+// StatusError is an HTTP response outside 2xx. The model sees what the
+// status means in words, without HTTP's numbers, and then the body, which
+// usually says why (ADR 0009):
+//
+//	conflict: {"message":"order is in state shipped"}
+//
+// The words are for HTTP only. Other sources have no such codes, so the
+// model is not told about these words in the system prompt.
+type StatusError struct {
+	Code int
+	Body string
+}
+
+func (e *StatusError) Error() string {
+	if e.Body == "" {
+		return statusWords(e.Code)
+	}
+	return statusWords(e.Code) + ": " + e.Body
+}
+
+// statusWords says what an HTTP error status means. A status not listed
+// falls back to its class.
+func statusWords(code int) string {
+	switch code {
+	case 400, 422:
+		return "invalid input"
+	case 401:
+		return "not signed in"
+	case 403:
+		return "not allowed"
+	case 404, 410:
+		return "not found"
+	case 405, 501:
+		return "not supported"
+	case 408, 504:
+		return "timed out"
+	case 409, 412:
+		return "conflict"
+	case 413:
+		return "too large"
+	case 429:
+		return "rate limited, try later"
+	case 500:
+		return "internal error"
+	case 502, 503:
+		return "unavailable"
+	}
+	if code >= 500 {
+		return "failed"
+	}
+	return "refused"
 }
