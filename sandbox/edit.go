@@ -1,0 +1,289 @@
+package sandbox
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// edit makes every replacement or none. Each old text is found in the
+// file as it was before the call, so one edit's new text never changes
+// what another one finds.
+//
+// Models write LF line breaks, and often get trailing spaces or a curly
+// quote wrong. So a file whose lines all end in CRLF is matched as LF and
+// written back as CRLF, a byte order mark is kept, and an old text found
+// nowhere as it is may still match once those slips are ignored. The
+// result then says so.
+func edit(path string, edits []Replace) (_ string, loose bool, err error) {
+	path = resolve(path)
+	if len(edits) == 0 {
+		return "", false, errors.New(msgNoEdits)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", false, err
+	}
+	text, bom := strings.CutPrefix(string(data), "\uFEFF")
+	crlf := strings.Contains(text, "\r\n") && strings.Count(text, "\r\n") == strings.Count(text, "\n")
+	if crlf {
+		text = strings.ReplaceAll(text, "\r\n", "\n")
+	}
+
+	type span struct {
+		start, end, i int
+		new           string
+	}
+	spans := make([]span, len(edits))
+	for i, e := range edits {
+		old, new := e.Old, e.New
+		if crlf {
+			old, new = strings.ReplaceAll(old, "\r\n", "\n"), strings.ReplaceAll(new, "\r\n", "\n")
+		}
+		start, end, n, fuzzy := locate(text, old)
+		var problem, hint string
+		switch {
+		case old == "":
+			problem = msgEmptyOld
+		case old == new:
+			problem = msgSameText
+		case n == 0:
+			problem, hint = msgOldNotFound(path), missHint(text, old, new)
+		case n > 1:
+			problem = msgOldNotUnique(path, n)
+		}
+		if problem != "" {
+			return "", false, errors.New(msgEditFailed(i, len(edits), problem) + hint)
+		}
+		loose = loose || fuzzy
+		spans[i] = span{start, end, i, new}
+	}
+	slices.SortFunc(spans, func(a, b span) int { return a.start - b.start })
+	var b strings.Builder
+	last := 0
+	for k, s := range spans {
+		if k > 0 && s.start < spans[k-1].end {
+			return "", false, errors.New(msgEditsOverlap(min(s.i, spans[k-1].i), max(s.i, spans[k-1].i)))
+		}
+		b.WriteString(text[last:s.start])
+		b.WriteString(s.new)
+		last = s.end
+	}
+	b.WriteString(text[last:])
+	out := b.String()
+	if crlf {
+		out = strings.ReplaceAll(out, "\n", "\r\n")
+	}
+	if bom {
+		out = "\uFEFF" + out
+	}
+	if out == string(data) {
+		return "", false, errors.New(msgNoChange(path))
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", false, err
+	}
+	return path, loose, os.WriteFile(path, []byte(out), info.Mode().Perm())
+}
+
+// locate finds old in text and returns where the match is and how many
+// matches there are. If old is nowhere as it is, it is matched again
+// line by line with loose: each line's trailing whitespace dropped and
+// typographic quotes, dashes and spaces read as ASCII.
+func locate(text, old string) (start, end, n int, fuzzy bool) {
+	if old == "" {
+		return 0, 0, 0, false
+	}
+	if n = strings.Count(text, old); n > 0 {
+		start = strings.Index(text, old)
+		return start, start + len(old), n, false
+	}
+	if strings.TrimSpace(looseLine(old)) == "" {
+		return 0, 0, 0, false
+	}
+	lines := strings.Split(text, "\n")
+	offsets := make([]int, len(lines)) // where each line starts in text
+	for i := 1; i < len(lines); i++ {
+		offsets[i] = offsets[i-1] + len(lines[i-1]) + 1
+	}
+	norm := make([]string, len(lines))
+	for i, l := range lines {
+		norm[i] = looseLine(l)
+	}
+	want := strings.Split(old, "\n")
+	for i := range want {
+		want[i] = looseLine(want[i])
+	}
+	k := len(want)
+	found := func(s, e int) {
+		if n == 0 {
+			start, end = s, e
+		}
+		n++
+	}
+	for i := 0; i+k <= len(lines); i++ {
+		if k == 1 {
+			// Within one line, at every place it occurs.
+			for from := 0; ; {
+				j := strings.Index(norm[i][from:], want[0])
+				if j < 0 {
+					break
+				}
+				r := utf8.RuneCountInString(norm[i][:from+j])
+				found(offsets[i]+runeOffset(lines[i], r), offsets[i]+runeOffset(lines[i], r+utf8.RuneCountInString(want[0])))
+				from += j + max(len(want[0]), 1)
+			}
+			continue
+		}
+		// From the end of the first line to the start of the last.
+		if !strings.HasSuffix(norm[i], want[0]) || !strings.HasPrefix(norm[i+k-1], want[k-1]) || !slices.Equal(norm[i+1:i+k-1], want[1:k-1]) {
+			continue
+		}
+		r := utf8.RuneCountInString(norm[i]) - utf8.RuneCountInString(want[0])
+		found(offsets[i]+runeOffset(lines[i], r), offsets[i+k-1]+runeOffset(lines[i+k-1], utf8.RuneCountInString(want[k-1])))
+	}
+	return start, end, n, n > 0
+}
+
+// looseLine is a line as locate compares it when the exact match fails.
+func looseLine(line string) string {
+	return strings.TrimRight(strings.Map(ascii, line), " \t\r")
+}
+
+// ascii reads a typographic quote, dash or space as its ASCII form. It
+// maps one rune to one rune, so a position counted in runes is the same in
+// the line and in its loose form.
+func ascii(r rune) rune {
+	switch r {
+	case '\u2018', '\u2019', '\u201A', '\u201B':
+		return '\''
+	case '\u201C', '\u201D', '\u201E', '\u201F':
+		return '"'
+	case '\u2010', '\u2011', '\u2012', '\u2013', '\u2014', '\u2015', '\u2212':
+		return '-'
+	case '\u00A0', '\u2002', '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200A', '\u202F', '\u205F', '\u3000':
+		return ' '
+	}
+	return r
+}
+
+// runeOffset is the byte offset of the n-th rune of s.
+func runeOffset(s string, n int) int {
+	for i := range s {
+		if n == 0 {
+			return i
+		}
+		n--
+	}
+	return len(s)
+}
+
+const (
+	hintLines     = 20
+	hintLineRunes = 200
+)
+
+// missHint helps the next try after old was not found, without reading
+// the file again: it says that new is already in the file (the edit was
+// likely made before), or shows the lines most like old, numbered as by
+// cat -n. Each line of old that occurs in the file, ignoring whitespace,
+// votes for where old would start; at least half of them must agree.
+func missHint(text, old, new string) string {
+	key := func(line string) string { return strings.Join(strings.Fields(strings.Map(ascii, line)), " ") }
+	distinct := func(s string) bool {
+		return strings.ContainsFunc(s, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
+	}
+	if len(strings.TrimSpace(new)) >= 20 && strings.Contains(key(text), key(new)) {
+		return "\n" + msgAlreadyThere
+	}
+	lines := strings.Split(text, "\n")
+	positions := map[string][]int{}
+	for i, l := range lines {
+		if k := key(l); distinct(k) {
+			positions[k] = append(positions[k], i)
+		}
+	}
+	want := strings.Split(old, "\n")
+	votes := map[int]int{}
+	voters := 0
+	for off, l := range want {
+		k := key(l)
+		if !distinct(k) {
+			continue
+		}
+		voters++
+		for _, i := range positions[k] {
+			votes[i-off]++
+		}
+	}
+	best, count := 0, 0
+	for s, c := range votes {
+		if c > count || c == count && s < best {
+			best, count = s, c
+		}
+	}
+	if count == 0 || count*2 < voters {
+		return ""
+	}
+	from, to := -1, -1
+	for off, l := range want {
+		i := best + off
+		if k := key(l); k != "" && i >= 0 && i < len(lines) && key(lines[i]) == k {
+			if from < 0 {
+				from = i
+			}
+			to = i + 1
+		}
+	}
+	to = min(to, from+hintLines)
+	var b strings.Builder
+	b.WriteString("\n" + msgClosestLines)
+	for i := from; i < to; i++ {
+		line := lines[i]
+		if utf8.RuneCountInString(line) > hintLineRunes {
+			line = line[:runeOffset(line, hintLineRunes)] + "…"
+		}
+		fmt.Fprintf(&b, "\n%6d\t%s", i+1, line)
+	}
+	return b.String()
+}
+
+// prepareEdit repairs two slips models make with edit's input: the list
+// of edits sent as a JSON string, and one edit sent as an object instead
+// of a list.
+func prepareEdit(input string) string {
+	var in map[string]json.RawMessage
+	if json.Unmarshal([]byte(input), &in) != nil {
+		return input
+	}
+	raw, ok := in["edits"]
+	if !ok {
+		return input
+	}
+	fixed := raw
+	var s string
+	if json.Unmarshal(fixed, &s) == nil {
+		fixed = json.RawMessage(s)
+	}
+	var one map[string]any
+	if json.Unmarshal(fixed, &one) == nil {
+		fixed, _ = json.Marshal([]any{one})
+	}
+	var list []any
+	if string(fixed) == string(raw) || json.Unmarshal(fixed, &list) != nil {
+		return input
+	}
+	raw = fixed
+	in["edits"] = raw
+	out, err := json.Marshal(in)
+	if err != nil {
+		return input
+	}
+	return string(out)
+}

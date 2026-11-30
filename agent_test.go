@@ -479,3 +479,21 @@ func TestBudgetSpent(t *testing.T) {
 		t.Fatalf("err %v stop %q", err, res.Stop)
 	}
 }
+
+// Prepare repairs the input before the schema sees it; the history keeps
+// what the model sent.
+func TestPrepare(t *testing.T) {
+	tool := echoTool()
+	tool.Prepare = func(in string) string { return strings.Replace(in, `"txt"`, `"text"`, 1) }
+	a, _ := newAgent(t, Config{Tools: []Tool{tool}}, `tool:echo:{"txt":"hi"}`, "done")
+	res, err := a.Run(context.Background(), Turn{History: []Message{User("go")}}, func(Event) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.Messages[1].Content; got != "echo: hi" {
+		t.Fatalf("tool result %q", got)
+	}
+	if got := res.Messages[0].ToolCalls[0].Input; got != `{"txt":"hi"}` {
+		t.Fatalf("history input %q", got)
+	}
+}

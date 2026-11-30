@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -57,9 +58,14 @@ type Source interface {
 func Line(t Tool) string {
 	var b strings.Builder
 	b.WriteString(t.Name)
-	for _, f := range Fields(t.InputSchema) {
+	o := parse(t.InputSchema)
+	for _, p := range o.props {
 		b.WriteString(" ")
-		b.WriteString(f)
+		b.WriteString(p.name)
+		if !slices.Contains(o.required, p.name) {
+			b.WriteString("?")
+		}
+		b.WriteString(hint(p.schema))
 	}
 	if s := Shape(t.OutputSchema); s != "" {
 		b.WriteString(" → ")
@@ -74,6 +80,75 @@ func Line(t Tool) string {
 		b.WriteString(s)
 	}
 	return b.String()
+}
+
+// maxValues is the most values of an enum a tool's line lists; a longer
+// enum is left to the tool's help.
+const maxValues = 8
+
+// hint is what a tool's line shows of a field's schema beyond its name:
+// [] for a list and {} for an object, then =a|b for the values it takes or
+// =1..50 for its range, so the model can get a call right the first time.
+//
+//	status=open|resolved  limit?=1..50  ids?[]  tags?[]=new|sale
+func hint(schema json.RawMessage) string {
+	var v struct {
+		Type    json.RawMessage `json:"type"`
+		Enum    []any           `json:"enum"`
+		Const   any             `json:"const"`
+		Minimum *float64        `json:"minimum"`
+		Maximum *float64        `json:"maximum"`
+		ExMin   *float64        `json:"exclusiveMinimum"`
+		ExMax   *float64        `json:"exclusiveMaximum"`
+		Items   json.RawMessage `json:"items"`
+	}
+	if json.Unmarshal(schema, &v) != nil {
+		return ""
+	}
+	typ := parse(schema).typ
+	switch typ {
+	case "array":
+		return "[]" + hint(v.Items)
+	case "object":
+		return "{}"
+	}
+	if v.Const != nil {
+		v.Enum = []any{v.Const}
+	}
+	if len(v.Enum) > 0 {
+		if len(v.Enum) > maxValues {
+			return ""
+		}
+		var vals []string
+		for _, e := range v.Enum {
+			if e == nil {
+				continue
+			}
+			vals = append(vals, fmt.Sprint(e))
+		}
+		return "=" + strings.Join(vals, "|")
+	}
+	lo, hi := v.Minimum, v.Maximum
+	if typ == "integer" { // an exclusive bound of an integer is the next integer
+		if v.ExMin != nil {
+			n := *v.ExMin + 1
+			lo = &n
+		}
+		if v.ExMax != nil {
+			n := *v.ExMax - 1
+			hi = &n
+		}
+	}
+	if lo == nil && hi == nil {
+		return ""
+	}
+	num := func(f *float64) string {
+		if f == nil {
+			return ""
+		}
+		return strconv.FormatFloat(*f, 'f', -1, 64)
+	}
+	return "=" + num(lo) + ".." + num(hi)
 }
 
 // Fields returns the names of the top-level properties of an object

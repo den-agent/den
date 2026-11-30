@@ -236,8 +236,8 @@ func toolsSection(sources []*opened) string {
 	p("<tools>")
 	p("These commands call tools that run outside the sandbox: %s. Each tool is a subcommand: `%s %s`.", strings.Join(names, ", "), cmd, tool)
 	p("- Give a tool its input as one JSON object, as an argument (`%s %s '{\"%s\": \"...\"}'`) or on stdin, or give its top-level fields as name=value (`%s %s %s=...`), never as --flags. Lists and objects go in JSON.", cmd, tool, field, cmd, tool, field)
-	p("- The result comes out as JSON on stdout. Pipe it through `jq` in the same call (`%s %s ... | jq '<filter>'`) rather than reading all of it. An error goes to stderr, with exit code 1.", cmd, tool)
-	p("- Each tool below shows its fields, ? marking an optional one, and after → the shape of its result. `%s help %s` shows a tool's description and its input and output schemas.", cmd, tool)
+	p("- The result is JSON on stdout: filter it with `jq` in the same call. An error goes to stderr, with exit code 1.")
+	p("- Each tool below lists its fields: ? marks an optional one, [] a list, {} an object, =a|b the values it takes, =1..50 its range. After → comes the shape of its result. `%s help %s` shows a tool's description and full schemas.", cmd, tool)
 	if approval {
 		p("- A tool marked [approval] changes something. It is not done when it returns: it becomes a request that a person approves or rejects, and later reads do not show it until then. So it works best to gather what you need first and ask for the changes together near the end, rather than alternating reads and changes. Tell the user which requests wait for their approval.")
 	}

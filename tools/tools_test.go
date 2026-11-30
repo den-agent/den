@@ -61,8 +61,8 @@ func TestCatalogTools(t *testing.T) {
 		lines = append(lines, Line(tool))
 	}
 	want := []string{
-		"listOrders status? limit? → {orders[], next?}: List orders.",
-		"putTags body: [approval] Set the tags.",
+		"listOrders status?[] limit? → {orders[], next?}: List orders.",
+		"putTags body[]: [approval] Set the tags.",
 		"replyTicket id text notify?: [approval] Reply to a ticket.",
 	}
 	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
@@ -128,6 +128,25 @@ func TestShape(t *testing.T) {
 	} {
 		if got := Shape(json.RawMessage(schema)); got != want {
 			t.Errorf("Shape(%s) = %q, want %q", schema, got, want)
+		}
+	}
+}
+
+func TestHint(t *testing.T) {
+	for schema, want := range map[string]string{
+		`{"type":"string","enum":["open","resolved"]}`:                     "=open|resolved",
+		`{"type":["string","null"],"enum":["a",null]}`:                     "=a",
+		`{"type":"integer","minimum":1,"maximum":50}`:                      "=1..50",
+		`{"type":"integer","exclusiveMinimum":0}`:                          "=1..",
+		`{"type":"number","maximum":0.5}`:                                  "=..0.5",
+		`{"type":"array","items":{"type":"string","enum":["new","sale"]}}`: "[]=new|sale",
+		`{"type":"object","properties":{"a":{}}}`:                          "{}",
+		`{"const":"x"}`: "=x",
+		`{"type":"string","enum":["a","b","c","d","e","f","g","h","i"]}`: "",
+		`{"type":"string","minLength":1}`:                                "",
+	} {
+		if got := hint(json.RawMessage(schema)); got != want {
+			t.Errorf("%s: got %q, want %q", schema, got, want)
 		}
 	}
 }

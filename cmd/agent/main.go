@@ -92,7 +92,7 @@ func run(log *slog.Logger) error {
 	errs = append(errs, err)
 	skillEntries, err := number("SKILLS_MAX_ENTRIES", 0)
 	errs = append(errs, err)
-	maxCatalog, err := number("SKILLS_MAX_CATALOG", 0)
+	maxCatalog, err := number("SKILLS_MAX_CATALOG_BYTES", 0)
 	errs = append(errs, err)
 	if err := errors.Join(errs...); err != nil {
 		return err
@@ -162,20 +162,20 @@ func run(log *slog.Logger) error {
 		model = newModel("", "")
 	}
 	srv, err := runtime.New(runtime.Config{
-		Model:          model,
-		NewModel:       newModel,
-		Store:          store,
-		WorkspaceLimit: maxBytes,
-		Sandbox:        sb,
-		Key:            key,
-		Sources:        sources,
-		Mirrors:        ms,
-		Skills:         skillStore,
-		MaxCatalog:     maxCatalog,
-		MaxTurns:       maxTurns,
-		MaxDeadline:    deadline,
-		ExpireDays:     expireDays,
-		Log:            log,
+		Model:           model,
+		NewModel:        newModel,
+		Store:           store,
+		WorkspaceLimit:  maxBytes,
+		Sandbox:         sb,
+		Key:             key,
+		Sources:         sources,
+		Mirrors:         ms,
+		Skills:          skillStore,
+		MaxCatalogBytes: maxCatalog,
+		MaxTurns:        maxTurns,
+		MaxDeadline:     deadline,
+		ExpireDays:      expireDays,
+		Log:             log,
 	})
 	if err != nil {
 		return err

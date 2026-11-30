@@ -72,7 +72,7 @@ func supervise(s setup, in io.Reader, out io.Writer) error {
 		case "write":
 			rep.Path, err = write(req.Path, req.Content)
 		case "edit":
-			rep.Path, err = edit(req.Path, req.Old, req.New)
+			rep.Path, rep.Loose, err = edit(req.Path, req.Edits)
 		default:
 			err = fmt.Errorf("unknown op %q", req.Op)
 		}
@@ -232,27 +232,6 @@ func write(path, content string) (string, error) {
 		return "", err
 	}
 	return path, os.WriteFile(path, []byte(content), 0o644)
-}
-
-func edit(path, old, new string) (string, error) {
-	path = resolve(path)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	switch n := strings.Count(string(data), old); {
-	case old == "":
-		return "", errors.New(msgEmptyOld)
-	case n == 0:
-		return "", errors.New(msgOldNotFound(path))
-	case n > 1:
-		return "", errors.New(msgOldNotUnique(path, n))
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", err
-	}
-	return path, os.WriteFile(path, []byte(strings.Replace(string(data), old, new, 1)), info.Mode().Perm())
 }
 
 // forward listens on a loopback port inside the sandbox and passes each

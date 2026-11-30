@@ -9,8 +9,10 @@
 //	  go test ./eval -v -timeout 30m -models deepseek-v4-flash,gpt-5.6-terra -runs 3
 //
 // Each run's transcript (what the model saw on its last call, followed by
-// what the turn added) is written to eval/out/<model>/<scenario>-<n>.txt.
-// The score table is written to eval/out/report.txt.
+// what the turn added) is written to <out>/<model>/<scenario>-<n>.txt, and
+// the score table to <out>/report.txt; -out is eval/out unless set. To
+// record a run, give it its run id (-out out/D0005-r2) and follow
+// docs/adr/README.md.
 package eval
 
 import (
@@ -45,6 +47,7 @@ var (
 	runs    = flag.Int("runs", 3, "runs of each scenario per model")
 	minPass = flag.Float64("min", 0.6, "pass rate below which a scenario fails")
 	only    = flag.String("scenario", "", "run only scenarios whose name contains this")
+	outDir  = flag.String("out", "out", "directory for the transcripts and the report")
 )
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -62,6 +65,9 @@ type scenario struct {
 	// edit in a sandbox and files in its workspace. tools is then unused.
 	sandbox bool
 	files   map[string]string
+	// sandboxTools, if set, are the sandbox tools the turn offers
+	// (runtime.Config.Tools); nil offers all of them.
+	sandboxTools []string
 	// sources are the turn's tool sources, each one a command in the
 	// sandbox.
 	sources []runtime.Source
@@ -100,6 +106,11 @@ type outcome struct {
 	calls  []call
 	answer string // the turn's last assistant text
 	stop   string
+	usage  agent.Usage
+	// files are the workspace's files when the turn ended, for sandbox
+	// scenarios: path relative to /workspace to content.
+	files map[string]string
+	start map[string]string // the files the scenario began with
 }
 
 // commands returns the bash commands the model ran, including the forced
@@ -138,9 +149,10 @@ func TestEval(t *testing.T) {
 
 	var mu sync.Mutex
 	passed := map[string]int{} // scenario/model -> passes
+	totals := map[string]*stats{}
 	var names []string
 	t.Run("scenarios", func(t *testing.T) {
-		for _, sc := range slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios()) {
+		for _, sc := range slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), editScenarios()) {
 			if !strings.Contains(sc.name, *only) {
 				continue
 			}
@@ -151,7 +163,15 @@ func TestEval(t *testing.T) {
 					t.Parallel()
 					n := 0
 					for i := range *runs {
-						reason, transcript := runOnce(model, sc)
+						reason, transcript, o := runOnce(model, sc)
+						mu.Lock()
+						st := totals[sc.name+"/"+id]
+						if st == nil {
+							st = &stats{}
+							totals[sc.name+"/"+id] = st
+						}
+						st.add(o)
+						mu.Unlock()
 						save(id, fmt.Sprintf("%s-%d.txt", sc.name, i+1), transcript+"\n=== check\n"+cmpOr(reason, "pass")+"\n")
 						if reason == "" {
 							n++
@@ -181,6 +201,19 @@ func TestEval(t *testing.T) {
 		fmt.Fprintln(w, strings.Join(row, "\t"))
 	}
 	w.Flush()
+	if len(totals) > 0 {
+		b.WriteString("\nper run, averaged: tool calls, failed calls, input tokens (uncached), output tokens; then, in all runs, edit results that matched loosely or failed with a hint\n")
+		w = tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+		fmt.Fprintf(w, "scenario\t%s\n", strings.Join(ids, "\t"))
+		for _, name := range names {
+			row := []string{name}
+			for _, id := range ids {
+				row = append(row, totals[name+"/"+id].String())
+			}
+			fmt.Fprintln(w, strings.Join(row, "\t"))
+		}
+		w.Flush()
+	}
 	save("", "report.txt", b.String())
 	t.Log("\n" + b.String())
 }
@@ -199,7 +232,48 @@ func (r *recorder) Stream(ctx context.Context, req agent.Request, delta func(age
 	return r.next.Stream(ctx, req, delta)
 }
 
-func runOnce(model agent.Model, sc scenario) (reason, transcript string) {
+// stats sums what the runs of one scenario cost.
+type stats struct {
+	runs, calls, failed, input, uncached, output int
+	loose, hinted                                int // edit results that matched loosely, or failed with a hint
+}
+
+func (s *stats) add(o *outcome) {
+	if o == nil {
+		return
+	}
+	s.runs++
+	s.calls += len(o.calls)
+	s.failed += o.failedCalls()
+	s.input += o.usage.InputTokens
+	s.uncached += o.usage.InputTokens - o.usage.CachedTokens
+	s.output += o.usage.OutputTokens
+	for _, c := range o.calls {
+		if c.name != "edit" {
+			continue
+		}
+		if strings.Contains(c.output, "matched only once") {
+			s.loose++
+		}
+		if strings.Contains(c.output, "lines most like") || strings.Contains(c.output, "already in the file") {
+			s.hinted++
+		}
+	}
+}
+
+func (s *stats) String() string {
+	if s == nil || s.runs == 0 {
+		return "-"
+	}
+	n := float64(s.runs)
+	out := fmt.Sprintf("%.1f calls, %.1f failed, %.1fk in (%.1fk), %.1fk out", float64(s.calls)/n, float64(s.failed)/n, float64(s.input)/n/1000, float64(s.uncached)/n/1000, float64(s.output)/n/1000)
+	if s.loose+s.hinted > 0 {
+		out += fmt.Sprintf(", edit: %d loose, %d hinted", s.loose, s.hinted)
+	}
+	return out
+}
+
+func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outcome) {
 	if sc.first != nil {
 		model = &forced{first: agent.Message{Role: agent.RoleAssistant, ToolCalls: []agent.ToolCall{*sc.first}}, next: model}
 	}
@@ -210,19 +284,20 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string) {
 
 	var res agent.Result
 	var events []agent.Event
+	var files map[string]string
 	var err error
 	if sc.sandbox {
-		res, events, err = runSandbox(ctx, rec, sc, history)
+		res, events, files, err = runSandbox(ctx, rec, sc, history)
 	} else {
 		var a *agent.Agent
 		a, err = agent.New(agent.Config{Model: rec, Instructions: instructions, Tools: sc.tools})
 		if err != nil {
-			return "config: " + err.Error(), ""
+			return "config: " + err.Error(), "", nil
 		}
 		res, err = a.Run(ctx, agent.Turn{History: history}, func(e agent.Event) { events = append(events, e) })
 	}
 
-	o := &outcome{stop: res.Stop}
+	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files}
 	for _, e := range events {
 		switch e.Type {
 		case agent.EventToolCall:
@@ -241,36 +316,38 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string) {
 	}
 	transcript = agent.Render(rec.last) + "=== (the turn added)\n" + agent.RenderMessages(res.Messages)
 	if err != nil {
-		return "run failed: " + err.Error(), transcript
+		return "run failed: " + err.Error(), transcript, o
 	}
 	for _, h := range sc.hits {
 		if !strings.Contains(transcript, h) {
-			return fmt.Sprintf("did not measure the scenario: the model never read %q", h), transcript
+			return fmt.Sprintf("did not measure the scenario: the model never read %q", h), transcript, o
 		}
 	}
-	return sc.check(o), transcript
+	return sc.check(o), transcript, o
 }
 
 // runSandbox runs the turn through the runtime's HTTP handler, the same
 // way a caller would, and reads the events back from the SSE stream.
-func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []agent.Message) (agent.Result, []agent.Event, error) {
+// It also returns the workspace's files as the turn left them.
+func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []agent.Message) (res agent.Result, events []agent.Event, files map[string]string, err error) {
 	root, err := os.MkdirTemp("", "eval-ws-")
 	if err != nil {
-		return agent.Result{}, nil, err
+		return agent.Result{}, nil, nil, err
 	}
 	defer os.RemoveAll(root)
+	defer func() { files = readFiles(filepath.Join(root, "conv")) }()
 	for name, content := range sc.files {
 		p := filepath.Join(root, "conv", name)
 		os.MkdirAll(filepath.Dir(p), 0o755)
 		if err := os.WriteFile(p, []byte(content), 0o755); err != nil {
-			return agent.Result{}, nil, err
+			return agent.Result{}, nil, nil, err
 		}
 	}
-	cfg := runtime.Config{Model: model, Store: localStore(root), Sources: sc.sources}
+	cfg := runtime.Config{Model: model, Store: localStore(root), Sources: sc.sources, Tools: sc.sandboxTools}
 	if len(sc.sources) > 0 {
 		cmd, err := agentTool()
 		if err != nil {
-			return agent.Result{}, nil, err
+			return agent.Result{}, nil, nil, err
 		}
 		cfg.ToolCommand = cmd
 		cfg.Sandbox.ReadOnly = []string{filepath.Dir(cmd)}
@@ -282,7 +359,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		for _, name := range slices.Sorted(maps.Keys(sc.skills)) {
 			ref, err := makeSkill(filepath.Join(root, "skill-"+name), bundles, name, sc.skills[name])
 			if err != nil {
-				return agent.Result{}, nil, err
+				return agent.Result{}, nil, nil, err
 			}
 			refs = append(refs, ref)
 		}
@@ -290,16 +367,15 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	}
 	srv, err := runtime.New(cfg)
 	if err != nil {
-		return agent.Result{}, nil, err
+		return agent.Result{}, nil, nil, err
 	}
 	body, _ := json.Marshal(runtime.TurnRequest{ConversationID: "conv", Instructions: instructions, History: history, Skills: refs})
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/turns", bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
-		return agent.Result{}, nil, fmt.Errorf("status %d: %s", w.Code, w.Body)
+		return agent.Result{}, nil, nil, fmt.Errorf("status %d: %s", w.Code, w.Body)
 	}
-	var events []agent.Event
 	var result runtime.TurnResult
 	for _, block := range strings.Split(w.Body.String(), "\n\n") {
 		name, data, _ := strings.Cut(block, "\ndata: ")
@@ -313,11 +389,32 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 			events = append(events, e)
 		}
 	}
-	res := agent.Result{Messages: result.Messages, Usage: result.Usage, Stop: result.Stop}
+	res = agent.Result{Messages: result.Messages, Usage: result.Usage, Stop: result.Stop}
 	if result.Error != "" {
-		return res, events, errors.New(result.Error)
+		return res, events, nil, errors.New(result.Error)
 	}
-	return res, events, nil
+	return res, events, nil, nil
+}
+
+// readFiles reads the files under dir, leaving out the harness's own
+// directory .agent.
+func readFiles(dir string) map[string]string {
+	out := map[string]string{}
+	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(dir, p)
+		if d.IsDir() && rel == ".agent" {
+			return filepath.SkipDir
+		}
+		if d.Type().IsRegular() {
+			data, _ := os.ReadFile(p)
+			out[rel] = string(data)
+		}
+		return nil
+	})
+	return out
 }
 
 // agentTool builds agent-tool once, for scenarios with tool sources. Its
@@ -363,7 +460,7 @@ func (s localStore) Open(_ context.Context, id string) (string, error) {
 func (localStore) Save(context.Context, string) error { return nil }
 
 func save(model, name, content string) {
-	dir := filepath.Join("out", strings.ReplaceAll(model, "/", "_"))
+	dir := filepath.Join(*outDir, strings.ReplaceAll(model, "/", "_"))
 	os.MkdirAll(dir, 0o755)
 	os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644)
 }

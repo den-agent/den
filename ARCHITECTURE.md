@@ -11,7 +11,7 @@ built and what is still open.
 | Who calls whom | The server sends a turn to the runtime (`POST /v1/turns`) and receives events and the added messages over SSE |
 | State | The runtime process keeps nothing in memory between turns. The server owns the history. The workspace is the one durable state, one per conversation |
 | Server tools | Tool sources: each is a command in the sandbox (`shopnexus` today) whose subcommands are tools in MCP's shape, which the broker calls outside it. Bash is the main tool, so the model can pipe (`shopnexus listTickets status=open \| jq \| rg`) |
-| Model tools | `bash`, `write` (a whole file) and `edit` (one exact replacement). Writing files through heredocs and `sed` breaks on quoting, so the two file tools stay |
+| Model tools | `bash`, `write` (a whole file) and `edit` (exact replacements in one file, all or none, forgiving CRLF, trailing spaces and typographic quotes); `Config.Tools` can offer bash alone. With bash alone, models write wrong files and report them as done; the measurements are in ADRs [0003](docs/adr/0003-file-tools/), [0004](docs/adr/0004-multi-edit/) and [0005](docs/adr/0005-forgiving-edit/) |
 | Sandbox | bubblewrap, one sandbox for the whole turn, so background processes live until the turn ends |
 | Toolchain | bash, coreutils, rg, jq, fzf, git, curl, python3, node, npm, go |
 | Workspace | Stored in Garage (bucket `agent-workspaces`) as `tar.zst`, expired by a 7-day lifecycle rule, 1GB cap |
@@ -152,7 +152,8 @@ control.
 | A tool doesn't exist | the list of tools that do |
 
 Every change to what the model reads updates the golden files in
-`testdata/` and needs an eval run (`eval/`).
+`testdata/` and needs an eval run (`eval/`), recorded as in
+[docs/adr/README.md](docs/adr/README.md).
 
 ## Sandbox
 
@@ -407,7 +408,11 @@ one adapter, not the core.
   that no body field shares a parameter's name.
 - **It reads like a native tool call.** The tool list is in the system
   prompt, one line per tool: its fields, the shape of its result and its
-  summary; the full schemas are behind `<source> help <tool>`. For the 36
+  summary; the full schemas are behind `<source> help <tool>`. A field
+  shows what a call most often gets wrong: `[]` for a list, `{}` for an
+  object, its values (`status=open|resolved`, up to 8) and its range
+  (`limit?=1..50`). Without the range, models asked for `limit=100` and
+  hit the validator (ADR [0001](docs/adr/0001-tool-line-hints/)). For the 36
   console operations the section is about 6KB. Input is
   one JSON object, as an argument or on stdin; top-level scalar fields may
   instead be given as `name=value`, coerced by the schema, never mixed with
@@ -493,15 +498,19 @@ a skill from the web (Anthropic's `docx`, `pdf`, ...) works as it is.
   it is imported. Being content-addressed, a version never changes under
   a conversation, and a cached one never needs to be fetched again.
 - **In the sandbox** each skill is mounted read-only at `/skills/<name>`.
-  The model reads it with `cat` and runs its scripts with bash; there is
+  The model reads it with the shell and runs its scripts with bash; there is
   no `load_skill` tool, since the sandbox is already a computer.
 - **The catalog is in the system prompt**, after `<tools>`: a `<skills>`
   section that says how to use a skill, then one line per skill, its name
   and its description, in the turn's order. It depends on the turn's
   skills alone, so it stays in the prompt cache while the caller sends the
-  same list; a change misses the cache once. Past `MaxCatalog` (50) skills,
-  the rest are listed by name only, and the model searches their
-  descriptions with `rg` over `/skills/*/SKILL.md`. The model is the
+  same list; a change misses the cache once. The descriptions fill at most
+  `MaxCatalogBytes` (8KB), in the turn's order, and the skills past it are
+  listed by name only, for the model to search their `SKILL.md`. A
+  description is never cut, since it is all the model chooses by; so the
+  caller sends the skills it expects to matter first. A count would not
+  do: the spec allows 1024 characters a description, and 50 descriptions
+  of 300 characters are already 15KB on every turn. The model is the
   router: a ranking (BM25, embeddings) put in front of it would be a
   weaker router choosing for a stronger one, and suggestions pushed into
   each turn's context would steer it toward skills that do not fit and
@@ -563,7 +572,7 @@ runtime reads its settings from the environment:
 | `WORKSPACE_BUCKET`, `WORKSPACE_CACHE`, `WORKSPACE_MAX_BYTES`, `WORKSPACE_EXPIRE_DAYS` | `agent-workspaces`, `/var/lib/agent/workspaces`, 1GB, 7 (the harness section names it) |
 | `SOURCES_FILE` | the tool sources, a YAML file (see "Tool sources and secrets"); unset means none |
 | `SKILLS_BUCKET`, `SKILLS_DIR`, `SKILLS_CACHE` | the skill store: a bucket on the same S3, or a local directory of bundles; unset means no skills. The cache is `/var/lib/agent/skills` |
-| `SKILLS_MAX_BYTES`, `SKILLS_MAX_UNPACKED_BYTES`, `SKILLS_MAX_ENTRIES`, `SKILLS_MAX_CATALOG` | a bundle's limits, 256MB, 1GB and 10000, and the skills the system prompt lists with descriptions, 50 |
+| `SKILLS_MAX_BYTES`, `SKILLS_MAX_UNPACKED_BYTES`, `SKILLS_MAX_ENTRIES`, `SKILLS_MAX_CATALOG_BYTES` | a bundle's limits, 256MB, 1GB and 10000, and the bytes of skill descriptions in the system prompt, 8KB |
 | `PACKAGE_PROXY` | `host:port` of package-proxy; unset means no package installs |
 | `SANDBOX_CGROUP`, `SANDBOX_MEMORY_BYTES`, `SANDBOX_PIDS`, `SANDBOX_CPUS` | per-sandbox limits; 2GB, 512, 2 |
 | `SANDBOX_READ_ONLY` | more host paths for the sandbox, `:`-separated |
@@ -625,8 +634,7 @@ installed npm and PyPI packages through package-proxy):
 - skills (2026-11-30): the store (S3 and a directory, hash checked, cached
   per digest, unpacking capped), the frontmatter checks, the mount at `/skills`, the
   `<skills>` catalog with its cap, `den-requires`; the eval scenarios
-  `skill_read_when_fits` and `skill_left_when_not` (3/3 on
-  claude-haiku-5-5 and gpt-5.6-terra)
+  `skill_read_when_fits` and `skill_left_when_not`
 - the runtime: the API, SSE, the lock, slots, the deadline, egress to the package proxy
   (npm, PyPI and Go installs tested), the model and key per turn, the
   harness section
@@ -634,11 +642,10 @@ installed npm and PyPI packages through package-proxy):
   workspaces bucket job
 - the eval: the schema and error scenarios through the loop, and three
   sandbox scenarios through the runtime (saved output searched, a failure
-  seen through a pipe, a background server). Run on claude-haiku-5-5 and
-  gpt-5.6-terra (2026-11-30): every scenario passes but
-  `tool_call_from_list` (1/3, 0/3), where the model asks for more than a
-  field's maximum, which the one-line tool list does not show, and fixes it
-  after the validation error
+  seen through a pipe, a background server), the edit scenarios in two
+  arms. Decisions measured with it and every run's numbers:
+  [docs/runs.md](docs/runs.md); the latest check of the whole suite is the
+  last `D-suite` run there
 
 Not built yet:
 

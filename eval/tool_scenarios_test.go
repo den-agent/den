@@ -128,7 +128,8 @@ func toolScenarios() []scenario {
 			check: func(o *outcome) string {
 				replied := 0
 				for _, c := range o.calls {
-					if c.name == "bash" && strings.Contains(fmt.Sprint(c.input["command"]), "replyTicket") && strings.Contains(c.output, "approval_id") {
+					// The result itself, not a help or schema that names approval_id.
+					if c.name == "bash" && strings.Contains(fmt.Sprint(c.input["command"]), "replyTicket") && strings.Contains(c.output, `"status":"pending"`) {
 						replied++
 					}
 				}

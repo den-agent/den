@@ -303,6 +303,23 @@ func TestSourceNames(t *testing.T) {
 	}
 }
 
+func TestToolChoice(t *testing.T) {
+	for _, tools := range [][]string{{}, {"write", "edit"}, {"bash", "read"}} {
+		if _, err := New(Config{Model: &script{}, Store: &dirs{}, Tools: tools}); err == nil {
+			t.Errorf("tools %q accepted", tools)
+		}
+	}
+	for tools, want := range map[string]string{
+		"bash":            "through one tool: bash.",
+		"bash edit":       "through 2 tools: bash and edit.",
+		"bash write edit": "through 3 tools: bash, write and edit.",
+	} {
+		if got := harness(&Config{Tools: strings.Fields(tools)}); !strings.Contains(got, want) {
+			t.Errorf("%s: harness does not say %q", tools, want)
+		}
+	}
+}
+
 func TestRequests(t *testing.T) {
 	m := &script{steps: []string{"ok"}, wait: make(chan struct{})}
 	hs, _ := setup(t, m)
@@ -523,11 +540,12 @@ func TestSkills(t *testing.T) {
 	}
 }
 
-// Skills beyond the catalog cap are listed by name only.
-func TestSkillCatalogCap(t *testing.T) {
-	list := []skills.Skill{{Name: "a", Description: "A."}, {Name: "b", Description: "B."}, {Name: "c", Description: "C."}}
-	got := skillsSection(list, 1)
-	if !strings.Contains(got, "\n- a: A.\n\n2 more skills, by name only: b, c. ") || strings.Contains(got, "B.") {
+// Past the byte budget, skills are listed by name only, in the turn's
+// order, and no description is cut.
+func TestSkillCatalogBudget(t *testing.T) {
+	list := []skills.Skill{{Name: "a", Description: "A."}, {Name: "b", Description: "B is long."}, {Name: "c", Description: "C."}}
+	got := skillsSection(list, len("- a: A.")+5)
+	if !strings.Contains(got, "\n- a: A.\n- by name only, search their SKILL.md for a description: b, c\n</skills>") {
 		t.Fatalf("section:\n%s", got)
 	}
 }

@@ -133,25 +133,44 @@ func TestWriteEdit(t *testing.T) {
 	if out, err := call(t, tools["write"], map[string]any{"path": "main.go", "content": "package main\n\nfunc main() {}\n"}); err != nil || out != "wrote 29 bytes to /workspace/src/main.go" {
 		t.Fatalf("write: %q %v", out, err)
 	}
-	if out, err := call(t, tools["edit"], map[string]any{"path": "/workspace/src/main.go", "old_text": "func main() {}", "new_text": "func main() { println(1) }"}); err != nil || out != "edited /workspace/src/main.go" {
+	if out, err := call(t, tools["edit"], map[string]any{"path": "/workspace/src/main.go", "edits": []any{map[string]any{"old_text": "func main() {}", "new_text": "func main() { println(1) }"}}}); err != nil || out != "edited /workspace/src/main.go" {
 		t.Fatalf("edit: %q %v", out, err)
 	}
 	if data, _ := os.ReadFile(filepath.Join(ws, "src/main.go")); !strings.Contains(string(data), "println(1)") {
 		t.Fatalf("file: %s", data)
 	}
+	// Each old_text matches the file as it was, so the first edit's new
+	// text does not change what the second one finds.
+	two := []any{
+		map[string]any{"old_text": "package main", "new_text": "package app"},
+		map[string]any{"old_text": "println(1)", "new_text": "println(\"package main\")"},
+	}
+	if out, err := call(t, tools["edit"], map[string]any{"path": "main.go", "edits": two}); err != nil || out != "made 2 edits to /workspace/src/main.go" {
+		t.Fatalf("edits: %q %v", out, err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(ws, "src/main.go")); string(data) != "package app\n\nfunc main() { println(\"package main\") }\n" {
+		t.Fatalf("file: %q", data)
+	}
+	one := func(old, new string) []any { return []any{map[string]any{"old_text": old, "new_text": new}} }
 	for _, c := range []struct {
 		tool  string
 		input map[string]any
 		want  string
 	}{
-		{"edit", map[string]any{"path": "main.go", "old_text": "nope", "new_text": "x"}, "old_text not found in /workspace/src/main.go"},
-		{"edit", map[string]any{"path": "main.go", "old_text": "main", "new_text": "x"}, "old_text occurs 2 times in /workspace/src/main.go"},
-		{"edit", map[string]any{"path": "gone.go", "old_text": "a", "new_text": "b"}, "open /workspace/src/gone.go: no such file or directory"},
+		{"edit", map[string]any{"path": "main.go", "edits": one("nope", "x")}, "old_text not found in /workspace/src/main.go"},
+		{"edit", map[string]any{"path": "main.go", "edits": one("main", "x")}, "old_text occurs 2 times in /workspace/src/main.go"},
+		{"edit", map[string]any{"path": "gone.go", "edits": one("a", "b")}, "open /workspace/src/gone.go: no such file or directory"},
+		{"edit", map[string]any{"path": "main.go", "edits": []any{}}, "edits is empty"},
+		{"edit", map[string]any{"path": "main.go", "edits": append(one("app", "x"), one("nope", "y")...)}, "edit 2 of 2: old_text not found in /workspace/src/main.go. No edit was made."},
+		{"edit", map[string]any{"path": "main.go", "edits": append(one("package app", "x"), one("app\n", "y")...)}, "edits 1 and 2 change overlapping text. No edit was made."},
 		{"write", map[string]any{"path": "/usr/x", "content": ""}, "open /usr/x: read-only file system"},
 	} {
 		if _, err := call(t, tools[c.tool], c.input); err == nil || err.Error() != c.want {
 			t.Errorf("%s %v: %v", c.tool, c.input, err)
 		}
+	}
+	if data, _ := os.ReadFile(filepath.Join(ws, "src/main.go")); !strings.HasPrefix(string(data), "package app\n") {
+		t.Fatalf("a failed edit changed the file: %q", data)
 	}
 }
 

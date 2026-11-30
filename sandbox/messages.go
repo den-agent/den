@@ -22,9 +22,41 @@ const msgStopped = "[killed: the user stopped the turn]"
 
 func msgWrote(n int, path string) string { return fmt.Sprintf("wrote %d bytes to %s", n, path) }
 
-func msgEdited(path string) string { return "edited " + path }
+func msgEdited(path string, n int, loose bool) string {
+	out := "edited " + path
+	if n > 1 {
+		out = fmt.Sprintf("made %d edits to %s", n, path)
+	}
+	if loose {
+		out += ". An old_text matched only once trailing spaces and typographic quotes, dashes and spaces were ignored, so check the result."
+	}
+	return out
+}
 
-const msgEmptyOld = "old_text is empty"
+const (
+	msgEmptyOld     = "old_text is empty"
+	msgNoEdits      = "edits is empty"
+	msgSameText     = "old_text and new_text are the same"
+	msgAlreadyThere = "new_text is already in the file, so this edit may have been made already."
+	msgClosestLines = "The lines most like old_text:"
+)
+
+func msgNoChange(path string) string {
+	return "the edits leave " + path + " as it was, so nothing was written"
+}
+
+// msgEditFailed is why edit i failed. With more than one edit it names
+// the edit and says that none was made.
+func msgEditFailed(i, n int, problem string) string {
+	if n == 1 {
+		return problem
+	}
+	return fmt.Sprintf("edit %d of %d: %s. No edit was made.", i+1, n, problem)
+}
+
+func msgEditsOverlap(i, j int) string {
+	return fmt.Sprintf("edits %d and %d change overlapping text. No edit was made.", i+1, j+1)
+}
 
 func msgOldNotFound(path string) string { return "old_text not found in " + path }
 

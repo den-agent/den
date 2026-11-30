@@ -71,7 +71,7 @@ func run(source string, args []string, stdin io.Reader, out io.Writer, c *http.C
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Tools of %s (%s help <tool> shows one). ? marks an optional field, → the shape of the result.\n", source, source)
+		fmt.Fprintf(out, "Tools of %s (%s help <tool> shows one). ? marks an optional field, [] a list, {} an object, =a|b its values, =1..50 its range; → the shape of the result.\n", source, source)
 		for _, t := range list {
 			fmt.Fprintln(out, tools.Line(t))
 		}

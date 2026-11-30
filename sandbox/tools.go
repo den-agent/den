@@ -3,10 +3,12 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/den-agent/harness"
+	"github.com/google/jsonschema-go/jsonschema"
 )
 
 const (
@@ -25,10 +27,22 @@ type writeInput struct {
 }
 
 type editInput struct {
-	Path    string `json:"path" jsonschema:"File path, absolute or relative to bash's current directory"`
-	OldText string `json:"old_text" jsonschema:"Text to replace, exactly as it is in the file, including whitespace; it must occur once"`
-	NewText string `json:"new_text" jsonschema:"Text to put in its place"`
+	Path  string    `json:"path" jsonschema:"File path, absolute or relative to bash's current directory"`
+	Edits []Replace `json:"edits" jsonschema:"The replacements, each matched against the file as it is before this call"`
 }
+
+// editSchema makes edits a plain array with at least one item; by
+// default a Go slice also accepts null.
+var editSchema = func() *jsonschema.ForOptions {
+	item, err := jsonschema.For[Replace](nil)
+	if err != nil {
+		panic(err)
+	}
+	one := 1
+	return &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+		reflect.TypeFor[[]Replace](): {Type: "array", Items: item, MinItems: &one},
+	}}
+}()
 
 // Tools returns the bash, write and edit tools, which run in this sandbox.
 func (s *Sandbox) Tools() []agent.Tool {
@@ -83,18 +97,19 @@ func (s *Sandbox) Tools() []agent.Tool {
 			return msgWrote(len(in.Content), r.Path), nil
 		})
 
-	edit := agent.NewTool("edit",
-		"Replace one piece of text in a file. old_text must match the file exactly and occur once; "+
-			"include enough of the lines around it to make it unique.",
+	edit := agent.NewToolWith(editSchema, "edit",
+		"Replace pieces of text in a file, in one call. Each old_text must match the file exactly and occur once in it; "+
+			"include enough of the lines around it to make it unique. Either all the edits are made, or none.",
 		func(ctx context.Context, in editInput) (string, error) {
-			r, err := s.do(ctx, request{Op: "edit", Path: in.Path, Old: in.OldText, New: in.NewText})
+			r, err := s.do(ctx, request{Op: "edit", Path: in.Path, Edits: in.Edits})
 			if err == nil && r.Err != "" {
 				err = errors.New(r.Err)
 			}
 			if err != nil {
 				return "", err
 			}
-			return msgEdited(r.Path), nil
+			return msgEdited(r.Path, len(in.Edits), r.Loose), nil
 		})
+	edit.Prepare = prepareEdit
 	return []agent.Tool{bash, write, edit}
 }

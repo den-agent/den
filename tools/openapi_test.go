@@ -122,7 +122,7 @@ func TestOpenAPISource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 2 || Line(list[0]) != "getPet petId fields? → {id, parent?, tag?}: Get one pet." || Line(list[1]) != "updatePet petId age? name? → {approval_id?}: [approval] Change a pet." {
+	if len(list) != 2 || Line(list[0]) != "getPet petId fields?[] → {id, parent?, tag?}: Get one pet." || Line(list[1]) != "updatePet petId age?=1.. name? → {approval_id?}: [approval] Change a pet." {
 		t.Fatalf("tools %q / %q", Line(list[0]), Line(list[1]))
 	}
 	if _, err := h.Call(context.Background(), "updatePet", json.RawMessage(`{"petId": 7, "name": "Rex"}`)); err != nil || got != `PATCH /pets/7 {"name":"Rex"}` {

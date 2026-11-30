@@ -20,19 +20,26 @@ type setup struct {
 }
 
 type request struct {
-	Op      string `json:"op"` // run, write, edit
-	Name    string `json:"name,omitempty"`
-	Command string `json:"command,omitempty"`
-	Timeout int64  `json:"timeout_ms,omitempty"`
-	Path    string `json:"path,omitempty"`
-	Content string `json:"content,omitempty"`
-	Old     string `json:"old,omitempty"`
-	New     string `json:"new,omitempty"`
+	Op      string    `json:"op"` // run, write, edit
+	Name    string    `json:"name,omitempty"`
+	Command string    `json:"command,omitempty"`
+	Timeout int64     `json:"timeout_ms,omitempty"`
+	Path    string    `json:"path,omitempty"`
+	Content string    `json:"content,omitempty"`
+	Edits   []Replace `json:"edits,omitempty"`
+}
+
+// Replace is one of an edit's replacements.
+type Replace struct {
+	Old string `json:"old_text" jsonschema:"Text to replace, exactly as it is in the file, including whitespace; it must occur once"`
+	New string `json:"new_text" jsonschema:"Text to put in its place"`
 }
 
 type reply struct {
 	Ready bool   `json:"ready,omitempty"`
 	Err   string `json:"err,omitempty"` // the op failed; this is shown to the model
+	// edit: an old text matched only loosely (see locate)
+	Loose bool `json:"loose,omitempty"`
 	// run
 	Output   string `json:"output,omitempty"` // the whole output, if it fits in MaxInline
 	Saved    string `json:"saved,omitempty"`  // otherwise, where it was saved; see also size, lines, head and tail

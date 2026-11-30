@@ -14,7 +14,11 @@ func harness(c *Config) string {
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	p("<harness>")
-	p("You work in a Linux sandbox through three tools: bash, write and edit.")
+	if len(c.Tools) == 1 {
+		p("You work in a Linux sandbox through one tool: bash.")
+	} else {
+		p("You work in a Linux sandbox through %d tools: %s and %s.", len(c.Tools), strings.Join(c.Tools[:len(c.Tools)-1], ", "), c.Tools[len(c.Tools)-1])
+	}
 	p("")
 	p("Workspace")
 	p("- /workspace belongs to this conversation. What you leave there is still there in later turns. A workspace that no turn has used for %d days is deleted, so a file from an earlier turn can be gone.", c.ExpireDays)

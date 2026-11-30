@@ -303,19 +303,21 @@ func (a *Agent) runTool(ctx context.Context, call ToolCall) (out string, isErr b
 	if !ok {
 		return msgUnknownTool(call.Name, a.names), true, ""
 	}
-	input := call.Input
-	if strings.TrimSpace(input) == "" {
-		input = "{}"
-	}
-	if problem := check(a.schemas[call.Name], input); problem != "" {
-		return msgInvalidInput(call.Name, problem), true, ""
-	}
-
 	defer func() {
 		if r := recover(); r != nil {
 			out, isErr, detail = msgPanic(r), true, fmt.Sprintf("panic: %v\n%s", r, debug.Stack())
 		}
 	}()
+	input := call.Input
+	if strings.TrimSpace(input) == "" {
+		input = "{}"
+	}
+	if t.Prepare != nil {
+		input = t.Prepare(input)
+	}
+	if problem := check(a.schemas[call.Name], input); problem != "" {
+		return msgInvalidInput(call.Name, problem), true, ""
+	}
 	result, err := t.Run(context.WithValue(ctx, callIDKey{}, call.ID), input)
 	switch {
 	case err != nil:

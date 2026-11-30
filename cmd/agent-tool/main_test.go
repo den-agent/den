@@ -102,7 +102,7 @@ func TestListAndHelp(t *testing.T) {
 	if err := run("shopnexus", nil, nil, &out, c); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(out.String(), "listOrders status? limit? paid? ids? → {orders[]?}: List orders.\n") {
+	if !strings.HasSuffix(out.String(), "listOrders status? limit? paid? ids?[] → {orders[]?}: List orders.\n") {
 		t.Fatalf("list:\n%s", out.String())
 	}
 	out.Reset()

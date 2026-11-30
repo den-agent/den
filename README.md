@@ -70,6 +70,8 @@ is bubblewrap. Context compaction and MCP sources are not built yet; the
   settings and deployment
 - [examples/shopnexus.md](examples/shopnexus.md): a real deployment, with
   the code on both sides
+- [docs/runs.md](docs/runs.md): the changes measured with the eval, and
+  every run
 
 To work on den: `go test -race ./...` (needs bwrap).
 

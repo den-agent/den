@@ -44,5 +44,5 @@ What den should have, as an open-source harness with ShopNexus as its first user
 ## Eval
 
 - [x] Real-model scenarios with pass rates per model
-- [ ] Run after every change to what the model reads (last run 2026-11-30: `tool_call_from_list` fails, see ARCHITECTURE.md)
+- [ ] Run after every change to what the model reads (last run 2026-11-30: all pass on two models)
 - [ ] Checks that accept every correct wording

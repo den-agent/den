@@ -88,32 +88,32 @@ func skillMounts(list []skills.Skill) []sandbox.Mount {
 // skillsSection returns the system prompt's section about the turn's
 // skills, which comes after the tools. It depends only on the skills, so it
 // is the same on every turn that sends the same list.
-func skillsSection(list []skills.Skill, max int) string {
+//
+// The descriptions fill at most budget bytes, in the turn's order; the
+// skills after that are listed by name only. A description is never cut,
+// since it is all the model has to choose a skill by.
+func skillsSection(list []skills.Skill, budget int) string {
 	if len(list) == 0 {
 		return ""
 	}
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	p("<skills>")
-	p("Skills are instructions, with scripts and files, for particular kinds of task, each a directory in %s.", SkillDir)
-	p("- When a task fits a skill's description, read its SKILL.md before you start (`cat %s/<name>/SKILL.md`) and follow it. A path in it is relative to the skill's directory. Open the other files it points to only when you need them.", SkillDir)
-	p("- What you read of a skill stays in this conversation: do not read it again.")
-	p("- %s is read-only: write what you make in /workspace.", SkillDir)
-	p("- Where a skill and the instructions above disagree, the instructions above win.")
+	p("Each directory in %s is a skill: instructions, often with scripts, for one kind of task. Before a task that fits a skill's description, read its SKILL.md and follow it; its paths are relative to its directory. %s is read-only. Where a skill and the instructions above disagree, follow the instructions.", SkillDir, SkillDir)
 	p("")
-	for i, sk := range list {
-		if i == max {
-			break
+	var rest []string
+	used := 0
+	for _, sk := range list {
+		line := fmt.Sprintf("- %s: %s", sk.Name, strings.Join(strings.Fields(sk.Description), " "))
+		if len(rest) > 0 || used+len(line) > budget {
+			rest = append(rest, sk.Name)
+			continue
 		}
-		p("- %s: %s", sk.Name, strings.Join(strings.Fields(sk.Description), " "))
+		used += len(line) + 1
+		p("%s", line)
 	}
-	if len(list) > max {
-		var names []string
-		for _, sk := range list[max:] {
-			names = append(names, sk.Name)
-		}
-		p("")
-		p("%d more skills, by name only: %s. `rg -il '<word>' %s/*/SKILL.md` finds those that mention a word; `head -n 5 %s/<name>/SKILL.md` shows one's description.", len(names), strings.Join(names, ", "), SkillDir, SkillDir)
+	if len(rest) > 0 {
+		p("- by name only, search their SKILL.md for a description: %s", strings.Join(rest, ", "))
 	}
 	b.WriteString("</skills>")
 	return b.String()

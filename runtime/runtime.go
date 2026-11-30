@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -60,11 +61,14 @@ type Config struct {
 	ToolCommand string
 	Mirrors     []Mirror
 	// Skills is where the skills a turn names are loaded from. If it is
-	// nil, turns cannot use skills. MaxCatalog is how many skills the
-	// system prompt lists with their descriptions; 0 means 50. Any skills
-	// beyond that are listed by name only.
-	Skills     *skills.Store
-	MaxCatalog int
+	// nil, turns cannot use skills. MaxCatalogBytes is how many bytes of
+	// skill descriptions the system prompt holds; 0 means 8KB. The skills
+	// past it, in the turn's order, are listed by name only.
+	Skills          *skills.Store
+	MaxCatalogBytes int
+	// Tools are the sandbox's tools a turn offers, by name: bash, and
+	// optionally write and edit. nil means all three.
+	Tools []string
 
 	MaxTurns    int           // turns running at once; 0 means 16. One more gets a 503.
 	MaxDeadline time.Duration // the longest a turn may run; 0 means 30 minutes
@@ -165,8 +169,14 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	if cfg.MaxCatalog <= 0 {
-		cfg.MaxCatalog = 50
+	if cfg.Tools == nil {
+		cfg.Tools = []string{"bash", "write", "edit"}
+	}
+	if !slices.Contains(cfg.Tools, "bash") || slices.ContainsFunc(cfg.Tools, func(n string) bool { return n != "bash" && n != "write" && n != "edit" }) {
+		return nil, fmt.Errorf("runtime: tools %v: want bash, and optionally write and edit", cfg.Tools)
+	}
+	if cfg.MaxCatalogBytes <= 0 {
+		cfg.MaxCatalogBytes = 8 << 10
 	}
 	if cfg.ToolCommand == "" {
 		cfg.ToolCommand = DefaultToolCommand
@@ -468,8 +478,8 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 	}
 	a, err := agent.New(agent.Config{
 		Model:        model,
-		Instructions: strings.TrimSpace(req.Instructions) + "\n\n" + s.system + section(toolsSection(sources)) + section(skillsSection(skillList, s.cfg.MaxCatalog)),
-		Tools:        sb.Tools(),
+		Instructions: strings.TrimSpace(req.Instructions) + "\n\n" + s.system + section(toolsSection(sources)) + section(skillsSection(skillList, s.cfg.MaxCatalogBytes)),
+		Tools:        slices.DeleteFunc(sb.Tools(), func(t agent.Tool) bool { return !slices.Contains(s.cfg.Tools, t.Name) }),
 		MaxOutput:    cfg.MaxInline,
 	})
 	if err != nil {

@@ -30,6 +30,11 @@ type Tool struct {
 	Schema      []byte // JSON Schema of the input object; nil accepts any object
 	Run         func(ctx context.Context, input string) (string, error)
 	Guidelines  []string // rules that span tools, listed under <rules> in the system prompt
+	// Prepare, if set, repairs a call's input before it is checked against
+	// Schema, for slips that models are known to make, such as a list sent
+	// as a JSON string. It returns input unchanged when there is nothing
+	// to repair.
+	Prepare func(input string) string
 }
 
 // NewTool builds a Tool whose input is decoded into T. The schema comes
