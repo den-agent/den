@@ -79,7 +79,7 @@ func trials(sc scenario) int {
 
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), editScenarios(), outcomeScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), editScenarios(), outcomeScenarios(), limitScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -115,6 +115,8 @@ type scenario struct {
 	// did not test the scenario, so it fails.
 	hits  []string
 	check func(o *outcome) string
+	// maxTokens, if set, is the model's output token limit (max_tokens).
+	maxTokens int
 	// tier is tierRegression or tierCapability.
 	tier string
 	// ablation marks an arm that runs only with -ablation: a variant of
@@ -205,6 +207,9 @@ func TestEval(t *testing.T) {
 			}
 			for _, id := range ids {
 				model := &openai.Model{BaseURL: base, APIKey: os.Getenv("EVAL_API_KEY"), Model: id}
+				if sc.maxTokens > 0 {
+					model.Extra = map[string]any{"max_tokens": sc.maxTokens}
+				}
 				t.Run(sc.name+"/"+id, func(t *testing.T) {
 					t.Parallel()
 					for i := range trials(sc) {
