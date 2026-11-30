@@ -71,7 +71,7 @@ func (s *Sandbox) Tools() []agent.Tool {
 			}
 			var b strings.Builder
 			if r.Saved != "" {
-				b.WriteString(agent.SavedOutput(r.Saved, r.Size, r.Lines, r.Head, r.Tail))
+				b.WriteString(agent.SavedOutput(r.Saved, r.Size, r.Kept, r.Lines, r.Head, r.Tail))
 			} else {
 				b.WriteString(strings.TrimSuffix(r.Output, "\n"))
 			}

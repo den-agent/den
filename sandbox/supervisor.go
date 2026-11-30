@@ -101,19 +101,27 @@ func run(req request, maxInline int) (reply, error) {
 		return reply{}, err
 	}
 	path := outPath(req.Name)
-	// The command's stdout and stderr go straight to one file, in order.
-	// With a pipe, Wait would also wait for any background process the
-	// command starts. With a file, Wait returns as soon as bash exits.
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|os.O_EXCL, 0o644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_EXCL, 0o644)
 	if err != nil {
+		return reply{}, err
+	}
+	defer f.Close()
+	// The command's stdout and stderr go to one pipe, in order, which is
+	// read here. A pipe given as an *os.File lets Wait return as soon as
+	// bash exits, even if a background process still holds it.
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		os.Remove(path)
 		return reply{}, err
 	}
 	cmd := exec.Command("bash", "--noprofile", "--norc", "-c", prelude)
 	cmd.Dir = Workspace
-	cmd.Stdout, cmd.Stderr = f, f
+	cmd.Stdout, cmd.Stderr = pw, pw
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // own process group, so a timeout also kills its children
-	if err := cmd.Start(); err != nil {
-		f.Close()
+	err = cmd.Start()
+	pw.Close()
+	if err != nil {
+		pr.Close()
 		os.Remove(path)
 		return reply{}, err
 	}
@@ -122,9 +130,30 @@ func run(req request, maxInline int) (reply, error) {
 		timedOut.Store(true)
 		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	})
-	err = cmd.Wait()
-	timer.Stop()
-	f.Close()
+	exited := make(chan error, 1)
+	go func() {
+		err := cmd.Wait()
+		timer.Stop()
+		// Once bash is gone, what it wrote is in the pipe, at most the
+		// pipe's capacity. Reading stops after that, or 200ms later.
+		pr.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+		exited <- err
+	}()
+	out := capture{file: f, max: maxSaved}
+	readErr := out.read(pr, exited)
+	err = <-exited
+	if readErr != nil {
+		pr.Close()
+		os.Remove(path)
+		return reply{}, readErr
+	}
+	// A background process may go on writing: what it writes is dropped,
+	// as the harness section says, until it exits or the sandbox closes.
+	go func() {
+		pr.SetReadDeadline(time.Time{})
+		io.Copy(io.Discard, pr)
+		pr.Close()
+	}()
 
 	rep := reply{TimedOut: timedOut.Load()}
 	var exitErr *exec.ExitError
@@ -134,66 +163,103 @@ func run(req request, maxInline int) (reply, error) {
 	case err != nil:
 		return reply{}, err
 	}
-	return rep, describe(path, maxInline, &rep)
+	return rep, out.describe(path, maxInline, &rep)
+}
+
+// maxSaved is the most of a command's output its file keeps. The rest is
+// counted, and its end shown, but not stored.
+const maxSaved = 64 << 20
+
+// pipeCapacity is what a pipe holds unread: Linux's default.
+const pipeCapacity = 64 << 10
+
+const chunk = 8 << 10 // the most of each end of a long output that is shown
+
+// capture is a command's output as it is read: the first max bytes go to
+// file; all of it is counted; its last chunk is kept.
+type capture struct {
+	file     *os.File
+	max      int
+	size     int
+	lines    int
+	last     byte
+	tail     []byte
+	writeErr error
+}
+
+// read copies r until it ends, or, once bash has exited, until what bash
+// wrote is read: at most pipeCapacity more bytes, or until the deadline
+// that exiting set.
+func (c *capture) read(r *os.File, exited <-chan error) error {
+	buf := make([]byte, 32<<10)
+	left := -1 // once bash has exited, how much more to read
+	for {
+		if left < 0 && len(exited) > 0 {
+			left = pipeCapacity
+		}
+		if left == 0 {
+			return c.writeErr
+		}
+		p := buf
+		if left > 0 {
+			p = buf[:min(len(buf), left)]
+		}
+		n, err := r.Read(p)
+		c.add(p[:n])
+		if left > 0 {
+			left -= n
+		}
+		if err == io.EOF || errors.Is(err, os.ErrDeadlineExceeded) {
+			return c.writeErr
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func (c *capture) add(p []byte) {
+	if len(p) == 0 {
+		return
+	}
+	if room := c.max - c.size; room > 0 && c.writeErr == nil {
+		_, c.writeErr = c.file.Write(p[:min(len(p), room)])
+	}
+	c.size += len(p)
+	c.lines += bytes.Count(p, []byte{'\n'})
+	c.last = p[len(p)-1]
+	c.tail = append(c.tail, p[max(0, len(p)-chunk):]...)
+	if len(c.tail) > chunk {
+		c.tail = c.tail[len(c.tail)-chunk:]
+	}
 }
 
 // describe fills in the command's output in rep. If the output fits in
 // maxInline, rep gets all of it and the file is removed. Otherwise the file
 // is kept and rep says where it is, with an excerpt.
-func describe(path string, maxInline int, rep *reply) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	// A background process the command started may still write to the
-	// file, so only the size it had when the command ended is read.
-	size := int(info.Size())
-	if size <= maxInline {
-		data, err := io.ReadAll(io.NewSectionReader(f, 0, int64(size)))
-		if err != nil {
+func (c *capture) describe(path string, maxInline int, rep *reply) error {
+	if c.size <= maxInline {
+		data := make([]byte, c.size)
+		if _, err := c.file.ReadAt(data, 0); err != nil && err != io.EOF {
 			return err
 		}
 		rep.Output = string(data)
 		return os.Remove(path)
 	}
-	const chunk = 8 << 10
-	lines := 0
-	buf := make([]byte, 64<<10)
-	var start, end []byte
-	r := io.NewSectionReader(f, 0, int64(size))
-	for {
-		n, err := r.Read(buf)
-		lines += bytes.Count(buf[:n], []byte{'\n'})
-		if len(start) < chunk {
-			start = append(start, buf[:min(n, chunk-len(start))]...)
-		}
-		end = append(end, buf[:n]...)
-		if len(end) > chunk {
-			end = end[len(end)-chunk:]
-		}
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return err
-		}
-	}
-	if size > 0 && !bytes.HasSuffix(end, []byte{'\n'}) {
+	lines := c.lines
+	if c.last != '\n' {
 		lines++
 	}
-	tailFrom := ""
-	if size > 2*chunk {
-		tailFrom = string(end)
-	} else {
-		start, _ = io.ReadAll(io.NewSectionReader(f, 0, int64(size)))
+	head := make([]byte, min(c.size, 2*chunk))
+	if _, err := c.file.ReadAt(head, 0); err != nil && err != io.EOF {
+		return err
 	}
-	rep.Saved, rep.Size, rep.Lines = path, size, lines
-	rep.Head, rep.Tail = agent.Excerpt(string(start), tailFrom)
+	tail := ""
+	if c.size > 2*chunk {
+		head, tail = head[:chunk], string(c.tail)
+	}
+	rep.Saved, rep.Size, rep.Kept, rep.Lines = path, c.size, min(c.size, c.max), lines
+	rep.Head, rep.Tail = agent.Excerpt(string(head), tail)
 	return nil
 }
 

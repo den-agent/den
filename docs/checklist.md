@@ -37,8 +37,8 @@ What den should have, as an open-source harness with ShopNexus as its first user
 
 - [x] No secrets and no network in the sandbox; package proxy with a cooldown
 - [ ] Secrets as placeholders, swapped by an egress proxy bound to a host (waits on a real key detector)
-
-- [ ] A disk quota for the workspace and /tmp: until then, a background process that writes to its command's stdout (`yes &`) grows a file until the turn ends
+- [x] A command's saved output capped at 64MB; what a background process prints after its command ends is dropped
+- [ ] A disk quota for the workspace and /tmp during a turn (the size limit is checked only when the workspace is saved)
 ## Operations
 
 - [ ] Per-call attribution (user, org, department) sent to the gateway

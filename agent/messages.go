@@ -35,11 +35,15 @@ func withContext(context, content string) string {
 // SavedOutput is what the model sees instead of an output that is too long
 // to show. It says where the full output was saved and how big it is, and
 // shows its first and last lines (the end matters because that is usually
-// where a failure shows up). head and tail may be empty, and they should
-// not overlap.
-func SavedOutput(path string, size, lines int, head, tail string) string {
+// where a failure shows up). kept is how much of it the file holds. head
+// and tail may be empty, and they should not overlap.
+func SavedOutput(path string, size, kept, lines int, head, tail string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "[output is %s, %d lines: saved to %s]\n", kb(size), lines, path)
+	if kept < size {
+		fmt.Fprintf(&b, "[output is %s, %d lines: its first %s saved to %s]\n", kb(size), lines, kb(kept), path)
+	} else {
+		fmt.Fprintf(&b, "[output is %s, %d lines: saved to %s]\n", kb(size), lines, path)
+	}
 	if head != "" {
 		b.WriteString(strings.TrimSuffix(head, "\n"))
 		b.WriteString("\n")

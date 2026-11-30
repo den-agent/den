@@ -44,6 +44,7 @@ type reply struct {
 	Output   string `json:"output,omitempty"` // the whole output, if it fits in MaxInline
 	Saved    string `json:"saved,omitempty"`  // otherwise, where it was saved; see also size, lines, head and tail
 	Size     int    `json:"size,omitempty"`
+	Kept     int    `json:"kept,omitempty"` // how much of it the file holds`
 	Lines    int    `json:"lines,omitempty"`
 	Head     string `json:"head,omitempty"`
 	Tail     string `json:"tail,omitempty"`

@@ -123,6 +123,21 @@ func TestBackgroundWriter(t *testing.T) {
 	}
 }
 
+// A command that prints without end until its timeout fills its file only
+// up to maxSaved, and is still counted to the end.
+func TestOutputCap(t *testing.T) {
+	ws := t.TempDir()
+	_, tools := start(t, Config{Workspace: ws})
+	out, _ := call(t, tools["bash"], map[string]any{"command": "yes", "timeout": 2})
+	if !strings.Contains(out, "lines: its first 65536KB saved to /workspace/.agent/out/") || !strings.HasSuffix(out, "[killed after 2s: the command's timeout]") {
+		t.Fatalf("got %.300q", out)
+	}
+	names, _ := filepath.Glob(filepath.Join(ws, ".agent/out/*"))
+	if info, err := os.Stat(names[0]); err != nil || info.Size() != maxSaved {
+		t.Fatalf("saved file: %v %v", info, err)
+	}
+}
+
 func TestBackgroundAndTimeout(t *testing.T) {
 	_, tools := start(t, Config{})
 	// A background server keeps running between commands.

@@ -330,7 +330,7 @@ func (a *Agent) runTool(ctx context.Context, call ToolCall) (out string, isErr b
 			return Redact(err.Error()), true, ""
 		}
 		head, tail := Excerpt(result, "")
-		return SavedOutput(path, len(result), strings.Count(result, "\n")+1, head, tail), false, ""
+		return SavedOutput(path, len(result), len(result), strings.Count(result, "\n")+1, head, tail), false, ""
 	}
 	return result, false, ""
 }
