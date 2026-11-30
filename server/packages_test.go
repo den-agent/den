@@ -25,7 +25,7 @@ func TestPackages(t *testing.T) {
 		"$ mkdir -p /tmp/gm && cd /tmp/gm && go mod init x 2>/dev/null; go mod download -json golang.org/x/text@v0.20.0 | jq -r .Version",
 		"done",
 	}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Mirrors: []Mirror{PackageProxy(upstream)}})
+	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, PackageProxy: upstream})
 	if err != nil {
 		t.Fatal(err)
 	}

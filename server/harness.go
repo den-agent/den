@@ -42,7 +42,7 @@ func harness(c *Config, tools []string) string {
 	p("- When you run a command again and already know its output, filter it to what you need, and keep errors and warnings in: `... | rg -i 'error|warn|fail|<what you need>'`.")
 	p("")
 	p("Tools in the sandbox: bash, coreutils, rg, jq, fzf, git, curl, python3, node, npm, go.")
-	if len(c.Mirrors) > 0 {
+	if c.PackageProxy != "" {
 		p("There is no internet. pip, npm and go install packages from a package proxy that is already set up. It carries no version published in the last 7 days, so a recent version failing to install is not a problem in your code: use an older one.")
 	} else {
 		p("There is no internet, and no package registry.")

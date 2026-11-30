@@ -13,10 +13,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -66,7 +68,12 @@ type Config struct {
 	// ToolCommand is the path of agent-tool in the sandbox. "" means
 	// DefaultToolCommand.
 	ToolCommand string
-	Mirrors     []Mirror
+	// PackageProxy is the host:port of a git-pkgs/proxy, which serves npm,
+	// PyPI and Go modules from one address and holds back versions newer
+	// than its cooldown. The sandbox reaches it at 127.0.0.1:4873, which
+	// must be its base_url, since the proxy writes that address into the
+	// download URLs it returns. "" means no package installs.
+	PackageProxy string
 	// Skills is where the skills a turn names are loaded from. If it is
 	// nil, turns cannot use skills. MaxCatalogBytes is how many bytes of
 	// skill descriptions the system prompt holds; 0 means 8KB. The skills
@@ -80,37 +87,24 @@ type Config struct {
 	Log         *slog.Logger
 }
 
-// Mirror is a package registry that the sandbox reaches at
-// 127.0.0.1:Port.
-type Mirror struct {
-	Name     string            // used as a file name: the socket is <Name>.sock
-	Port     int               // the port inside the sandbox
-	Upstream string            // host:port the runtime connects to
-	Env      map[string]string // variables that point the package manager at it, such as npm_config_registry
+// packageProxyPort is the port the sandbox reaches the package proxy on,
+// and packageEnv points pip, npm and go at it.
+const packageProxyPort = 4873
+
+var packageEnv = map[string]string{
+	"npm_config_registry": "http://127.0.0.1:4873/npm/",
+	"PIP_INDEX_URL":       "http://127.0.0.1:4873/pypi/simple/",
+	"PIP_TRUSTED_HOST":    "127.0.0.1",
+	"GOPROXY":             "http://127.0.0.1:4873/go",
 }
 
-// PackageProxyPort is the port the sandbox reaches the package proxy on.
-const PackageProxyPort = 4873
-
-// PackageProxy returns a Mirror for a git-pkgs/proxy at upstream
-// (host:port). The proxy serves npm, PyPI and Go modules from one address
-// and holds back versions newer than its cooldown. Its base_url must be set
-// to http://127.0.0.1:4873, the address the sandbox uses for it, because
-// the proxy writes that address into the download URLs it returns.
-func PackageProxy(upstream string) Mirror {
-	base := fmt.Sprintf("http://127.0.0.1:%d", PackageProxyPort)
-	return Mirror{Name: "packages", Port: PackageProxyPort, Upstream: upstream, Env: map[string]string{
-		"npm_config_registry": base + "/npm/",
-		"PIP_INDEX_URL":       base + "/pypi/simple/",
-		"PIP_TRUSTED_HOST":    "127.0.0.1",
-		"GOPROXY":             base + "/go",
-	}}
-}
+const packageSocket = "packages.sock"
 
 // Server is the runtime's HTTP handler.
 type Server struct {
 	cfg    Config
 	system map[string]string // the harness section, by profile
+	mux    *http.ServeMux
 	slots  chan struct{}
 
 	mu       sync.Mutex
@@ -199,11 +193,9 @@ func New(cfg Config) (*Server, error) {
 		env[k] = v
 	}
 	var forwards []sandbox.Forward
-	for _, m := range cfg.Mirrors {
-		forwards = append(forwards, sandbox.Forward{Port: m.Port, Socket: m.Name + ".sock"})
-		for k, v := range m.Env {
-			env[k] = v
-		}
+	if cfg.PackageProxy != "" {
+		forwards = append(forwards, sandbox.Forward{Port: packageProxyPort, Socket: packageSocket})
+		maps.Copy(env, packageEnv)
 	}
 	commands := map[string]string{}
 	for k, v := range cfg.Sandbox.Commands {
@@ -216,6 +208,7 @@ func New(cfg Config) (*Server, error) {
 		}
 	}
 	s.cfg.Sandbox.Env, s.cfg.Sandbox.Forwards, s.cfg.Sandbox.Commands = env, forwards, commands
+	s.mux = s.routes()
 	s.system = map[string]string{}
 	for key := range s.cfg.Profiles {
 		s.system[key] = harness(&s.cfg, profile(s.cfg.Profiles, key).Tools)
@@ -261,27 +254,31 @@ type ControlRequest struct {
 }
 
 // ServeHTTP serves POST /v1/turns, the turn controls and /healthz.
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/healthz" {
-		w.Write([]byte("ok"))
-		return
-	}
-	if s.cfg.Key != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.cfg.Key)) != 1 {
-		httpError(w, http.StatusUnauthorized, "bad key")
-		return
-	}
-	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/turns"), "/")
-	switch {
-	case r.Method != http.MethodPost:
-		http.NotFound(w, r)
-	case len(parts) == 1 && parts[0] == "":
-		s.turn(w, r)
-	case len(parts) == 3 && parts[0] == "" && parts[1] != "":
-		s.control(w, r, parts[1], parts[2])
-	default:
-		http.NotFound(w, r)
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
+
+func (s *Server) routes() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
+	mux.HandleFunc("POST /v1/turns", s.authorized(s.turn))
+	mux.HandleFunc("POST /v1/turns/{conversation}/{action}", s.authorized(func(w http.ResponseWriter, r *http.Request) {
+		s.control(w, r, r.PathValue("conversation"), r.PathValue("action"))
+	}))
+	return mux
+}
+
+func (s *Server) authorized(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.cfg.Key != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.cfg.Key)) != 1 {
+			httpError(w, http.StatusUnauthorized, "bad key")
+			return
+		}
+		h(w, r)
 	}
 }
+
+// ConversationID is the form a conversation's ID must have: it names the
+// workspace's directory and object.
+var ConversationID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 // control pauses, stops or steers the turn running in a conversation.
 // A pause takes effect once the running tool calls finish. A stop takes
@@ -340,7 +337,11 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "body: "+err.Error())
 		return
 	}
+	skillProblem := s.checkSkills(req.Skills)
 	switch {
+	case !ConversationID.MatchString(req.ConversationID):
+		httpError(w, http.StatusBadRequest, "conversation_id must be 1 to 128 letters, digits, _ or -")
+		return
 	case strings.TrimSpace(req.Instructions) == "":
 		httpError(w, http.StatusBadRequest, "instructions are empty")
 		return
@@ -350,8 +351,8 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	case req.Token == "" && s.needsToken():
 		httpError(w, http.StatusBadRequest, "token is empty")
 		return
-	case s.checkSkills(req.Skills) != "":
-		httpError(w, http.StatusBadRequest, s.checkSkills(req.Skills))
+	case skillProblem != "":
+		httpError(w, http.StatusBadRequest, skillProblem)
 		return
 	case s.cfg.Model == nil && req.Model == "":
 		httpError(w, http.StatusBadRequest, "model is empty, and the runtime has no default")
@@ -501,10 +502,10 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 		}
 		closers = append(closers, c)
 	}
-	for _, m := range s.cfg.Mirrors {
-		c, err := egress(filepath.Join(sockets, m.Name+".sock"), m.Upstream, log.With("mirror", m.Name))
+	if s.cfg.PackageProxy != "" {
+		c, err := egress(filepath.Join(sockets, packageSocket), s.cfg.PackageProxy, log.With("egress", "packages"))
 		if err != nil {
-			return TurnResult{Error: "mirror " + m.Name + ": " + err.Error()}
+			return TurnResult{Error: "package proxy: " + err.Error()}
 		}
 		closers = append(closers, c)
 	}

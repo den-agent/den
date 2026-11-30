@@ -244,7 +244,7 @@ func (b broker) url(parts ...string) string {
 }
 
 func (b broker) tools() ([]source.Tool, error) {
-	data, err := b.do(http.MethodGet, b.url(), nil)
+	data, _, err := b.send(http.MethodGet, b.url(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -273,11 +273,6 @@ func (b broker) tool(name string) (source.Tool, error) {
 func (b broker) call(tool string, input []byte) ([]byte, bool, error) {
 	data, h, err := b.send(http.MethodPost, b.url(tool), input)
 	return data, h.Get("Agent-Pending") == "true", err
-}
-
-func (b broker) do(method, u string, body []byte) ([]byte, error) {
-	data, _, err := b.send(method, u, body)
-	return data, err
 }
 
 func (b broker) send(method, u string, body []byte) ([]byte, http.Header, error) {

@@ -130,10 +130,6 @@ func run(log *slog.Logger) error {
 	if ro := os.Getenv("SANDBOX_READ_ONLY"); ro != "" {
 		sb.ReadOnly = strings.Split(ro, ":")
 	}
-	var ms []server.Mirror
-	if up := os.Getenv("PACKAGE_PROXY"); up != "" {
-		ms = append(ms, server.PackageProxy(up))
-	}
 	var skillStore *skills.Store
 	if b, d := os.Getenv("SKILLS_BUCKET"), os.Getenv("SKILLS_DIR"); b != "" || d != "" {
 		skillStore = &skills.Store{Cache: env("SKILLS_CACHE", "/var/lib/agent/skills"), MaxSize: skillBytes, MaxUnpacked: skillUnpacked, MaxEntries: skillEntries}
@@ -184,7 +180,7 @@ func run(log *slog.Logger) error {
 		Sandbox:         sb,
 		Key:             key,
 		Sources:         sources,
-		Mirrors:         ms,
+		PackageProxy:    os.Getenv("PACKAGE_PROXY"),
 		Skills:          skillStore,
 		MaxCatalogBytes: maxCatalog,
 		MaxTurns:        maxTurns,

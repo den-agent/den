@@ -1,6 +1,7 @@
 package source
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -149,7 +150,7 @@ func TestHTTPStatus(t *testing.T) {
 		}
 		res, err := o.Call(context.Background(), "x", json.RawMessage(`{}`))
 		srv.Close()
-		if fmt.Sprint(err) != cmpOr(want.err, "<nil>") || res.Pending != want.pending {
+		if fmt.Sprint(err) != cmp.Or(want.err, "<nil>") || res.Pending != want.pending {
 			t.Errorf("%d: pending %v, error %v; want %+v", code, res.Pending, err, want)
 		}
 	}

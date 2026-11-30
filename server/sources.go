@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -193,7 +194,7 @@ func toolBroker(path string, sources []*opened, log *slog.Logger) (func(), error
 			return
 		}
 		if sch := o.outputs[t.Name]; sch != nil && !result.Pending {
-			if problem := sch.CheckValue(cmpOr(strings.TrimSpace(string(result.JSON)), "null")); problem != "" {
+			if problem := sch.CheckValue(cmp.Or(strings.TrimSpace(string(result.JSON)), "null")); problem != "" {
 				log.Warn("tool", "source", o.name, "tool", name, "output_schema", problem, "took", took)
 				http.Error(w, msgBadOutput(o.name, name, problem), http.StatusBadGateway)
 				return
@@ -213,13 +214,6 @@ func toolBroker(path string, sources []*opened, log *slog.Logger) (func(), error
 		}
 	}()
 	return func() { srv.Close() }, nil
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // toolsSection returns the system prompt's section about the turn's tools,
@@ -266,9 +260,9 @@ func example(sources []*opened) (cmd, tool, field string) {
 	cmd, tool, field = sources[0].name, "<tool>", "field"
 	for _, o := range sources {
 		for _, t := range o.tools {
-			for _, f := range source.Fields(t.InputSchema) {
-				if !strings.HasSuffix(f, "?") {
-					return o.name, t.Name, f
+			for _, f := range source.FieldsOf(t.InputSchema) {
+				if f.Required {
+					return o.name, t.Name, f.Name
 				}
 			}
 		}

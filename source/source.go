@@ -15,6 +15,7 @@ package source
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -160,20 +161,6 @@ func hint(schema json.RawMessage) string {
 	return "=" + num(lo) + ".." + num(hi)
 }
 
-// Fields returns the names of the top-level properties of an object
-// schema, in order, with ? after each optional one.
-func Fields(schema json.RawMessage) []string {
-	var out []string
-	for _, f := range FieldsOf(schema) {
-		if f.Required {
-			out = append(out, f.Name)
-		} else {
-			out = append(out, f.Name+"?")
-		}
-	}
-	return out
-}
-
 // Field is a top-level property of an object schema. Type is its JSON
 // Schema type, or "" if the schema gives none. For a type list such as
 // ["string","null"], Type is the first entry that is not null.
@@ -207,7 +194,7 @@ func Shape(schema json.RawMessage) string {
 	case o.typ == "array":
 		return "[]"
 	case len(o.props) == 0:
-		return cmpOr(o.typ, "any")
+		return cmp.Or(o.typ, "any")
 	}
 	var parts []string
 	for _, p := range o.props {
@@ -289,11 +276,4 @@ func ordered(data json.RawMessage) []prop {
 		out = append(out, prop{fmt.Sprint(key), v})
 	}
 	return out
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }

@@ -193,7 +193,7 @@ func setup(t *testing.T, m *script) (*httptest.Server, *dirs) {
 	ws := &dirs{root: t.TempDir()}
 	srv, err := New(withTools(Config{
 		Model: m, Store: ws, Key: "k",
-		Mirrors: []Mirror{{Name: "npm", Port: 4873, Upstream: mirror.Addr().String(), Env: map[string]string{"npm_config_registry": "http://127.0.0.1:4873/"}}},
+		PackageProxy: mirror.Addr().String(),
 	}, server.URL))
 	if err != nil {
 		t.Fatal(err)
@@ -242,7 +242,7 @@ func TestTurn(t *testing.T) {
 		`{"uri":"/v1/orders?limit=2"}` + "\n[exit code 0]",
 		`invalid input for listOrders: field "limit": got string, want integer` + "\n[exit code 1]",
 		`shopnexus getBroken answered with a result that breaks its output schema, a fault in the tool rather than in your call: missing property 'id'` + "\n[exit code 1]",
-		"registry /left-pad\n[exit code 0]",
+		"registry /npm/left-pad\n[exit code 0]",
 		"0\n[exit code 0]",
 	}
 	if strings.Join(outputs, "|") != strings.Join(want, "|") {
@@ -391,9 +391,19 @@ func TestRequests(t *testing.T) {
 		"no token":        {"k", TurnRequest{ConversationID: "c", Instructions: "x", History: good.History}, 400},
 		"ends with assistant": {"k", TurnRequest{ConversationID: "c", Instructions: "x", Token: "t",
 			History: []agent.Message{agent.User("q"), {Role: agent.RoleAssistant, Content: "a"}}}, 400},
+		"no conversation":  {"k", TurnRequest{Instructions: "x", History: good.History, Token: "t"}, 400},
+		"bad conversation": {"k", TurnRequest{ConversationID: "a/b", Instructions: "x", History: good.History, Token: "t"}, 400},
 	} {
 		if resp, _ := post(t, hs.URL, c.key, c.req); resp.StatusCode != c.code {
 			t.Errorf("%s: status %d", name, resp.StatusCode)
+		}
+	}
+	// Controls only under /v1/turns.
+	for path, code := range map[string]int{"/foo/stop": 404, "/v1/turns/c/stop": 404, "/v1/turns/c/nope": 404, "/healthz": 200} {
+		req, _ := http.NewRequest(http.MethodPost, hs.URL+path, strings.NewReader(`{"turn_id":"x"}`))
+		req.Header.Set("Authorization", "Bearer k")
+		if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != code {
+			t.Errorf("POST %s: %v %v, want %d", path, resp.StatusCode, err, code)
 		}
 	}
 

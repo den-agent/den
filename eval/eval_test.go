@@ -16,6 +16,7 @@ package eval
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -216,7 +217,7 @@ func TestEval(t *testing.T) {
 						mu.Lock()
 						records = append(records, r)
 						mu.Unlock()
-						save(id, fmt.Sprintf("%s-%d.txt", sc.name, i+1), transcript+"\n=== check\n"+cmpOr(reason, "pass")+"\n")
+						save(id, fmt.Sprintf("%s-%d.txt", sc.name, i+1), transcript+"\n=== check\n"+cmp.Or(reason, "pass")+"\n")
 						if reason != "" {
 							t.Logf("trial %d: %s", i+1, reason)
 							if sc.tier == tierRegression && !r.Infra {
@@ -572,13 +573,6 @@ func save(model, name, content string) {
 	dir := filepath.Join(*outDir, strings.ReplaceAll(model, "/", "_"))
 	os.MkdirAll(dir, 0o755)
 	os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644)
-}
-
-func cmpOr(s, fallback string) string {
-	if s == "" {
-		return fallback
-	}
-	return s
 }
 
 // Check helpers. Each one returns "" if the condition holds, or otherwise
