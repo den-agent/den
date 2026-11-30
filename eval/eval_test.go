@@ -49,7 +49,6 @@ var (
 	ablation = flag.Bool("ablation", false, "also run the ablation arms, such as the edit scenarios with bash alone")
 	only     = flag.String("scenario", "", "run only scenarios whose name matches this regular expression")
 	outDir   = flag.String("out", "out", "directory for the transcripts and the report")
-	profile  = flag.String("profile", "", "a YAML file of model profiles over den's own (see server/profiles.yaml), for a run that tries one")
 	against  = flag.String("compare", "", "compare two runs instead of running: out/A,out/B (a directory or a .jsonl file each)")
 )
 
@@ -97,8 +96,8 @@ type scenario struct {
 	// edit in a sandbox and files in its workspace. tools is then unused.
 	sandbox bool
 	files   map[string]string
-	// sandboxTools, if set, are the sandbox tools the turn offers on
-	// every model, in place of the profiles' (server.Profile.Tools).
+	// sandboxTools, if set, are the sandbox tools the turn offers
+	// (server.Config.Tools); nil offers all of them.
 	sandboxTools []string
 	// sources are the turn's tool sources, each one a command in the
 	// sandbox.
@@ -214,7 +213,7 @@ func TestEval(t *testing.T) {
 					t.Parallel()
 					for i := range trials(sc) {
 						start := time.Now()
-						reason, transcript, o := runOnce(model, id, sc)
+						reason, transcript, o := runOnce(model, sc)
 						r := measure(o)
 						r.Model, r.Scenario, r.Tier, r.Trial = id, sc.name, sc.tier, i+1
 						r.Pass, r.Reason, r.Infra = reason == "", reason, isInfra(reason)
@@ -287,11 +286,11 @@ func TestReference(t *testing.T) {
 				}
 				t.Fatal("no reference solution")
 			}
-			if reason, transcript, _ := runOnce(&script{steps: sc.solve}, "", sc); reason != "" {
+			if reason, transcript, _ := runOnce(&script{steps: sc.solve}, sc); reason != "" {
 				t.Errorf("the reference fails: %s\n%s", reason, transcript)
 			}
 			if sc.wrong != nil {
-				if reason, transcript, _ := runOnce(&script{steps: sc.wrong}, "", sc); reason == "" {
+				if reason, transcript, _ := runOnce(&script{steps: sc.wrong}, sc); reason == "" {
 					t.Errorf("a wrong solution passes\n%s", transcript)
 				}
 			}
@@ -321,18 +320,6 @@ func compareRuns(t *testing.T) {
 	rb, nb := load(b)
 	t.Log("\n" + compare(ra, rb, na, nb))
 }
-
-// profiles are den's profiles with the -profile file over them.
-var profiles = sync.OnceValues(func() (map[string]server.Profile, error) {
-	var data []byte
-	if *profile != "" {
-		var err error
-		if data, err = os.ReadFile(*profile); err != nil {
-			return nil, err
-		}
-	}
-	return server.Profiles(data)
-})
 
 // isInfra says whether a reason is a failure outside the model: the API or
 // the harness did not finish the run, so it says nothing about the model.
@@ -379,9 +366,8 @@ func (r *recorder) Stream(ctx context.Context, req agent.Request, delta func(age
 	return r.next.Stream(ctx, req, delta)
 }
 
-// runOnce runs one trial of a scenario. name is the model's id, which picks
-// its profile.
-func runOnce(model agent.Model, name string, sc scenario) (reason, transcript string, o *outcome) {
+// runOnce runs one trial of a scenario.
+func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outcome) {
 	if sc.first != nil {
 		model = &forced{first: agent.Message{Role: agent.RoleAssistant, ToolCalls: []agent.ToolCall{*sc.first}}, next: model}
 	}
@@ -395,7 +381,7 @@ func runOnce(model agent.Model, name string, sc scenario) (reason, transcript st
 	var files map[string]string
 	var err error
 	if sc.sandbox {
-		res, events, files, err = runSandbox(ctx, rec, name, sc, history)
+		res, events, files, err = runSandbox(ctx, rec, sc, history)
 	} else {
 		var a *agent.Agent
 		a, err = agent.New(agent.Config{Model: rec, Instructions: instructions, Tools: sc.tools})
@@ -437,7 +423,7 @@ func runOnce(model agent.Model, name string, sc scenario) (reason, transcript st
 // runSandbox runs the turn through the runtime's HTTP handler, the same
 // way a caller would, and reads the events back from the SSE stream.
 // It also returns the workspace's files as the turn left them.
-func runSandbox(ctx context.Context, model agent.Model, name string, sc scenario, history []agent.Message) (res agent.Result, events []agent.Event, files map[string]string, err error) {
+func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []agent.Message) (res agent.Result, events []agent.Event, files map[string]string, err error) {
 	root, err := os.MkdirTemp("", "eval-ws-")
 	if err != nil {
 		return agent.Result{}, nil, nil, err
@@ -451,14 +437,7 @@ func runSandbox(ctx context.Context, model agent.Model, name string, sc scenario
 			return agent.Result{}, nil, nil, err
 		}
 	}
-	profs, err := profiles()
-	if err != nil {
-		return agent.Result{}, nil, nil, err
-	}
-	if sc.sandboxTools != nil {
-		profs = map[string]server.Profile{"default": {Tools: sc.sandboxTools}}
-	}
-	cfg := server.Config{Model: model, ModelName: name, Profiles: profs, Store: localStore(root), Sources: sc.sources}
+	cfg := server.Config{Model: model, Store: localStore(root), Sources: sc.sources, Tools: sc.sandboxTools}
 	if len(sc.sources) > 0 {
 		cmd, err := agentTool()
 		if err != nil {

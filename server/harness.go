@@ -6,12 +6,12 @@ import (
 )
 
 // harness returns the fixed section of the system prompt that explains how
-// the harness works. It depends only on configuration and the model's
-// profile, so it is the same on every turn of a model and stays in the
-// prompt cache. It covers only the mechanics;
+// the harness works. It depends only on configuration, so it is the same on
+// every turn and stays in the prompt cache. It covers only the mechanics;
 // guidance about the business comes from the caller, in the turn's
 // instructions.
-func harness(c *Config, tools []string) string {
+func harness(c *Config) string {
+	tools := c.Tools
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	p("<harness>")

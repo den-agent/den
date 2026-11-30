@@ -354,7 +354,7 @@ func TestSourceNames(t *testing.T) {
 
 func TestToolChoice(t *testing.T) {
 	for _, tools := range [][]string{{}, {"write", "edit"}, {"bash", "read"}} {
-		if _, err := New(Config{Model: &script{}, Store: &dirs{}, Profiles: map[string]Profile{"default": {Tools: tools}}}); err == nil {
+		if _, err := New(Config{Model: &script{}, Store: &dirs{}, Tools: tools}); err == nil {
 			t.Errorf("tools %q accepted", tools)
 		}
 	}
@@ -363,63 +363,8 @@ func TestToolChoice(t *testing.T) {
 		"bash edit":       "through 2 tools: bash and edit.",
 		"bash write edit": "through 3 tools: bash, write and edit.",
 	} {
-		if got := harness(&Config{}, strings.Fields(tools)); !strings.Contains(got, want) {
+		if got := harness(&Config{Tools: strings.Fields(tools)}); !strings.Contains(got, want) {
 			t.Errorf("%s: harness does not say %q", tools, want)
-		}
-	}
-}
-
-func TestProfiles(t *testing.T) {
-	profiles, err := Profiles([]byte("claude-: {tools: [bash, edit]}\nclaude-haiku-4: {tools: [bash]}\nclaude-haiku-5: {}\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for model, want := range map[string]string{
-		"claude-haiku-4-5-20251001": "claude-haiku-4 [bash]",
-		"claude-haiku-5-5":          "claude-haiku-5 [bash write edit]", // leaves tools to default
-		"claude-sonnet-5-5":         "claude- [bash edit]",
-		"gpt-5.6-terra":             "default [bash write edit]",
-		"":                          "default [bash write edit]",
-	} {
-		key, p := profileFor(profiles, model)
-		if got := fmt.Sprint(key, " ", p.Tools); got != want {
-			t.Errorf("%q: got %s, want %s", model, got, want)
-		}
-	}
-	for _, bad := range []string{"default: {}", "x: {tools: [edit]}", "x: {tool: [bash]}", "'': {tools: [bash]}"} {
-		if _, err := Profiles([]byte(bad)); err == nil {
-			t.Errorf("%q accepted", bad)
-		}
-	}
-	if _, err := Profiles(nil); err != nil {
-		t.Errorf("profiles.yaml: %v", err)
-	}
-}
-
-// A turn gets the tools and the harness section of its model's profile.
-func TestTurnProfile(t *testing.T) {
-	if _, err := exec.LookPath("bwrap"); err != nil {
-		t.Skip("no bwrap")
-	}
-	for model, want := range map[string]string{"small-1": "through one tool: bash.", "big-1": "through 3 tools"} {
-		m := &script{steps: []string{"ok"}}
-		srv, err := New(Config{Model: m, ModelName: model, Store: &dirs{root: t.TempDir()}, Key: "k",
-			Profiles: map[string]Profile{"default": {Tools: []string{"bash", "write", "edit"}}, "small": {Tools: []string{"bash"}}}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		hs := httptest.NewServer(srv)
-		defer hs.Close()
-		_, events := post(t, hs.URL, "k", TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("hi")}})
-		if len(m.reqs) == 0 {
-			t.Fatalf("%s: no model call: %v", model, events)
-		}
-		req := m.reqs[0]
-		if !strings.Contains(req.System, want) {
-			t.Errorf("%s: system prompt does not say %q", model, want)
-		}
-		if n := len(req.Tools); (model == "small-1") != (n == 1) {
-			t.Errorf("%s: %d tools", model, n)
 		}
 	}
 }

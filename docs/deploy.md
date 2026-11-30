@@ -19,7 +19,6 @@ runtime reads its settings from the environment:
 | `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_SECURE` | Garage, `garage:3900` |
 | `WORKSPACE_BUCKET`, `WORKSPACE_CACHE`, `WORKSPACE_MAX_BYTES`, `WORKSPACE_EXPIRE_DAYS` | `agent-workspaces`, `/var/lib/agent/workspaces`, 1GB, 7 (the harness section names it) |
 | `SOURCES_FILE` | the tool sources, a YAML file (see "Tool sources and secrets"); unset means none |
-| `PROFILES_FILE` | model profiles over den's own, a YAML file shaped like `server/profiles.yaml` (see "Model profiles" in ARCHITECTURE.md); unset means den's own |
 | `SKILLS_BUCKET`, `SKILLS_DIR`, `SKILLS_CACHE` | the skill store: a bucket on the same S3, or a local directory of bundles; unset means no skills. The cache is `/var/lib/agent/skills` |
 | `SKILLS_MAX_BYTES`, `SKILLS_MAX_UNPACKED_BYTES`, `SKILLS_MAX_ENTRIES`, `SKILLS_MAX_CATALOG_BYTES` | a bundle's limits, 256MB, 1GB and 10000, and the bytes of skill descriptions in the system prompt, 8KB |
 | `PACKAGE_PROXY` | `host:port` of package-proxy; unset means no package installs |

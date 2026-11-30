@@ -28,7 +28,7 @@ what the model reads or what its calls do:
 - the harness section, a tool's description, its input schema or the
   lines that list it,
 - a tool result, a message, an error's text or a note the model sees,
-- which tools a turn offers, or a model profile's values,
+- which tools a turn offers,
 - how the loop treats a call: retries, limits, what ends a turn.
 
 The golden files in `agent/testdata/` hold what the model reads of a
@@ -72,10 +72,10 @@ Results section as `Not measured.` and the plan; a maintainer runs it.
 
 ## What does not go in den
 
-- **Code for one model.** A difference between model families is a model
-  profile (see "Model profiles" in `ARCHITECTURE.md`), added when an
-  experiment shows the difference, not a branch, a fork or an `if` on the
-  model's name.
+- **Code for one model.** den has one harness for every model: no
+  branch, fork, per-model setting or `if` on the model's name. A change
+  that helps one family is made for all, and the eval shows it hurts
+  none.
 - **One product's behavior.** A product shapes its agent with its system
   prompt, its sources and its skills, through the turn API. den's eval
   fixtures are neutral for the same reason.

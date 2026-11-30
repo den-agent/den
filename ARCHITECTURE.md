@@ -15,7 +15,7 @@ first deployment, is in [examples/shopnexus.md](examples/shopnexus.md).
 | Who calls whom | The caller's server sends a turn to den (`POST /v1/turns`) and receives events and the added messages over SSE |
 | State | The runtime process keeps nothing in memory between turns. The server owns the history. The workspace is the one durable state, one per conversation |
 | Server tools | Tool sources: each is a command in the sandbox (`shopnexus` today) whose subcommands are tools in MCP's shape, which the broker calls outside it. Bash is the main tool, so the model can pipe (`shopnexus listTickets status=open \| jq \| rg`) |
-| Model tools | `bash`, `write` (a whole file) and `edit` (exact replacements in one file, all or none, forgiving CRLF, trailing spaces and typographic quotes); a model profile can offer bash alone. With bash alone, models write wrong files and report them as done; the measurements are in experiments [0003](docs/experiments/0003-file-tools/), [0004](docs/experiments/0004-multi-edit/) and [0005](docs/experiments/0005-forgiving-edit/) |
+| Model tools | `bash`, `write` (a whole file) and `edit` (exact replacements in one file, all or none, forgiving CRLF, trailing spaces and typographic quotes). With bash alone, models write wrong files and report them as done; the measurements are in experiments [0003](docs/experiments/0003-file-tools/), [0004](docs/experiments/0004-multi-edit/) and [0005](docs/experiments/0005-forgiving-edit/) |
 | Sandbox | bubblewrap, one sandbox for the whole turn, so background processes live until the turn ends |
 | Toolchain | bash, coreutils, rg, jq, fzf, git, curl, python3, node, npm, go |
 | Workspace | Stored in S3 as `tar.zst`, expired by the bucket's lifecycle rule (7 days in ShopNexus), 1GB cap |
@@ -27,7 +27,7 @@ first deployment, is in [examples/shopnexus.md](examples/shopnexus.md).
 | Context | The history is never trimmed, to keep the prompt cache. A full context window ends the turn with `context_full` |
 | Steps | No step limit. A turn deadline and a loop check cover runaway turns |
 | Errors | The model reads them word for word. Secrets in them are redacted |
-| Models | One code path for every model. What a family of models needs differently is a model profile, data picked by the model id's longest prefix (see "Model profiles"), added only when an experiment shows the need |
+| Models | One harness for every model: the same tools and the same text, with no setting or branch per model or family. A change that helps one family is made for all of them, and the eval checks it hurts none. Model profiles (data picked by the model id's prefix) were built and dropped on 2026-12-01: every model passed with the same harness, and a profile per generation would split what the eval measures |
 
 ## Components
 
@@ -160,35 +160,6 @@ control.
 Every change to what the model reads updates the golden files in
 `agent/testdata/` and needs an eval run (`eval/`), recorded as in
 [docs/experiments/README.md](docs/experiments/README.md).
-
-## Model profiles
-
-Models of different families, and generations of one, read the same
-harness differently. den keeps one code path and holds what differs as
-data: a profile, picked by the model id's longest prefix in
-`server/profiles.yaml` (`claude-haiku-4` before `claude-`), or `default`.
-A field a profile leaves out is default's. A turn names its model, so it
-gets its model's profile; the harness section is built once per profile,
-so each model's prompt stays cached.
-
-A profile's only field today is `tools`, the sandbox tools a turn offers.
-Every model gets bash, write and edit, because experiments 0003 to 0005
-found no model that did better with bash alone. A field is added when an
-experiment shows two families need different values of it, and a profile
-other than default names the run that justified it. This is how Codex
-(a model catalog matched by prefix) and Aider (per-model settings) handle
-the same problem, and it keeps a new model a data change.
-
-- **A deployment** adds or replaces profiles by key with `PROFILES_FILE`,
-  a file of the same shape, for a model den has no profile for yet.
-- **An experiment** tries a profile with `go test ./eval -profile <file>`;
-  the before is the same run without it.
-- **Not a profile**: a product's policy (what a user may do, what to
-  check before a write, what to say) belongs to the product, in its
-  instructions and sources. Hooks for that are on the checklist; they
-  are not a way to adapt to a model.
-- **Not a branch or a fork per model**: every model would then miss the
-  fixes made for the others.
 
 ## Sandbox
 
