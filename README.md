@@ -73,8 +73,11 @@ is bubblewrap. Context compaction and MCP sources are not built yet; the
   the code on both sides
 - [docs/runs.md](docs/runs.md): the changes measured with the eval, and
   every run
+- [docs/eval.md](docs/eval.md): how den is measured with real models
 
-To work on den: `go test -race ./...` (needs bwrap).
+To work on den: `go test -race ./...` (needs bwrap). Pull requests that
+change what the model sees need an experiment: see
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
