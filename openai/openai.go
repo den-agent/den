@@ -287,9 +287,6 @@ func readStream(r io.Reader, delta func(agent.Delta)) (agent.Response, error) {
 	if !done && finish == "" {
 		return agent.Response{Usage: usage}, errors.New("openai: stream ended before the response finished")
 	}
-	if finish == "length" && len(calls) > 0 {
-		return agent.Response{Usage: usage}, errors.New("openai: response hit the output token limit in the middle of a tool call")
-	}
 	msg.Content = text.String()
 	msg.Reasoning = reasoning.String()
 	for i, c := range calls {

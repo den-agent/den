@@ -321,6 +321,8 @@ The server stores `messages` (the same as the `step` events'), even when
 |---|---|
 | The model stops calling tools | `stop: done` |
 | The output token limit cuts the answer | `stop: length`; the answer is stored |
+| The output token limit cuts a tool call | the call is not run, its input is stored as `{}` (what was cut is not JSON, and a provider would refuse every later request that carries it), its result says why, and the loop goes on; a second cut in the turn ends it with `stop: length` (experiment 0011) |
+| A model stream breaks or hangs after it started | breaks: `step_failed`, then `error`, with the finished steps; not retried, since the model would write a different reply. The caller resumes with the stored history. Hangs: no idle timeout, the deadline ends it |
 | The turn deadline passes (the server's, capped at `TURN_MAX_DEADLINE`) | `stop: deadline`, and the finished steps are kept |
 | A loop: the same calls give the same results 3 steps in a row | `stop: loop` |
 | The context window is full (the provider's error) | `stop: context_full`. The server starts a new conversation. Compaction comes later |

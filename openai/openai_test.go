@@ -94,6 +94,8 @@ func TestRetryAndErrors(t *testing.T) {
 			http.Error(w, `{"error":"bad model"}`, http.StatusBadRequest)
 		case r.URL.Path == "/long/chat/completions":
 			io.WriteString(w, sse(`{"choices":[{"delta":{"content":"half"},"finish_reason":"length"}]}`, `[DONE]`))
+		case r.URL.Path == "/longcall/chat/completions":
+			io.WriteString(w, sse(`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"write","arguments":"{\"content\": \"aaa"}}]},"finish_reason":"length"}]}`, `[DONE]`))
 		case r.URL.Path == "/cut/chat/completions":
 			io.WriteString(w, sse(`{"choices":[{"delta":{"content":"par"}}]}`))
 		case n == 1:
@@ -113,6 +115,10 @@ func TestRetryAndErrors(t *testing.T) {
 	}
 	if resp, err := (&Model{BaseURL: srv.URL + "/long"}).Stream(ctx, req, noop); err != nil || !resp.Truncated || resp.Message.Content != "half" {
 		t.Fatalf("length: %v %+v", err, resp)
+	}
+	// A tool call the limit cut comes back as it is, for the loop to handle.
+	if resp, err := (&Model{BaseURL: srv.URL + "/longcall"}).Stream(ctx, req, noop); err != nil || !resp.Truncated || len(resp.Message.ToolCalls) != 1 || resp.Message.ToolCalls[0].Input != `{"content": "aaa` {
+		t.Fatalf("length in a call: %v %+v", err, resp)
 	}
 	if _, err := (&Model{BaseURL: srv.URL + "/bad"}).Stream(ctx, req, noop); err == nil || !strings.Contains(err.Error(), "400") {
 		t.Fatalf("400: %v", err)

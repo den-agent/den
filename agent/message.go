@@ -85,7 +85,9 @@ type ToolSpec struct {
 type Response struct {
 	Message   Message
 	Usage     Usage
-	Truncated bool // the output token limit cut the answer short
+	// Truncated means the output token limit cut the response short: its
+	// text, or the input of its last tool call, which is then incomplete.
+	Truncated bool
 }
 
 // Delta is a piece of streamed text or reasoning.

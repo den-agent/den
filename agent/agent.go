@@ -5,6 +5,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"runtime/debug"
@@ -123,7 +124,7 @@ type Event struct {
 // valid history that the next turn can continue from.
 const (
 	StopDone        = "done"         // the model answered
-	StopLength      = "length"       // the output token limit cut the last answer short
+	StopLength      = "length"       // the output token limit cut the last answer short, or a second tool call in the turn
 	StopDeadline    = "deadline"     // the context's deadline passed
 	StopCancelled   = "cancelled"    // the context was cancelled
 	StopPaused      = "paused"       // Between asked to pause; the history ends with the last step's results
@@ -178,7 +179,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		emit(Event{Type: EventStep, Messages: added})
 	}
 	var lastStep string
-	same := 0
+	same, cuts := 0, 0
 	for {
 		if stop := ctxStop(ctx); stop != "" {
 			res.Stop = stop
@@ -213,12 +214,29 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		}
 		msg := resp.Message
 		msg.Role = RoleAssistant
+		answered := len(msg.ToolCalls) == 0
+
+		// A tool call the output limit cut is not run, and its input is
+		// stored as {}: what was cut off is not JSON, and a provider would
+		// refuse every later request that carries it.
+		cut, cutSize := -1, 0
+		if last := len(msg.ToolCalls) - 1; resp.Truncated && last >= 0 && !isObject(msg.ToolCalls[last].Input) {
+			msg.ToolCalls = slices.Clone(msg.ToolCalls)
+			cut, cutSize = last, len(msg.ToolCalls[last].Input)
+			msg.ToolCalls[last].Input = "{}"
+		}
 
 		added := []Message{msg}
 		var step strings.Builder
-		for _, call := range msg.ToolCalls {
+		for i, call := range msg.ToolCalls {
 			emit(Event{Type: EventToolCall, ToolCallID: call.ID, Tool: call.Name, Input: call.Input})
-			out, isErr, detail := a.runTool(ctx, call)
+			var out, detail string
+			var isErr bool
+			if i == cut {
+				out, isErr = msgCutCall(cutSize), true
+			} else {
+				out, isErr, detail = a.runTool(ctx, call)
+			}
 			emit(Event{Type: EventToolResult, ToolCallID: call.ID, Tool: call.Name, Output: out, IsError: isErr, Err: detail})
 			added = append(added, Message{Role: RoleTool, ToolCallID: call.ID, Content: out, IsError: isErr})
 			fmt.Fprintf(&step, "%s\x00%s\x00%s\x00", call.Name, call.Input, out)
@@ -230,17 +248,20 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		} else {
 			lastStep, same = step.String(), 1
 		}
-		if (resp.Truncated || len(msg.ToolCalls) == 0) && t.Between != nil {
+		if cut >= 0 {
+			cuts++
+		}
+		if answered && t.Between != nil {
 			if steers, _ := t.Between(true); len(steers) > 0 {
 				add(steers)
 				continue
 			}
 		}
 		switch {
-		case resp.Truncated:
+		case answered && resp.Truncated, cuts >= 2:
 			res.Stop = StopLength
 			return res, nil
-		case len(msg.ToolCalls) == 0:
+		case answered:
 			res.Stop = StopDone
 			return res, nil
 		case same >= loopSteps:
@@ -321,4 +342,10 @@ type callIDKey struct{}
 func CallID(ctx context.Context) string {
 	id, _ := ctx.Value(callIDKey{}).(string)
 	return id
+}
+
+// isObject reports whether a tool call's input is a whole JSON object.
+func isObject(input string) bool {
+	input = strings.TrimSpace(input)
+	return strings.HasPrefix(input, "{") && json.Valid([]byte(input))
 }

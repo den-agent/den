@@ -26,6 +26,12 @@ func msgInvalidInput(tool, problem string) string {
 	return fmt.Sprintf("invalid input for %s: %s", tool, problem)
 }
 
+// msgCutCall is the result of a tool call that the output token limit cut
+// off in the middle, after n bytes of input.
+func msgCutCall(n int) string {
+	return fmt.Sprintf("[not run: your reply hit the output token limit in the middle of this call, after %s of input, so the input was cut off and dropped. Make the call smaller: split what it writes over several calls.]", kb(n))
+}
+
 // msgNotRun is the result of a call the turn ended before. It says why in
 // the words the sandbox uses for a command killed at that moment.
 func msgNotRun(stopped bool) string {
