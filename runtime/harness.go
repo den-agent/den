@@ -31,6 +31,7 @@ func harness(c *Config) string {
 	p("- Every result ends with `[exit code N]`.")
 	p("- A command is killed after its timeout, 120 seconds unless you set `timeout`.")
 	p("- Output up to %s comes back whole. Longer output is saved to a file in %s: you get its path, its size, and its first and last lines. Search that file (`rg`, `jq`, `sed -n '100,140p'`) rather than running the command again.", size(int64(c.Sandbox.MaxInline)), "/workspace/.agent/out")
+	p("- To rename something across files, replace whole words only: `sed -i 's/\\bold_name\\b/new_name/g'`, or `re.sub(r'\\bold_name\\b', ...)` in Python, never a plain text replace, which also changes longer names that contain the old one. Then `rg new_name` without `-w`: a longer name in the results was changed by mistake.")
 	p("- Errors come to you as the tool or command wrote them. Read them before you try again. An error that names a broken dependency (connection refused, a timeout, an internal error) will usually come back the same for the same call: carry on with what does not depend on it, and tell the user what failed.")
 	p("")
 	p("Keeping the context small")

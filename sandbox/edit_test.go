@@ -90,7 +90,10 @@ func TestPrepareEdit(t *testing.T) {
 		`{"path":"f","edits":[{"old_text":"a","new_text":"b"}]}`:           `{"path":"f","edits":[{"old_text":"a","new_text":"b"}]}`,
 		`{"path":"f","edits":"not json"}`:                                  `{"path":"f","edits":"not json"}`,
 		`{"path":"f"}`:                                                     `{"path":"f"}`,
-		`nonsense`:                                                         `nonsense`,
+		`{"path":"f","old_text":"a","new_text":""}`:                        `{"edits":[{"new_text":"","old_text":"a"}],"path":"f"}`,
+		`{"path":"f","old_text":"a"}`:                                      `{"path":"f","old_text":"a"}`,
+		`{"path":"f","old_text":"a","new_text":"b","edits":[]}`:            `{"path":"f","old_text":"a","new_text":"b","edits":[]}`,
+		`nonsense`: `nonsense`,
 	} {
 		if got := prepareEdit(in); got != want {
 			t.Errorf("prepareEdit(%s)\n= %s\nwant %s", in, got, want)

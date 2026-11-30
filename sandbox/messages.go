@@ -35,7 +35,9 @@ func msgEdited(path string, n int, loose bool) string {
 
 const (
 	msgEmptyOld     = "old_text is empty"
-	msgNoEdits      = "edits is empty"
+	msgNoEdits      = "give old_text and new_text, or edits"
+	msgEditForms    = "give either old_text and new_text, or edits, not both"
+	msgEditHalf     = "old_text and new_text go together: give both"
 	msgSameText     = "old_text and new_text are the same"
 	msgAlreadyThere = "new_text is already in the file, so this edit may have been made already."
 	msgClosestLines = "The lines most like old_text:"

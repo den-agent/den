@@ -27,8 +27,10 @@ type writeInput struct {
 }
 
 type editInput struct {
-	Path  string    `json:"path" jsonschema:"File path, absolute or relative to bash's current directory"`
-	Edits []Replace `json:"edits" jsonschema:"The replacements, each matched against the file as it is before this call"`
+	Path    string    `json:"path" jsonschema:"File path, absolute or relative to bash's current directory"`
+	OldText string    `json:"old_text,omitempty" jsonschema:"For one replacement: the text to replace, exactly as it is in the file, including whitespace; it must occur once"`
+	NewText string    `json:"new_text,omitempty" jsonschema:"For one replacement: the text to put in its place"`
+	Edits   []Replace `json:"edits,omitempty" jsonschema:"For several replacements in this file, instead of old_text and new_text; each is matched against the file as it is before this call"`
 }
 
 // editSchema makes edits a plain array with at least one item; by
@@ -98,9 +100,18 @@ func (s *Sandbox) Tools() []agent.Tool {
 		})
 
 	edit := agent.NewToolWith(editSchema, "edit",
-		"Replace pieces of text in a file, in one call. Each old_text must match the file exactly and occur once in it; "+
-			"include enough of the lines around it to make it unique. Either all the edits are made, or none.",
+		"Replace text in a file. For one replacement give old_text and new_text; for several in the same file, give edits instead, in one call. "+
+			"Each old_text must match the file exactly and occur once in it; include enough of the lines around it to make it unique. "+
+			"Either all the edits are made, or none.",
 		func(ctx context.Context, in editInput) (string, error) {
+			// prepareEdit has turned a complete old_text and new_text into
+			// edits, so what is left of them here is a mistake.
+			switch {
+			case len(in.Edits) > 0 && (in.OldText != "" || in.NewText != ""):
+				return "", errors.New(msgEditForms)
+			case len(in.Edits) == 0 && (in.OldText != "" || in.NewText != ""):
+				return "", errors.New(msgEditHalf)
+			}
 			r, err := s.do(ctx, request{Op: "edit", Path: in.Path, Edits: in.Edits})
 			if err == nil && r.Err != "" {
 				err = errors.New(r.Err)

@@ -254,9 +254,10 @@ func missHint(text, old, new string) string {
 	return b.String()
 }
 
-// prepareEdit repairs two slips models make with edit's input: the list
-// of edits sent as a JSON string, and one edit sent as an object instead
-// of a list.
+// prepareEdit turns edit's input into its one form, a list of edits: a
+// single old_text and new_text become a list of one. It also repairs two
+// slips models make: the list sent as a JSON string, and one edit sent as
+// an object instead of a list.
 func prepareEdit(input string) string {
 	var in map[string]json.RawMessage
 	if json.Unmarshal([]byte(input), &in) != nil {
@@ -264,7 +265,19 @@ func prepareEdit(input string) string {
 	}
 	raw, ok := in["edits"]
 	if !ok {
-		return input
+		old, hasOld := in["old_text"]
+		new, hasNew := in["new_text"]
+		if !hasOld || !hasNew {
+			return input
+		}
+		delete(in, "old_text")
+		delete(in, "new_text")
+		in["edits"], _ = json.Marshal([]map[string]json.RawMessage{{"old_text": old, "new_text": new}})
+		out, err := json.Marshal(in)
+		if err != nil {
+			return input
+		}
+		return string(out)
 	}
 	fixed := raw
 	var s string
