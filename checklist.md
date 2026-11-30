@@ -1,6 +1,6 @@
 # Checklist
 
-What den should have to serve both ShopNexus and the AI portal. Checked means built.
+What den should have, as an open-source harness with ShopNexus as its first user. Checked means built.
 
 ## Loop
 
@@ -37,7 +37,6 @@ What den should have to serve both ShopNexus and the AI portal. Checked means bu
 
 ## Operations
 
-- [ ] Runs where the portal deploys (bwrap inside its AWS hosting): verify first
 - [ ] Per-call attribution (user, org, department) sent to the gateway
 - [ ] Usage and cost per tool call
 

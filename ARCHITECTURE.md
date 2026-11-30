@@ -18,7 +18,7 @@ built and what is still open.
 | Network | The sandbox has no network. Its only ways out are unix sockets the runtime serves: the broker, and one to the package proxy |
 | Secrets | The sandbox holds none. A tool's command talks to the broker socket, and the broker makes the call with the turn's token. A key a user gives becomes a placeholder variable that only the egress proxy replaces (decided, not built: see "Tool sources and secrets") |
 | Skills | Agent Skills (`SKILL.md`), unchanged. The turn names them by digest, den mounts them read-only at `/skills/<name>` and lists them in the system prompt; the model reads them with `cat` (see "Skills") |
-| Library | The harness is meant for ShopNexus and the AI portal alike: tools come from tool sources in MCP's shape, called through one generic command, `agent-tool` (built; an MCP source and the AI portal's sources are not) |
+| Library | den is open source, in Go, and ShopNexus is its first user. The AI portal builds its own TypeScript harness on the same design rather than running den (decided 2026-11-30). Tools come from tool sources in MCP's shape, called through one generic command, `agent-tool` (built; an MCP source is not) |
 | Writes | Writes the agent makes (refunds, bans, ...) need a staff member to confirm on the server |
 | Users | Console staff |
 | Context | The history is never trimmed, to keep the prompt cache. A full context window ends the turn with `context_full` |
@@ -383,7 +383,7 @@ server goes.
 ## Tool sources and secrets
 
 Decided 2026-11-30. Tool sources are built (2026-11-30); secrets are not.
-The harness is to serve ShopNexus and the AI portal, so the `shopnexus`
+The harness is a library for more than ShopNexus, so the `shopnexus`
 CLI became one case of a general one.
 
 **Tool sources.** A deployment gives the runtime tool sources. Each holds
@@ -422,9 +422,9 @@ one adapter, not the core.
 - **Approval** stays as it is: a call that changes something waits for a
   staff member.
 
-**Secrets a user gives** (the AI portal: "try this API key against X").
+**Secrets a user gives** (for example: "try this API key against X").
 
-- The AI portal's detector finds the key in the message and replaces it
+- The caller's detector finds the key in the message and replaces it
   before the message is stored or sent to the model; the model never reads
   the value. A key the detector misses reaches the model and the history,
   so redaction stays as a second layer.
@@ -441,10 +441,10 @@ one adapter, not the core.
   responses, since some APIs echo keys in errors. HTTPS means the proxy
   terminates TLS with its own CA, which the sandbox trusts
   (`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`).
-- **Egress is a deployment's policy.** ShopNexus keeps none. The AI portal
+- **Egress is a deployment's policy.** ShopNexus keeps none. Another deployment
   may reach the hosts bound to its secrets and hosts the user allows,
   through that proxy and nothing else. This opens a way out for whatever
-  the sandbox holds, so it is the AI portal's choice and never a default.
+  the sandbox holds, so it is that deployment's choice and never a default.
 
 ## Skills
 
@@ -461,7 +461,7 @@ a skill from the web (Anthropic's `docx`, `pdf`, ...) works as it is.
   decides a task needs it.
 - **The caller owns them; den only runs them.** Writing, importing,
   versions, who sees which skill, and which skills an agent has are the
-  caller's (the server, the AI portal). A turn names its skills as
+  caller's (for ShopNexus, the server). A turn names its skills as
   `{"name", "digest"}`; the digest is `sha256:<hex>` of the bundle, a
   `tar.zst` of the skill's directory (`SKILL.md` at its root or in its one
   top-level directory). den fetches a digest it has not seen from its
