@@ -176,11 +176,36 @@ func TestStore(t *testing.T) {
 	if _, err := s.Open(ctx, "../x"); err == nil {
 		t.Fatal("bad id accepted")
 	}
-	os.Chtimes(s.etag("conv-1"), time.Now().Add(-48*time.Hour), time.Now().Add(-48*time.Hour))
+
+	// A turn whose Save failed leaves its changes in the local copy; the
+	// next turn gets the saved version, not them.
+	files(t, dir, map[string]string{"a.txt": "saved"})
+	if err := s.Save(ctx, "conv-1"); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ = s.Open(ctx, "conv-1")
+	files(t, dir, map[string]string{"a.txt": "unsaved"})
+	small := &Store{Client: client, Bucket: s.Bucket, Cache: s.Cache, MaxSize: 1}
+	if err := small.Save(ctx, "conv-1"); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("save over the limit: %v", err)
+	}
+	if dir, err := s.Open(ctx, "conv-1"); err != nil || list(t, dir) != "a.txt=saved" {
+		t.Fatalf("after a failed save: %v %q", err, list(t, dir))
+	}
+
+	// Prune removes copies not used for maxAge, saved or not, and leftover
+	// restores, and keeps the rest.
+	old := time.Now().Add(-48 * time.Hour)
 	s.Save(ctx, "conv-1")
-	os.Chtimes(s.etag("conv-1"), time.Now().Add(-48*time.Hour), time.Now().Add(-48*time.Hour))
+	os.Chtimes(s.etag("conv-1"), old, old)
+	os.Chtimes(s.dir("conv-1"), old, old)
+	os.MkdirAll(s.dir("conv-2"), 0o755) // its first save failed
+	os.Chtimes(s.dir("conv-2"), old, old)
+	os.MkdirAll(filepath.Join(s.Cache, "conv-3.restore-1"), 0o755)
+	os.Chtimes(filepath.Join(s.Cache, "conv-3.restore-1"), old, old)
+	os.MkdirAll(s.dir("conv-4"), 0o755) // in use
 	s.Prune(24 * time.Hour)
-	if _, err := os.Stat(s.dir("conv-1")); err == nil {
-		t.Fatal("Prune kept an old copy")
+	if got := list(t, s.Cache); got != "conv-4/" {
+		t.Fatalf("after Prune: %q", got)
 	}
 }

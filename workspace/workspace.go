@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -30,6 +31,8 @@ type Store struct {
 	Bucket  string
 	Cache   string // local directory that holds the workspaces in use
 	MaxSize int64  // the most file content a workspace may hold, in bytes; 0 means 1GB
+
+	mu sync.Mutex // between Open's use of a local copy and Prune
 }
 
 // ErrTooLarge is returned by Save for a workspace larger than MaxSize. The
@@ -52,6 +55,11 @@ func (s *Store) key(id string) string  { return id + ".tar.zst" }
 func (s *Store) dir(id string) string  { return filepath.Join(s.Cache, id) }
 func (s *Store) etag(id string) string { return filepath.Join(s.Cache, id+".etag") }
 
+// A local copy has an etag file, the ETag of the saved version, only while
+// it is that version: from a Save until the next Open, which removes it.
+// A copy changed by a turn whose Save failed then has none, and the next
+// Open downloads the saved version instead of using it.
+
 // Open returns the local directory of conversation id's workspace, with
 // the same content as the last saved version. If the local copy is that
 // version, it is used; otherwise the workspace is downloaded. A
@@ -67,17 +75,13 @@ func (s *Store) Open(ctx context.Context, id string) (string, error) {
 		if err := s.drop(id); err != nil {
 			return "", err
 		}
-		return dir, os.MkdirAll(dir, 0o755)
+		return dir, errors.Join(os.MkdirAll(dir, 0o755), touch(dir))
 	}
 	if err != nil {
 		return "", err
 	}
-	if local, err := os.ReadFile(s.etag(id)); err == nil && string(local) == info.ETag {
-		if _, err := os.Stat(dir); err == nil {
-			now := time.Now()
-			os.Chtimes(s.etag(id), now, now) // mark as in use, for Prune
-			return dir, nil
-		}
+	if s.useLocal(id, info.ETag) {
+		return dir, nil
 	}
 
 	obj, err := s.Client.GetObject(ctx, s.Bucket, s.key(id), minio.GetObjectOptions{})
@@ -103,7 +107,27 @@ func (s *Store) Open(ctx context.Context, id string) (string, error) {
 	if err := os.Rename(tmp, dir); err != nil {
 		return "", err
 	}
-	return dir, os.WriteFile(s.etag(id), []byte(info.ETag), 0o644)
+	return dir, touch(dir)
+}
+
+// useLocal reports whether the local copy is the saved version etag, and
+// if so takes it: it removes the etag file and marks the copy as in use.
+func (s *Store) useLocal(id, etag string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if local, err := os.ReadFile(s.etag(id)); err != nil || string(local) != etag {
+		return false
+	}
+	if os.Remove(s.etag(id)) != nil || touch(s.dir(id)) != nil {
+		return false
+	}
+	return true
+}
+
+// touch marks a directory as in use, for Prune.
+func touch(dir string) error {
+	now := time.Now()
+	return os.Chtimes(dir, now, now)
 }
 
 // Save uploads the workspace. Call it only when nothing is running in it
@@ -115,7 +139,9 @@ func (s *Store) Save(ctx context.Context, id string) error {
 	max := s.maxSize()
 	pr, pw := io.Pipe()
 	go func() { pw.CloseWithError(Pack(s.dir(id), pw, max)) }()
-	info, err := s.Client.PutObject(ctx, s.Bucket, s.key(id), pr, -1, minio.PutObjectOptions{ContentType: "application/zstd"})
+	// Of unknown size, the upload is in parts of PartSize, each held in
+	// memory; without it minio-go plans for 5TB and holds 528MB a part.
+	info, err := s.Client.PutObject(ctx, s.Bucket, s.key(id), pr, -1, minio.PutObjectOptions{ContentType: "application/zstd", PartSize: 16 << 20})
 	pr.CloseWithError(err) // stop Pack if the upload failed first
 	if err != nil {
 		return err
@@ -138,16 +164,39 @@ func humanSize(n int64) string {
 	return fmt.Sprintf("%dKB", n>>10)
 }
 
-// Prune removes local copies that no turn has opened for maxAge. Saved
-// workspaces stay in the bucket.
+// Prune removes local copies that no turn has opened or saved for
+// maxAge, and what restores and failed saves left behind. Saved
+// workspaces stay in the bucket. maxAge must be longer than a turn.
 func (s *Store) Prune(maxAge time.Duration) error {
-	tags, err := filepath.Glob(filepath.Join(s.Cache, "*.etag"))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries, err := os.ReadDir(s.Cache)
 	if err != nil {
 		return err
 	}
-	for _, t := range tags {
-		if info, err := os.Stat(t); err == nil && time.Since(info.ModTime()) > maxAge {
-			s.drop(strings.TrimSuffix(filepath.Base(t), ".etag"))
+	for _, e := range entries {
+		name := e.Name()
+		if !e.IsDir() {
+			if id, ok := strings.CutSuffix(name, ".etag"); ok {
+				if _, err := os.Stat(s.dir(id)); err != nil {
+					os.Remove(s.etag(id)) // its copy is gone
+				}
+			}
+			continue
+		}
+		last, err := os.Stat(filepath.Join(s.Cache, name))
+		if err != nil {
+			continue
+		}
+		if tag, err := os.Stat(s.etag(name)); err == nil && tag.ModTime().After(last.ModTime()) {
+			last = tag // saved since it was opened
+		}
+		if time.Since(last.ModTime()) > maxAge {
+			if validID.MatchString(name) {
+				s.drop(name)
+			} else {
+				removeAll(filepath.Join(s.Cache, name)) // a restore that did not finish
+			}
 		}
 	}
 	return nil
