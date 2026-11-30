@@ -375,6 +375,13 @@ func TestCutCall(t *testing.T) {
 		t.Fatalf("second cut: err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
 	}
 
+	// A gateway that holds a call's input until it is whole sends none.
+	a, _ = newAgent(t, Config{}, `cutcall:echo:`, "done")
+	res, _, _ = run(t, a, User("q"))
+	if got := res.Messages[1].Content; !strings.Contains(got, "before any of its input came through") {
+		t.Fatalf("empty cut call: %q", got)
+	}
+
 	// A call that is whole when the limit hits runs.
 	a, _ = newAgent(t, Config{}, `cutcall:echo:{"text":"a"}`, "done")
 	res, _, err = run(t, a, User("q"))

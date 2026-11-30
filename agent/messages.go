@@ -29,6 +29,9 @@ func msgInvalidInput(tool, problem string) string {
 // msgCutCall is the result of a tool call that the output token limit cut
 // off in the middle, after n bytes of input.
 func msgCutCall(n int) string {
+	if n == 0 { // a gateway that holds a call's input until it is whole sends none
+		return "[not run: your reply hit the output token limit in the middle of this call, before any of its input came through. Make the call smaller: split what it writes over several calls.]"
+	}
 	return fmt.Sprintf("[not run: your reply hit the output token limit in the middle of this call, after %s of input, so the input was cut off and dropped. Make the call smaller: split what it writes over several calls.]", kb(n))
 }
 
