@@ -61,5 +61,5 @@ edit_rename_across_files:bash  2.2 calls, 0.0 failed, 6.8k in (0.9k), 0.7k out  
 edit_rename_across_files:edit  2.3 calls, 0.0 failed, 9.0k in (0.9k), 0.7k out  2.4 calls, 0.0 failed, 4.8k in (4.7k), 0.2k out
 ```
 
-gpt-5.6-terra used a word-boundary `sed` in 17 runs and `re.sub` in 2.
-The miss (edit arm, run 8) still used `str.replace` once.
+gpt-5.6-terra used a word-boundary `sed` in 18 runs and `re.sub` in 2.
+The miss (edit arm, run 8) also ran a plain `str.replace`.
