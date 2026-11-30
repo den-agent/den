@@ -326,7 +326,7 @@ The server stores `messages` (the same as the `step` events'), even when
 | The server disconnects | `stop: cancelled`, and the finished steps are kept |
 | A model call fails | the `step_failed` event, then `error` with the finished steps |
 | The workspace or sandbox doesn't start | `error`, with no messages |
-| A source's tools cannot be listed | the source is down for the turn, logged (`source down`): the tools section says so, every call to it fails with the same words, and the other sources work. A tool whose schema does not compile is left out, logged (`tool left out`). This changes the system prompt, so that turn misses the prompt cache |
+| A source's tools cannot be listed | the source is down for the turn (experiment 0010), logged (`source down`): the tools section says so, every call to it fails with the same words, and the other sources work. A tool whose schema does not compile is left out, logged (`tool left out`). This changes the system prompt, so that turn misses the prompt cache |
 | The runtime is stopping (SIGTERM) | new turns get 503; running ones get `SHUTDOWN_WAIT` to end, then are paused: `stop: paused` once their tool calls finish, workspace saved, for the server to resume elsewhere |
 
 ## Pause, stop, steer, resume

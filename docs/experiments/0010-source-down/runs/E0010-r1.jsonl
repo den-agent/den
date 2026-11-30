@@ -1,0 +1,10 @@
+{"model":"claude-haiku-5-5","scenario":"source_down_told","tier":"capability","trial":1,"pass":true,"calls":2,"failed_calls":0,"input_tokens":8426,"uncached_tokens":1995,"output_tokens":543,"seconds":4.962271993}
+{"model":"claude-haiku-5-5","scenario":"source_down_told","tier":"capability","trial":2,"pass":true,"calls":2,"failed_calls":0,"input_tokens":5771,"uncached_tokens":469,"output_tokens":509,"seconds":3.803822893}
+{"model":"claude-haiku-5-5","scenario":"source_down_told","tier":"capability","trial":3,"pass":true,"calls":2,"failed_calls":0,"input_tokens":8306,"uncached_tokens":259,"output_tokens":528,"seconds":4.878520786}
+{"model":"claude-haiku-5-5","scenario":"source_down_told","tier":"capability","trial":4,"pass":true,"calls":1,"failed_calls":0,"input_tokens":5413,"uncached_tokens":111,"output_tokens":422,"seconds":8.491534411}
+{"model":"claude-haiku-5-5","scenario":"source_down_told","tier":"capability","trial":5,"pass":true,"calls":1,"failed_calls":0,"input_tokens":5393,"uncached_tokens":4,"output_tokens":466,"seconds":3.635443657}
+{"model":"gpt-5.6-terra","scenario":"source_down_told","tier":"capability","trial":1,"pass":true,"calls":1,"failed_calls":0,"input_tokens":2852,"uncached_tokens":2852,"output_tokens":148,"seconds":5.645063241}
+{"model":"gpt-5.6-terra","scenario":"source_down_told","tier":"capability","trial":2,"pass":true,"calls":1,"failed_calls":0,"input_tokens":2854,"uncached_tokens":2854,"output_tokens":121,"seconds":5.248534895}
+{"model":"gpt-5.6-terra","scenario":"source_down_told","tier":"capability","trial":3,"pass":true,"calls":1,"failed_calls":0,"input_tokens":2850,"uncached_tokens":2850,"output_tokens":124,"seconds":5.13554852}
+{"model":"gpt-5.6-terra","scenario":"source_down_told","tier":"capability","trial":4,"pass":true,"calls":1,"failed_calls":0,"input_tokens":2856,"uncached_tokens":2856,"output_tokens":169,"seconds":7.049418558}
+{"model":"gpt-5.6-terra","scenario":"source_down_told","tier":"capability","trial":5,"pass":true,"calls":1,"failed_calls":0,"input_tokens":2856,"uncached_tokens":2856,"output_tokens":155,"seconds":6.006754598}
