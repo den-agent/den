@@ -26,5 +26,5 @@ Accepted, with the second wording. gpt-5.6-terra's renames went from
 16/20 right to 19/20, after 10/20 with the first wording, which told it to
 check with `rg -w`, a check that hides the mistake (D0007-r1 to
 D0007-r3). claude-haiku-5-5 was right every time in all three. The line is
-in every request, so the next whole-suite run checks that nothing else
-moved.
+in every request; the whole suite after it (D-suite-r2) moved nothing
+beyond the noise of three runs.
