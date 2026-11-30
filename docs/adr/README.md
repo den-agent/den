@@ -40,11 +40,13 @@ stale.
 ## Recording a run
 
 1. Run the eval with the run id as its output directory:
-   `go test ./eval -v -models ... -runs 3 -scenario ... -out out/D0005-r2`.
-   `eval/out/` is git-ignored; the transcripts stay on the machine that ran
-   them.
+   `go test ./eval -run TestEval -v -models ... -scenario ... -out out/D0005-r2`
+   (see [../eval.md](../eval.md)). `eval/out/` is git-ignored; the
+   transcripts and `results.jsonl` stay on the machine that ran them.
 2. Add a row to the run table of the ADR's `results.md`, and a section
-   under it with the report the eval printed (`eval/out/<id>/report.txt`).
+   under it with the report the eval printed (`eval/out/<id>/report.txt`)
+   and what the failures were. For a before and after, add the output of
+   `-compare out/<before>,out/<after>`.
 3. Update the ADR's Results and Decision, citing the id.
 4. `go test ./docs -update`.
 

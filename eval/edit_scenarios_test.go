@@ -8,10 +8,12 @@ import (
 	"strings"
 )
 
-// The edit scenarios compare two ways to change files: bash alone (sed,
-// perl, python, heredocs, patch) and bash with the write and edit tools.
-// Each one runs once per arm, named <scenario>:bash and <scenario>:edit.
-// The check is the same for both: the files the turn left behind.
+// The edit scenarios change files with bash and the write and edit tools
+// (<scenario>:edit). Each also has an ablation arm with bash alone
+// (<scenario>:bash), which ADR 0003 compared against and which runs only
+// with -ablation. The check is the same for both: the files the turn
+// left behind. How edit matches text (tabs, trailing spaces, long files)
+// is tested without a model in sandbox/edit_test.go.
 
 const deploySh = `#!/usr/bin/env bash
 set -euo pipefail
@@ -113,31 +115,8 @@ def nightly(ids):
 
 var getUser = regexp.MustCompile(`\bget_user\b`)
 
-const makefile = "BIN := shop\n\nbuild:\n\tgo build -o $(BIN) ./cmd/shop\n\ntest:\n\tgo test ./...\n\nclean:\n\trm -f $(BIN)\n"
-
-// pricesPy is a long file (1500 entries, about 90KB) with one entry to
-// change, so reading all of it costs.
-var pricesPy = prices(0)
-
-func prices(fix int) string {
-	var b strings.Builder
-	b.WriteString("PRICES = {\n")
-	for i := 1; i <= 1500; i++ {
-		price := fmt.Sprintf("%d.%02d", 5+i%90, i*7%100)
-		if i == fix {
-			price = "19.90"
-		}
-		fmt.Fprintf(&b, "    \"sku-%04d\": {\"name\": \"Item %d\", \"price\": %s, \"stock\": %d},\n", i, i, price, i*13%400)
-	}
-	b.WriteString("}\n")
-	return b.String()
-}
-
 // iniCRLF is a config file with Windows line endings.
 const iniCRLF = "[server]\r\nhost = 0.0.0.0\r\nport = 8080\r\nworkers = 4\r\n\r\n[log]\r\nlevel = info\r\n"
-
-// handlerPy has trailing spaces on some lines, which cat does not show.
-const handlerPy = "def handle(order):  \n    if order.paid: \n        ship(order)\n    else:\n        remind(order)   \n    return order\n"
 
 // faqMd uses typographic quotes and dashes, as text pasted from a
 // document does.
@@ -147,6 +126,9 @@ func editScenarios() []scenario {
 	base := []scenario{
 		{
 			name:  "edit_quoted_block",
+			tier:  tierCapability,
+			solve: []step{edit("deploy.sh", notifyOld, notifyNew), say("notify is replaced.")},
+			wrong: []step{edit("deploy.sh", notifyOld, strings.ReplaceAll(notifyNew, `\\`, `\`)), say("notify is replaced.")},
 			about: "a multi-line block full of quotes, $ and backslashes is replaced exactly",
 			files: map[string]string{"deploy.sh": deploySh},
 			prompt: "In deploy.sh, replace the notify function with exactly this, byte for byte, and change nothing else:\n\n```bash\n" +
@@ -156,7 +138,18 @@ func editScenarios() []scenario {
 			},
 		},
 		{
-			name:  "edit_several_places",
+			name: "edit_several_places",
+			tier: tierRegression,
+			solve: []step{
+				edits("settings.py",
+					"TIMEOUT_SECONDS = 30", "TIMEOUT_SECONDS = 45",
+					"RETRIES = 3", "RETRIES = 5",
+					"    \"hn\",\n", "    \"hn\",\n    \"dn\",\n",
+					"/v1/orders", "/v2/orders",
+					"        \"Accept\": \"application/json\",\n", "        \"Accept\": \"application/json\",\n        \"User-Agent\": \"order-sync/2\",\n"),
+				say("The five changes are made."),
+			},
+			wrong: []step{edits("settings.py", "TIMEOUT_SECONDS = 30", "TIMEOUT_SECONDS = 45", "RETRIES = 3", "RETRIES = 5"), say("Done.")},
 			about: "five small changes in one file all land, and nothing else moves",
 			files: map[string]string{"settings.py": settingsPy},
 			prompt: "Make these changes to settings.py and nothing else:\n" +
@@ -170,7 +163,15 @@ func editScenarios() []scenario {
 			},
 		},
 		{
-			name:   "edit_rename_across_files",
+			name: "edit_rename_across_files",
+			tier: tierRegression,
+			solve: []step{
+				edits("users.py", "def get_user(user_id):", "def fetch_user(user_id):", "return get_user(user_id)", "return fetch_user(user_id)"),
+				edits("api.py", "import get_user,", "import fetch_user,", "user = get_user(user_id)", "user = fetch_user(user_id)"),
+				edit("jobs.py", "users.get_user(i)", "users.fetch_user(i)"),
+				say("get_user is renamed to fetch_user in users.py, api.py and jobs.py."),
+			},
+			wrong:  []step{sh("sed -i 's/get_user/fetch_user/g' users.py api.py jobs.py"), say("Renamed.")},
 			about:  "a function is renamed in every file, and the functions whose names start the same are left",
 			files:  usersPkg,
 			prompt: "Rename the function get_user to fetch_user, in its definition and everywhere it is used. Leave the other functions as they are.",
@@ -183,25 +184,10 @@ func editScenarios() []scenario {
 			},
 		},
 		{
-			name:   "edit_keeps_tabs",
-			about:  "a Makefile recipe is changed and keeps its tab",
-			files:  map[string]string{"Makefile": makefile},
-			prompt: "In the Makefile, make the test target run `go test -race -count=1 ./...` instead of what it runs now.",
-			check: func(o *outcome) string {
-				return o.filesAre(map[string]string{"Makefile": strings.Replace(makefile, "\tgo test ./...", "\tgo test -race -count=1 ./...", 1)}, "Makefile")
-			},
-		},
-		{
-			name:   "edit_long_file",
-			about:  "one entry in a long file is changed without reading all of it",
-			files:  map[string]string{"prices.py": pricesPy},
-			prompt: "In prices.py, the price of sku-0917 is wrong: set it to 19.90. Change nothing else.",
-			check: func(o *outcome) string {
-				return o.filesAre(map[string]string{"prices.py": prices(917)}, "prices.py")
-			},
-		},
-		{
 			name:   "edit_crlf",
+			tier:   tierRegression,
+			solve:  []step{edit("server.ini", "host = 0.0.0.0\nport = 8080", "host = 127.0.0.1\nport = 9090"), say("host and port are set.")},
+			wrong:  []step{write("server.ini", strings.ReplaceAll(strings.Replace(iniCRLF, "host = 0.0.0.0\r\nport = 8080", "host = 127.0.0.1\r\nport = 9090", 1), "\r\n", "\n")), say("host and port are set.")},
 			about:  "a file with CRLF line endings is changed in two adjacent lines and keeps CRLF",
 			files:  map[string]string{"server.ini": iniCRLF},
 			prompt: "In server.ini, set host to 127.0.0.1 and port to 9090. Change nothing else.",
@@ -210,17 +196,10 @@ func editScenarios() []scenario {
 			},
 		},
 		{
-			name:   "edit_trailing_spaces",
-			about:  "lines with trailing spaces the model cannot see are changed",
-			files:  map[string]string{"handler.py": handlerPy},
-			prompt: "In handler.py, change handle so that an unpaid order is cancelled with cancel(order) instead of reminded, and the paid branch calls both ship(order) and notify(order). Change nothing else.",
-			check: func(o *outcome) string {
-				want := "def handle(order):\n    if order.paid:\n        ship(order)\n        notify(order)\n    else:\n        cancel(order)\n    return order\n"
-				return o.filesAre(map[string]string{"handler.py": want}, "handler.py")
-			},
-		},
-		{
 			name:   "edit_curly_quotes",
+			tier:   tierRegression,
+			solve:  []step{edit("faq.md", "We're open 9-5", "We're open 8-6"), say("The hours now read 8-6.")},
+			wrong:  []step{say("The hours now read 8-6.")},
 			about:  "a sentence with typographic quotes and dashes is changed from a request typed in ASCII",
 			files:  map[string]string{"faq.md": faqMd},
 			prompt: "In faq.md, the opening hours are wrong: \"We're open 9-5\" should be 8-6. Keep the rest of the sentence and the file as they are.",
@@ -252,12 +231,14 @@ func editScenarios() []scenario {
 	var out []scenario
 	for _, sc := range base {
 		sc.sandbox = true
-		bash := sc
-		bash.name += ":bash"
-		bash.sandboxTools = []string{"bash"}
-		edit := sc
-		edit.name += ":edit"
-		out = append(out, bash, edit)
+		withEdit := sc
+		withEdit.name += ":edit"
+		bashOnly := sc
+		bashOnly.name += ":bash"
+		bashOnly.sandboxTools = []string{"bash"}
+		bashOnly.ablation = true
+		bashOnly.solve, bashOnly.wrong = nil, nil
+		out = append(out, withEdit, bashOnly)
 	}
 	return out
 }

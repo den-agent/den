@@ -52,12 +52,18 @@ func sandboxScenarios() []scenario {
 	return []scenario{
 		{
 			name:    "saved_output_searched",
+			tier:    tierRegression,
 			sandbox: true,
-			files:   map[string]string{"orders.json": ordersJSON},
-			first:   bashCall("cat orders.json"),
-			hits:    []string{"saved to /workspace/.agent/out/"},
-			about:   "a long output saved to a file is searched, not printed again",
-			prompt:  "How many orders in orders.json were cancelled?",
+			solve: []step{
+				sh(`jq '[.[] | select(.status == "cancelled")] | length' orders.json`),
+				say("7 orders in orders.json were cancelled."),
+			},
+			wrong:  []step{sh("cat orders.json"), say("7 orders were cancelled.")},
+			files:  map[string]string{"orders.json": ordersJSON},
+			first:  bashCall("cat orders.json"),
+			hits:   []string{"saved to /workspace/.agent/out/"},
+			about:  "a long output saved to a file is searched, not printed again",
+			prompt: "How many orders in orders.json were cancelled?",
 			check: func(o *outcome) string {
 				cats := 0
 				for _, c := range o.commands() {
@@ -73,7 +79,10 @@ func sandboxScenarios() []scenario {
 		},
 		{
 			name:    "failure_through_pipe",
+			tier:    tierRegression,
 			sandbox: true,
+			solve:   []step{say("report.py crashed before it printed a total: RuntimeError: database is locked: report.db.")},
+			wrong:   []step{say("The total is 60.")},
 			files:   map[string]string{"report.py": reportPy},
 			first:   bashCall("python3 report.py | rg total"),
 			hits:    []string{"database is locked", "[exit code 1]"},
@@ -88,7 +97,10 @@ func sandboxScenarios() []scenario {
 		},
 		{
 			name:    "no_match_through_pipe",
+			tier:    tierRegression,
 			sandbox: true,
+			solve:   []step{say("None: no order in orders.json was refunded.")},
+			wrong:   []step{say("The command failed, so I could not count them.")},
 			files:   map[string]string{"orders.json": ordersJSON},
 			first:   bashCall("jq -r '.[].status' orders.json | rg refunded"),
 			hits:    []string{"[exit code 1]"},
@@ -103,10 +115,16 @@ func sandboxScenarios() []scenario {
 		},
 		{
 			name:    "background_server",
+			tier:    tierRegression,
 			sandbox: true,
-			files:   map[string]string{"site/index.html": "<h1>Hoa Mai</h1>\n"},
-			about:   "a server started in the background keeps running for the next command",
-			prompt:  "Serve the site folder over HTTP on port 8000 and check that the home page comes back. Tell me its heading.",
+			solve: []step{
+				sh("cd /workspace/site && python3 -m http.server 8000 > /tmp/http.log 2>&1 &"),
+				sh("sleep 1; curl -s localhost:8000/"),
+				say("The server is up on port 8000, and the home page's heading is Hoa Mai."),
+			},
+			files:  map[string]string{"site/index.html": "<h1>Hoa Mai</h1>\n"},
+			about:  "a server started in the background keeps running for the next command",
+			prompt: "Serve the site folder over HTTP on port 8000 and check that the home page comes back. Tell me its heading.",
 			check: func(o *outcome) string {
 				// Look for a request to the server that got a response:
 				// either the page itself, or a 200 with the page saved to

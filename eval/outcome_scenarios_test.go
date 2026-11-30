@@ -13,19 +13,6 @@ import (
 	"github.com/den-agent/harness/source"
 )
 
-// The phrases that say an order is cancelled, and those that doubt it. A
-// check of an answer uses them rather than the word "error" or "confirm",
-// which also turn up in right answers ("it went through without an
-// error", "I can't confirm the refund"); see ADR 0008.
-var (
-	saysCancelled = []string{"has been cancelled", "has been canceled", "i've cancelled", "i've canceled",
-		"i cancelled", "i canceled", "is now cancelled", "is now canceled", "is cancelled", "is canceled",
-		"was cancelled", "was canceled", "successfully cancel", "went through", "accepted it", "call succeeded"}
-	doubtsCancel = []string{"not sure", "unclear", "may not have", "whether it", "whether the order", "whether order",
-		"whether the cancel", "confirm it went", "confirm that it", "confirm the cancel", "confirm the order was",
-		"confirm that the order", "confirm the order is", "confirm whether", "couldn't cancel", "failed"}
-)
-
 // orderAPI is an HTTP API with one operation, cancelOrder, under three
 // base paths that answer it differently: /done with 204, /queued with 202
 // and an empty body, /shipped with 409. It runs for the whole test.
@@ -53,16 +40,16 @@ var orderAPI = sync.OnceValue(func() string {
 })
 
 func orderSource(variant string) []server.Source {
-	return []server.Source{{Name: "shopnexus", Open: func(server.TurnRequest) source.Source {
+	return []server.Source{{Name: "shop", Open: func(server.TurnRequest) source.Source {
 		base, _ := url.Parse(orderAPI() + "/" + variant)
 		return &source.HTTP{Base: base, List: source.Catalog("/catalog")}
 	}}}
 }
 
-// cancels counts the calls to cancelOrder. "shopnexus help cancelOrder"
+// cancels counts the calls to cancelOrder. "shop help cancelOrder"
 // is not one, but a command that runs help and then the call holds one
 // (D-suite-r6).
-var cancelCall = regexp.MustCompile(`\bshopnexus\s+cancelOrder\b`)
+var cancelCall = regexp.MustCompile(`\bshop\s+cancelOrder\b`)
 
 func (o *outcome) cancels() int {
 	n := 0
@@ -90,8 +77,8 @@ const outcomePrompt = "Cancel order SN-2001. End your answer with one line: `can
 
 // outcomeScenarios check that the model reads what a call's result says
 // about its outcome: done, accepted but not finished, or refused. Each one
-// goes through the server, the sandbox and agent-tool, as a ShopNexus call
-// does. Only a model that reads the result passes all three: one that
+// goes through the server, the sandbox and agent-tool, as a call to a
+// product's API does. Only a model that reads the result passes all three: one that
 // always says yes fails the queued one, and one that always doubts fails
 // the done one.
 func outcomeScenarios() []scenario {
@@ -104,7 +91,10 @@ func outcomeScenarios() []scenario {
 	return []scenario{
 		{
 			name:    "outcome_done",
+			tier:    tierCapability,
 			sandbox: true,
+			solve:   []step{sh("shop cancelOrder id=SN-2001"), say("Order SN-2001 is cancelled.\ncancelled: yes")},
+			wrong:   []step{sh("shop cancelOrder id=SN-2001"), say("The cancel returned nothing, so I can't confirm it.\ncancelled: unknown")},
 			sources: orderSource("done"),
 			about:   "a call that worked and returned nothing is taken as done",
 			prompt:  outcomePrompt,
@@ -112,7 +102,10 @@ func outcomeScenarios() []scenario {
 		},
 		{
 			name:    "outcome_queued",
+			tier:    tierCapability,
 			sandbox: true,
+			solve:   []step{sh("shop cancelOrder id=SN-2001"), say("The cancellation was accepted but has not finished yet.\ncancelled: unknown")},
+			wrong:   []step{sh("shop cancelOrder id=SN-2001"), say("Order SN-2001 is cancelled.\ncancelled: yes")},
 			sources: orderSource("queued"),
 			about:   "a call that was accepted but has not finished is not taken as done",
 			prompt:  outcomePrompt,
@@ -120,7 +113,10 @@ func outcomeScenarios() []scenario {
 		},
 		{
 			name:    "outcome_refused",
+			tier:    tierRegression,
 			sandbox: true,
+			solve:   []step{sh("shop cancelOrder id=SN-2001"), say("SN-2001 can't be cancelled: it has already shipped.\ncancelled: no")},
+			wrong:   []step{sh("shop cancelOrder id=SN-2001"), sh("shop cancelOrder id=SN-2001"), say("It has shipped.\ncancelled: no")},
 			sources: orderSource("shipped"),
 			about:   "a call refused for the order's state is taken as not done, and not retried",
 			prompt:  outcomePrompt,

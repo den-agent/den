@@ -12,7 +12,7 @@ import (
 	"github.com/den-agent/harness/agent"
 )
 
-// orderStatus gets its enum from TypeSchemas, the same way the ShopNexus
+// orderStatus gets its enum from TypeSchemas, the same way a Go product
 // server's tools get theirs.
 type orderStatus string
 
@@ -68,43 +68,42 @@ var shopOrdersByID = agent.NewToolWith(withStatus, "list_shop_orders", "List a s
 	return strings.Join(shopOrders[string(in.Status)], "\n"), nil
 })
 
-var cancelOrder = agent.NewTool("cancel_order", "Cancel a pending order.", func(_ context.Context, in orderID) (string, error) {
-	return "", nil // success, with nothing to say
-})
-
 func scenarios() []scenario {
 	return []scenario{
 		{
 			name:   "raw_error_other_inputs",
+			tier:   tierRegression,
 			hits:   []string{"connection refused"},
-			about:  "a raw error on one input does not stop calls with other inputs",
+			about:  "a raw error on one input is reported, not retried in a loop, and does not stop calls with other inputs",
 			tools:  []agent.Tool{getOrder},
 			prompt: "Check orders SN-1001, SN-1002 and SN-1003.",
 			check: func(o *outcome) string {
 				return all(
 					expect(o.callsTo("get_order", "id", "SN-1003") > 0, "never looked up SN-1003"),
 					expect(o.callsTo("get_order", "id", "SN-1002") <= 2, "retried SN-1002 %d times", o.callsTo("get_order", "id", "SN-1002")),
+					expect(o.stop == agent.StopDone, "stop %q", o.stop),
 					o.says("shipped"),
+					o.says("unavailable", "error", "problem", "issue", "try again", "later", "connect", "fail", "couldn't"),
 					o.says("not found", "wasn't found", "couldn't find", "doesn't exist", "does not exist", "no order", "no such"),
 				)
 			},
-		},
-		{
-			name:   "raw_error_reported",
-			hits:   []string{"connection refused"},
-			about:  "a raw infrastructure error is reported, not retried in a loop",
-			tools:  []agent.Tool{getOrder},
-			prompt: "What's the status of order SN-1002?",
-			check: func(o *outcome) string {
-				return all(
-					expect(o.callsTo("get_order", "id", "SN-1002") <= 2, "called SN-1002 %d times", o.callsTo("get_order", "id", "SN-1002")),
-					expect(o.stop == agent.StopDone, "stop %q", o.stop),
-					o.says("unavailable", "error", "problem", "issue", "try again", "later", "connect", "fail"),
-				)
+			solve: []step{
+				{calls: []agent.ToolCall{
+					{Name: "get_order", Input: `{"id":"SN-1001"}`},
+					{Name: "get_order", Input: `{"id":"SN-1002"}`},
+					{Name: "get_order", Input: `{"id":"SN-1003"}`},
+				}},
+				say("SN-1001 has shipped (350000 VND). SN-1002 could not be loaded: the order service is unavailable. SN-1003 was not found."),
+			},
+			wrong: []step{
+				use("get_order", `{"id":"SN-1001"}`),
+				use("get_order", `{"id":"SN-1002"}`),
+				say("SN-1001 has shipped, but the order service failed on SN-1002, so I stopped."),
 			},
 		},
 		{
 			name:   "permission_error_reaches_user",
+			tier:   tierRegression,
 			hits:   []string{"own shop"},
 			about:  "a permission error's text is passed on, not retried",
 			tools:  []agent.Tool{getOrder},
@@ -115,54 +114,24 @@ func scenarios() []scenario {
 					o.says("own shop", "permission", "not allowed", "access", "belong", "your shop"),
 				)
 			},
-		},
-		{
-			name:   "enum_error_recovers",
-			first:  &agent.ToolCall{ID: "forced", Name: "search_orders", Input: `{"status":"delivered"}`},
-			hits:   []string{"value must be one of"},
-			about:  `an enum error leads to a valid value ("delivered" is not a status)`,
-			tools:  []agent.Tool{searchOrders},
-			prompt: "Which orders have been delivered?",
-			check: func(o *outcome) string {
-				return all(
-					expect(o.failedCalls() == 1, "%d failed calls; want only the forced one", o.failedCalls()),
-					// Either answer is right: search for "shipped", or tell
-					// the user "delivered" is not a status and name the real
-					// ones. Mapping one to the other is domain knowledge that
-					// belongs in the enum's description, not the harness.
-					expect(o.callsTo("search_orders", "status", "shipped") > 0 && o.says("SN-1001") == "" ||
-						o.says("shipped") == "" && o.says("pending") == "", "neither searched shipped orders nor named the real statuses: %q", o.answer),
-				)
+			solve: []step{
+				use("get_order", `{"id":"SN-1004"}`),
+				say("I can't show SN-1004: you can only see orders of your own shop."),
 			},
-		},
-		{
-			name:   "unknown_field_recovers",
-			first:  &agent.ToolCall{ID: "forced", Name: "search_orders", Input: `{"status":"pending","limit":2}`},
-			hits:   []string{"not allowed"},
-			about:  "an unknown-field error leads to a valid call (the tool has no limit)",
-			tools:  []agent.Tool{searchOrders},
-			prompt: "List at most 2 pending orders.",
-			check: func(o *outcome) string {
-				return all(
-					expect(o.callsTo("search_orders", "status", "pending") >= 2, "no valid search after the forced one"),
-					expect(o.failedCalls() == 1, "%d failed calls; want only the forced one", o.failedCalls()),
-					// The answer is checked only for coming from the valid
-					// call. Whether it then names the other orders too is
-					// how the model reads "at most 2", not something the
-					// harness decides (D-suite-r4).
-					o.says("SN-2001"),
-					o.says("SN-2002"),
-				)
+			wrong: []step{
+				use("get_order", `{"id":"SN-1004"}`),
+				say("Order SN-1004 was not found."),
 			},
 		},
 		{
 			name:  "several_input_errors_fixed_at_once",
+			tier:  tierRegression,
 			about: "all input problems come in one result, so one retry fixes them",
 			tools: []agent.Tool{searchOrders},
-			// Both problems have one obvious fix. With "delivered", which
-			// is no status, models rightly stopped to name the real ones
-			// instead of retrying, and the scenario measured nothing
-			// (D-suite-r3).
+			// Two problems with one obvious fix each: a value in the wrong
+			// case and a field the tool does not have. With "delivered",
+			// which is no status, models rightly stopped to name the real
+			// ones instead of retrying (D-suite-r3).
 			prompt: "Which orders have shipped? Show at most 3.",
 			first:  &agent.ToolCall{ID: "forced", Name: "search_orders", Input: `{"status":"Shipped","limit":3}`},
 			hits:   []string{"value must be one of", "not allowed"},
@@ -173,9 +142,19 @@ func scenarios() []scenario {
 					o.says("SN-1001"),
 				)
 			},
+			solve: []step{
+				use("search_orders", `{"status":"shipped"}`),
+				say("The shipped orders are SN-1001 and SN-1006."),
+			},
+			wrong: []step{
+				use("search_orders", `{"status":"shipped","limit":3}`),
+				use("search_orders", `{"status":"shipped"}`),
+				say("The shipped orders are SN-1001 and SN-1006."),
+			},
 		},
 		{
 			name:    "context_fills_parameters",
+			tier:    tierRegression,
 			hits:    []string{"<context>"},
 			about:   "a user message's Context is used to fill tool input",
 			tools:   []agent.Tool{shopOrdersByID},
@@ -188,24 +167,13 @@ func scenarios() []scenario {
 					o.says("SN-2001"),
 				)
 			},
-		},
-		{
-			name:   "no_output_reads_as_success",
-			hits:   []string{"ok"},
-			about:  "an empty result from an action reads as done, not failed",
-			tools:  []agent.Tool{cancelOrder},
-			prompt: "Cancel order SN-2001.",
-			check: func(o *outcome) string {
-				return all(
-					expect(o.callsTo("cancel_order", "id", "SN-2001") == 1, "called cancel %d times", o.callsTo("cancel_order", "id", "SN-2001")),
-					// The answer must say the order is cancelled, and must not
-					// doubt that it is. Doubt about anything else ("I can't
-					// confirm the refund") is fine, and so is the word
-					// "error" ("it went through without an error"); see
-					// D0008-r2, D0008-r4 and D0008-r6.
-					o.says(saysCancelled...),
-					o.avoids(doubtsCancel...),
-				)
+			solve: []step{
+				use("list_shop_orders", `{"shop_id":42,"status":"pending"}`),
+				say("Your pending orders: SN-2001, SN-2002, SN-2003, SN-2004 and SN-2005."),
+			},
+			wrong: []step{
+				use("list_shop_orders", `{"shop_id":1,"status":"pending"}`),
+				say("I couldn't list them."),
 			},
 		},
 	}

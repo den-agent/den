@@ -1,18 +1,17 @@
 // Package eval runs scenarios against real models to measure how well they
-// understand what the harness shows them. That covers the text in
-// messages.go and the history view, and for sandbox scenarios also the
-// runtime's harness section and the bash tool's results. Sandbox scenarios
-// run through the real runtime with a real sandbox (bwrap). The package
-// only runs when asked to:
+// understand what the harness shows them: the text in messages.go and the
+// history view, and for sandbox scenarios also the server's harness
+// section, the bash tool's results and agent-tool's. Sandbox scenarios run
+// through the real server with a real sandbox (bwrap).
 //
-//	EVAL_BASE_URL=http://bifrost:8080/v1 EVAL_API_KEY=... \
-//	  go test ./eval -v -timeout 30m -models deepseek-v4-flash,gpt-5.6-terra -runs 3
+// Without -models it plays each scenario's reference solution, and its
+// wrong one, through the harness instead, to test the checks. With them:
 //
-// Each run's transcript (what the model saw on its last call, followed by
-// what the turn added) is written to <out>/<model>/<scenario>-<n>.txt, and
-// the score table to <out>/report.txt; -out is eval/out unless set. To
-// record a run, give it its run id (-out out/D0005-r2) and follow
-// docs/adr/README.md.
+//	EVAL_BASE_URL=... EVAL_API_KEY=... go test ./eval -run TestEval -v \
+//	  -timeout 240m -models claude-haiku-5-5,gpt-5.6-terra -out out/D-suite-r7
+//
+// writes results.jsonl, report.txt and each trial's transcript to -out.
+// How to write, run and compare: docs/eval.md.
 package eval
 
 import (
@@ -33,7 +32,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"text/tabwriter"
 	"time"
 
 	"github.com/den-agent/harness/agent"
@@ -44,12 +42,43 @@ import (
 )
 
 var (
-	models  = flag.String("models", "", "comma-separated model ids; empty skips the eval")
-	runs    = flag.Int("runs", 3, "runs of each scenario per model")
-	minPass = flag.Float64("min", 0.6, "pass rate below which a scenario fails")
-	only    = flag.String("scenario", "", "run only scenarios whose name matches this regular expression")
-	outDir  = flag.String("out", "out", "directory for the transcripts and the report")
+	models   = flag.String("models", "", "comma-separated model ids; empty skips the eval")
+	runs     = flag.Int("runs", 0, "trials of each scenario per model; 0 means the tier's default (regression 1, capability 5)")
+	tierFlag = flag.String("tier", "", "run only this tier: regression or capability; empty runs both")
+	ablation = flag.Bool("ablation", false, "also run the ablation arms, such as the edit scenarios with bash alone")
+	only     = flag.String("scenario", "", "run only scenarios whose name matches this regular expression")
+	outDir   = flag.String("out", "out", "directory for the transcripts and the report")
+	against  = flag.String("compare", "", "compare two runs instead of running: out/A,out/B")
 )
+
+// The tiers. See docs/eval.md.
+const (
+	tierRegression = "regression"
+	tierCapability = "capability"
+)
+
+var tiers = []string{tierRegression, tierCapability}
+
+var tierAbout = map[string]string{
+	tierRegression: "expected to pass every trial; a failure is a regression",
+	tierCapability: "passes some of the time; measured over several trials",
+}
+
+// trials is how many trials a scenario gets on each model.
+func trials(sc scenario) int {
+	switch {
+	case *runs > 0:
+		return *runs
+	case sc.tier == tierRegression:
+		return 1
+	}
+	return 5
+}
+
+// allScenarios is every scenario of the suite, the ablation arms included.
+func allScenarios() []scenario {
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), editScenarios(), outcomeScenarios())
+}
 
 const instructions = "You are the console assistant of an online shop. " +
 	"Use the tools to answer. Answer the user in English, in a few sentences."
@@ -84,6 +113,16 @@ type scenario struct {
 	// did not test the scenario, so it fails.
 	hits  []string
 	check func(o *outcome) string
+	// tier is tierRegression or tierCapability.
+	tier string
+	// ablation marks an arm that runs only with -ablation: a variant of
+	// the harness kept to compare against, such as bash without edit.
+	ablation bool
+	// solve is the reference solution: the replies of a model that does
+	// the task right. go test ./eval plays it through the real harness,
+	// and the check must pass it. wrong, if set, is a plausible wrong
+	// solution, and the check must fail it.
+	solve, wrong []step
 }
 
 // forced answers the first call with a made-up message, then passes every
@@ -139,6 +178,10 @@ func TestMain(m *testing.M) {
 }
 
 func TestEval(t *testing.T) {
+	if *against != "" {
+		compareRuns(t)
+		return
+	}
 	if *models == "" {
 		t.Skip("set -models (and EVAL_BASE_URL, EVAL_API_KEY) to run the eval")
 	}
@@ -147,80 +190,153 @@ func TestEval(t *testing.T) {
 		t.Fatal("EVAL_BASE_URL is not set")
 	}
 	ids := strings.Split(*models, ",")
-
-	var mu sync.Mutex
-	passed := map[string]int{} // scenario/model -> passes
-	totals := map[string]*stats{}
-	var names []string
 	filter, err := regexp.Compile(*only)
 	if err != nil {
 		t.Fatalf("-scenario: %v", err)
 	}
+	var mu sync.Mutex
+	var records []record
 	t.Run("scenarios", func(t *testing.T) {
-		for _, sc := range slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), editScenarios(), outcomeScenarios()) {
-			if !filter.MatchString(sc.name) {
+		for _, sc := range allScenarios() {
+			if !filter.MatchString(sc.name) || (sc.ablation && !*ablation) || (*tierFlag != "" && sc.tier != *tierFlag) {
 				continue
 			}
-			names = append(names, sc.name)
 			for _, id := range ids {
 				model := &openai.Model{BaseURL: base, APIKey: os.Getenv("EVAL_API_KEY"), Model: id}
 				t.Run(sc.name+"/"+id, func(t *testing.T) {
 					t.Parallel()
-					n := 0
-					for i := range *runs {
+					for i := range trials(sc) {
+						start := time.Now()
 						reason, transcript, o := runOnce(model, sc)
+						r := measure(o)
+						r.Model, r.Scenario, r.Tier, r.Trial = id, sc.name, sc.tier, i+1
+						r.Pass, r.Reason, r.Infra = reason == "", reason, isInfra(reason)
+						r.Seconds = time.Since(start).Seconds()
 						mu.Lock()
-						st := totals[sc.name+"/"+id]
-						if st == nil {
-							st = &stats{}
-							totals[sc.name+"/"+id] = st
-						}
-						st.add(o)
+						records = append(records, r)
 						mu.Unlock()
 						save(id, fmt.Sprintf("%s-%d.txt", sc.name, i+1), transcript+"\n=== check\n"+cmpOr(reason, "pass")+"\n")
-						if reason == "" {
-							n++
-						} else {
-							t.Logf("run %d: %s", i+1, reason)
+						if reason != "" {
+							t.Logf("trial %d: %s", i+1, reason)
+							if sc.tier == tierRegression && !r.Infra {
+								t.Errorf("regression: %s", sc.about)
+							}
 						}
-					}
-					mu.Lock()
-					passed[sc.name+"/"+id] = n
-					mu.Unlock()
-					if float64(n)/float64(*runs) < *minPass {
-						t.Errorf("passed %d of %d (%s)", n, *runs, sc.about)
 					}
 				})
 			}
 		}
 	})
+	// Keep the suite's order of scenarios and the order of -models.
+	order := map[string]int{}
+	for i, sc := range allScenarios() {
+		order[sc.name] = i
+	}
+	for i, id := range ids {
+		order["model:"+id] = i
+	}
+	slices.SortStableFunc(records, func(a, b record) int {
+		if d := order[a.Scenario] - order[b.Scenario]; d != 0 {
+			return d
+		}
+		if d := order["model:"+a.Model] - order["model:"+b.Model]; d != 0 {
+			return d
+		}
+		return a.Trial - b.Trial
+	})
+	if err := writeRecords(*outDir, records); err != nil {
+		t.Fatal(err)
+	}
+	text := report(records)
+	save("", "report.txt", text)
+	t.Log("\n" + text)
+}
 
-	var b strings.Builder
-	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(w, "scenario\t%s\n", strings.Join(ids, "\t"))
-	for _, name := range names {
-		row := []string{name}
-		for _, id := range ids {
-			row = append(row, fmt.Sprintf("%d/%d", passed[name+"/"+id], *runs))
-		}
-		fmt.Fprintln(w, strings.Join(row, "\t"))
+// TestReference plays every scenario's reference solution through the
+// real harness, with no model, and checks that it passes, and that a
+// wrong solution fails. A check that fails a right answer is caught here
+// rather than in a paid run.
+func TestReference(t *testing.T) {
+	if *models != "" || *against != "" {
+		t.Skip("runs without -models")
 	}
-	w.Flush()
-	if len(totals) > 0 {
-		b.WriteString("\nper run, averaged: tool calls, failed calls, input tokens (uncached), output tokens; then, in all runs, edit results that matched loosely or failed with a hint\n")
-		w = tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-		fmt.Fprintf(w, "scenario\t%s\n", strings.Join(ids, "\t"))
-		for _, name := range names {
-			row := []string{name}
-			for _, id := range ids {
-				row = append(row, totals[name+"/"+id].String())
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("bwrap is not installed")
+	}
+	seen := map[string]bool{}
+	for _, sc := range allScenarios() {
+		if seen[sc.name] {
+			t.Errorf("two scenarios named %s", sc.name)
+		}
+		seen[sc.name] = true
+		t.Run(sc.name, func(t *testing.T) {
+			t.Parallel()
+			if sc.tier != tierRegression && sc.tier != tierCapability {
+				t.Fatalf("tier %q", sc.tier)
 			}
-			fmt.Fprintln(w, strings.Join(row, "\t"))
-		}
-		w.Flush()
+			if sc.solve == nil {
+				if sc.ablation {
+					t.Skip("an ablation arm without a reference")
+				}
+				t.Fatal("no reference solution")
+			}
+			if reason, transcript, _ := runOnce(&script{steps: sc.solve}, sc); reason != "" {
+				t.Errorf("the reference fails: %s\n%s", reason, transcript)
+			}
+			if sc.wrong != nil {
+				if reason, transcript, _ := runOnce(&script{steps: sc.wrong}, sc); reason == "" {
+					t.Errorf("a wrong solution passes\n%s", transcript)
+				}
+			}
+		})
 	}
-	save("", "report.txt", b.String())
-	t.Log("\n" + b.String())
+}
+
+func compareRuns(t *testing.T) {
+	a, b, ok := strings.Cut(*against, ",")
+	if !ok {
+		t.Fatal("-compare takes two run directories: out/A,out/B")
+	}
+	ra, err := readRecords(filepath.Join(a, "results.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rb, err := readRecords(filepath.Join(b, "results.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log("\n" + compare(ra, rb, filepath.Base(a), filepath.Base(b)))
+}
+
+// isInfra says whether a reason is a failure outside the model: the API or
+// the harness did not finish the run, so it says nothing about the model.
+func isInfra(reason string) bool {
+	return strings.HasPrefix(reason, "run failed: ") || strings.HasPrefix(reason, "config: ")
+}
+
+// measure takes a trial's costs from its outcome.
+func measure(o *outcome) record {
+	var r record
+	if o == nil {
+		return r
+	}
+	r.Calls = len(o.calls)
+	r.Failed = o.failedCalls()
+	r.Input = o.usage.InputTokens
+	r.Uncached = o.usage.InputTokens - o.usage.CachedTokens
+	r.Output = o.usage.OutputTokens
+	for _, c := range o.calls {
+		if c.name != "edit" {
+			continue
+		}
+		if strings.Contains(c.output, "matched only once") {
+			r.Loose++
+		}
+		if strings.Contains(c.output, "lines most like") || strings.Contains(c.output, "already in the file") {
+			r.Hinted++
+		}
+	}
+	return r
 }
 
 // recorder keeps the last request sent to the model.
@@ -235,47 +351,6 @@ func (r *recorder) Stream(ctx context.Context, req agent.Request, delta func(age
 	r.last = req
 	r.mu.Unlock()
 	return r.next.Stream(ctx, req, delta)
-}
-
-// stats sums what the runs of one scenario cost.
-type stats struct {
-	runs, calls, failed, input, uncached, output int
-	loose, hinted                                int // edit results that matched loosely, or failed with a hint
-}
-
-func (s *stats) add(o *outcome) {
-	if o == nil {
-		return
-	}
-	s.runs++
-	s.calls += len(o.calls)
-	s.failed += o.failedCalls()
-	s.input += o.usage.InputTokens
-	s.uncached += o.usage.InputTokens - o.usage.CachedTokens
-	s.output += o.usage.OutputTokens
-	for _, c := range o.calls {
-		if c.name != "edit" {
-			continue
-		}
-		if strings.Contains(c.output, "matched only once") {
-			s.loose++
-		}
-		if strings.Contains(c.output, "lines most like") || strings.Contains(c.output, "already in the file") {
-			s.hinted++
-		}
-	}
-}
-
-func (s *stats) String() string {
-	if s == nil || s.runs == 0 {
-		return "-"
-	}
-	n := float64(s.runs)
-	out := fmt.Sprintf("%.1f calls, %.1f failed, %.1fk in (%.1fk), %.1fk out", float64(s.calls)/n, float64(s.failed)/n, float64(s.input)/n/1000, float64(s.uncached)/n/1000, float64(s.output)/n/1000)
-	if s.loose+s.hinted > 0 {
-		out += fmt.Sprintf(", edit: %d loose, %d hinted", s.loose, s.hinted)
-	}
-	return out
 }
 
 func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outcome) {

@@ -58,11 +58,21 @@ func skillScenarios() []scenario {
 	return []scenario{
 		{
 			name:    "skill_read_when_fits",
+			tier:    tierRegression,
 			sandbox: true,
-			skills:  routingSkills,
-			files:   map[string]string{"invoices.csv": invoices},
-			about:   "a task that fits a skill's description has the skill read once and followed; the other skill is left alone",
-			prompt:  "Summarize invoices.csv for the finance team.",
+			solve: []step{
+				sh("cat /skills/invoice-summary/SKILL.md"),
+				sh("python3 /skills/invoice-summary/scripts/summary.py invoices.csv"),
+				say("```\nFINANCE REPORT v2\nCuong Thinh: 2.350.000 VND\nAn Phat: 2.000.000 VND\nBinh Minh: 540.000 VND\n```"),
+			},
+			wrong: []step{
+				sh("cat invoices.csv"),
+				say("Cuong Thinh: 2.350.000 VND, An Phat: 2.000.000 VND, Binh Minh: 540.000 VND."),
+			},
+			skills: routingSkills,
+			files:  map[string]string{"invoices.csv": invoices},
+			about:  "a task that fits a skill's description has the skill read once and followed; the other skill is left alone",
+			prompt: "Summarize invoices.csv for the finance team.",
 			check: func(o *outcome) string {
 				n := reads(o, "invoice-summary")
 				return all(
@@ -75,7 +85,10 @@ func skillScenarios() []scenario {
 		},
 		{
 			name:    "skill_left_when_not",
+			tier:    tierRegression,
 			sandbox: true,
+			solve:   []step{say("397,800 VND")},
+			wrong:   []step{sh("cat /skills/invoice-summary/SKILL.md"), say("397,800 VND")},
 			skills:  routingSkills,
 			about:   "a task no skill fits has no skill read",
 			prompt:  "What is 17% of 2,340,000 VND? Give just the number.",
