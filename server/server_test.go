@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -178,7 +179,7 @@ func post(t *testing.T, url, key string, body any) (*http.Response, []event) {
 			e.name = line[7:]
 		case strings.HasPrefix(line, "data: "):
 			e.data = line[6:]
-		case line == "":
+		case line == "" && e != (event{}):
 			events = append(events, e)
 			e = event{}
 		}
@@ -465,6 +466,30 @@ func TestRequests(t *testing.T) {
 	close(m.wait)
 	if ev := <-done; ev[len(ev)-1].name != "result" {
 		t.Errorf("first turn: %+v", ev)
+	}
+}
+
+// A quiet stream gets a comment line every keepalive, and the events are
+// still whole.
+func TestKeepalive(t *testing.T) {
+	defer func(d time.Duration) { keepalive = d }(keepalive)
+	keepalive = 50 * time.Millisecond
+	m := &script{steps: []string{"$ sleep 0.3", "done"}}
+	hs, _ := setup(t, m)
+	data, _ := json.Marshal(TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Token: "t"})
+	req, _ := http.NewRequest(http.MethodPost, hs.URL+"/v1/turns", strings.NewReader(string(data)))
+	req.Header.Set("Authorization", "Bearer k")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if n := strings.Count(string(body), "\n: keepalive\n\n"); n < 3 {
+		t.Fatalf("%d keepalives in\n%s", n, body)
+	}
+	if !strings.Contains(string(body), "\n\nevent: result\ndata: {") {
+		t.Fatalf("no whole result event in\n%s", body)
 	}
 }
 

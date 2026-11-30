@@ -304,7 +304,9 @@ A bad request gets 400, a wrong key 401, a conversation with a turn running
 409, and a full runtime 503, all before the stream starts. After that the
 response is SSE: one event per `agent.Event` (`text`, `reasoning`,
 `tool_call`, `tool_result`, `step`, `step_failed`), named by its type, then
-`result`:
+`result`. Every 15 seconds the stream also gets a comment line
+(`: keepalive`), so a proxy does not close it while a command or a long
+model call is quiet; SSE clients skip comments:
 
 ```json
 {"messages": [...], "usage": {...}, "stop": "done", "error": "", "workspace_error": ""}

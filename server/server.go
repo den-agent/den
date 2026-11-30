@@ -331,6 +331,9 @@ func httpError(w http.ResponseWriter, status int, msg string) {
 	json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
 
+// keepalive is how often a turn's stream gets a comment line.
+var keepalive = 15 * time.Second
+
 func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	var req TurnRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&req); err != nil {
@@ -391,13 +394,45 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
-	send := func(event string, v any) {
-		data, _ := json.Marshal(v)
-		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
+	var wmu sync.Mutex // send and the keepalive both write
+	ended := false     // the handler has returned: w is not to be used
+	write := func(format string, args ...any) {
+		wmu.Lock()
+		defer wmu.Unlock()
+		if ended {
+			return
+		}
+		fmt.Fprintf(w, format, args...)
 		if flusher != nil {
 			flusher.Flush()
 		}
 	}
+	send := func(event string, v any) {
+		data, _ := json.Marshal(v)
+		write("event: %s\ndata: %s\n\n", event, data)
+	}
+	// A comment line every keepalive keeps proxies and load balancers
+	// from closing a stream that is quiet while a command or a model call
+	// runs. SSE clients skip comments.
+	quiet := make(chan struct{})
+	go func() {
+		tick := time.NewTicker(keepalive)
+		defer tick.Stop()
+		for {
+			select {
+			case <-tick.C:
+				write(": keepalive\n\n")
+			case <-quiet:
+				return
+			}
+		}
+	}()
+	defer func() {
+		close(quiet)
+		wmu.Lock()
+		ended = true
+		wmu.Unlock()
+	}()
 	log := s.cfg.Log.With("conversation", req.ConversationID)
 	start := time.Now()
 	res := s.run(ctx, log, req, t.between, func(e agent.Event) { send(e.Type, e) })

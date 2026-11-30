@@ -8,7 +8,7 @@ What den should have, as an open-source harness with ShopNexus as its first user
 - [x] Pause, stop, steer; deadline; loop check
 - [ ] A tool call cut at the output limit comes back to the model as a failed call, not a failed turn
 - [ ] A model stream that breaks midway is retried, not a failed turn
-- [ ] Keepalive on the SSE stream through long reasoning
+- [x] Keepalive on the SSE stream through long reasoning
 - [ ] Approval in two modes: a request the turn goes on past (ShopNexus), or a pause the turn resumes from once approved
 - [x] Model profiles: what a model family needs differently, as data picked by the model id (only the tools so far)
 - [ ] Hooks for the caller's guardrails: on input, tool results and the answer
