@@ -96,7 +96,8 @@ EVAL_BASE_URL=... EVAL_API_KEY=... go test ./eval -run TestEval -v -timeout 240m
 ```
 
 - `-tier regression|capability`, `-scenario <regexp>`, `-ablation`,
-  `-runs N` (overrides the tier's trials).
+  `-runs N` (overrides the tier's trials), `-profile <file>` (model
+  profiles over den's own, for an experiment on a profile).
 - Each trial starts from a fresh workspace.
 - `out/<run id>/` gets `results.jsonl` (one line per trial: pass, reason,
   calls, tokens, seconds), `report.txt`, and each trial's transcript. A

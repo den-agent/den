@@ -10,6 +10,7 @@ What den should have, as an open-source harness with ShopNexus as its first user
 - [ ] A model stream that breaks midway is retried, not a failed turn
 - [ ] Keepalive on the SSE stream through long reasoning
 - [ ] Approval in two modes: a request the turn goes on past (ShopNexus), or a pause the turn resumes from once approved
+- [x] Model profiles: what a model family needs differently, as data picked by the model id (only the tools so far)
 - [ ] Hooks for the caller's guardrails: on input, tool results and the answer
 
 ## Context
@@ -46,7 +47,9 @@ What den should have, as an open-source harness with ShopNexus as its first user
 
 - [x] Real-model scenarios with pass rates per model
 - [x] Runs recorded with an id, numbers in one place ([runs.md](runs.md))
-- [ ] Run after every change to what the model reads
+- [x] Regression and capability tiers; every scenario's reference and wrong solution played in CI ([eval.md](eval.md))
+- [x] A run's records committed, and two runs compared cell by cell
+- [ ] Run after every change to what the model reads (a rule in CONTRIBUTING.md, not enforced)
 - [ ] Checks that accept every correct wording
 
 ## How it was tested

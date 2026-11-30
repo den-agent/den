@@ -6,6 +6,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -45,8 +46,14 @@ type Config struct {
 	// builds the model for a turn that names its own model or gateway key.
 	// That lets the caller send a separate gateway key per user, so that
 	// key's budget applies.
-	Model          agent.Model
-	NewModel       func(model, key string) agent.Model
+	Model    agent.Model
+	NewModel func(model, key string) agent.Model
+	// ModelName is Model's id, which picks its profile. "" gives a turn
+	// that names no model the default profile.
+	ModelName string
+	// Profiles are what a turn changes for its model, by model id prefix
+	// (see Profile). nil means den's own, Profiles(nil).
+	Profiles       map[string]Profile
 	Store          Workspaces
 	WorkspaceLimit int64          // the store's MaxSize, stated in the harness section; 0 means 1GB
 	Sandbox        sandbox.Config // template for every turn's sandbox: Env, ReadOnly, Cgroup, Limits, MaxInline
@@ -66,9 +73,6 @@ type Config struct {
 	// past it, in the turn's order, are listed by name only.
 	Skills          *skills.Store
 	MaxCatalogBytes int
-	// Tools are the sandbox's tools a turn offers, by name: bash, and
-	// optionally write and edit. nil means all three.
-	Tools []string
 
 	MaxTurns    int           // turns running at once; 0 means 16. One more gets a 503.
 	MaxDeadline time.Duration // the longest a turn may run; 0 means 30 minutes
@@ -106,7 +110,7 @@ func PackageProxy(upstream string) Mirror {
 // Server is the runtime's HTTP handler.
 type Server struct {
 	cfg    Config
-	system string // the harness section
+	system map[string]string // the harness section, by profile
 	slots  chan struct{}
 
 	mu   sync.Mutex
@@ -169,11 +173,14 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	if cfg.Tools == nil {
-		cfg.Tools = []string{"bash", "write", "edit"}
-	}
-	if !slices.Contains(cfg.Tools, "bash") || slices.ContainsFunc(cfg.Tools, func(n string) bool { return n != "bash" && n != "write" && n != "edit" }) {
-		return nil, fmt.Errorf("server: tools %v: want bash, and optionally write and edit", cfg.Tools)
+	if cfg.Profiles == nil {
+		profiles, err := Profiles(nil)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Profiles = profiles
+	} else if err := checkProfiles(cfg.Profiles); err != nil {
+		return nil, fmt.Errorf("server: %w", err)
 	}
 	if cfg.MaxCatalogBytes <= 0 {
 		cfg.MaxCatalogBytes = 8 << 10
@@ -207,7 +214,10 @@ func New(cfg Config) (*Server, error) {
 		}
 	}
 	s.cfg.Sandbox.Env, s.cfg.Sandbox.Forwards, s.cfg.Sandbox.Commands = env, forwards, commands
-	s.system = harness(&s.cfg)
+	s.system = map[string]string{}
+	for key := range s.cfg.Profiles {
+		s.system[key] = harness(&s.cfg, profile(s.cfg.Profiles, key).Tools)
+	}
 	return s, nil
 }
 
@@ -476,10 +486,12 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 	if req.Model != "" || req.ModelKey != "" {
 		model = s.cfg.NewModel(req.Model, req.ModelKey)
 	}
+	key, prof := profileFor(s.cfg.Profiles, cmp.Or(req.Model, s.cfg.ModelName))
+	log.Debug("profile", "model", cmp.Or(req.Model, s.cfg.ModelName), "profile", key)
 	a, err := agent.New(agent.Config{
 		Model:        model,
-		Instructions: strings.TrimSpace(req.Instructions) + "\n\n" + s.system + section(toolsSection(sources)) + section(skillsSection(skillList, s.cfg.MaxCatalogBytes)),
-		Tools:        slices.DeleteFunc(sb.Tools(), func(t agent.Tool) bool { return !slices.Contains(s.cfg.Tools, t.Name) }),
+		Instructions: strings.TrimSpace(req.Instructions) + "\n\n" + s.system[key] + section(toolsSection(sources)) + section(skillsSection(skillList, s.cfg.MaxCatalogBytes)),
+		Tools:        slices.DeleteFunc(sb.Tools(), func(t agent.Tool) bool { return !slices.Contains(prof.Tools, t.Name) }),
 		MaxOutput:    cfg.MaxInline,
 	})
 	if err != nil {

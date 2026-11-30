@@ -6,18 +6,19 @@ import (
 )
 
 // harness returns the fixed section of the system prompt that explains how
-// the harness works. It depends only on configuration, so it is the same on
-// every turn and stays in the prompt cache. It covers only the mechanics;
+// the harness works. It depends only on configuration and the model's
+// profile, so it is the same on every turn of a model and stays in the
+// prompt cache. It covers only the mechanics;
 // guidance about the business comes from the caller, in the turn's
 // instructions.
-func harness(c *Config) string {
+func harness(c *Config, tools []string) string {
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	p("<harness>")
-	if len(c.Tools) == 1 {
+	if len(tools) == 1 {
 		p("You work in a Linux sandbox through one tool: bash.")
 	} else {
-		p("You work in a Linux sandbox through %d tools: %s and %s.", len(c.Tools), strings.Join(c.Tools[:len(c.Tools)-1], ", "), c.Tools[len(c.Tools)-1])
+		p("You work in a Linux sandbox through %d tools: %s and %s.", len(tools), strings.Join(tools[:len(tools)-1], ", "), tools[len(tools)-1])
 	}
 	p("")
 	p("Workspace")

@@ -151,6 +151,17 @@ func run(log *slog.Logger) error {
 		}
 	}
 
+	var profileData []byte
+	if f := os.Getenv("PROFILES_FILE"); f != "" {
+		if profileData, err = os.ReadFile(f); err != nil {
+			return fmt.Errorf("PROFILES_FILE: %w", err)
+		}
+	}
+	profiles, err := server.Profiles(profileData)
+	if err != nil {
+		return fmt.Errorf("PROFILES_FILE: %w", err)
+	}
+
 	// A turn can name its model and gateway key. MODEL and MODEL_API_KEY
 	// are the defaults for a turn that doesn't.
 	defaultModel, defaultKey := os.Getenv("MODEL"), os.Getenv("MODEL_API_KEY")
@@ -164,6 +175,8 @@ func run(log *slog.Logger) error {
 	srv, err := server.New(server.Config{
 		Model:           model,
 		NewModel:        newModel,
+		ModelName:       defaultModel,
+		Profiles:        profiles,
 		Store:           store,
 		WorkspaceLimit:  maxBytes,
 		Sandbox:         sb,
@@ -194,7 +207,7 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		hs.Shutdown(shut)
 	}()
-	log.Info("agent", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"), "sources", len(sources), "skills", skillStore != nil)
+	log.Info("agent", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"), "sources", len(sources), "skills", skillStore != nil, "profiles", len(profiles))
 	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
