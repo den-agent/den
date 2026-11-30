@@ -247,6 +247,11 @@ func (o *HTTP) Call(ctx context.Context, tool string, input json.RawMessage) (Re
 			if len(values) != 1 {
 				return Result{}, fmt.Errorf("%s: a path parameter takes one value", name)
 			}
+			// PathEscape leaves dots alone, and a server resolves "..",
+			// which would reach another operation.
+			if values[0] == "." || values[0] == ".." {
+				return Result{}, fmt.Errorf("%s: %q is not a value a path parameter can take", name, values[0])
+			}
 			path = strings.ReplaceAll(path, "{"+name+"}", url.PathEscape(values[0]))
 		} else {
 			query[name] = values

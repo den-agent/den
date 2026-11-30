@@ -104,6 +104,14 @@ func TestHTTPCall(t *testing.T) {
 		t.Fatalf("request %+v", got)
 	}
 
+	// A path parameter of ".." would reach another operation.
+	for _, id := range []string{"..", "."} {
+		got.uri = ""
+		if _, err := o.Call(ctx, "replyTicket", json.RawMessage(`{"id": "`+id+`", "text": "hi"}`)); err == nil || got.uri != "" {
+			t.Fatalf("id %q: sent %q, %v", id, got.uri, err)
+		}
+	}
+
 	// A body that is not an object is passed as the body field. An error
 	// response becomes the error, starting with the status.
 	_, err = o.Call(ctx, "putTags", json.RawMessage(`{"body": ["a", "b"]}`))
