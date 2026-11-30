@@ -34,11 +34,10 @@ type Ref struct {
 
 // Skill is a skill that has been unpacked and checked.
 type Skill struct {
-	Name          string
-	Description   string
-	Compatibility string
-	Metadata      map[string]string
-	Dir           string // the skill's directory on local disk, which holds SKILL.md
+	Name        string
+	Description string
+	Metadata    map[string]string
+	Dir         string // the skill's directory on local disk, which holds SKILL.md
 }
 
 // Requires returns the commands the skill says it needs, taken from
@@ -269,7 +268,7 @@ func Read(dir string) (Skill, error) {
 	case utf8.RuneCountInString(v.Compatibility) > 500:
 		return Skill{}, errors.New("SKILL.md: compatibility is over 500 characters")
 	}
-	return Skill{Name: v.Name, Description: v.Description, Compatibility: strings.TrimSpace(v.Compatibility), Metadata: v.Metadata, Dir: dir}, nil
+	return Skill{Name: v.Name, Description: v.Description, Metadata: v.Metadata, Dir: dir}, nil
 }
 
 // frontmatter returns the YAML between a file's first two --- lines.

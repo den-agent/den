@@ -305,11 +305,11 @@ func Pack(dir string, w io.Writer, max int64) error {
 type Limits struct {
 	Bytes   int64 // bytes of file content
 	Entries int   // files, directories and links
-	// Window is the largest zstd window the decoder accepts, which is its
-	// memory use per stream. 0 means 128MB, the window zstd's --long=27
-	// produces.
-	Window uint64
 }
+
+// maxWindow is the largest zstd window Extract accepts, which is its
+// memory use per stream: 128MB, the window zstd's --long=27 produces.
+const maxWindow = 128 << 20
 
 // Extract unpacks a tar.zst stream into dir, which must be empty, within
 // limits. Every write goes through an os.Root, so no entry, and no symlink
@@ -320,10 +320,7 @@ func Extract(r io.Reader, dir string, limits Limits) error {
 		return err
 	}
 	defer root.Close()
-	if limits.Window == 0 {
-		limits.Window = 128 << 20
-	}
-	zr, err := zstd.NewReader(r, zstd.WithDecoderMaxWindow(limits.Window), zstd.WithDecoderConcurrency(1))
+	zr, err := zstd.NewReader(r, zstd.WithDecoderMaxWindow(maxWindow), zstd.WithDecoderConcurrency(1))
 	if err != nil {
 		return err
 	}

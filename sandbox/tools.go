@@ -66,9 +66,6 @@ func (s *Sandbox) Tools() []agent.Tool {
 			if err != nil {
 				return "", err
 			}
-			if r.Err != "" {
-				return "", errors.New(r.Err)
-			}
 			var b strings.Builder
 			if r.Saved != "" {
 				b.WriteString(agent.SavedOutput(r.Saved, r.Size, r.Kept, r.Lines, r.Head, r.Tail))
@@ -90,9 +87,6 @@ func (s *Sandbox) Tools() []agent.Tool {
 		"Create a file, or replace all of a file. Parent directories are created. Use edit to change part of a file.",
 		func(ctx context.Context, in writeInput) (string, error) {
 			r, err := s.do(ctx, request{Op: "write", Path: in.Path, Content: in.Content})
-			if err == nil && r.Err != "" {
-				err = errors.New(r.Err)
-			}
 			if err != nil {
 				return "", err
 			}
@@ -113,9 +107,6 @@ func (s *Sandbox) Tools() []agent.Tool {
 				return "", errors.New(msgEditHalf)
 			}
 			r, err := s.do(ctx, request{Op: "edit", Path: in.Path, Edits: in.Edits})
-			if err == nil && r.Err != "" {
-				err = errors.New(r.Err)
-			}
 			if err != nil {
 				return "", err
 			}

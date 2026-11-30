@@ -111,7 +111,6 @@ var etc = []string{
 
 // Sandbox is a running sandbox. It handles one request at a time.
 type Sandbox struct {
-	cfg     Config
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
 	replies chan reply
@@ -198,7 +197,7 @@ func Start(cfg Config) (*Sandbox, error) {
 	}
 	args = append(args, supervisorPath, superviseArg, string(setupJSON))
 
-	s := &Sandbox{cfg: cfg, child: make(chan int, 1), replies: make(chan reply), closing: make(chan struct{}), exited: make(chan struct{}), stderr: &tail{max: 4 << 10}}
+	s := &Sandbox{child: make(chan int, 1), replies: make(chan reply), closing: make(chan struct{}), exited: make(chan struct{}), stderr: &tail{max: 4 << 10}}
 	s.cmd = exec.Command(cfg.Bwrap, args...)
 	s.cmd.Env = []string{} // none of the runtime's environment reaches bwrap
 	s.cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
@@ -284,6 +283,9 @@ func (s *Sandbox) do(ctx context.Context, req request) (reply, error) {
 	}
 	select {
 	case r := <-s.replies:
+		if r.Err != "" {
+			return reply{}, errors.New(r.Err) // the op failed; the model sees why
+		}
 		return r, nil
 	case <-s.exited:
 		return reply{}, fmt.Errorf("sandbox: exited: %s", bytes.TrimSpace(s.stderr.bytes()))
@@ -306,10 +308,14 @@ func (s *Sandbox) Close() error {
 		close(s.closing)
 		select {
 		case pid := <-s.child:
-			syscall.Kill(pid, syscall.SIGKILL)
 			select {
-			case <-s.exited:
-			case <-time.After(5 * time.Second):
+			case <-s.exited: // gone already, and pid may be another process's now
+			default:
+				syscall.Kill(pid, syscall.SIGKILL)
+				select {
+				case <-s.exited:
+				case <-time.After(5 * time.Second): // then bwrap itself is killed
+				}
 			}
 		case <-time.After(100 * time.Millisecond):
 		}
