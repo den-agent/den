@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -603,4 +604,56 @@ func TestSkillCatalogBudget(t *testing.T) {
 	if !strings.Contains(got, "\n- a: A.\n- by name only, search their SKILL.md for a description: b, c\n</skills>") {
 		t.Fatalf("section:\n%s", got)
 	}
+}
+
+// Drain refuses new turns, and pauses a turn still running when its wait
+// ends: the turn stops once its command finishes and says "paused".
+func TestDrain(t *testing.T) {
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("no bwrap")
+	}
+	m := &script{steps: []string{"$ sleep 1", "never reached"}}
+	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Key: "k"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := httptest.NewServer(srv)
+	defer hs.Close()
+	result := make(chan TurnResult)
+	go func() {
+		_, events := post(t, hs.URL, "k", TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}})
+		var res TurnResult
+		for _, e := range events {
+			if e.name == "result" {
+				json.Unmarshal([]byte(e.data), &res)
+			}
+		}
+		result <- res
+	}()
+	for len(m.requestsSoFar()) == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	drained := make(chan struct{})
+	go func() { srv.Drain(ctx); close(drained) }()
+	time.Sleep(20 * time.Millisecond)
+	if resp, _ := post(t, hs.URL, "k", TurnRequest{ConversationID: "d", Instructions: "x", History: []agent.Message{agent.User("go")}}); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("a turn during drain got %d, want 503", resp.StatusCode)
+	}
+	res := <-result
+	if res.Stop != agent.StopPaused || len(m.requestsSoFar()) != 1 {
+		t.Errorf("stop %q after %d model calls, want paused after 1", res.Stop, len(m.requestsSoFar()))
+	}
+	select {
+	case <-drained:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Drain did not return after the turn ended")
+	}
+}
+
+func (m *script) requestsSoFar() []agent.Request {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.reqs)
 }

@@ -113,8 +113,10 @@ type Server struct {
 	system map[string]string // the harness section, by profile
 	slots  chan struct{}
 
-	mu   sync.Mutex
-	busy map[string]*running // conversations with a turn running
+	mu       sync.Mutex
+	busy     map[string]*running // conversations with a turn running
+	draining bool                // Drain was called: no new turns
+	turns    sync.WaitGroup      // the turns in busy
 }
 
 // running is a turn in progress. It holds the state that the turn's
@@ -378,8 +380,8 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	ctx, stop := context.WithCancelCause(dctx)
 	defer stop(nil)
 	t := &running{turnID: req.TurnID, stop: stop}
-	if !s.lock(req.ConversationID, t) {
-		httpError(w, http.StatusConflict, "a turn is already running in this conversation")
+	if status, msg := s.lock(req.ConversationID, t); status != 0 {
+		httpError(w, status, msg)
 		return
 	}
 	defer s.unlock(req.ConversationID)
@@ -408,20 +410,54 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	send("result", res)
 }
 
-func (s *Server) lock(id string, t *running) bool {
+// lock makes t the running turn of a conversation, or returns the status
+// and error of why it can't be.
+func (s *Server) lock(id string, t *running) (int, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.busy[id] != nil {
-		return false
+	switch {
+	case s.draining:
+		return http.StatusServiceUnavailable, "the runtime is shutting down"
+	case s.busy[id] != nil:
+		return http.StatusConflict, "a turn is already running in this conversation"
 	}
 	s.busy[id] = t
-	return true
+	s.turns.Add(1)
+	return 0, ""
 }
 
 func (s *Server) unlock(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.busy, id)
+	s.turns.Done()
+}
+
+// Drain refuses new turns with a 503 and waits for the running ones to
+// end. If ctx ends first, it pauses them: each one stops once its running
+// tool calls finish, saves its workspace and sends its result with stop
+// "paused", which the caller can resume on another runtime. Drain returns
+// when every turn has ended, so its handler has sent the result; then
+// http.Server.Shutdown can close the connections.
+func (s *Server) Drain(ctx context.Context) {
+	s.mu.Lock()
+	s.draining = true
+	s.mu.Unlock()
+	done := make(chan struct{})
+	go func() { s.turns.Wait(); close(done) }()
+	select {
+	case <-done:
+		return
+	case <-ctx.Done():
+	}
+	s.mu.Lock()
+	for _, t := range s.busy {
+		t.mu.Lock()
+		t.pause = true
+		t.mu.Unlock()
+	}
+	s.mu.Unlock()
+	<-done
 }
 
 func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, between func(bool) ([]agent.Message, bool), emit func(agent.Event)) (res TurnResult) {

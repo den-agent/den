@@ -26,6 +26,7 @@ runtime reads its settings from the environment:
 | `SANDBOX_CGROUP`, `SANDBOX_MEMORY_BYTES`, `SANDBOX_PIDS`, `SANDBOX_CPUS` | per-sandbox limits; 2GB, 512, 2 |
 | `SANDBOX_READ_ONLY` | more host paths for the sandbox, `:`-separated |
 | `MAX_TURNS`, `TURN_MAX_DEADLINE` | 16, `30m` |
+| `SHUTDOWN_WAIT` | how long a stopping runtime waits for running turns before it pauses them, `2m`. The pod's grace period must cover it, a tool call's timeout and a workspace save |
 
 CI (`.github/workflows/build.yml`) pushes `ghcr.io/den-agent/harness`
 (`:main`, `:sha-<commit>`). A tag `vX.Y.Z` on a commit main built tags

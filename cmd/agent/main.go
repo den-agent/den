@@ -86,6 +86,8 @@ func run(log *slog.Logger) error {
 	errs = append(errs, err)
 	deadline, err := time.ParseDuration(env("TURN_MAX_DEADLINE", "30m"))
 	errs = append(errs, err)
+	shutdownWait, err := time.ParseDuration(env("SHUTDOWN_WAIT", "2m"))
+	errs = append(errs, err)
 	skillBytes, err := number("SKILLS_MAX_BYTES", int64(0))
 	errs = append(errs, err)
 	skillUnpacked, err := number("SKILLS_MAX_UNPACKED_BYTES", int64(0))
@@ -200,16 +202,23 @@ func run(log *slog.Logger) error {
 		}
 	}()
 	hs := &http.Server{Addr: env("LISTEN", ":8080"), Handler: srv, ReadHeaderTimeout: 10 * time.Second}
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		<-ctx.Done()
-		// Let running turns finish within their deadline.
-		shut, cancel := context.WithTimeout(context.Background(), deadline)
+		// Running turns get shutdownWait to finish, and are then paused,
+		// which ends them once their tool calls finish. The pod's grace
+		// period must cover that and the workspace saves.
+		log.Info("agent", "shutdown", "draining", "wait", shutdownWait.String())
+		drain, cancel := context.WithTimeout(context.Background(), shutdownWait)
 		defer cancel()
-		hs.Shutdown(shut)
+		srv.Drain(drain)
+		hs.Shutdown(context.Background())
 	}()
 	log.Info("agent", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"), "sources", len(sources), "skills", skillStore != nil, "profiles", len(profiles))
 	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	<-stopped // ListenAndServe returns as soon as Shutdown starts
 	return nil
 }
