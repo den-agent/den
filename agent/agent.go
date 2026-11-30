@@ -124,7 +124,7 @@ type Event struct {
 // valid history that the next turn can continue from.
 const (
 	StopDone        = "done"         // the model answered
-	StopLength      = "length"       // the output token limit cut the last answer short, or a second tool call in the turn
+	StopLength      = "length"       // the output token limit cut the last answer short (an empty one is not stored), or a second tool call in the turn
 	StopDeadline    = "deadline"     // the context's deadline passed
 	StopCancelled   = "cancelled"    // the context was cancelled
 	StopPaused      = "paused"       // Between asked to pause; the history ends with the last step's results
@@ -241,7 +241,14 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			added = append(added, Message{Role: RoleTool, ToolCallID: call.ID, Content: out, IsError: isErr})
 			fmt.Fprintf(&step, "%s\x00%s\x00%s\x00", call.Name, call.Input, out)
 		}
-		add(added)
+		if answered && resp.Truncated && strings.TrimSpace(msg.Content) == "" {
+			// The limit cut the reply before any text: a gateway that drops
+			// a cut tool call, or reasoning that took the whole limit. An
+			// empty answer tells no one anything, so it is not stored.
+			emit(Event{Type: EventStepFailed, Err: "the output token limit cut the reply before any text or whole tool call"})
+		} else {
+			add(added)
+		}
 
 		if step.String() == lastStep {
 			same++

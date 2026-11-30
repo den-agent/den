@@ -346,6 +346,13 @@ func TestTruncatedAnswer(t *testing.T) {
 	if err != nil || res.Stop != StopLength || res.Messages[0].Content != "half an ans" {
 		t.Fatalf("err %v stop %q %+v", err, res.Stop, res.Messages)
 	}
+
+	// An answer the limit cut before any text is not stored.
+	a, _ = newAgent(t, Config{}, "cut:")
+	res, events, err := run(t, a, User("q"))
+	if err != nil || res.Stop != StopLength || len(res.Messages) != 0 || events[len(events)-1].Type != EventStepFailed {
+		t.Fatalf("empty: err %v stop %q %+v %+v", err, res.Stop, res.Messages, events)
+	}
 }
 
 // A tool call the output limit cut is not run: its input is stored as {},
