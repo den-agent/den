@@ -14,11 +14,14 @@ and the user saw an error for a task the model could do in parts.
   not a whole JSON object, is not run: its input is stored as `{}`,
   because what was cut is not JSON and a provider would refuse every later
   request that carries it, and its result is `[not run: your reply hit the
-  output token limit in the middle of this call, after 31KB of input, so
-  the input was cut off and dropped. Make the call smaller: split what it
-  writes over several calls.]`. The loop goes on.
-- A second cut in the same turn ends it with `stop: length`: each one
-  costs a whole reply of output.
+  output token limit (1200 tokens for a whole reply) in the middle of this
+  call, after 31KB of input, so the input was cut off and dropped. Make
+  the call smaller: split what it writes over several calls, each well
+  under the limit.]`, or `before any of its input came through` for a
+  gateway that sends none. The loop goes on.
+- A cut call in two steps in a row ends the turn with `stop: length`:
+  each one costs a whole reply of output. A step in between with no cut
+  call is progress, and starts the count again.
 - The scenario `long_write_split` (capability) asks for about 8KB of
   random words copied into a file, with `max_tokens` 1200.
 

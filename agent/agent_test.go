@@ -47,7 +47,7 @@ func (m *scripted) Stream(_ context.Context, req Request, delta func(Delta)) (Re
 		return Response{Message: Message{ToolCalls: calls}, Usage: Usage{InputTokens: 10}}, nil
 	case strings.HasPrefix(step, "cutcall:"): // a tool call whose input the limit cut
 		p := strings.SplitN(step, ":", 3)
-		return Response{Message: Message{ToolCalls: []ToolCall{{ID: fmt.Sprint("c", n), Name: p[1], Input: p[2]}}}, Truncated: true}, nil
+		return Response{Message: Message{ToolCalls: []ToolCall{{ID: fmt.Sprint("c", n), Name: p[1], Input: p[2]}}}, Usage: Usage{OutputTokens: 50}, Truncated: true}, nil
 	case strings.HasPrefix(step, "cut:"):
 		return Response{Message: Message{Content: step[4:]}, Truncated: true}, nil
 	default:
@@ -356,7 +356,8 @@ func TestTruncatedAnswer(t *testing.T) {
 }
 
 // A tool call the output limit cut is not run: its input is stored as {},
-// its result says why, and the turn goes on. A second one ends the turn.
+// its result says why, and the turn goes on. A second one in a row ends
+// the turn.
 func TestCutCall(t *testing.T) {
 	a, _ := newAgent(t, Config{}, `cutcall:echo:{"text":"aaaa`, `tool:echo:{"text":"a"}`, "done")
 	res, _, err := run(t, a, User("q"))
@@ -364,14 +365,15 @@ func TestCutCall(t *testing.T) {
 		t.Fatalf("err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
 	}
 	call, result := res.Messages[0].ToolCalls[0], res.Messages[1]
-	want := "[not run: your reply hit the output token limit in the middle of this call, after 13 bytes of input, so the input was cut off and dropped. Make the call smaller: split what it writes over several calls.]"
+	want := "[not run: your reply hit the output token limit (50 tokens for a whole reply) in the middle of this call, after 13 bytes of input, so the input was cut off and dropped. Make the call smaller: split what it writes over several calls, each well under the limit.]"
 	if call.Input != "{}" || result.Content != want || !result.IsError {
 		t.Fatalf("call %+v result %+v", call, result)
 	}
 
-	a, _ = newAgent(t, Config{}, `cutcall:echo:{"text":"aaaa`, `tool:echo:{"text":"a"}`, `cutcall:echo:{"text":"bb`, "never")
+	// A cut after a whole call goes on; a second one in a row ends the turn.
+	a, _ = newAgent(t, Config{}, `cutcall:echo:{"text":"aaaa`, `tool:echo:{"text":"a"}`, `cutcall:echo:{"text":"bb`, `cutcall:echo:{"text":"cc`, "never")
 	res, _, err = run(t, a, User("q"))
-	if err != nil || res.Stop != StopLength || roles(res.Messages) != "assistant,tool,assistant,tool,assistant,tool" {
+	if err != nil || res.Stop != StopLength || roles(res.Messages) != "assistant,tool,assistant,tool,assistant,tool,assistant,tool" {
 		t.Fatalf("second cut: err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
 	}
 

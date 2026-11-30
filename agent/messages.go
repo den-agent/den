@@ -27,12 +27,18 @@ func msgInvalidInput(tool, problem string) string {
 }
 
 // msgCutCall is the result of a tool call that the output token limit cut
-// off in the middle, after n bytes of input.
-func msgCutCall(n int) string {
-	if n == 0 { // a gateway that holds a call's input until it is whole sends none
-		return "[not run: your reply hit the output token limit in the middle of this call, before any of its input came through. Make the call smaller: split what it writes over several calls.]"
+// off in the middle, after n bytes of input. limit is the reply's output
+// tokens, which is the limit; 0 if the model did not say.
+func msgCutCall(n, limit int) string {
+	hit := "the output token limit"
+	if limit > 0 {
+		hit = fmt.Sprintf("the output token limit (%d tokens for a whole reply)", limit)
 	}
-	return fmt.Sprintf("[not run: your reply hit the output token limit in the middle of this call, after %s of input, so the input was cut off and dropped. Make the call smaller: split what it writes over several calls.]", kb(n))
+	got := fmt.Sprintf("after %s of input, so the input was cut off and dropped", kb(n))
+	if n == 0 { // a gateway that holds a call's input until it is whole sends none
+		got = "before any of its input came through"
+	}
+	return fmt.Sprintf("[not run: your reply hit %s in the middle of this call, %s. Make the call smaller: split what it writes over several calls, each well under the limit.]", hit, got)
 }
 
 // msgNotRun is the result of a call the turn ended before. It says why in

@@ -124,7 +124,7 @@ type Event struct {
 // valid history that the next turn can continue from.
 const (
 	StopDone        = "done"         // the model answered
-	StopLength      = "length"       // the output token limit cut the last answer short (an empty one is not stored), or a second tool call in the turn
+	StopLength      = "length"       // the output token limit cut the last answer short (an empty one is not stored), or a tool call in two steps in a row
 	StopDeadline    = "deadline"     // the context's deadline passed
 	StopCancelled   = "cancelled"    // the context was cancelled
 	StopPaused      = "paused"       // Between asked to pause; the history ends with the last step's results
@@ -233,7 +233,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			var out, detail string
 			var isErr bool
 			if i == cut {
-				out, isErr = msgCutCall(cutSize), true
+				out, isErr = msgCutCall(cutSize, resp.Usage.OutputTokens), true
 			} else {
 				out, isErr, detail = a.runTool(ctx, call)
 			}
@@ -257,6 +257,8 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		}
 		if cut >= 0 {
 			cuts++
+		} else {
+			cuts = 0 // a step with no cut call: the model is making progress
 		}
 		if answered && t.Between != nil {
 			if steers, _ := t.Between(true); len(steers) > 0 {
