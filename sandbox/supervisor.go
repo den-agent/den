@@ -150,9 +150,11 @@ func describe(path string, maxInline int, rep *reply) error {
 	if err != nil {
 		return err
 	}
+	// A background process the command started may still write to the
+	// file, so only the size it had when the command ended is read.
 	size := int(info.Size())
 	if size <= maxInline {
-		data, err := io.ReadAll(f)
+		data, err := io.ReadAll(io.NewSectionReader(f, 0, int64(size)))
 		if err != nil {
 			return err
 		}
@@ -163,8 +165,9 @@ func describe(path string, maxInline int, rep *reply) error {
 	lines := 0
 	buf := make([]byte, 64<<10)
 	var start, end []byte
+	r := io.NewSectionReader(f, 0, int64(size))
 	for {
-		n, err := f.Read(buf)
+		n, err := r.Read(buf)
 		lines += bytes.Count(buf[:n], []byte{'\n'})
 		if len(start) < chunk {
 			start = append(start, buf[:min(n, chunk-len(start))]...)
@@ -187,7 +190,7 @@ func describe(path string, maxInline int, rep *reply) error {
 	if size > 2*chunk {
 		tailFrom = string(end)
 	} else {
-		start, _ = os.ReadFile(path)
+		start, _ = io.ReadAll(io.NewSectionReader(f, 0, int64(size)))
 	}
 	rep.Saved, rep.Size, rep.Lines = path, size, lines
 	rep.Head, rep.Tail = agent.Excerpt(string(start), tailFrom)

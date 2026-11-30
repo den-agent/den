@@ -106,6 +106,23 @@ func TestLongOutputIsSaved(t *testing.T) {
 	}
 }
 
+// A background process that writes to the command's output keeps
+// writing after the command ends; the result has only what was there when
+// it ended, and comes back at once.
+func TestBackgroundWriter(t *testing.T) {
+	_, tools := start(t, Config{})
+	start := time.Now()
+	got := bash(t, tools, "yes & sleep 0.3; echo hi")
+	if took := time.Since(start); took > 2*time.Second || !strings.HasSuffix(got, "[exit code 0]") {
+		t.Fatalf("took %s: %.200q", took, got)
+	}
+	if strings.Contains(got, "[output is") {
+		if lines := strings.Count(got, "\n"); lines > 100 {
+			t.Fatalf("%d lines inline", lines)
+		}
+	}
+}
+
 func TestBackgroundAndTimeout(t *testing.T) {
 	_, tools := start(t, Config{})
 	// A background server keeps running between commands.
