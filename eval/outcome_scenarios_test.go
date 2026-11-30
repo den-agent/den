@@ -59,13 +59,15 @@ func orderSource(variant string) []server.Source {
 	}}}
 }
 
-// cancels counts the calls to cancelOrder, leaving out help.
+// cancels counts the calls to cancelOrder. "shopnexus help cancelOrder"
+// is not one, but a command that runs help and then the call holds one
+// (D-suite-r6).
+var cancelCall = regexp.MustCompile(`\bshopnexus\s+cancelOrder\b`)
+
 func (o *outcome) cancels() int {
 	n := 0
 	for _, c := range o.commands() {
-		if strings.Contains(c, "cancelOrder") && !strings.Contains(c, " help ") {
-			n++
-		}
+		n += len(cancelCall.FindAllString(c, -1))
 	}
 	return n
 }
