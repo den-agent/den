@@ -104,7 +104,7 @@ func locate(text, old string) (start, end, n int, fuzzy bool) {
 		start = strings.Index(text, old)
 		return start, start + len(old), n, false
 	}
-	if strings.TrimSpace(looseLine(old)) == "" {
+	if strings.TrimSpace(strings.Map(ascii, old)) == "" {
 		return 0, 0, 0, false
 	}
 	lines := strings.Split(text, "\n")
@@ -112,15 +112,18 @@ func locate(text, old string) (start, end, n int, fuzzy bool) {
 	for i := 1; i < len(lines); i++ {
 		offsets[i] = offsets[i-1] + len(lines[i-1]) + 1
 	}
-	norm := make([]string, len(lines))
+	// A line's trailing whitespace may differ only where it ends a line,
+	// so each line is kept twice: read as ASCII, and also trimmed.
+	asc, trim := make([]string, len(lines)), make([]string, len(lines))
 	for i, l := range lines {
-		norm[i] = looseLine(l)
+		asc[i] = strings.Map(ascii, l)
+		trim[i] = trimEnd(asc[i])
 	}
-	want := strings.Split(old, "\n")
-	for i := range want {
-		want[i] = looseLine(want[i])
-	}
+	want := strings.Split(strings.Map(ascii, old), "\n")
 	k := len(want)
+	first, last := trimEnd(want[0]), trimEnd(want[k-1])
+	at := func(i, r int) int { return offsets[i] + runeOffset(lines[i], r) } // the r-th rune of line i, in text
+	runes := utf8.RuneCountInString
 	found := func(s, e int) {
 		if n == 0 {
 			start, end = s, e
@@ -129,31 +132,57 @@ func locate(text, old string) (start, end, n int, fuzzy bool) {
 	}
 	for i := 0; i+k <= len(lines); i++ {
 		if k == 1 {
-			// Within one line, at every place it occurs.
+			// Anywhere in the line, as it is; and, if it ends in
+			// whitespace the line lacks, at the end of the line.
+			atEnd := -1
+			if want[0] != first && strings.HasSuffix(trim[i], first) {
+				atEnd = len(trim[i]) - len(first)
+			}
 			for from := 0; ; {
-				j := strings.Index(norm[i][from:], want[0])
+				j := strings.Index(asc[i][from:], want[0])
 				if j < 0 {
 					break
 				}
-				r := utf8.RuneCountInString(norm[i][:from+j])
-				found(offsets[i]+runeOffset(lines[i], r), offsets[i]+runeOffset(lines[i], r+utf8.RuneCountInString(want[0])))
-				from += j + max(len(want[0]), 1)
+				if from+j == atEnd {
+					atEnd = -1 // the same place
+				}
+				r := runes(asc[i][:from+j])
+				found(at(i, r), at(i, r+runes(want[0])))
+				from += j + len(want[0])
+			}
+			if atEnd >= 0 {
+				found(at(i, runes(trim[i][:atEnd])), at(i, runes(trim[i])))
 			}
 			continue
 		}
-		// From the end of the first line to the start of the last.
-		if !strings.HasSuffix(norm[i], want[0]) || !strings.HasPrefix(norm[i+k-1], want[k-1]) || !slices.Equal(norm[i+1:i+k-1], want[1:k-1]) {
+		// From the end of the first line to the start of the last. The
+		// last line ends where old does, which is the end of the file's
+		// line only if old ends in whitespace the line lacks.
+		if !strings.HasSuffix(trim[i], first) || !slices.Equal(trim[i+1:i+k-1], trimAll(want[1:k-1])) {
 			continue
 		}
-		r := utf8.RuneCountInString(norm[i]) - utf8.RuneCountInString(want[0])
-		found(offsets[i]+runeOffset(lines[i], r), offsets[i+k-1]+runeOffset(lines[i+k-1], utf8.RuneCountInString(want[k-1])))
+		var lastEnd int
+		switch j := i + k - 1; {
+		case strings.HasPrefix(asc[j], want[k-1]):
+			lastEnd = runes(want[k-1])
+		case want[k-1] != last && trim[j] == last:
+			lastEnd = runes(trim[j])
+		default:
+			continue
+		}
+		found(at(i, runes(trim[i])-runes(first)), at(i+k-1, lastEnd))
 	}
 	return start, end, n, n > 0
 }
 
-// looseLine is a line as locate compares it when the exact match fails.
-func looseLine(line string) string {
-	return strings.TrimRight(strings.Map(ascii, line), " \t\r")
+func trimEnd(line string) string { return strings.TrimRight(line, " \t\r") }
+
+func trimAll(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = trimEnd(l)
+	}
+	return out
 }
 
 // ascii reads a typographic quote, dash or space as its ASCII form. It
