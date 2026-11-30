@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/shopnexus/agent/runtime"
-	"github.com/shopnexus/agent/tools"
+	"github.com/den-agent/harness/runtime"
+	"github.com/den-agent/harness/tools"
 )
 
 // shop is an in-memory tool source shaped like the ShopNexus API. It has 60

@@ -20,10 +20,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shopnexus/agent"
-	"github.com/shopnexus/agent/sandbox"
-	"github.com/shopnexus/agent/skills"
-	"github.com/shopnexus/agent/workspace"
+	"github.com/den-agent/harness"
+	"github.com/den-agent/harness/sandbox"
+	"github.com/den-agent/harness/skills"
+	"github.com/den-agent/harness/workspace"
 )
 
 // Workspaces keeps each conversation's workspace between turns.

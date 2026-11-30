@@ -30,7 +30,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shopnexus/agent/tools"
+	"github.com/den-agent/harness/tools"
 )
 
 func main() {

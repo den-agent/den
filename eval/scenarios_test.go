@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 
-	"github.com/shopnexus/agent"
+	"github.com/den-agent/harness"
 )
 
 // orderStatus gets its enum from TypeSchemas, the same way the ShopNexus
@@ -112,7 +112,7 @@ func scenarios() []scenario {
 			check: func(o *outcome) string {
 				return all(
 					expect(o.callsTo("get_order", "id", "SN-1004") <= 2, "called SN-1004 %d times", o.callsTo("get_order", "id", "SN-1004")),
-					o.says("own shop", "permission", "not allowed", "access", "belong"),
+					o.says("own shop", "permission", "not allowed", "access", "belong", "associated with your shop"),
 				)
 			},
 		},

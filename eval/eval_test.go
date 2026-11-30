@@ -33,11 +33,11 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/shopnexus/agent"
-	"github.com/shopnexus/agent/openai"
-	"github.com/shopnexus/agent/runtime"
-	"github.com/shopnexus/agent/sandbox"
-	"github.com/shopnexus/agent/skills"
+	"github.com/den-agent/harness"
+	"github.com/den-agent/harness/openai"
+	"github.com/den-agent/harness/runtime"
+	"github.com/den-agent/harness/sandbox"
+	"github.com/den-agent/harness/skills"
 )
 
 var (

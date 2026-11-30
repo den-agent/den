@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shopnexus/agent"
+	"github.com/den-agent/harness"
 )
 
 // TestPackages installs packages through a real package proxy

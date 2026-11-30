@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shopnexus/agent"
-	"github.com/shopnexus/agent/tools"
+	"github.com/den-agent/harness"
+	"github.com/den-agent/harness/tools"
 )
 
 // Source is a tool source that every turn gets. It appears in the sandbox

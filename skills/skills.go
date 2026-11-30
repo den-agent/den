@@ -23,7 +23,7 @@ import (
 	"github.com/minio/minio-go/v7"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/shopnexus/agent/workspace"
+	"github.com/den-agent/harness/workspace"
 )
 
 // Ref is how a turn names a skill.

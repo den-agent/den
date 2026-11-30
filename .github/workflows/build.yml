@@ -1,15 +1,14 @@
 name: Build image
 
-# A push to main builds the image once and tags it :main and :sha-<commit>.
-# The image is ghcr.io/shopnexus/agent. The package held the console agent
-# of shopnexus/agent-legacy before; its 0.1.0, which prod's release v0.1.0
-# runs, stays until a release moves prod here. Argo CD Image Updater deploys
-# :main to dev by digest; a release of the umbrella tags the sha-<commit>
-# image X.Y.Z for prod. cleanup keeps :main, every X.Y.Z and the 10 newest
-# other builds.
+# A push to main builds ghcr.io/den-agent/harness once and tags it :main
+# and :sha-<commit>. A tag vX.Y.Z on a commit main built releases that image
+# as :X.Y.Z, without a rebuild. A deployment follows :main or pins a release
+# (ShopNexus: dev follows :main, prod pins X.Y.Z). cleanup keeps :main,
+# every X.Y.Z and the 10 newest other builds.
 on:
   push:
     branches: [main]
+    tags: ['v*.*.*']
   pull_request:
   workflow_dispatch:
 
@@ -18,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  IMAGE: ghcr.io/shopnexus/agent
+  IMAGE: ghcr.io/den-agent/harness
 
 jobs:
   # vet and the tests; build waits for it. The sandbox and runtime tests run
@@ -64,6 +63,31 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  # The image main built for the tagged commit, tagged X.Y.Z. The tag must
+  # be on a commit of main whose build finished.
+  release:
+    needs: check
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag the image X.Y.Z
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$TAG is not vX.Y.Z"; exit 1; }
+          docker buildx imagetools inspect "$IMAGE:sha-$GITHUB_SHA" >/dev/null ||
+            { echo "::error::$IMAGE:sha-$GITHUB_SHA does not exist: tag a commit main built"; exit 1; }
+          docker buildx imagetools create --tag "$IMAGE:${TAG#v}" "$IMAGE:sha-$GITHUB_SHA"
+
   cleanup:
     needs: build
     runs-on: ubuntu-latest
@@ -72,7 +96,7 @@ jobs:
     steps:
       - uses: dataaxiom/ghcr-cleanup-action@d52806a0dc70b430571a37da1fde39733ffd640f # v1.2.2
         with:
-          package: agent
+          package: harness
           exclude-tags: '^main$|^[0-9]+\.[0-9]+\.[0-9]+$'
           use-regex: true
           keep-n-tagged: 10

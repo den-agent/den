@@ -9,7 +9,8 @@
 // secrets and does not need to know how the source is reached.
 //
 // A tool has the same shape as an MCP tool, so a source can be an MCP
-// server, an OpenAPI description (see OpenAPI), or Go code.
+// server, an HTTP API described by an OpenAPI document or a Catalog (see
+// HTTP), or Go code.
 package tools
 
 import (

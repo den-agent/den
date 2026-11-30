@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -20,13 +19,12 @@ import (
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 
-	"github.com/shopnexus/agent"
-	"github.com/shopnexus/agent/openai"
-	"github.com/shopnexus/agent/runtime"
-	"github.com/shopnexus/agent/sandbox"
-	"github.com/shopnexus/agent/skills"
-	"github.com/shopnexus/agent/tools"
-	"github.com/shopnexus/agent/workspace"
+	"github.com/den-agent/harness"
+	"github.com/den-agent/harness/openai"
+	"github.com/den-agent/harness/runtime"
+	"github.com/den-agent/harness/sandbox"
+	"github.com/den-agent/harness/skills"
+	"github.com/den-agent/harness/workspace"
 )
 
 func main() {
@@ -147,12 +145,10 @@ func run(log *slog.Logger) error {
 		}
 	}
 	var sources []runtime.Source
-	if v := os.Getenv("SERVER_URL"); v != "" {
-		api, err := url.Parse(v)
-		if err != nil {
-			return fmt.Errorf("SERVER_URL: %w", err)
+	if f := os.Getenv("SOURCES_FILE"); f != "" {
+		if sources, err = loadSources(f); err != nil {
+			return fmt.Errorf("SOURCES_FILE: %w", err)
 		}
-		sources = append(sources, shopnexus(api))
 	}
 
 	// A turn can name its model and gateway key. MODEL and MODEL_API_KEY
@@ -203,18 +199,4 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	return nil
-}
-
-// shopnexus returns the ShopNexus API as a tool source. Its tools are the
-// console operations the turn's agent may call, as the server lists them,
-// and they are called with the turn's token. An operation that makes a
-// change returns 202 with the approval it is waiting for.
-func shopnexus(api *url.URL) runtime.Source {
-	return runtime.Source{Name: "shopnexus", Token: true, Open: func(t runtime.TurnRequest) tools.Source {
-		h := http.Header{}
-		h.Set("Authorization", "Bearer "+t.Token)
-		h.Set("X-Requested-With", "shopnexus-console") // the console API's CSRF header
-		h.Set("X-Agent-Conversation", t.ConversationID)
-		return &tools.OpenAPI{Client: &http.Client{Timeout: 2 * time.Minute}, Base: api, List: "/v1/console/agent/operations", Header: h}
-	}}
 }

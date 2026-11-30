@@ -340,7 +340,7 @@ ended never reaches the next one (404 then):
 | Control | Effect |
 |---|---|
 | `POST /v1/turns/{conversation}/pause` | Checked before each model call, so the running tool calls finish first. The turn ends with `stop: paused` |
-| `POST /v1/turns/{conversation}/stop` | At once: the context is cancelled with `agent.ErrStopped`, running commands are killed and read `[killed: a staff member stopped the turn]`. `stop: stopped` |
+| `POST /v1/turns/{conversation}/stop` | At once: the context is cancelled with `agent.ErrStopped`, running commands are killed and read `[killed: the user stopped the turn]`. `stop: stopped` |
 | `POST /v1/turns/{conversation}/steer` | `{content, context}` joins the history as a user message before the next model call, and comes back in a `step` event. A steer that arrives while the model writes its answer makes the turn go on: the model is called again with it. Once an answer finds no steer waiting, the turn takes no more controls (404), so a steer that comes before an answer is never dropped. A turn that ends another way (stop, deadline, loop, an error) drops the steers still waiting; the caller sees that no step carried them |
 | resume | No control: the caller sends `POST /v1/turns` again with the stored history, which ends with tool results, and the loop goes on |
 
@@ -356,7 +356,9 @@ server goes.
 - **The `shopnexus` tools** are the operations this turn may call, which
   the broker lists from the server when the turn starts
   (`GET /v1/console/agent/operations`, with each operation's answer
-  schema) and calls as REST (`tools.OpenAPI`). The model runs them as
+  schema) and calls as REST (`tools.HTTP` with a `tools.Catalog`). The
+  source is configured in the umbrella's `infra/stack/agent/sources.yaml`
+  (`SOURCES_FILE`); den has no code of its own for it. The model runs them as
   `shopnexus <op> name=value ...` or with one JSON object ("Tool sources
   and secrets"). Nothing needs a new build when the API changes.
 - **Capabilities.** Each console operation in the server's OpenAPI names
@@ -397,8 +399,8 @@ one adapter, not the core.
   `argv[0]`, as busybox does, so two sources can both have a `search`. It
   sends `{tool, arguments}` to the broker, and the broker calls the
   source's handler with the source's credentials. The command knows no
-  HTTP: splitting the input into path, query and body is the OpenAPI
-  source's job (`tools.OpenAPI`), in the broker, so the model sees one
+  HTTP: splitting the input into path, query and body is the HTTP
+  source's job (`tools.HTTP`), in the broker, so the model sees one
   input object, as with MCP. It is in the broker rather than the server
   because the server's gate and approvals work on REST calls (an approval
   is a stored method and path), which stay as they are. The server checks
@@ -420,7 +422,22 @@ one adapter, not the core.
   prompt, which misses the cache once. Rights are still checked at each
   call (a refused call is an error the model reads).
 - **Approval** stays as it is: a call that changes something waits for a
-  staff member.
+  person.
+- **HTTP sources** (`tools.HTTP`) list their operations through a
+  `Lister`. `tools.OpenAPISpec` reads an OpenAPI 3 document (JSON or YAML,
+  from the API, a file or bytes): one tool per operationId, path and query
+  parameters plus the fields of a JSON body, the first 2xx JSON response
+  as the result schema, local `$ref`s inlined, 3.0's `nullable` mapped. An
+  operation whose body is not JSON is left out. `tools.Catalog` is den's
+  own format (`{"operations": [...]}`), for an API that decides per caller
+  which operations to offer, as ShopNexus's does. `x-den-approval: true`
+  (or a catalog's `approval`) only labels a tool `[approval]`: den holds no
+  call itself, so the API must be the one that waits for a person.
+- **The service's sources are a file** (`SOURCES_FILE`, see
+  `cmd/agent/sources.go`): each an HTTP API with `openapi`, `openapi_file`
+  or `catalog`, `include`, a timeout, and headers in which `{token}`,
+  `{conversation_id}` and `{turn_id}` come from the turn and `${VAR}` from
+  the environment.
 
 **Secrets a user gives** (for example: "try this API key against X").
 
@@ -544,7 +561,7 @@ runtime reads its settings from the environment:
 | `MODEL`, `MODEL_API_KEY` | the model and key for a turn that names none; empty in the stacks |
 | `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_SECURE` | Garage, `garage:3900` |
 | `WORKSPACE_BUCKET`, `WORKSPACE_CACHE`, `WORKSPACE_MAX_BYTES`, `WORKSPACE_EXPIRE_DAYS` | `agent-workspaces`, `/var/lib/agent/workspaces`, 1GB, 7 (the harness section names it) |
-| `SERVER_URL` | the ShopNexus API, the `shopnexus` tool source; unset means no tool source |
+| `SOURCES_FILE` | the tool sources, a YAML file (see "Tool sources and secrets"); unset means none |
 | `SKILLS_BUCKET`, `SKILLS_DIR`, `SKILLS_CACHE` | the skill store: a bucket on the same S3, or a local directory of bundles; unset means no skills. The cache is `/var/lib/agent/skills` |
 | `SKILLS_MAX_BYTES`, `SKILLS_MAX_UNPACKED_BYTES`, `SKILLS_MAX_ENTRIES`, `SKILLS_MAX_CATALOG` | a bundle's limits, 256MB, 1GB and 10000, and the skills the system prompt lists with descriptions, 50 |
 | `PACKAGE_PROXY` | `host:port` of package-proxy; unset means no package installs |
@@ -552,8 +569,12 @@ runtime reads its settings from the environment:
 | `SANDBOX_READ_ONLY` | more host paths for the sandbox, `:`-separated |
 | `MAX_TURNS`, `TURN_MAX_DEADLINE` | 16, `30m` |
 
-CI (`.github/workflows/build.yml`) pushes `ghcr.io/shopnexus/agent`
-(`:main`, `:sha-<commit>`).
+CI (`.github/workflows/build.yml`) pushes `ghcr.io/den-agent/harness`
+(`:main`, `:sha-<commit>`). A tag `vX.Y.Z` on a commit main built tags
+that image `:X.Y.Z`, without a rebuild. ShopNexus treats den as an image
+from outside: dev follows `:main` (Argo CD Image Updater), prod pins a den
+release in the umbrella's `values-prod.yaml`, by hand; the umbrella's
+release leaves it alone.
 
 In the umbrella, following its rule that compose and the cluster stay in
 step:
@@ -598,8 +619,9 @@ installed npm and PyPI packages through package-proxy):
   download on another pod, expiry, size cap, safe pack and unpack
 - tool sources (2026-11-30): `agent-tool` under each source's name, the
   broker (input and output checked, the token added outside the sandbox),
-  `tools.OpenAPI` against the server's real catalog (every schema
-  compiles), the `<tools>` section
+  `tools.HTTP` with a catalog against the server's real one (every schema
+  compiles) or an OpenAPI 3 document, the sources file, the `<tools>`
+  section
 - skills (2026-11-30): the store (S3 and a directory, hash checked, cached
   per digest, unpacking capped), the frontmatter checks, the mount at `/skills`, the
   `<skills>` catalog with its cap, `den-requires`; the eval scenarios
@@ -612,9 +634,11 @@ installed npm and PyPI packages through package-proxy):
   workspaces bucket job
 - the eval: the schema and error scenarios through the loop, and three
   sandbox scenarios through the runtime (saved output searched, a failure
-  seen through a pipe, a background server). Not yet run on a real model:
-  `no_match_through_pipe`, and the tool scenarios (`tool_call_from_list`,
-  `approval_told`)
+  seen through a pipe, a background server). Run on claude-haiku-5-5 and
+  gpt-5.6-terra (2026-11-30): every scenario passes but
+  `tool_call_from_list` (1/3, 0/3), where the model asks for more than a
+  field's maximum, which the one-line tool list does not show, and fixes it
+  after the validation error
 
 Not built yet:
 

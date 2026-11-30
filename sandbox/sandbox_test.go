@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shopnexus/agent"
+	"github.com/den-agent/harness"
 )
 
 func TestMain(m *testing.M) {

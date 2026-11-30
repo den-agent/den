@@ -18,7 +18,7 @@ const msgCancelled = "[killed: the turn ended]"
 
 // msgStopped is what the model sees for a command that was killed because
 // a person stopped the turn. The turn may continue later if it is resumed.
-const msgStopped = "[killed: a staff member stopped the turn]"
+const msgStopped = "[killed: the user stopped the turn]"
 
 func msgWrote(n int, path string) string { return fmt.Sprintf("wrote %d bytes to %s", n, path) }
 

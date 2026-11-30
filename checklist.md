@@ -23,7 +23,8 @@ What den should have, as an open-source harness with ShopNexus as its first user
 ## Tools
 
 - [x] Tool sources as commands; input and output checked by the broker
-- [x] `[approval]` enforced outside the sandbox
+- [x] `[approval]` tools: the label, for an API that holds changes for a person (den holds none itself)
+- [x] HTTP sources from an OpenAPI 3 document or a catalog; sources from a YAML file
 - [ ] An MCP source
 - [ ] Untrusted sources: descriptions and results marked as data
 - [ ] Large catalogues: a capped list in the prompt, the rest behind `help`/search
@@ -43,5 +44,5 @@ What den should have, as an open-source harness with ShopNexus as its first user
 ## Eval
 
 - [x] Real-model scenarios with pass rates per model
-- [ ] Run after every change to what the model reads (not yet run: `no_match_through_pipe`, `tool_call_from_list`, `approval_told`)
+- [ ] Run after every change to what the model reads (last run 2026-11-30: `tool_call_from_list` fails, see ARCHITECTURE.md)
 - [ ] Checks that accept every correct wording

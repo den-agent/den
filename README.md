@@ -8,7 +8,7 @@ Everything else it can do is a command in that sandbox, so it composes calls
 the way a person does, and only what it filters reaches its context:
 
 ```sh
-shopnexus listTickets status=open kind=carrier | jq '.items | length'
+shop listOrders status=open | jq '.items | length'
 ```
 
 ## The ideas
@@ -25,12 +25,22 @@ the source's credentials, and checks the result against the output schema.
 A bad call reads exactly as a native tool call's would:
 
 ```
-invalid input for listTickets: field "limit": got string, want integer
+invalid input for listOrders: field "limit": got string, want integer
 ```
 
 The system prompt lists every tool with its fields and the shape of its
-result. Today's source is an OpenAPI (`tools.OpenAPI`); anything that
-implements `tools.Source` fits.
+result. A source is an HTTP API described by an OpenAPI document
+(`tools.HTTP`, `tools.OpenAPISpec`), or anything that implements
+`tools.Source`. The service reads its sources from a YAML file
+(`SOURCES_FILE`):
+
+```yaml
+sources:
+  - name: shop
+    base: https://shop.example
+    openapi: /openapi.json
+    headers: {Authorization: "Bearer {token}"}   # the turn's token
+```
 
 Skills are [Agent Skills](https://agentskills.io/specification), as
 published: a turn names them by digest, den mounts them read-only at
@@ -60,8 +70,8 @@ approves.
 ```sh
 curl -N -H "Authorization: Bearer $AGENT_KEY" http://agent:8080/v1/turns -d '{
   "conversation_id": "c-123",
-  "instructions": "You are the console assistant.",
-  "history": [{"role": "user", "content": "How many carrier tickets are open?"}],
+  "instructions": "You are the support assistant.",
+  "history": [{"role": "user", "content": "How many orders are still open?"}],
   "token": "<turn token, for the tool sources>"
 }'
 # event: tool_call ... event: tool_result ... event: step ... event: result
@@ -76,7 +86,7 @@ with no sandbox.
 ```
 agent.go, validate.go  the loop; input checked against JSON Schema
 sandbox/               the bwrap sandbox: bash, write, edit
-tools/                 Tool and Source (MCP's shape); the OpenAPI source
+tools/                 Tool and Source (MCP's shape); HTTP APIs from OpenAPI or a catalog
 skills/                Agent Skills (SKILL.md) by digest: fetched, checked, cached
 runtime/               POST /v1/turns, SSE, the tool broker, the prompt sections
 workspace/             workspaces in S3 as tar.zst, cached locally

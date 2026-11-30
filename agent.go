@@ -281,7 +281,7 @@ var ErrBudgetSpent = errors.New("the model budget is spent")
 // ErrStopped is the cause to cancel a turn's context with when a person
 // interrupts the turn. Run then ends with StopStopped, and a command that is
 // still running reports that it was stopped.
-var ErrStopped = errors.New("a staff member stopped the turn")
+var ErrStopped = errors.New("the user stopped the turn")
 
 func ctxStop(ctx context.Context) string {
 	switch err := ctx.Err(); {

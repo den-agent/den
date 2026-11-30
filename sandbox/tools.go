@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shopnexus/agent"
+	"github.com/den-agent/harness"
 )
 
 const (

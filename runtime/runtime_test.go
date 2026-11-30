@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shopnexus/agent"
-	"github.com/shopnexus/agent/sandbox"
-	"github.com/shopnexus/agent/skills"
-	"github.com/shopnexus/agent/tools"
+	"github.com/den-agent/harness"
+	"github.com/den-agent/harness/sandbox"
+	"github.com/den-agent/harness/skills"
+	"github.com/den-agent/harness/tools"
 )
 
 // toolCommand is the path of agent-tool, built for the tests and mounted
@@ -83,7 +83,7 @@ func shopnexus(server string) Source {
 		h := http.Header{}
 		h.Set("Authorization", "Bearer "+t.Token)
 		h.Set("X-Agent-Conversation", t.ConversationID)
-		return &tools.OpenAPI{Base: base, List: "/v1/console/agent/operations", Header: h}
+		return &tools.HTTP{Base: base, List: tools.Catalog("/v1/console/agent/operations"), Header: h}
 	}}
 }
 
@@ -441,7 +441,7 @@ func TestControls(t *testing.T) {
 				t.Errorf("stop: %d", code)
 			}
 		}, "c")
-		if res.Stop != agent.StopStopped || len(res.Messages) != 2 || res.Messages[1].Content != "[killed: a staff member stopped the turn]" ||
+		if res.Stop != agent.StopStopped || len(res.Messages) != 2 || res.Messages[1].Content != "[killed: the user stopped the turn]" ||
 			time.Since(start) > 10*time.Second {
 			t.Fatalf("result %+v after %s", res, time.Since(start))
 		}

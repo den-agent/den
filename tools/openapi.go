@@ -1,313 +1,347 @@
 package tools
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
+	"maps"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 )
 
-// Operation is one REST operation, as an API lists it for OpenAPI. It has
-// the path and query parameters, the schema of the JSON request body, and
-// the schema of the JSON response, with all references resolved.
-type Operation struct {
-	Name        string          `json:"name"`
-	Method      string          `json:"method"`
-	Path        string          `json:"path"` // uses {name} for a path parameter
-	Summary     string          `json:"summary"`
-	Description string          `json:"description,omitempty"`
-	Approval    bool            `json:"approval"`
-	Parameters  []Parameter     `json:"parameters"`
-	Body        json.RawMessage `json:"body,omitempty"`
-	Output      json.RawMessage `json:"output,omitempty"`
+// OpenAPISpec reads the operations from an OpenAPI 3 document, in JSON or
+// YAML: one tool per operation, named by its operationId.
+//
+// An operation's tool takes its path and query parameters and the fields of
+// its application/json request body. Header and cookie parameters are left
+// to the source's Header. An operation whose body is not JSON is left out,
+// since the model can only give JSON. The tool's result schema is that of
+// the first 2xx application/json response.
+//
+// Local references (#/components/...) are resolved; a reference back into
+// itself becomes {}, any value. A schema's properties come out in name
+// order, not the document's. OpenAPI 3.0's nullable and boolean
+// exclusiveMinimum and exclusiveMaximum become their JSON Schema forms.
+//
+// den holds no call for approval itself: x-den-approval: true on an
+// operation only tells the model that the API does, so mark only the
+// operations whose API really waits for a person.
+type OpenAPISpec struct {
+	// The document is Data, else the local file File, else Path fetched
+	// under the API's base URL with the source's headers.
+	Data []byte
+	File string
+	Path string
+	// Include, when set, is the operationIds to offer; others are left out.
+	Include []string
 }
 
-// Parameter is a path or query parameter of an Operation.
-type Parameter struct {
-	Name        string          `json:"name"`
-	In          string          `json:"in"` // path or query
-	Required    bool            `json:"required"`
-	Description string          `json:"description,omitempty"`
-	Schema      json.RawMessage `json:"schema,omitempty"`
-}
-
-// OpenAPI is a source whose tools are REST operations. The model passes a
-// tool one input object. Its fields are the operation's parameters
-// followed by the body's fields, so the model never has to split values
-// between path, query and body. A body that is not an object with
-// properties becomes a single field named body.
-type OpenAPI struct {
-	Client *http.Client // nil means http.DefaultClient
-	Base   *url.URL     // the API's base URL; operation paths are relative to it
-	List   string       // the path that returns {"operations": [Operation...]}
-	Header http.Header  // added to every request; this is where credentials go
-
-	ops map[string]route
-}
-
-type route struct {
-	op     Operation
-	params map[string]Parameter
-	merged bool // the body's fields are top-level input fields; otherwise the input's body field is the body
-}
-
-// Tools fetches the operation list from List and returns one tool per
-// operation, sorted by name.
-func (o *OpenAPI) Tools(ctx context.Context) ([]Tool, error) {
-	data, err := o.do(ctx, http.MethodGet, o.List, nil)
+// Operations reads the document and returns its operations.
+func (s OpenAPISpec) Operations(ctx context.Context, h *HTTP) ([]Operation, error) {
+	data := s.Data
+	var err error
+	switch {
+	case data != nil:
+	case s.File != "":
+		data, err = os.ReadFile(s.File)
+	case s.Path != "":
+		data, err = h.Get(ctx, s.Path)
+	default:
+		err = errors.New("OpenAPISpec has no Data, File or Path")
+	}
 	if err != nil {
-		return nil, fmt.Errorf("list the tools: %w", err)
+		return nil, err
 	}
-	var list struct {
-		Operations []Operation `json:"operations"`
+	ops, err := ParseOpenAPI(data)
+	if err != nil {
+		return nil, err
 	}
-	if err := json.Unmarshal(data, &list); err != nil {
-		return nil, fmt.Errorf("list the tools: %w", err)
+	if len(s.Include) == 0 {
+		return ops, nil
 	}
-	o.ops = map[string]route{}
-	var out []Tool
-	for _, op := range list.Operations {
-		t, r, err := toTool(op)
-		if err != nil {
-			return nil, err
+	var out []Operation
+	for _, name := range s.Include {
+		i := slices.IndexFunc(ops, func(op Operation) bool { return op.Name == name })
+		if i < 0 {
+			return nil, fmt.Errorf("the document has no operation %q", name)
 		}
-		if _, dup := o.ops[op.Name]; dup {
-			return nil, fmt.Errorf("two operations named %s", op.Name)
-		}
-		o.ops[op.Name] = r
-		out = append(out, t)
+		out = append(out, ops[i])
 	}
-	slices.SortFunc(out, func(a, b Tool) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
 }
 
-// toTool turns op into a tool with one input object, parameters first.
-func toTool(op Operation) (Tool, route, error) {
-	r := route{op: op, params: map[string]Parameter{}}
-	var props []prop
-	var required []string
-	closed := true
-	for _, p := range op.Parameters {
-		if p.In != "path" && p.In != "query" {
-			return Tool{}, route{}, fmt.Errorf("%s: parameter %s is in %s, not path or query", op.Name, p.Name, p.In)
-		}
-		r.params[p.Name] = p
-		props = append(props, prop{p.Name, described(p.Schema, p.Description)})
-		if p.Required || p.In == "path" {
-			required = append(required, p.Name)
-		}
+var methods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
+
+// ParseOpenAPI returns the operations of an OpenAPI 3 document.
+func ParseOpenAPI(data []byte) ([]Operation, error) {
+	var raw any
+	if err := yaml.Unmarshal(data, &raw); err != nil { // YAML reads JSON too
+		return nil, fmt.Errorf("openapi: %w", err)
 	}
-	if len(bytes.TrimSpace(op.Body)) > 0 {
-		body := parse(op.Body)
-		var extra struct {
-			AdditionalProperties *bool `json:"additionalProperties"`
-		}
-		json.Unmarshal(op.Body, &extra)
-		if body.typ == "object" && len(body.props) > 0 {
-			r.merged = true
-			for _, bp := range body.props {
-				if _, taken := r.params[bp.name]; taken {
-					return Tool{}, route{}, fmt.Errorf("%s: %s is both a parameter and a body field", op.Name, bp.name)
-				}
-				props = append(props, bp)
+	doc, _ := stringKeys(raw).(map[string]any)
+	version, _ := doc["openapi"].(string)
+	if !strings.HasPrefix(version, "3.") {
+		return nil, fmt.Errorf("openapi: want an OpenAPI 3 document, got version %q", version)
+	}
+	r := resolver{doc: doc, v30: strings.HasPrefix(version, "3.0")}
+	paths, _ := doc["paths"].(map[string]any)
+	var out []Operation
+	for _, path := range slices.Sorted(maps.Keys(paths)) {
+		item, _ := r.deref(paths[path]).(map[string]any)
+		for _, m := range methods {
+			op, ok := item[m].(map[string]any)
+			if !ok {
+				continue
 			}
-			required = append(required, body.required...)
-			closed = extra.AdditionalProperties != nil && !*extra.AdditionalProperties
-		} else {
-			if _, taken := r.params["body"]; taken {
-				return Tool{}, route{}, fmt.Errorf("%s: body is both a parameter and the body", op.Name)
-			}
-			props = append(props, prop{"body", op.Body})
-			required = append(required, "body")
-		}
-	}
-	return Tool{
-		Name: op.Name, Summary: op.Summary, Description: op.Description,
-		InputSchema: objectSchema(props, required, closed), OutputSchema: op.Output, Approval: op.Approval,
-	}, r, nil
-}
-
-// described returns schema with description added, unless it already has
-// one.
-func described(schema json.RawMessage, description string) json.RawMessage {
-	if description == "" {
-		return cmpRaw(schema)
-	}
-	var m map[string]any
-	if json.Unmarshal(cmpRaw(schema), &m) != nil {
-		return cmpRaw(schema)
-	}
-	if _, has := m["description"]; !has {
-		m["description"] = description
-	}
-	out, _ := json.Marshal(m)
-	return out
-}
-
-func cmpRaw(schema json.RawMessage) json.RawMessage {
-	if len(bytes.TrimSpace(schema)) == 0 {
-		return json.RawMessage(`{}`)
-	}
-	return schema
-}
-
-// objectSchema builds an object schema with props in the given order.
-func objectSchema(props []prop, required []string, closed bool) json.RawMessage {
-	var b bytes.Buffer
-	b.WriteString(`{"type":"object","properties":{`)
-	for i, p := range props {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		name, _ := json.Marshal(p.name)
-		b.Write(name)
-		b.WriteByte(':')
-		var compact bytes.Buffer
-		if json.Compact(&compact, p.schema) != nil {
-			compact.Reset()
-			compact.WriteString(`{}`)
-		}
-		b.Write(compact.Bytes())
-	}
-	b.WriteString(`}`)
-	if len(required) > 0 {
-		req, _ := json.Marshal(required)
-		b.WriteString(`,"required":`)
-		b.Write(req)
-	}
-	if closed {
-		b.WriteString(`,"additionalProperties":false`)
-	}
-	b.WriteString(`}`)
-	return b.Bytes()
-}
-
-// Call sends the operation's request, built from input, and returns the
-// response body.
-func (o *OpenAPI) Call(ctx context.Context, tool string, input json.RawMessage) (json.RawMessage, error) {
-	r, ok := o.ops[tool]
-	if !ok {
-		return nil, fmt.Errorf("no tool %s", tool)
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(input, &fields); err != nil {
-		return nil, err
-	}
-	path := r.op.Path
-	query := url.Values{}
-	for name, p := range r.params {
-		v, given := fields[name]
-		if !given {
-			continue
-		}
-		delete(fields, name)
-		values, err := text(v)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
-		}
-		if p.In == "path" {
-			if len(values) != 1 {
-				return nil, fmt.Errorf("%s: a path parameter takes one value", name)
-			}
-			path = strings.ReplaceAll(path, "{"+name+"}", url.PathEscape(values[0]))
-		} else {
-			query[name] = values
-		}
-	}
-	if len(query) > 0 {
-		path += "?" + query.Encode()
-	}
-	var body []byte
-	switch {
-	case r.merged:
-		body, _ = json.Marshal(fields)
-	case len(bytes.TrimSpace(r.op.Body)) > 0:
-		body = fields["body"]
-	}
-	return o.do(ctx, r.op.Method, path, body)
-}
-
-// text converts a parameter's value to URL text. A string is used as is, a
-// number or boolean as JSON writes it, and an array gives one value per
-// item.
-func text(v json.RawMessage) ([]string, error) {
-	var list []json.RawMessage
-	if json.Unmarshal(v, &list) == nil {
-		var out []string
-		for _, item := range list {
-			s, err := scalar(item)
+			o, ok, err := r.operation(path, m, item, op)
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, s)
+			if ok {
+				out = append(out, o)
+			}
+		}
+	}
+	return out, nil
+}
+
+type resolver struct {
+	doc map[string]any
+	v30 bool
+}
+
+func (r resolver) operation(path, method string, item, op map[string]any) (Operation, bool, error) {
+	name, _ := op["operationId"].(string)
+	if name == "" {
+		name = method + strings.Trim(nonWord.ReplaceAllString(path, "_"), "_")
+	}
+	o := Operation{Name: name, Method: strings.ToUpper(method), Path: path}
+	o.Summary, _ = op["summary"].(string)
+	o.Description, _ = op["description"].(string)
+	if o.Summary == "" {
+		o.Summary, o.Description = firstSentence(o.Description), ""
+	}
+	o.Approval, _ = op["x-den-approval"].(bool)
+
+	// Path-level parameters apply unless the operation redefines them.
+	params := map[string]Parameter{}
+	var order []string
+	for _, list := range []any{item["parameters"], op["parameters"]} {
+		items, _ := list.([]any)
+		for _, p := range items {
+			pm, _ := r.deref(p).(map[string]any)
+			in, _ := pm["in"].(string)
+			pname, _ := pm["name"].(string)
+			if in != "path" && in != "query" {
+				continue
+			}
+			if _, seen := params[pname]; !seen {
+				order = append(order, pname)
+			}
+			required, _ := pm["required"].(bool)
+			desc, _ := pm["description"].(string)
+			schema, err := r.schema(pm["schema"])
+			if err != nil {
+				return Operation{}, false, fmt.Errorf("openapi: %s: parameter %s: %w", name, pname, err)
+			}
+			params[pname] = Parameter{Name: pname, In: in, Required: required, Description: desc, Schema: schema}
+		}
+	}
+	for _, pname := range order {
+		o.Parameters = append(o.Parameters, params[pname])
+	}
+
+	if rb, ok := r.deref(op["requestBody"]).(map[string]any); ok {
+		media, found := jsonMedia(rb["content"])
+		if !found {
+			return Operation{}, false, nil
+		}
+		schema, err := r.schema(media["schema"])
+		if err != nil {
+			return Operation{}, false, fmt.Errorf("openapi: %s: request body: %w", name, err)
+		}
+		o.Body = schema
+	}
+
+	responses, _ := op["responses"].(map[string]any)
+	codes := make([]string, 0, len(responses))
+	for code := range responses {
+		if strings.HasPrefix(code, "2") {
+			codes = append(codes, code)
+		}
+	}
+	slices.Sort(codes) // 200 before 201 before 2XX
+	for _, code := range codes {
+		resp, _ := r.deref(responses[code]).(map[string]any)
+		if media, found := jsonMedia(resp["content"]); found {
+			schema, err := r.schema(media["schema"])
+			if err != nil {
+				return Operation{}, false, fmt.Errorf("openapi: %s: response %s: %w", name, code, err)
+			}
+			o.Output = schema
+			break
+		}
+	}
+	return o, true, nil
+}
+
+var nonWord = regexp.MustCompile(`[^A-Za-z0-9]+`)
+
+func firstSentence(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.Index(s, ". "); i >= 0 {
+		return s[:i+1]
+	}
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+// jsonMedia is the application/json (or +json) entry of a content map.
+func jsonMedia(content any) (map[string]any, bool) {
+	c, _ := content.(map[string]any)
+	if m, ok := c["application/json"].(map[string]any); ok {
+		return m, true
+	}
+	for typ, m := range c {
+		base, _, _ := strings.Cut(typ, ";")
+		if base == "application/json" || strings.HasSuffix(base, "+json") {
+			mm, _ := m.(map[string]any)
+			return mm, true
+		}
+	}
+	return nil, false
+}
+
+// deref follows a local $ref, once.
+func (r resolver) deref(v any) any {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return v
+	}
+	ref, ok := m["$ref"].(string)
+	if !ok {
+		return v
+	}
+	if target, err := r.lookup(ref); err == nil {
+		return target
+	}
+	return v
+}
+
+func (r resolver) lookup(ref string) (any, error) {
+	ptr, ok := strings.CutPrefix(ref, "#/")
+	if !ok {
+		return nil, fmt.Errorf("reference %q is not in this document", ref)
+	}
+	var cur any = r.doc
+	for _, part := range strings.Split(ptr, "/") {
+		part = strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("reference %q does not resolve", ref)
+		}
+		if cur, ok = m[part]; !ok {
+			return nil, fmt.Errorf("reference %q does not resolve", ref)
+		}
+	}
+	return cur, nil
+}
+
+// schema is a schema with its references inlined, as JSON.
+func (r resolver) schema(v any) (json.RawMessage, error) {
+	if v == nil {
+		return nil, nil
+	}
+	out, err := r.inline(v, nil)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(out)
+}
+
+func (r resolver) inline(v any, path []string) (any, error) {
+	switch x := v.(type) {
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			var err error
+			if out[i], err = r.inline(item, path); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
+	case map[string]any:
+		if ref, ok := x["$ref"].(string); ok {
+			if slices.Contains(path, ref) {
+				return map[string]any{}, nil // a cycle: any value
+			}
+			target, err := r.lookup(ref)
+			if err != nil {
+				return nil, err
+			}
+			return r.inline(target, append(path, ref))
+		}
+		out := make(map[string]any, len(x))
+		for k, item := range x {
+			var err error
+			if out[k], err = r.inline(item, path); err != nil {
+				return nil, err
+			}
+		}
+		if r.v30 {
+			from30(out)
 		}
 		return out, nil
 	}
-	s, err := scalar(v)
-	return []string{s}, err
+	return v, nil
 }
 
-func scalar(v json.RawMessage) (string, error) {
-	var s string
-	if json.Unmarshal(v, &s) == nil {
-		return s, nil
+// from30 rewrites OpenAPI 3.0's schema keywords that JSON Schema reads
+// differently.
+func from30(s map[string]any) {
+	if nullable, _ := s["nullable"].(bool); nullable {
+		if t, ok := s["type"].(string); ok {
+			s["type"] = []any{t, "null"}
+		}
 	}
-	var x any
-	if json.Unmarshal(v, &x) != nil {
-		return "", errors.New("not JSON")
+	delete(s, "nullable")
+	for bound, limit := range map[string]string{"exclusiveMinimum": "minimum", "exclusiveMaximum": "maximum"} {
+		if on, ok := s[bound].(bool); ok {
+			delete(s, bound)
+			if v, has := s[limit]; on && has {
+				s[bound] = v
+				delete(s, limit)
+			}
+		}
 	}
-	switch x.(type) {
-	case float64, bool:
-		return string(bytes.TrimSpace(v)), nil
-	}
-	return "", errors.New("a parameter takes a string, a number, a boolean or a list of them")
 }
 
-// maxAnswer is the largest response body that is read.
-const maxAnswer = 32 << 20
-
-func (o *OpenAPI) do(ctx context.Context, method, path string, body []byte) (json.RawMessage, error) {
-	// path is already escaped: parameters went through url.PathEscape and
-	// the query through url.Values.
-	u := strings.TrimSuffix(o.Base.String(), "/") + path
-	var rd io.Reader
-	if body != nil {
-		rd = bytes.NewReader(body)
+// stringKeys turns YAML's maps with non-string keys (a response code such
+// as 200) into maps with string keys, as JSON has.
+func stringKeys(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, item := range x {
+			x[k] = stringKeys(item)
+		}
+		return x
+	case map[any]any:
+		out := make(map[string]any, len(x))
+		for k, item := range x {
+			out[fmt.Sprint(k)] = stringKeys(item)
+		}
+		return out
+	case []any:
+		for i, item := range x {
+			x[i] = stringKeys(item)
+		}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u, rd)
-	if err != nil {
-		return nil, err
-	}
-	for k, vs := range o.Header {
-		req.Header[k] = slices.Clone(vs)
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	c := o.Client
-	if c == nil {
-		c = http.DefaultClient
-	}
-	resp, err := c.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxAnswer {
-		return nil, fmt.Errorf("the answer is over %dMB", maxAnswer>>20)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(data)))
-	}
-	return bytes.TrimSpace(data), nil
+	return v
 }

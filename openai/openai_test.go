@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/shopnexus/agent"
+	"github.com/den-agent/harness"
 )
 
 func sse(chunks ...string) string {

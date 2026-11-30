@@ -1,4 +1,4 @@
-module github.com/shopnexus/agent
+module github.com/den-agent/harness
 
 go 1.27.2
 

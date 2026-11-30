@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/shopnexus/agent/sandbox"
-	"github.com/shopnexus/agent/skills"
+	"github.com/den-agent/harness/sandbox"
+	"github.com/den-agent/harness/skills"
 )
 
 // SkillDir is where the turn's skills are mounted in the sandbox, one

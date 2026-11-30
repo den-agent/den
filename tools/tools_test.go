@@ -28,7 +28,7 @@ type seen struct {
 	header            http.Header
 }
 
-func api(t *testing.T) (*OpenAPI, *seen) {
+func api(t *testing.T) (*HTTP, *seen) {
 	t.Helper()
 	var got seen
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,11 +46,11 @@ func api(t *testing.T) (*OpenAPI, *seen) {
 	}))
 	t.Cleanup(srv.Close)
 	base, _ := url.Parse(srv.URL + "/api/")
-	o := &OpenAPI{Base: base, List: "/list", Header: http.Header{"Authorization": {"Bearer t"}}}
+	o := &HTTP{Base: base, List: Catalog("/list"), Header: http.Header{"Authorization": {"Bearer t"}}}
 	return o, &got
 }
 
-func TestOpenAPITools(t *testing.T) {
+func TestCatalogTools(t *testing.T) {
 	o, _ := api(t)
 	list, err := o.Tools(context.Background())
 	if err != nil {
@@ -80,7 +80,7 @@ func TestOpenAPITools(t *testing.T) {
 	}
 }
 
-func TestOpenAPICall(t *testing.T) {
+func TestHTTPCall(t *testing.T) {
 	o, got := api(t)
 	if _, err := o.Tools(context.Background()); err != nil {
 		t.Fatal(err)
