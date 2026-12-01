@@ -549,7 +549,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 	}
 	a, err := agent.New(agent.Config{
 		Model:        model,
-		Instructions: strings.TrimSpace(req.Instructions) + "\n\n" + s.system + section(toolsSection(sources)) + section(skillsSection(skillList, s.cfg.MaxCatalogBytes)),
+		Instructions: s.systemPrompt(req.Instructions, sources, skillList),
 		Tools:        slices.DeleteFunc(sb.Tools(), func(t agent.Tool) bool { return !slices.Contains(s.cfg.Tools, t.Name) }),
 	})
 	if err != nil {
@@ -571,6 +571,12 @@ func (s *Server) needsToken() bool {
 		}
 	}
 	return false
+}
+
+// systemPrompt is a turn's whole system prompt: the caller's instructions,
+// then the harness, tools and skills sections.
+func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []skills.Skill) string {
+	return strings.TrimSpace(instructions) + "\n\n" + s.system + section(toolsSection(sources)) + section(skillsSection(skillList, s.cfg.MaxCatalogBytes))
 }
 
 // section formats text as a system prompt section that follows another
