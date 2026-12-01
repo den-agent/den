@@ -12,9 +12,9 @@
 //	}
 //	res, err := stream.Result()
 //
-// A turn's skills are uploaded on demand: a runtime that lacks one refuses
-// the turn, and Start uploads what it lacks, with Bundle, and sends the turn
-// again.
+// A runtime that lacks one of a turn's skills fetches it from the skill's
+// URL, if the turn gives one. If it still lacks it, it refuses the turn,
+// and Start uploads what it lacks, with Bundle, and sends the turn again.
 package client
 
 import (

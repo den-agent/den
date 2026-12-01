@@ -132,7 +132,13 @@ func run(log *slog.Logger) error {
 	if ro := os.Getenv("SANDBOX_READ_ONLY"); ro != "" {
 		sb.ReadOnly = strings.Split(ro, ":")
 	}
-	skillStore := &skills.Store{Cache: env("SKILLS_CACHE", "/var/lib/agent/skills"), MaxSize: skillBytes, MaxUnpacked: skillUnpacked, MaxEntries: skillEntries}
+	skillStore := &skills.Store{
+		Cache:       env("SKILLS_CACHE", "/var/lib/agent/skills"),
+		Origins:     strings.Fields(strings.ReplaceAll(os.Getenv("SKILLS_ORIGINS"), ",", " ")),
+		MaxSize:     skillBytes,
+		MaxUnpacked: skillUnpacked,
+		MaxEntries:  skillEntries,
+	}
 
 	// A turn can name its model and gateway key. MODEL and MODEL_API_KEY
 	// are the defaults for a turn that doesn't.
@@ -188,7 +194,7 @@ func run(log *slog.Logger) error {
 		srv.Drain(drain)
 		_ = hs.Shutdown(context.Background()) // Drain has ended every turn
 	}()
-	log.Info("agent", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"))
+	log.Info("agent", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"), "skill_origins", skillStore.Origins)
 	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

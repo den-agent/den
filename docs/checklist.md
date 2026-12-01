@@ -72,10 +72,12 @@ installed npm and PyPI packages through package-proxy. By part:
   timeout the model reads), the client (tools from Go types, calls run
   concurrently, panics and errors returned to the model), the `<tools>`
   section
-- skills (2026-11-30, uploads 2026-12-01): the store (bundles uploaded by
-  the caller with `PUT /v1/skills/{digest}`, hash and `SKILL.md` checked,
-  kept per digest and pruned, size and unpacking capped), a turn naming one
-  the runtime lacks refused with 424 and the client's upload and retry, a
+- skills (2026-11-30, uploads and URLs 2026-12-01): the store (bundles
+  fetched from the turn's URL at an allowed origin with no redirects, or
+  uploaded by the caller with `PUT /v1/skills/{digest}`, hash and
+  `SKILL.md` checked, kept per digest and pruned, size and unpacking
+  capped), a turn naming one the runtime lacks and could not fetch refused
+  with 424 and why, and the client's upload and retry, a
   skill whose `SKILL.md` names another left out and reported, the frontmatter checks, the mount at `/skills`, the
   `<skills>` catalog of `metadata.when` lines with a 400 past its cap,
   `den-requires`, stable bundle digests; the eval scenarios

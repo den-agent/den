@@ -193,13 +193,13 @@ the image's `/usr`, so the tools in the image are the model's tools.
     {"name": "listOrders", "summary": "List orders, newest first.", "inputSchema": {...}, "outputSchema": {...}},
     {"name": "cancelOrder", "summary": "Cancel an order.", "approval": true, "inputSchema": {...}}
   ]}],
-  "skills": [{"name": "docx", "digest": "sha256:9f2c..."}],
+  "skills": [{"name": "docx", "digest": "sha256:9f2c...", "url": "https://skills.s3.example.com/9f2c...?X-Amz-Signature=..."}],
   "model": "console-agent",
   "deadline": "2026-11-27T10:30:00+07:00"
 }
 ```
 
-A bad request gets 400, a skill the runtime lacks 424 (see Skills), a
+A bad request gets 400, a skill the runtime lacks and could not fetch 424 (see Skills), a
 conversation that already has a turn running 409, and a full runtime 503,
 before the stream starts. Then the response is
 a stream of events (text, tool calls and results, finished steps, calls for
@@ -284,13 +284,23 @@ the instructions.
 - **The caller owns skills; den runs them.** Importing, versions and which
   agent has which skill are the caller's. A turn names each skill by the
   hash of its bundle; the same files always give the same hash.
-- **The caller uploads; den never downloads.** A turn that names a hash
-  den lacks gets 424 with the missing hashes. The caller uploads each
-  bundle (`PUT /v1/skills/{digest}`, a tar.zst) and sends the turn again;
-  the client does both. den checks the hash and the `SKILL.md`, and keeps
-  the bundle until no turn has used it for a day. So den needs no access to
-  the caller's storage, and a fresh runtime, such as a new pod or session,
-  just asks again.
+- **The caller gives a URL, or uploads.** A turn may give each skill a
+  URL, such as a presigned GET on the caller's bucket, and den fetches a
+  bundle it lacks from there: only at origins the deployment allows, and
+  following no redirect. A skill den still lacks, with no URL or one whose
+  fetch failed, gets the turn a 424 with the missing hashes and why; the
+  caller uploads each bundle (`PUT /v1/skills/{digest}`, a tar.zst) and
+  sends the turn again, and the client does both. Either way den checks
+  the hash and the `SKILL.md`, and keeps the bundle until no turn has used
+  it for a day. den holds no key to the caller's storage: a URL reads one
+  bundle, for as long as its signature lasts.
+- **Which to use depends on how long a runtime lives.** A runtime that
+  lives for days, such as a pod, rarely lacks a skill, so its caller can
+  send no URL and upload on the rare 424. One that starts empty for each
+  conversation, such as a microVM per session, lacks every skill on a
+  conversation's first turn; a URL saves that turn a round trip and the
+  bundle a hop through the caller. Signing a URL is a local computation,
+  so sending one on every turn costs the caller next to nothing.
 - **In the sandbox** each skill is a read-only directory under `/skills`.
   The model reads it with `cat` and runs its scripts; there is no special
   tool for it.

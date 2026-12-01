@@ -1,19 +1,23 @@
 // Package skills provides the skills a turn names. These are Agent Skills
 // (https://agentskills.io/specification): each one is a directory with a
-// SKILL.md, sent as a tar.zst bundle named by its sha256. The caller
-// uploads a bundle once; a Store checks its hash and its frontmatter, and
-// keeps it unpacked on local disk for the sandbox to mount read-only. A
-// turn names its skills by digest.
+// SKILL.md, sent as a tar.zst bundle named by its sha256. A turn names
+// its skills by digest. A Store gets a bundle it lacks once, from the URL
+// the turn gives or by the caller's upload, checks its hash and its
+// frontmatter, and keeps it unpacked on local disk for the sandbox to mount
+// read-only.
 package skills
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -56,16 +60,24 @@ func (s Skill) When() string {
 // MaxWhen is the most characters metadata.when may have.
 const MaxWhen = 200
 
-// Store keeps the bundles callers upload unpacked in Cache, one
-// directory per digest. A turn names its skills by digest; one the store
-// lacks is uploaded first (Put). It is safe for two turns to open the same
-// skill at the same time.
+// Store keeps bundles unpacked in Cache, one directory per digest. A turn
+// names its skills by digest; one the store lacks is fetched from the
+// turn's URL (Fetch) or uploaded by the caller (Put). It is safe for two
+// turns to open the same skill at the same time.
 type Store struct {
 	Cache string
-	// Limits on a bundle. MaxSize is its size as uploaded (0 means 256MB).
-	// MaxUnpacked is the total size of its files (0 means 1GB). MaxEntries
-	// is the number of files, directories and links (0 means 10000). A
-	// bundle that exceeds any limit is refused and not kept.
+	// Origins are where bundles may be fetched from, each a scheme and
+	// host with an optional port (https://bucket.s3.us-east-1.amazonaws.com,
+	// http://minio.storage.svc:9000). A turn whose skill has a URL elsewhere
+	// is refused before anything is fetched, so a turn cannot point the
+	// runtime at another host. With none, a skill with a URL is refused and
+	// bundles come only by upload.
+	Origins []string
+	// Limits on a bundle. MaxSize is its size as fetched or uploaded (0
+	// means 256MB). MaxUnpacked is the total size of its files (0 means
+	// 1GB). MaxEntries is the number of files, directories and links (0
+	// means 10000). A bundle that exceeds any limit is refused and not
+	// kept.
 	MaxSize     int64
 	MaxUnpacked int64
 	MaxEntries  int
@@ -73,21 +85,48 @@ type Store struct {
 	mu sync.Mutex // between Open's use of a cached skill and Prune
 }
 
-// ErrMissing means the store does not have a skill's bundle: the caller
-// uploads it with Put.
+// ErrMissing means the store does not have a skill's bundle: it is
+// fetched with Fetch or uploaded with Put.
 var ErrMissing = errors.New("the bundle is not on this runtime")
 
 // ErrTooLarge means a bundle is over the store's MaxSize.
 var ErrTooLarge = errors.New("the bundle is too large")
+
+// client fetches bundles. It follows no redirects, so a URL cannot lead it
+// to an origin that is not allowed. How long a fetch may take is the
+// caller's context.
+var client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 var (
 	digestForm = regexp.MustCompile(`^sha256:([0-9a-f]{64})$`)
 	nameForm   = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 )
 
-// Check checks a turn's skill: its name and the form of its digest. It
-// returns what is wrong, or "" if nothing is.
-func (*Store) Check(r api.Skill) string {
+// Check checks a turn's skill: its name, the form of its digest and, if
+// it has a URL, that the URL is at one of the store's origins. It returns
+// what is wrong, or "" if nothing is.
+func (s *Store) Check(r api.Skill) string {
+	if problem := checkRef(r); problem != "" || r.URL == "" {
+		return problem
+	}
+	if len(s.Origins) == 0 {
+		return fmt.Sprintf("skill %s: url: this runtime fetches skills from no origin; leave url out and upload the bundle", r.Name)
+	}
+	u, err := url.Parse(r.URL)
+	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return fmt.Sprintf("skill %s: url: want an http or https URL with a host and no user", r.Name)
+	}
+	origin := strings.ToLower(u.Scheme + "://" + u.Host)
+	for _, o := range s.Origins {
+		if strings.ToLower(strings.TrimSuffix(o, "/")) == origin {
+			return ""
+		}
+	}
+	return fmt.Sprintf("skill %s: url: %s is not an origin this runtime fetches skills from", r.Name, origin)
+}
+
+// checkRef checks a skill's name and the form of its digest.
+func checkRef(r api.Skill) string {
 	switch {
 	case !nameForm.MatchString(r.Name) || len(r.Name) > 64:
 		return fmt.Sprintf("skill name %q: want at most 64 lowercase letters, digits and single hyphens, as the spec says", r.Name)
@@ -108,9 +147,9 @@ func (s *Store) Has(digest string) bool {
 }
 
 // Open returns the skill a turn names. It fails with ErrMissing if the
-// bundle has not been uploaded.
+// store does not have the bundle.
 func (s *Store) Open(r api.Skill) (Skill, error) {
-	if problem := s.Check(r); problem != "" {
+	if problem := checkRef(r); problem != "" {
 		return Skill{}, errors.New(problem)
 	}
 	dir := filepath.Join(s.Cache, digestForm.FindStringSubmatch(r.Digest)[1])
@@ -132,6 +171,36 @@ func (s *Store) Open(r api.Skill) (Skill, error) {
 		return Skill{}, fmt.Errorf("skill %s: its SKILL.md names it %q", r.Name, sk.Name)
 	}
 	return sk, nil
+}
+
+// Fetch gets a skill's bundle from its URL and keeps it, as Put does. The
+// skill must have passed Check. Its errors name the URL without its query,
+// which holds a presigned URL's signature.
+func (s *Store) Fetch(ctx context.Context, r api.Skill) error {
+	u, err := url.Parse(r.URL)
+	if err != nil {
+		return errors.New("fetch: the url does not parse")
+	}
+	shown := u.Scheme + "://" + u.Host + u.EscapedPath()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.URL, http.NoBody)
+	if err != nil {
+		return fmt.Errorf("fetch %s: %w", shown, err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if ue, ok := errors.AsType[*url.Error](err); ok {
+			err = ue.Err
+		}
+		return fmt.Errorf("fetch %s: %w", shown, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("fetch %s: %s", shown, resp.Status)
+	}
+	if err = s.Put(r.Digest, resp.Body); err != nil {
+		return fmt.Errorf("fetch %s: %w", shown, err)
+	}
+	return nil
 }
 
 // Put reads a bundle (a tar.zst of the skill's directory, as Bundle
@@ -211,9 +280,9 @@ func touch(dir string) error {
 }
 
 // Prune removes the skills that no turn has opened for maxAge, and what
-// uploads that did not finish left behind. maxAge must be longer than a
-// turn. A turn that names a removed skill is refused until the caller
-// uploads it again.
+// fetches and uploads that did not finish left behind. maxAge must be
+// longer than a turn. A turn that names a removed skill gets it again from
+// its URL, or is refused until the caller uploads it again.
 func (s *Store) Prune(maxAge time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

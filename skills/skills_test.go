@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -189,6 +191,64 @@ func TestCheck(t *testing.T) {
 		if s.Check(r) == "" {
 			t.Errorf("ref %+v passed", r)
 		}
+	}
+}
+
+// A URL must be at one of the store's origins, and a store with none
+// takes no URL.
+func TestCheckURL(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	s := &Store{Origins: []string{"https://bucket.s3.example.com", "http://minio:9000/"}}
+	for _, u := range []string{"https://bucket.s3.example.com/docx.tar.zst?X-Amz-Signature=x", "HTTPS://Bucket.S3.example.com/x", "http://minio:9000/x"} {
+		if p := s.Check(api.Skill{Name: "docx", Digest: digest, URL: u}); p != "" {
+			t.Errorf("%s: %s", u, p)
+		}
+	}
+	for _, u := range []string{"https://other.example.com/x", "http://bucket.s3.example.com/x", "http://minio/x", "https://user@bucket.s3.example.com/x", "file:///etc/passwd", "/x"} {
+		if s.Check(api.Skill{Name: "docx", Digest: digest, URL: u}) == "" {
+			t.Errorf("%s passed", u)
+		}
+	}
+	if p := (&Store{}).Check(api.Skill{Name: "docx", Digest: digest, URL: "https://bucket.s3.example.com/x"}); !strings.Contains(p, "no origin") {
+		t.Errorf("no origins: %q", p)
+	}
+}
+
+// Fetch keeps a bundle as Put does. It follows no redirect, and its
+// errors leave out the URL's query.
+func TestFetch(t *testing.T) {
+	ref, data := pack(t, write(t, t.TempDir(), map[string]string{"SKILL.md": docx}))
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/docx":
+			w.Write(data)
+		case "/moved":
+			http.Redirect(w, r, "/docx", http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer hs.Close()
+	s := &Store{Cache: t.TempDir(), Origins: []string{hs.URL}}
+	for path, want := range map[string]string{
+		"/moved?X-Amz-Signature=secret": "302 Found",
+		"/gone?X-Amz-Signature=secret":  "404 Not Found",
+	} {
+		err := s.Fetch(t.Context(), api.Skill{Name: "docx", Digest: ref.Digest, URL: hs.URL + path})
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "secret") || s.Has(ref.Digest) {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
+	other := api.Skill{Name: "docx", Digest: "sha256:" + strings.Repeat("a", 64), URL: hs.URL + "/docx"}
+	if err := s.Fetch(t.Context(), other); err == nil || !strings.Contains(err.Error(), "not the digest") {
+		t.Errorf("wrong hash: %v", err)
+	}
+	ref.URL = hs.URL + "/docx?X-Amz-Signature=secret"
+	if err := s.Fetch(t.Context(), ref); err != nil {
+		t.Fatal(err)
+	}
+	if sk, err := s.Open(ref); err != nil || sk.Name != "docx" {
+		t.Fatalf("%+v %v", sk, err)
 	}
 }
 

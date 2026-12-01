@@ -7,10 +7,12 @@
 //	POST /v1/turns/{conversation}/calls/{call}     CallResult; 204
 //	PUT  /v1/skills/{digest}                       a skill's bundle (tar.zst); 204
 //
-// A refusal is an Error. A turn that names a skill the runtime does not
-// have gets 424 with the digests it lacks: the caller uploads them and
-// sends the turn again. Each runtime keeps its own bundles, and drops one
-// no turn used for a day.
+// A refusal is an Error. A turn names each skill by digest, and may give a
+// URL the runtime fetches the bundle from if it lacks it. A skill the
+// runtime lacks and does not get from its URL gets the turn a 424 with
+// the digests it lacks: the caller uploads them and sends the turn again.
+// Each runtime keeps its own bundles, and drops one no turn used for a
+// day.
 //
 // The stream's events are named by their type: the agent's events
 // (agent.Event), a Call whenever the model calls one of the turn's tools,
@@ -41,7 +43,7 @@ type TurnRequest struct {
 	// sandbox whose subcommands are its tools. The caller runs every call
 	// (see Call), so it sends only the tools this turn may use.
 	Sources  []Source  `json:"sources,omitempty"`
-	Skills   []Skill   `json:"skills,omitempty"`    // uploaded before; mounted at /skills and listed in the system prompt
+	Skills   []Skill   `json:"skills,omitempty"`    // mounted at /skills and listed in the system prompt
 	Model    string    `json:"model,omitempty"`     // the model name at the gateway; "" means the runtime's default
 	ModelKey string    `json:"model_key,omitempty"` // the gateway key for this turn; "" means the runtime's own
 	Deadline time.Time `json:"deadline,omitzero"`   // capped at the runtime's longest
@@ -58,13 +60,20 @@ type Source struct {
 type Skill struct {
 	Name   string `json:"name"`
 	Digest string `json:"digest"` // sha256:<hex> of the bundle
+	// URL, if set, is where the runtime fetches the bundle when it lacks
+	// it, such as a presigned GET on the caller's bucket. It must be at
+	// one of the runtime's origins (SKILLS_ORIGINS). The digest, not the
+	// URL, says which bundle it is: one whose sha256 differs fails, and so
+	// does a fetch, which gets the turn a 424 as if there were no URL.
+	URL string `json:"url,omitempty"`
 }
 
 // Error is the body of a refusal.
 type Error struct {
 	Error string `json:"error"`
 	// MissingSkills are the digests a turn names that the runtime does not
-	// have (424). Upload them, then send the turn again.
+	// have and did not get from their URLs (424). Upload them, then send
+	// the turn again.
 	MissingSkills []string `json:"missing_skills,omitempty"`
 }
 

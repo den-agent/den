@@ -686,6 +686,78 @@ func TestSkills(t *testing.T) {
 	}
 }
 
+// A skill the runtime lacks is fetched from its URL, with no 424. One
+// whose fetch fails gets the 424 with why, and the client falls back to
+// uploading it. A URL at an origin the runtime does not fetch from is
+// refused.
+func TestSkillURLs(t *testing.T) {
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("no bwrap")
+	}
+	report, reportBundle := skillBundle(t, "report", "---\nname: report\ndescription: Monthly reports.\n---\n", map[string]string{})
+	csv, csvBundle := skillBundle(t, "csv", "---\nname: csv\ndescription: CSV files.\n---\n", map[string]string{})
+	var fetches sync.Map
+	bucket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, _ := fetches.LoadOrStore(r.URL.Path, new(int))
+		*n.(*int)++
+		if r.URL.Path == "/report" {
+			w.Write(reportBundle)
+			return
+		}
+		w.WriteHeader(http.StatusForbidden) // an expired signature
+	}))
+	defer bucket.Close()
+	m := &script{steps: []string{"ok", "ok"}}
+	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{bucket.URL}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := httptest.NewServer(srv)
+	defer hs.Close()
+	turn := func(refs ...api.Skill) api.TurnRequest {
+		return api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Skills: refs}
+	}
+	report.URL = bucket.URL + "/report?X-Amz-Signature=secret"
+	csv.URL = bucket.URL + "/csv?X-Amz-Signature=secret"
+
+	if resp, _ := post(t, hs.URL, "", turn(api.Skill{Name: "report", Digest: report.Digest, URL: "https://elsewhere.example.com/report"})); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("other origin: %d", resp.StatusCode)
+	}
+
+	data, _ := json.Marshal(turn(report, csv))
+	resp, err := http.Post(hs.URL+"/v1/turns", "application/json", bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refusal api.Error
+	json.NewDecoder(resp.Body).Decode(&refusal)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFailedDependency || strings.Join(refusal.MissingSkills, ",") != csv.Digest ||
+		!strings.Contains(refusal.Error, "skill csv: fetch "+bucket.URL+"/csv: 403 Forbidden") || strings.Contains(refusal.Error, "secret") {
+		t.Fatalf("csv not fetched: %d %+v", resp.StatusCode, refusal)
+	}
+
+	c := &client.Client{URL: hs.URL, Bundle: func(context.Context, api.Skill) (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(csvBundle)), nil
+	}}
+	stream, err := c.Start(t.Context(), turn(report, csv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range stream.Events() {
+	}
+	if res, err := stream.Result(); err != nil || res.Error != "" {
+		t.Fatalf("result %+v %v", res, err)
+	}
+	if sys := m.reqs[0].System; !strings.Contains(sys, "- report: Monthly reports.\n- csv: CSV files.\n") {
+		t.Fatalf("system prompt:\n%s", sys)
+	}
+	// The bundle the runtime has is not fetched again.
+	if n, _ := fetches.Load("/report"); *n.(*int) != 1 {
+		t.Errorf("report fetched %d times", *n.(*int))
+	}
+}
+
 // The catalog shows a skill's metadata.when, or its description. A
 // turn whose catalog does not fit in the budget is refused before the
 // stream starts.

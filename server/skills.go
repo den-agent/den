@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/sandbox"
@@ -38,22 +39,38 @@ func (s *Server) checkSkills(refs []api.Skill) string {
 	return ""
 }
 
-// missingSkills returns the digests of a turn's skills that the store
-// does not have.
-func (s *Server) missingSkills(refs []api.Skill) []string {
-	var out []string
-	for _, r := range refs {
-		if !s.cfg.Skills.Has(r.Digest) {
-			out = append(out, r.Digest)
+// fetchSkills fetches, at once, the turn's skills that the store lacks
+// and that have a URL. It returns the digests the store still lacks, in
+// the turn's order, and why the fetches of some failed, for the 424: the
+// caller can still upload those.
+func (s *Server) fetchSkills(ctx context.Context, log *slog.Logger, refs []api.Skill) (missing []string, why string) {
+	errs := make([]error, len(refs))
+	var wg sync.WaitGroup
+	for i, r := range refs {
+		if r.URL == "" || s.cfg.Skills.Has(r.Digest) {
+			continue
+		}
+		wg.Go(func() { errs[i] = s.cfg.Skills.Fetch(ctx, r) })
+	}
+	wg.Wait()
+	var reasons strings.Builder
+	for i, r := range refs {
+		if s.cfg.Skills.Has(r.Digest) {
+			continue
+		}
+		missing = append(missing, r.Digest)
+		if errs[i] != nil {
+			log.WarnContext(ctx, "skill not fetched", "skill", r.Name, "error", errs[i])
+			fmt.Fprintf(&reasons, "; skill %s: %v", r.Name, errs[i])
 		}
 	}
-	return out
+	return missing, reasons.String()
 }
 
 // openSkills opens the turn's skills in the order the turn lists them. A
 // skill that needs a command this sandbox does not have is left out. So is
 // one that cannot be opened (its SKILL.md names another skill, or it was
-// pruned since the turn was checked): the turn goes on without it, and
+// pruned since it was fetched or uploaded): the turn goes on without it, and
 // failed holds why, by name, for the caller. The model is not told, since
 // a skill it never saw is not one it can miss.
 func (s *Server) openSkills(ctx context.Context, log *slog.Logger, refs []api.Skill) (out []skills.Skill, failed map[string]string) {

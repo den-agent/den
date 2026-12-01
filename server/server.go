@@ -68,8 +68,8 @@ type Config struct {
 	// must be its base_url, since the proxy writes that address into the
 	// download URLs it returns. "" means no package installs.
 	PackageProxy string
-	// Skills fetches and caches the skills a turn names, from the URLs the
-	// turn gives. If it is nil, turns cannot use skills. MaxCatalogBytes
+	// Skills keeps the skills a turn names, fetched from the turn's URLs
+	// or uploaded by the caller. If it is nil, turns cannot use skills. MaxCatalogBytes
 	// is how many bytes the skills' catalog may take in the system prompt,
 	// one line per skill; 0 means 8KB. A turn whose skills take more gets
 	// a 400.
@@ -294,6 +294,16 @@ func httpError(w http.ResponseWriter, status int, msg string) {
 // keepalive is how often a turn's stream gets a comment line.
 var keepalive = 15 * time.Second
 
+// deadline is when a turn must end: the runtime's longest from now, or
+// the turn's own deadline if that is sooner.
+func (s *Server) deadline(req api.TurnRequest) time.Time {
+	deadline := time.Now().Add(s.cfg.MaxDeadline)
+	if !req.Deadline.IsZero() && req.Deadline.Before(deadline) {
+		return req.Deadline
+	}
+	return deadline
+}
+
 func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	var req api.TurnRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&req); err != nil {
@@ -329,12 +339,16 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, fmt.Sprintf("history ends with a %s message; want user or tool", last))
 		return
 	}
-	// A turn that names a skill the runtime lacks is refused before it
-	// takes a slot: the caller uploads the skill and sends it again.
-	if missing := s.missingSkills(req.Skills); len(missing) > 0 {
+	// The skills the runtime lacks are fetched from their URLs before the
+	// turn takes a slot. One it still lacks gets the turn a 424: the caller
+	// uploads it and sends the turn again.
+	fctx, fcancel := context.WithDeadline(r.Context(), s.deadline(req))
+	missing, why := s.fetchSkills(fctx, s.cfg.Log.With("conversation", req.ConversationID), req.Skills)
+	fcancel()
+	if len(missing) > 0 {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusFailedDependency)
-		_ = json.NewEncoder(w).Encode(api.Error{Error: "upload these skills, then send the turn again", MissingSkills: missing})
+		_ = json.NewEncoder(w).Encode(api.Error{Error: "upload these skills, then send the turn again" + why, MissingSkills: missing})
 		return
 	}
 	select {
@@ -344,11 +358,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusServiceUnavailable, "too many turns running")
 		return
 	}
-	deadline := time.Now().Add(s.cfg.MaxDeadline)
-	if !req.Deadline.IsZero() && req.Deadline.Before(deadline) {
-		deadline = req.Deadline
-	}
-	dctx, cancel := context.WithDeadline(r.Context(), deadline)
+	dctx, cancel := context.WithDeadline(r.Context(), s.deadline(req))
 	defer cancel()
 	ctx, stop := context.WithCancelCause(dctx)
 	defer stop(nil)
