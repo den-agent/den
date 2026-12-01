@@ -123,8 +123,9 @@ Both caches are only caches:
   URL. Its total is capped by `SKILLS_CACHE_MAX_BYTES`; give the volume room
   beyond that for one bundle as sent and one as unpacked.
 
-Size them for the workspaces and skills in use at once, not for all of
-them: both are pruned after a day without use.
+Size the workspace cache for the workspaces in use at once: local copies
+are pruned after a day without use. The skill cache is bounded by its cap
+alone.
 
 ## Replicas
 

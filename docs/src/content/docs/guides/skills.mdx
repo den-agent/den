@@ -1,0 +1,129 @@
+---
+title: Writing skills
+description: A SKILL.md the model finds and follows, bundles with stable digests, and the two ways to get them to a runtime.
+group: Guides
+groupOrder: 2
+order: 2
+related: [/design/skills/, /api/skills/]
+---
+
+A skill is a directory: a `SKILL.md` and whatever scripts and references
+the task needs. den runs [Agent Skills](https://agentskills.io/specification)
+unchanged, so a published skill works as it is. This guide is about
+writing one that a model finds at the right moment, and shipping it.
+
+## When a skill, when instructions
+
+| Put it in | When it |
+|---|---|
+| Instructions | applies to every turn: who the agent is, the business rules, how to talk to users |
+| A skill | applies to one kind of task that comes up now and then: a report, a document format, a procedure |
+| A tool | reads or changes data in your systems |
+
+A skill costs one line of the system prompt until the model needs it, then
+the model reads the whole `SKILL.md` with `cat`. Instructions cost their
+full length on every turn. So a long procedure that matters once a week is
+a skill; a rule that matters every time is an instruction.
+
+## SKILL.md
+
+```md
+---
+name: weekly-report
+description: Build the weekly sales report as an XLSX from the orders API.
+metadata:
+  when: Use when asked for the weekly sales report, or sales by week.
+  den-requires: python3
+---
+
+# Weekly sales report
+
+1. Get the week's orders: `shop listOrders since=<monday> limit=50`, page
+   with `cursor` until `next` is empty. Save each page to `/tmp/orders-N.json`.
+2. Run `python3 scripts/build.py /tmp/orders-*.json > /workspace/report.xlsx`.
+3. Tell the user the totals that `build.py` prints, and where the file is.
+
+Ask before including cancelled orders; the finance team counts them apart.
+```
+
+| Field | Rule | Advice |
+|---|---|---|
+| `name` | lowercase letters, digits and single hyphens, at most 64; must equal the name the turn sends | the directory's name |
+| `description` | required, at most 1024 characters | what the skill does |
+| `metadata.when` | at most 200 characters | **the line the model chooses by**: when to use it, in the words a user would say |
+| `metadata.den-requires` | commands, separated by spaces | every command the skill needs that is not in den's base image |
+| body | `SKILL.md` at most 1MB | numbered steps, exact commands, paths relative to the skill's directory |
+
+### The catalog line decides
+
+The model sees one line per skill: its name and its `metadata.when` (or
+the description, when there is no `when`). It chooses from those lines
+alone. Nothing ranks skills for it.
+
+- **Write `when` as a trigger**: "Use when asked for…", with the words
+  users actually use.
+- **Make two skills distinguishable** by their lines. When two fit and
+  nothing says which, the harness tells the model to name both readings
+  rather than pick one silently.
+- **Keep it short.** The whole catalog must fit in 8KB (about 90 skills),
+  or turns are refused.
+
+### The body
+
+- **Give exact commands**, with the tools' real names and fields. The
+  model follows commands more reliably than descriptions of them.
+- **Keep paths relative to the skill's directory.** It is mounted
+  read-only at `/skills/<name>`; write outputs to `/workspace` or `/tmp`.
+- **Put big references in their own files** and say when to read them:
+  "for the column list, read `reference/columns.md`". The model reads them
+  only when it needs them.
+- **Do not repeat the harness.** How bash, pipes and long output work is
+  already in the system prompt.
+
+## Bundles and digests
+
+A turn names a skill by the sha256 of its bundle, a `tar.zst` of its
+directory. The same files must give the same bytes, or every build would
+upload a new version. den's Go package writes them that way:
+
+```go
+import "github.com/den-agent/harness/skills"
+
+var buf bytes.Buffer
+digest, err := skills.Bundle("skills/weekly-report", &buf) // "sha256:…"
+```
+
+`skills.Bundle` checks the `SKILL.md`, stores no times or owners and only
+whether a file is executable, and returns the digest. Do this once per
+version, when the skill is imported, and store the bundle under its
+digest.
+
+```mermaid title="A skill's life on the caller's side"
+flowchart LR
+  src["Skill directory"] --> bundle["skills.Bundle<br/>→ tar.zst + digest"]
+  bundle --> store[("Your bucket<br/>skills/&lt;digest&gt;")]
+  store --> turn["Each turn:<br/>{name, digest, url?}"]
+  turn --> den["den"]
+  den -- "missing_skills" --> upload["Client uploads<br/>from your bucket"]
+  den -. "fetches the url,<br/>at an allowed origin" .-> store
+```
+
+## Getting bundles to the runtime
+
+| | Upload after a refusal | URL in the turn |
+|---|---|---|
+| How | the turn is refused as `missing_skills`; the client reads the bundle and uploads it, then sends the turn again | each skill carries a presigned GET; den fetches what it lacks |
+| Needs | `client.Client.Bundle` set | `SKILLS_ORIGINS` on the runtime, presigned URLs from you |
+| Best for | runtimes that live for days, such as pods | runtimes that start empty per conversation, such as AgentCore microVMs |
+
+Both can be used at once: a turn with URLs falls back to the refusal if a
+fetch fails. Neither gives den a key to your storage.
+
+## Testing a skill
+
+A skill changes what the model does, so test it the way den tests the
+harness: with real models, in your product's own eval suite, through the
+turn API. Write a pair of scenarios, one where the skill fits and one where
+it does not, and check the state the turn left (the file it wrote, the
+calls it made), not the words of its answer. See
+[Writing a scenario](/eval/scenarios/).

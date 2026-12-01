@@ -1,0 +1,61 @@
+---
+title: Logs
+description: The lines den writes, what each field means, and what to watch.
+group: Watching den
+groupOrder: 3
+order: 1
+related: [/operations/troubleshooting/, /operations/]
+---
+
+den writes JSON lines to stderr, one per event, with Go's `slog`. Lines
+about a turn carry its `conversation`. den does not log prompts, messages
+or tool inputs and outputs; the caller has those.
+
+```json
+{"time":"2026-12-01T10:00:07Z","level":"INFO","msg":"turn","conversation":"c-1","stop":"done","error":"","workspace_error":"","messages":6,"input_tokens":18234,"cached_tokens":16384,"output_tokens":412,"took":"6.81s"}
+```
+
+## The lines
+
+| `msg` | Level | When | Fields |
+|---|---|---|---|
+| `agent` | INFO | the runtime starts | `listen`, `default_model`, `package_proxy`, `skill_origins` |
+| `agent` | INFO | the runtime starts draining | `shutdown`, `wait` |
+| `turn` | INFO | a turn ends | `stop`, `error`, `workspace_error`, `messages`, `input_tokens`, `cached_tokens`, `output_tokens`, `took` |
+| `sandbox` | INFO | the workspace is restored and the sandbox is up | `workspace_took`, `took` |
+| `tool` | INFO | a call to one of the turn's tools ends | `source`, `tool`, `pending`, `took`, or `error` |
+| `tool` | WARN | a tool's result broke its output schema | `source`, `tool`, `output_schema`, `took` |
+| `skill not fetched` | WARN | a skill's URL failed | `skill`, `error` |
+| `skill left out` | WARN | a skill could not be opened (in `skill_errors`) | `skill`, `error` |
+| `skill left out` | INFO | a skill needs a command the image lacks | `skill`, `missing` |
+| `skill evicted` | INFO | the skill cache went over its cap | `digest`, `bytes`, `cache_bytes`, `max_bytes`, `for` |
+| `egress` | WARN | the package proxy could not be reached | `error` |
+| `tool broker` | WARN | the broker's socket failed | `error` |
+| `agent` | WARN | pruning local workspace copies failed | `prune` |
+
+## What to watch
+
+```mermaid title="From a log line to a setting"
+flowchart LR
+  cache["cached_tokens / input_tokens<br/>falls"] --> c1["Something in the system prompt<br/>changes between turns"]
+  sb["workspace_took high"] --> c2["Workspace downloads:<br/>turns move between replicas"]
+  tool["tool took near<br/>TOOL_CALL_TIMEOUT"] --> c3["Slow handlers:<br/>raise the timeout or fix them"]
+  ev["skill evicted, often"] --> c4["Raise SKILLS_CACHE_MAX_BYTES"]
+  stop["stop = loop / length / context_full"] --> c5["Read that conversation's<br/>transcript in the caller"]
+```
+
+- **Cache rate.** `cached_tokens / input_tokens` is how much of each
+  request the provider served from its cache. On a long conversation it
+  should stay high. A drop means the system prompt changed between turns:
+  the instructions, the tools or the skills, or their order.
+- **Turn ends.** Count `stop` values. `done` should dominate; a share of
+  `loop`, `length` or `context_full` points at a task or a tool that
+  needs attention.
+- **Sandbox start.** `workspace_took` is the restore; a high one means
+  downloads, usually because turns of a conversation land on different
+  replicas. The start overlaps the first model call, so it costs time only
+  when it is slower than that call.
+- **Tools.** `took` per tool shows slow handlers; an `error` is what the
+  model read.
+- **Skills.** Frequent `skill evicted` lines mean the cache is too small
+  for the skills in use at once.

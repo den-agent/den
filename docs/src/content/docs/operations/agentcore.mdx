@@ -1,0 +1,98 @@
+---
+title: AgentCore Runtime
+description: Running den's image as an Amazon Bedrock AgentCore runtime, where every session is a microVM of its own.
+group: Running den
+groupOrder: 2
+order: 4
+related: [/api/, /operations/, /design/skills/]
+---
+
+den's API is the HTTP contract of Amazon Bedrock AgentCore Runtime:
+`POST /invocations` and `GET /ping` on port 8080. So the same image that
+runs in a cluster can run as an AgentCore runtime, where AgentCore starts a
+microVM for each session and routes every request of that session to it.
+
+<Callout type="warning" title="Not yet run end to end">
+den follows the contract, and its tests cover it. Whether bubblewrap gets
+the namespaces it needs inside an AgentCore microVM has not been tested
+yet. Try a turn that runs `bash` before relying on it.
+</Callout>
+
+## Cluster and AgentCore side by side
+
+```mermaid title="One image, two ways to run it"
+flowchart LR
+  subgraph cluster["Cluster"]
+    c1["Caller"] -- "Bearer AGENT_KEY" --> p1["den pod<br/>many conversations,<br/>lives for days"]
+  end
+  subgraph ac["AgentCore Runtime"]
+    c2["Caller<br/>(signed requests)"] --> gw["AgentCore"]
+    gw -- "session c-…-1" --> vm1["microVM: den<br/>one conversation"]
+    gw -- "session c-…-2" --> vm2["microVM: den<br/>one conversation"]
+  end
+  p1 --> s3[("Workspaces bucket")]
+  vm1 --> s3
+  vm2 --> s3
+```
+
+| | Cluster | AgentCore |
+|---|---|---|
+| Who checks the caller | den, with `AGENT_KEY` | AgentCore; leave `AGENT_KEY` empty |
+| Client URL | `http://den:8080/invocations` | `https://bedrock-agentcore.<region>.amazonaws.com/runtimes/<escaped ARN>/invocations`, with an HTTP client that signs requests |
+| Conversations per runtime | many | one per microVM |
+| Routing a turn's requests | any replica that holds the turn | AgentCore, by the session header |
+| Conversation id | 1 to 128 characters | 33 to 128 characters (AgentCore's session id minimum) |
+| Local disk | caches survive between turns | the session's storage, gone with the session |
+
+## What changes for the caller
+
+- **Set the session header on every request** to the conversation's id.
+  The Go client does it. It is how a turn's call results, controls and
+  skill uploads reach the microVM running the turn. A JSON invocation whose
+  header names another conversation than its body is refused as
+  `bad_request`: it reached a microVM chosen for another conversation.
+- **Expect refusals with status 200.** AgentCore replaces a 4xx or 5xx from
+  the runtime with an error of its own, so den sends its refusals as 200
+  with a `code`. A non-200 answer is AgentCore's own, such as throttling
+  (429).
+- **Send skill URLs.** A microVM starts empty, so every skill is missing on
+  a conversation's first turn. With URLs, den fetches them in the same
+  request; without them, every first turn costs a refusal and an upload.
+
+```mermaid title="A conversation's first turn on a fresh microVM"
+sequenceDiagram
+  participant C as Caller
+  participant A as AgentCore
+  participant D as den (new microVM)
+  participant B as Caller's bucket
+  participant S as Workspaces bucket
+  C->>A: POST /invocations {turn}, session = c-…
+  A->>D: start a microVM, pass the request
+  D->>B: GET each skill's presigned URL
+  D-->>C: SSE stream starts
+  par first model call
+    D->>D: call the model
+  and
+    D->>S: download the workspace (if any)
+  end
+  D-->>C: events…, result
+  D->>S: save the workspace
+  Note over A,D: /ping answers HealthyBusy during the turn,<br/>so AgentCore keeps the session
+```
+
+## Settings for a microVM
+
+AgentCore's session storage holds 1GB, and the skill cache lives on it.
+Shrink the skill limits to fit:
+
+| Variable | Value |
+|---|---|
+| `AGENT_KEY` | empty |
+| `SKILLS_CACHE_MAX_BYTES` | about 600MB |
+| `SKILLS_MAX_UNPACKED_BYTES` | 300MB (at most half the cache, or the runtime does not start) |
+| `SKILLS_ORIGINS` | your skill bucket's origin, so turns can carry URLs |
+
+The workspace's local copy shares that disk, so plan `WORKSPACE_MAX_BYTES`
+with the skill cache in mind. Everything else (the model gateway, the
+workspaces bucket, the package proxy) must be reachable from the microVM's
+network.

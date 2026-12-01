@@ -1,0 +1,166 @@
+---
+title: Troubleshooting
+description: Common problems, from a runtime that will not start a sandbox to a model that cannot install a package.
+group: Watching den
+groupOrder: 3
+order: 2
+related: [/operations/containers/, /operations/logs/, /api/failures/]
+---
+
+## The runtime
+
+<AccordionGroup>
+<Accordion title="Every turn fails: bwrap has no permission to create a namespace">
+
+The container's seccomp profile blocks the namespace system calls. Use
+Docker's default profile plus `clone`, `clone3`, `unshare`, `mount`,
+`umount2`, `pivot_root` and `setns` (see
+[Containers and Kubernetes](/operations/containers/)).
+
+On Ubuntu hosts, AppArmor also restricts unprivileged user namespaces by
+default. Running den's own tests there needs
+`sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`.
+
+</Accordion>
+<Accordion title="Namespaces work, but mounting /proc fails">
+
+The container's `/proc` is masked. Use `systempaths=unconfined` in Docker,
+or `procMount: Unmasked` with `hostUsers: false` in Kubernetes. Do not
+bind the host's or the pod's `/proc` instead: the sandbox would see every
+process, and the runtime's environment.
+
+</Accordion>
+<Accordion title="The runtime will not start: skill limits">
+
+`SKILLS_MAX_UNPACKED_BYTES` must be at most half of
+`SKILLS_CACHE_MAX_BYTES`, so the largest bundle fits beside another one.
+Lower the first or raise the second.
+
+</Accordion>
+<Accordion title="The runtime was killed with every turn in it">
+
+A sandbox filled the pod's memory, and the kubelet killed the whole
+container. Run the nodes' kubelet with `singleProcessOOMKill: true`, so the
+kernel kills the sandbox's largest process instead (see
+[Memory](/operations/containers/#memory)).
+
+</Accordion>
+</AccordionGroup>
+
+## Turns
+
+<AccordionGroup>
+<Accordion title="A turn is refused as busy">
+
+A turn is already running in that conversation. Wait for its `result`, or
+stop it with a `stop` control. The lock is per runtime: with several
+replicas, keep your own rule of one turn per conversation.
+
+</Accordion>
+<Accordion title="Every turn is refused as missing_skills">
+
+The runtime starts empty and the caller never uploads. Set `Bundle` on the
+Go client, or upload each digest in `missing_skills` and send the turn
+again. On runtimes that start empty per conversation, send skill URLs
+instead.
+
+</Accordion>
+<Accordion title="bad_request: this runtime fetches skills from no origin">
+
+The turn gives a skill a `url`, but `SKILLS_ORIGINS` is not set, or the
+URL's scheme and host are not in it. Add the bucket's origin, or leave the
+URL out and upload.
+
+</Accordion>
+<Accordion title="bad_request: the session header names another conversation">
+
+The request's `X-Amzn-Bedrock-AgentCore-Runtime-Session-Id` differs from
+the conversation in its body. Set it to the conversation's id on every
+request, or leave it out in a cluster.
+
+</Accordion>
+<Accordion title="The stream closes in the middle of a turn">
+
+A proxy in front of den closed a stream it thought idle, or buffered it.
+den sends a keepalive comment every 15 seconds; the proxy's idle timeout
+must be longer, and its response buffering off for den's route.
+
+</Accordion>
+<Accordion title="Turns end with stop = context_full">
+
+The conversation no longer fits the model's window. den does not trim or
+summarise; start a new conversation. If it happens early, look for tools
+that return large results without paging.
+
+</Accordion>
+<Accordion title="workspace_error: the workspace is too large">
+
+The workspace is over `WORKSPACE_MAX_BYTES` (1GB) and was not saved; the
+last saved one stays. Caches under `/workspace/.cache` do not count. Ask
+the model to clean up, or raise the limit.
+
+</Accordion>
+</AccordionGroup>
+
+## Tools
+
+<AccordionGroup>
+<Accordion title="The model reads that a call got no result in time">
+
+The caller did not send a `call_result` within `TOOL_CALL_TIMEOUT`. Check
+that the caller keeps reading the stream while calls run (each call should
+run in the background), that it sends results to the same session, and
+that the handler is not slower than the timeout.
+
+</Accordion>
+<Accordion title="call_result is refused as no_call">
+
+The call is no longer waiting: it timed out, or it already has a result.
+A result sent late is dropped; the model already read the timeout.
+
+</Accordion>
+<Accordion title="The model reads that a result breaks its output schema">
+
+The handler returned something its output schema does not allow. Fix the
+handler or the schema; the model cannot work around it. The broker's log
+line has the problem.
+
+</Accordion>
+<Accordion title="A turn is refused: the sandbox already has a command of that name">
+
+A source is named after a command in the image, such as `git`. The system
+command would come first on `PATH`, so den refuses it. Rename the source.
+
+</Accordion>
+</AccordionGroup>
+
+## Packages
+
+<AccordionGroup>
+<Accordion title="Installing a recent version fails">
+
+The package proxy serves no version published in the last 7 days. That is
+on purpose; the model is told so and should use an older version.
+
+</Accordion>
+<Accordion title="pip says no matching distribution">
+
+The sandbox installs wheels only, so a package that ships only a source
+distribution cannot be installed. Add it to the product's image instead.
+
+</Accordion>
+<Accordion title="An npm package does not work after install">
+
+Install scripts are off, so a package that builds or downloads something
+in `postinstall` is incomplete. Add it to the product's image, where you
+control how it is built.
+
+</Accordion>
+<Accordion title="No package installs at all">
+
+`PACKAGE_PROXY` is not set, or the proxy is unreachable (an `egress`
+warning in the log). Without it the sandbox has no way to reach a
+registry.
+
+</Accordion>
+</AccordionGroup>

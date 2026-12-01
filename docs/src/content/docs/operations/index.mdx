@@ -53,7 +53,7 @@ lift it.
 | `TOOL_CALL_TIMEOUT` | how long the caller has to answer a call | `2m` |
 | `SKILLS_CACHE` | unpacked skill bundles | `/var/lib/agent/skills` |
 | `SKILLS_ORIGINS` | where a skill's URL may point: scheme and host, optional port, separated by commas or spaces; unset means a turn whose skill has a URL is refused as `bad_request` | |
-| `SKILLS_CACHE_MAX_BYTES` | how much the unpacked bundles may take together; past it the least recently used go, but none used within `TURN_MAX_DEADLINE` | 2GB |
+| `SKILLS_CACHE_MAX_BYTES` | how much the unpacked bundles may take together; past it the bundles used longest ago go, never the new one, each logged as `skill evicted` | 2GB |
 | `SKILLS_MAX_BYTES`, `SKILLS_MAX_UNPACKED_BYTES`, `SKILLS_MAX_ENTRIES` | a bundle's limits; the unpacked limit must be at most half of `SKILLS_CACHE_MAX_BYTES` | 256MB, 1GB, 10000 |
 | `SKILLS_MAX_CATALOG_BYTES` | the skills' catalog in the system prompt | 8KB |
 | `PACKAGE_PROXY` | `host:port` of package-proxy; unset means no package installs | |
@@ -94,3 +94,6 @@ returns. Without it, the sandbox cannot install packages.
   profile, `/proc`, memory and grace periods.
 - [Images](/operations/images/): adding tools to the sandbox, and release
   tags.
+- [AgentCore Runtime](/operations/agentcore/): the same image, one microVM
+  per conversation.
+- [Logs](/operations/logs/) and [Troubleshooting](/operations/troubleshooting/).

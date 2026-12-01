@@ -28,7 +28,7 @@ A JSON invocation sets exactly one of `turn`, `control` and `call_result`.
 | Header | Value |
 |---|---|
 | `Authorization` | `Bearer <AGENT_KEY>` in a cluster. On AgentCore, AgentCore checks the caller and the runtime's key is empty. |
-| `X-Amzn-Bedrock-AgentCore-Runtime-Session-Id` | the conversation's id, on every request. AgentCore sends all requests of a session to the same microVM, so a turn's controls, call results and missing bundles reach the runtime that runs it. A runtime in a cluster ignores it. |
+| `X-Amzn-Bedrock-AgentCore-Runtime-Session-Id` | the conversation's id, on every request. AgentCore sends all requests of a session to the same microVM, so a turn's controls, call results and missing bundles reach the runtime that runs it. The body's conversation is the one that counts: a JSON invocation whose header names another conversation reached a microVM chosen for another one, and is refused as `bad_request`. In a cluster the header may be left out. |
 
 A conversation id is 1 to 128 letters, digits, `_` and `-`. On AgentCore a
 session id must be at least 33 characters, so there it is 33 to 128.
@@ -55,7 +55,6 @@ own, and the code would be lost. Only a bad key gets another status
 | `no_turn` | the turn a control or call result names is not running, or is ending | |
 | `no_call` | the call is not waiting: it timed out, or already has a result | |
 | `too_large` | a bundle over the runtime's limit | |
-| `cache_full` | no room for a bundle: the skills in the cache are in use | retry later |
 
 A turn's answer is either a refusal (`Content-Type: application/json`) or a
 stream (`text/event-stream`); the content type tells them apart.

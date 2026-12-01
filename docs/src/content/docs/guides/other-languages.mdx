@@ -1,0 +1,147 @@
+---
+title: Calling den from any language
+description: Start a turn, read its stream, run the calls and send their results, without the Go client.
+group: Guides
+groupOrder: 2
+order: 4
+related: [/api/, /api/turns/, /api/calls/]
+---
+
+The Go client is a convenience. Everything it does is plain HTTP: one
+streaming POST per turn, and short POSTs for call results and controls.
+A caller in any language needs to do five things.
+
+```mermaid title="What a caller does during one turn"
+flowchart TD
+  send["POST /invocations {turn}<br/>with the session header"] --> ct{Content-Type?}
+  ct -- "application/json" --> refusal["A refusal: read code"]
+  refusal -- missing_skills --> upload["Upload each bundle<br/>(application/zstd), send again"] --> send
+  ct -- "text/event-stream" --> read["Read events line by line"]
+  read --> ev{event}
+  ev -- call --> run["Run the tool in the background,<br/>POST {call_result}"]
+  ev -- step --> store["Store messages"]
+  ev -- "text, reasoning,<br/>tool_call, tool_result" --> show["Show progress"]
+  ev -- result --> done["Done: store anything left,<br/>read stop"]
+  run --> read
+  store --> read
+  show --> read
+```
+
+1. **Send the turn** with `Content-Type: application/json` and the session
+   header set to the conversation's id.
+2. **Tell a refusal from a stream** by the response's content type. A
+   refusal is JSON with a `code`, and its status is 200.
+3. **Read the SSE stream**: `event:` lines name the event, `data:` lines
+   carry one JSON object, and lines starting with `:` are keepalives.
+4. **Run each `call` without blocking the reader**, and send its result as
+   a `call_result` invocation. The command in the sandbox waits for it;
+   if your reader stops reading, the turn stalls.
+5. **Store each `step`'s messages**, and stop at `result`.
+
+## Python
+
+```python
+import json
+import threading
+
+import requests
+
+URL = "http://localhost:8080/invocations"
+KEY = "dev-key"
+SESSION = "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id"
+
+
+def invoke(conversation, body, stream=False):
+    return requests.post(
+        URL,
+        json=body,
+        stream=stream,
+        timeout=None if stream else 30,
+        headers={"Authorization": f"Bearer {KEY}", SESSION: conversation},
+    )
+
+
+# Your tools: a schema for den, a handler for you.
+TOOLS = {
+    "countOrders": {
+        "spec": {
+            "name": "countOrders",
+            "summary": "Count orders by status.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"status": {"type": "string", "enum": ["open", "paid"]}},
+                "additionalProperties": False,
+            },
+            "outputSchema": {
+                "type": "object",
+                "properties": {"count": {"type": "integer"}},
+                "required": ["count"],
+            },
+        },
+        "run": lambda args: {"count": 42},
+    },
+}
+
+
+def run_call(conversation, turn_id, call):
+    body = {"conversation_id": conversation, "turn_id": turn_id, "call_id": call["id"]}
+    try:
+        body["output"] = TOOLS[call["tool"]]["run"](call["input"])
+    except Exception as e:  # the model reads this text
+        body["error"] = str(e)
+    invoke(conversation, {"call_result": body})
+
+
+def run_turn(conversation, turn_id, history, store):
+    turn = {
+        "conversation_id": conversation,
+        "turn_id": turn_id,
+        "instructions": "You help the support team.",
+        "history": history,
+        "sources": [{"name": "shop", "tools": [t["spec"] for t in TOOLS.values()]}],
+    }
+    resp = invoke(conversation, {"turn": turn}, stream=True)
+    resp.raise_for_status()  # 401, or an error of AgentCore's own
+    if resp.headers["Content-Type"].startswith("application/json"):
+        raise RuntimeError(resp.json())  # {"error": ..., "code": ...}
+
+    event = None
+    for line in resp.iter_lines(decode_unicode=True):
+        if line.startswith("event: "):
+            event = line[len("event: "):]
+        elif line.startswith("data: "):
+            data = json.loads(line[len("data: "):])
+            if event == "call":
+                threading.Thread(target=run_call, args=(conversation, turn_id, data)).start()
+            elif event == "step":
+                store(data["messages"])
+            elif event == "text":
+                print(data["delta"], end="", flush=True)
+            elif event == "result":
+                return data  # messages, usage, stop, error, ...
+    raise RuntimeError("the stream ended without a result")
+
+
+history = [{"role": "user", "content": "How many orders are open?"}]
+result = run_turn("c-1", "t-1", history, store=history.extend)
+print("\nstop:", result["stop"])
+```
+
+## Things to get right
+
+- **Store messages exactly as den sent them** and send them back unchanged
+  on the next turn. Do not reformat, trim or re-encode them: the history is
+  the prompt cache's key.
+- **A history ends with a user message**, or with tool results to resume a
+  paused turn.
+- **Do not buffer the stream.** A proxy in front of den must pass the
+  response through as it comes and allow at least 15 seconds of quiet
+  between keepalives.
+- **Answer every call.** A call with no result fails after
+  `TOOL_CALL_TIMEOUT` (2 minutes by default), and the model reads that it
+  may still have run.
+- **Send controls and results to the same session.** On AgentCore the
+  session header is what routes them to the microVM that runs the turn.
+- **Use your own ids.** `turn_id` must be unique per turn, so a late
+  control or result for an old turn is refused instead of reaching a new
+  one.

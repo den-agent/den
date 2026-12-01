@@ -1,0 +1,39 @@
+---
+title: Guides
+description: How to shape what the model gets from you, tools, skills and instructions, and how to call den from any language.
+group: Overview
+groupOrder: 1
+order: 1
+---
+
+den decides what the model reads about the sandbox. Everything about your
+product comes from you: your instructions, your tools and your skills.
+These guides are about making those good, and about wiring den into a
+server that is not written in Go.
+
+```mermaid title="What you control, and where the model meets it"
+flowchart LR
+  subgraph you["You send with every turn"]
+    inst["Instructions"]
+    tools["Tool sources"]
+    skills["Skills"]
+    ctx["Message context"]
+  end
+  subgraph prompt["What the model reads"]
+    p1["System prompt: your instructions first"]
+    p2["&lt;tools&gt;: one line per tool"]
+    p3["&lt;skills&gt;: one line per skill"]
+    p4["&lt;context&gt; before each user message"]
+  end
+  inst --> p1
+  tools --> p2
+  skills --> p3
+  ctx --> p4
+```
+
+<Cards>
+  <Card title="Writing tools" href="/guides/tools/">Names, schemas, results and errors that a model reads well.</Card>
+  <Card title="Writing skills" href="/guides/skills/">A SKILL.md the model finds, bundles with stable digests, and shipping them.</Card>
+  <Card title="Writing instructions" href="/guides/instructions/">What goes in instructions, in context, in a skill, and what to leave to den.</Card>
+  <Card title="Any language" href="/guides/other-languages/">Start a turn, read the stream and answer calls without the Go client.</Card>
+</Cards>

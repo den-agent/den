@@ -30,7 +30,6 @@ microVM that will run the turn.
 | `{"digest": "sha256:…"}` | kept, or already there |
 | `bad_request` | the bundle does not unpack, or its `SKILL.md` is invalid, or the runtime has no skill store |
 | `too_large` | the bundle is over its size limit |
-| `cache_full` | the cache is full of skills that turns may still have mounted; retry later |
 
 ## The bundle
 
@@ -79,18 +78,23 @@ metadata:
 
 ```mermaid title="Keeping a new bundle"
 flowchart TD
-  new["New bundle, checked and unpacked"] --> fits{"Cache under<br/>SKILLS_CACHE_MAX_BYTES?"}
-  fits -- yes --> kept[Kept]
-  fits -- no --> evict["Remove the bundles used longest ago,<br/>but none used within TURN_MAX_DEADLINE"]
-  evict --> again{Fits now?}
-  again -- yes --> kept
-  again -- no --> full["Not kept: cache_full on upload,<br/>missing_skills on a fetch"]
+  new["New bundle, checked and unpacked"] --> kept[Kept]
+  kept --> fits{"Cache over<br/>SKILLS_CACHE_MAX_BYTES?"}
+  fits -- no --> done[Done]
+  fits -- yes --> evict["Remove the bundle used longest ago,<br/>never the new one;<br/>log skill evicted"]
+  evict --> fits
 ```
 
-- **A skill a turn may still have mounted is never removed.** A bundle used
-  within the longest turn's deadline is spared, so eviction never pulls a
-  directory out from under a running sandbox.
-- **A bundle no turn has used for a day is pruned** anyway, so a long-lived
-  runtime does not keep every version it ever saw.
+- **The cap is the only thing that removes a bundle.** There is no expiry:
+  a bundle stays until the cache is full and it is the one used longest
+  ago. The cap alone bounds the disk.
+- **den does not track which skills are in use.** A running turn can lose a
+  skill it has mounted only when the skills in use at once take more than
+  the cap, which no deployment comes near. Each removal logs
+  `skill evicted`; frequent ones mean the cap is too small for the skills
+  in use.
+- **Leftovers are swept at startup.** What a killed upload left behind is
+  removed when the runtime starts.
 - **The disk needs room beyond the cap** for one bundle as sent and one as
-  it is unpacked.
+  it is unpacked. `SKILLS_MAX_UNPACKED_BYTES` must be at most half the cap,
+  or the runtime does not start.

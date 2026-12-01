@@ -36,7 +36,7 @@ never retry something whose second attempt would differ from the first.
 | A turn is already running in the conversation | refused as `busy` before the stream |
 | The runtime is full | refused as `unavailable` before the stream |
 | A skill is missing and could not be fetched | refused as `missing_skills`, with the digests and why |
-| The skill cache is full of skills in use | an upload is refused as `cache_full`; a fetch counts as missing |
+| The skill cache is over its cap | the bundles used longest ago are removed, each logged as `skill evicted` |
 | The runtime is shutting down | new turns are refused as `unavailable`; running ones get `SHUTDOWN_WAIT` to finish, then are paused for the caller to resume elsewhere |
 | A sandbox fills the pod's memory | with `singleProcessOOMKill`, the kernel kills the sandbox's largest process and the runtime keeps serving (see [Containers and Kubernetes](/operations/containers/#memory)) |
 

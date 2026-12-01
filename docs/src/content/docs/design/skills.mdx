@@ -76,10 +76,10 @@ Either way den holds no key to the caller's storage. A URL reads one
 bundle, for as long as its signature lasts, and den follows no redirect
 from it.
 
-A bundle no turn has used for a day is pruned, and the cache has a total
-size: past it, the bundles used longest ago go, but never one a running
-turn may have mounted (see [Skill bundles](/api/skills/#the-cache)). A
-fresh runtime starts empty and simply asks again.
+The cache has a total size, and that is the only thing that removes a
+bundle: past it, the bundles used longest ago go (see
+[Skill bundles](/api/skills/#the-cache)). A fresh runtime starts empty and
+simply asks again.
 
 ## Opening the skills of a turn
 
@@ -87,7 +87,7 @@ Once every digest is present, the runtime opens each skill for the turn.
 
 ```mermaid title="Which skills the model gets"
 flowchart LR
-  open["Open each named skill"] --> names{"SKILL.md names<br/>another skill?"}
+  open["Open each named skill"] --> names{"Its SKILL.md gives<br/>another name than the turn?"}
   names -- yes --> out1["Left out,<br/>in skill_errors"]
   names -- no --> req{"metadata.den-requires:<br/>every command present?"}
   req -- no --> out2["Left out, logged"]
@@ -97,10 +97,10 @@ flowchart LR
   budget -- yes --> prompt["&lt;skills&gt; section"]
 ```
 
-- **A skill that names another skill is left out.** den mounts only what
-  the turn names, so a pointer to another skill would lead nowhere. The
-  result's `skill_errors` says which skill and why, and the turn runs
-  without it.
+- **A skill whose `SKILL.md` gives another name than the turn is left
+  out.** The name is how the model finds it under `/skills`, so the two
+  must agree. The result's `skill_errors` says which skill and why, and the
+  turn runs without it.
 - **A skill that needs a command the image lacks is left out**, when it
   lists that command in `metadata.den-requires`. A product adds what its
   skills need to its own image (see [Images](/operations/images/)).

@@ -1,4 +1,4 @@
-export type TabId = "start" | "design" | "api" | "operations" | "eval";
+export type TabId = "start" | "guides" | "design" | "api" | "operations" | "eval";
 
 export interface Tab {
   id: TabId;
@@ -10,6 +10,11 @@ export interface Tab {
 /** Top tabs, in order. Each is a folder under src/content/docs/. */
 export const TABS: Tab[] = [
   { id: "start", label: "Get started", blurb: "Run den, connect a model and give the agent its first API." },
+  {
+    id: "guides",
+    label: "Guides",
+    blurb: "Write tools, skills and instructions that models use well, and call den from any language.",
+  },
   { id: "design", label: "Design", blurb: "How the harness is built: the loop, the sandbox, tool sources and skills." },
   { id: "api", label: "API", blurb: "The HTTP API a product calls to start turns, stream them and answer tool calls." },
   { id: "operations", label: "Operations", blurb: "Deploy, configure and watch den in production." },

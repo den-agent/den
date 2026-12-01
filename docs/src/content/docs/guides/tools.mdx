@@ -1,0 +1,134 @@
+---
+title: Writing tools
+description: Names, schemas, results and errors that a model reads well, and how a tool's change stays safe.
+group: Guides
+groupOrder: 2
+order: 1
+related: [/design/tool-calls/, /api/go-client/, /api/calls/]
+---
+
+A tool is a schema and a handler. The model never sees your handler: it
+sees one line in the system prompt, what `help` prints, and what a call
+returns. Everything below is about those three.
+
+## What the model sees of a tool
+
+```text
+shop
+- listOrders status?=open|paid|shipped limit?=1..50 cursor? → {items[], next?}: List orders, newest first.
+- cancelOrder id reason? → {approval_id, status}: [approval] Cancel an order that has not shipped.
+```
+
+Each part of that line comes from your spec:
+
+| Part | From | Write it so |
+|---|---|---|
+| `shop` | the source's name | one source per system, a short lowercase noun |
+| `listOrders` | the tool's name | a verb and a noun, the way you would name a function |
+| `status?=open\|paid\|shipped` | the input schema: optional, with an `enum` | every field that takes few values has an `enum` |
+| `limit?=1..50` | `minimum` and `maximum` | every number has its range |
+| `→ {items[], next?}` | the output schema | the result's shape is declared, so the model can `jq` it without looking first |
+| `List orders, newest first.` | `summary` | one line: what it returns, and its order |
+| `[approval]` | `approval: true` | set on every tool that changes something a person must approve |
+
+A longer `description` is shown only by `shop help listOrders`. Put there
+what the model needs rarely: what each status means, which fields are
+expensive, how paging works.
+
+## Names and fields
+
+- **Name tools by what they do to what**: `listOrders`, `getOrder`,
+  `cancelOrder`, `replyTicket`. The model guesses names it has not read
+  carefully; predictable names are guessed right.
+- **Keep the input flat.** The model writes `name=value` for top-level
+  fields; a nested object must be JSON. Flat inputs are typed faster and
+  wrong less often.
+- **Mark what is optional.** A required field the model cannot know makes
+  it invent one. If a field has a sensible default, make it optional and
+  say the default in the description.
+- **Use the schema, not prose, for limits.** `maximum: 50` is shown on the
+  line and checked by den before your handler runs; "at most 50" in the
+  summary is neither.
+
+## Results
+
+The model reads results through the shell, and usually through `jq`. That
+changes what a good result is.
+
+- **Return JSON objects, not text.** `{"items": [...], "total": 42}` can be
+  filtered; a paragraph cannot.
+- **Return the fields that answer questions**, ids included. The model can
+  cut a large result down, but it cannot get back a field you left out.
+- **Page large lists.** A `limit` with a range and a `next` cursor lets the
+  model take what it needs. A result over 4KB is saved to a file the model
+  then searches, which works, but a page it asked for is cheaper.
+- **Return nothing when there is nothing to say.** An empty result reads as
+  `ok`; do not invent `{"success": true}`.
+- **Declare the output schema.** It puts the shape on the tool's line, and
+  den checks every result against it. A result that breaks it reaches the
+  model as a fault in the tool, which is a bug for you to fix, not
+  something the model can work around.
+
+## Errors
+
+Your handler's error is what the model reads, word for word, with secrets
+removed. Write it for the model:
+
+<DoDont
+  do={["`order o-17 is in state shipped; only pending orders can be cancelled`", "`409 Conflict: {\"code\":\"ORDER_STATE\"}`, the API's own words"]}
+  dont={["`internal error`", "`something went wrong, please try again later`"]}
+/>
+
+- **Say what failed and why**, with the value that caused it. The model
+  decides its next step from this text.
+- **Pass through the API's own error** when your handler calls one: a
+  status line and the body (`409 Conflict: {"code": "ORDER_STATE", ...}`)
+  is precise and costs you nothing.
+- **Do not turn errors into advice.** "Try again later" on a permanent
+  error makes the model loop. The harness already tells it that a broken
+  dependency usually stays broken.
+
+## Changes
+
+A tool that changes something deserves the most thought, because the
+model may call it again.
+
+```mermaid title="Why a change should be checkable"
+flowchart LR
+  call["shop createRefund"] --> slow["Your handler is slow"]
+  slow --> timeout["No result in 2 minutes:<br/>the model reads it may still have run"]
+  timeout --> check{"Can the model check?"}
+  check -- "yes: listRefunds shows it" --> ok["It checks, then decides"]
+  check -- no --> twice["It may call again:<br/>two refunds"]
+```
+
+- **Make changes idempotent or checkable.** Accept a client key, or give
+  the model a read that shows whether the change happened. When a call
+  times out, den tells the model it may still have run and to check first.
+- **Hold changes that need a person.** Mark the tool `approval: true`,
+  store the request instead of running it, and answer `pending` with an id
+  the model can tell the user about. den tells the model the change is not
+  done and that later reads will not show it yet.
+- **Check rights in the handler, every call.** The tool list a turn gets is
+  what the model is told; the handler is what enforces it.
+
+## Which tools a turn gets
+
+Send only the tools this turn may use: the agent's capabilities, cut down
+to the user's rights. With the Go client, register a source once and pass
+`source.Only(names...)` per turn.
+
+Keep the list and its order the same across a user's turns. The `<tools>`
+section is part of the system prompt, and a byte that changes there
+throws away the prompt cache for the whole history behind it.
+
+## Checklist
+
+- [ ] Every tool has a verb-noun name and a one-line summary
+- [ ] Every few-valued field has an `enum`, every number a range
+- [ ] Every tool that returns data has an output schema
+- [ ] Lists page with a `limit` and a cursor
+- [ ] Errors say what failed and why, for the model
+- [ ] Changes are idempotent or checkable; the ones that need a person are `approval: true`
+- [ ] Rights are checked in the handler
+- [ ] The tool list is stable across a user's turns

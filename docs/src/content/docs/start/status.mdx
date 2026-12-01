@@ -83,9 +83,9 @@ part:
   to the model), the `<tools>` section
 - **skills**: the store (bundles fetched from the turn's URL at an allowed
   origin with no redirects, or uploaded, hash and `SKILL.md` checked, kept
-  per digest, pruned, and capped in total with the least recently used
-  removed and skills in use spared, size and unpacking capped), the
-  `missing_skills` refusal and the client's upload and retry, a skill that names another left out and
+  per digest, leftovers swept at startup, and capped in total with the
+  least recently used removed, size and unpacking capped), the
+  `missing_skills` refusal and the client's upload and retry, a skill whose `SKILL.md` gives another name left out and
   reported, the mount at `/skills`, the catalog and its cap,
   `den-requires`, stable bundle digests, and the skill scenarios of the
   eval
