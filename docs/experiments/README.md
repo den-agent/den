@@ -5,11 +5,11 @@ measured with real models before it is accepted. The change can be what
 the model reads (the harness section, tool lines, messages, error text),
 the tools it gets, or how the loop treats its calls. A change with nothing
 to measure is a plain pull request, and the decision behind it, if any,
-goes in `ARCHITECTURE.md`. [CONTRIBUTING.md](../../CONTRIBUTING.md) says
+goes in the docs site's Design pages. [CONTRIBUTING.md](../../CONTRIBUTING.md) says
 which pull requests need an experiment.
 
 An experiment states a hypothesis and the runs that test it. It is not a
-decision record: `ARCHITECTURE.md` says what den does and why, and cites
+decision record: the Design pages say what den does and why, and cite
 the experiment for the evidence.
 
 ## Layout
@@ -33,7 +33,7 @@ when an experiment is settled.
 Every measured number (a pass rate, calls per trial, tokens) is written
 once, in the `results.md` of the experiment the run tested, or in
 `suite/results.md`. Everything else, the experiment's README and
-`ARCHITECTURE.md` among them, cites the run id instead of copying the
+the docs pages among them, cites the run id instead of copying the
 number.
 
 A run id is `E` + the experiment's four digits + `-rN` (`E0003-r1`), or
@@ -50,7 +50,7 @@ recorded, or the index is stale.
 
 1. Run the eval with the run id as its output directory:
    `go test ./eval -run TestEval -v -models ... -scenario ... -out out/E0005-r2`
-   (see [../eval.md](../eval.md)). `eval/out/` is git-ignored: the
+   (see [Running and comparing](https://den-agent.github.io/harness/eval/running/)). `eval/out/` is git-ignored: the
    transcripts stay on the machine that ran them.
 2. Copy `eval/out/<id>/results.jsonl` to `runs/<id>.jsonl` in the
    experiment's folder. It is small, and it is what `-compare` reads, so a

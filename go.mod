@@ -2,6 +2,9 @@ module github.com/den-agent/harness
 
 go 1.27.2
 
+// The docs site's npm dependencies ship .go files.
+ignore ./docs/node_modules
+
 require (
 	github.com/google/jsonschema-go v0.4.3
 	github.com/klauspost/compress v1.20.4

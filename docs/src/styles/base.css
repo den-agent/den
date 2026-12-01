@@ -1,0 +1,170 @@
+html {
+  background: var(--bg-page);
+  color: var(--text-strong);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  scroll-padding-top: 72px;
+}
+
+body {
+  min-height: 100dvh;
+}
+
+::selection {
+  background: var(--mark-bg);
+}
+
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+.thin-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--stroke-sub) transparent;
+}
+
+/* Small mono labels. */
+.mono-label {
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.01em;
+}
+
+.kbd {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid var(--stroke-sub);
+  border-bottom-width: 2px;
+  background: var(--bg-page);
+  color: var(--text-sub);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  vertical-align: 1px;
+}
+
+.prose-link,
+.prose a:not(.heading-anchor):not(.card):not([data-plain]) {
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-color: var(--link-line);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.15s;
+}
+.prose-link:hover,
+.prose a:not(.heading-anchor):not(.card):not([data-plain]):hover {
+  text-decoration-color: var(--link);
+}
+
+mark.hl,
+.search-excerpt mark {
+  background: var(--mark-bg);
+  color: var(--text-strong);
+  border-radius: 2px;
+  padding: 0 1px;
+  font-weight: 600;
+}
+
+/* Segmented control (theme in the drawer). */
+.segmented {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--stroke-soft);
+  padding: 2px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+.segmented > * {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 3px;
+  color: var(--text-sub);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-family: var(--mono);
+}
+.segmented > *:hover {
+  color: var(--text-strong);
+}
+.segmented > [aria-pressed="true"] {
+  background: var(--bg-selected);
+  color: var(--brand-text);
+}
+
+/* Buttons on the home page and the 404. */
+.btn {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  border: 1px solid var(--stroke-sub);
+  color: var(--text-strong);
+  background: var(--bg-page);
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
+}
+.btn:hover {
+  background: var(--bg-subtle);
+  border-color: var(--stroke-strong);
+}
+.btn-primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--on-brand);
+}
+.btn-primary:hover {
+  background: var(--brand-text);
+  border-color: var(--brand-text);
+}
+
+/* Short fade on page enter and for popovers; off under reduced motion. */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -68,21 +68,21 @@ for e := range stream.Events() {
 }
 ```
 
+## Docs
+
+**[den-agent.github.io/harness](https://den-agent.github.io/harness/)**:
+the [quickstart](https://den-agent.github.io/harness/start/quickstart/),
+the [design](https://den-agent.github.io/harness/design/) with every flow
+drawn, the [API](https://den-agent.github.io/harness/api/),
+[deploying](https://den-agent.github.io/harness/operations/) and
+[how den is measured](https://den-agent.github.io/harness/eval/). The
+site's source is [docs/](docs/).
+
 ## Status
 
 Early. It runs on Linux only, since the sandbox is bubblewrap. The
-[checklist](docs/checklist.md) has what is built.
-
-## Docs
-
-- [ARCHITECTURE.md](ARCHITECTURE.md): the design and the reasons for it
-- [docs/deploy.md](docs/deploy.md): the image, its settings, and running it
-  in a container or in Kubernetes
-- [examples/shopnexus.md](examples/shopnexus.md): a real deployment, with
-  the code on both sides
-- [docs/runs.md](docs/runs.md): the changes measured with the eval, and
-  every run
-- [docs/eval.md](docs/eval.md): how den is measured with real models
+[status page](https://den-agent.github.io/harness/start/status/) has what
+is built.
 
 To work on den: `go test -race ./...` (needs bwrap). Pull requests that
 change what the model sees need an experiment: see

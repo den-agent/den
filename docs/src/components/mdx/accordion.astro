@@ -1,0 +1,13 @@
+---
+interface Props {
+  title: string;
+  open?: boolean;
+}
+
+const { title, open = false } = Astro.props;
+---
+
+<details class="accordion" open={open}>
+  <summary class="accordion-summary">{title}</summary>
+  <div class="accordion-body"><slot /></div>
+</details>

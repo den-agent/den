@@ -1,0 +1,85 @@
+---
+import { withBase } from "../../lib/base";
+import type { PageLink } from "../../lib/related";
+import { TABS } from "../../lib/tabs";
+import Svg from "../svg.astro";
+
+interface Props {
+  suggestions: PageLink[];
+}
+
+const { suggestions } = Astro.props;
+const scopes = TABS.map((tab) => ({ id: tab.id, label: tab.label }));
+const config = JSON.stringify({ scopes });
+---
+
+<dialog class="search" data-search aria-label="Search docs" data-pagefind-ignore>
+  <div class="search-panel">
+    <div class="h-12 shrink-0 px-3.5 flex items-center gap-3 border-b border-line">
+      <Svg name="search" size={16} class="text-faint shrink-0" />
+      <input
+        type="search"
+        class="search-input"
+        placeholder="Search docs…"
+        autocomplete="off"
+        spellcheck="false"
+        enterkeyhint="go"
+        aria-controls="search-results"
+        data-search-input
+      />
+      <button type="button" class="search-clear" data-search-clear hidden>clear</button>
+      <kbd class="kbd hidden sm:inline-flex">esc</kbd>
+      <button type="button" class="sm:hidden mono-label text-brand-text px-1" data-search-close>close</button>
+    </div>
+    <div class="shrink-0 px-3.5 py-2 flex items-center gap-1.5 border-b border-line overflow-x-auto no-scrollbar" role="tablist" data-search-scopes>
+      <button type="button" class="scope-chip" role="tab" aria-selected="true" data-scope="">
+        All<span class="scope-count" data-scope-count=""></span>
+      </button>
+      {
+        scopes.map((scope) => (
+          <button type="button" class="scope-chip" role="tab" aria-selected="false" data-scope={scope.id}>
+            {scope.label}
+            <span class="scope-count" data-scope-count={scope.id} />
+          </button>
+        ))
+      }
+    </div>
+    <div id="search-results" class="flex-1 min-h-0 overflow-y-auto thin-scrollbar px-2 pb-2" role="listbox" data-search-results>
+      <div data-search-idle>
+        <div data-search-recent hidden>
+          <p class="search-group">recent</p>
+          <div data-search-recent-list></div>
+        </div>
+        {
+          suggestions.length > 0 && (
+            <>
+              <p class="search-group">related to this page</p>
+              {suggestions.map((p) => (
+                <a href={withBase(p.url)} class="search-item" role="option" data-search-option>
+                  <span class="flex-1 min-w-0">
+                    <span class="search-item-title"><span>{p.title}</span></span>
+                    <span class="search-item-crumb">{p.crumb}</span>
+                  </span>
+                </a>
+              ))}
+            </>
+          )
+        }
+      </div>
+      <div data-search-list hidden></div>
+      <div class="px-6 pt-10 pb-8 text-center" data-search-empty hidden>
+        <p class="text-[15px] font-semibold" data-search-empty-title></p>
+        <p class="mt-1.5 text-[14px] text-sub">Try fewer words, or the name of a command, tool or setting.</p>
+      </div>
+      <p class="px-4 py-10 text-center text-[14px] text-sub" data-search-status hidden></p>
+    </div>
+    <div class="h-9 shrink-0 px-3.5 border-t border-line bg-nav hidden sm:flex items-center gap-4 mono-label text-faint">
+      <span class="flex items-center gap-1.5"><kbd class="kbd">↑</kbd><kbd class="kbd">↓</kbd>move</span>
+      <span class="flex items-center gap-1.5"><kbd class="kbd">↵</kbd>open</span>
+      <span class="flex items-center gap-1.5"><kbd class="kbd">tab</kbd>scope</span>
+      <span class="flex-1"></span>
+      <span data-search-count></span>
+    </div>
+  </div>
+  <script type="application/json" data-search-config set:html={config.replace(/</g, "\\u003c")} />
+</dialog>

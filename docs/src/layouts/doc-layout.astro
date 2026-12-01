@@ -1,0 +1,59 @@
+---
+import type { MarkdownHeading } from "astro";
+import LeftNav from "../components/layout/left-nav.astro";
+import MobileDrawer from "../components/layout/mobile-drawer.astro";
+import MobileToc from "../components/layout/mobile-toc.astro";
+import PageFooter from "../components/layout/page-footer.astro";
+import PageHeader from "../components/layout/page-header.astro";
+import Toc from "../components/layout/toc.astro";
+import type { NavGroup, Page } from "../lib/pages";
+import { type PageLink, toLink } from "../lib/related";
+import BaseLayout from "./base-layout.astro";
+
+interface Props {
+  page: Page;
+  headings: MarkdownHeading[];
+  groups: NavGroup[];
+  prev?: Page;
+  next?: Page;
+  related: PageLink[];
+  suggestions: PageLink[];
+}
+
+const { page, headings, groups, prev, next, related, suggestions } = Astro.props;
+const tocHeadings = headings.filter((h) => h.depth === 2 || h.depth === 3);
+const { crumb } = toLink(page);
+---
+
+<BaseLayout title={page.title} description={page.description} tabId={page.tab.id} suggestions={suggestions}>
+  <div class="flex">
+    <aside
+      class="hidden lg:block w-[264px] shrink-0 sticky top-12 h-[calc(100dvh-48px)] overflow-y-auto no-scrollbar border-r border-line bg-nav"
+      transition:persist={`nav-${page.tab.id}`}
+      data-nav-scroll
+    >
+      <LeftNav groups={groups} currentUrl={page.url} />
+    </aside>
+    <main id="main" class="flex-1 min-w-0">
+      {page.toc && tocHeadings.length > 1 && <MobileToc headings={tocHeadings} />}
+      <div class="flex gap-12 px-4 sm:px-8 lg:px-12 pt-6 lg:pt-9 pb-24 max-w-[1096px] min-[1680px]:mx-auto">
+        <article class="w-full max-w-[740px] min-w-0" data-pagefind-body data-pagefind-meta={`crumb:${crumb}`}>
+          <span hidden data-pagefind-filter={`section:${page.tab.id}`}></span>
+          <PageHeader page={page} />
+          <div class="prose mt-7" data-doc-body>
+            <slot />
+          </div>
+          <PageFooter prev={prev} next={next} />
+        </article>
+        {
+          page.toc && (
+            <aside class="hidden xl:block w-[220px] shrink-0 pt-1" aria-label="On this page">
+              <Toc headings={tocHeadings} related={related} />
+            </aside>
+          )
+        }
+      </div>
+    </main>
+  </div>
+  <MobileDrawer tabId={page.tab.id} groups={groups} currentUrl={page.url} />
+</BaseLayout>

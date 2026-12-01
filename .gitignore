@@ -11,14 +11,12 @@
 !/cmd/
 !/docs/
 !/eval/
-!/examples/
 !/openai/
 !/sandbox/
 !/server/
 !/skills/
 !/source/
 !/workspace/
-!/ARCHITECTURE.md
 !/CONTRIBUTING.md
 !/Dockerfile
 !/LICENSE
@@ -31,3 +29,8 @@
 *.out
 *.coverprofile
 eval/out/
+
+# The docs site (docs/): dependencies and build output
+docs/node_modules/
+docs/dist/
+docs/.astro/

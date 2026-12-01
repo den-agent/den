@@ -1,0 +1,64 @@
+---
+import { render } from "astro:content";
+import type { GetStaticPaths, MarkdownHeading } from "astro";
+import { components } from "../components/mdx";
+import DocLayout from "../layouts/doc-layout.astro";
+import { getPages, navFor, type Page } from "../lib/pages";
+import { relatedLinks, toLink } from "../lib/related";
+
+export const getStaticPaths = (async () => {
+  const pages = await getPages();
+  return pages.map((page) => ({
+    params: { slug: page.url.replace(/^\/|\/$/g, "") },
+    props: { page },
+  }));
+}) satisfies GetStaticPaths;
+
+interface Props {
+  page: Page;
+}
+
+const { page } = Astro.props;
+const pages = await getPages();
+const groups = navFor(pages, page.tab.id);
+const flat = groups.flatMap((g) => g.pages);
+const index = flat.findIndex((p) => p.url === page.url);
+const related = relatedLinks(pages, page);
+const suggestions = related.length
+  ? related
+  : flat
+      .filter((p) => p.group === page.group && p.url !== page.url)
+      .slice(0, 4)
+      .map(toLink);
+const { Content, headings } = await render(page.entry);
+// An experiment's results.md follows its README under one "Runs" heading.
+const extra = page.extra ? await render(page.extra) : undefined;
+const runsHeading: MarkdownHeading[] = extra ? [{ depth: 2, slug: "runs", text: "Runs" }] : [];
+const allHeadings = [...headings, ...runsHeading, ...(extra?.headings ?? [])];
+const ExtraContent = extra?.Content;
+---
+
+<DocLayout
+  page={page}
+  headings={allHeadings}
+  groups={groups}
+  prev={index > 0 ? flat[index - 1] : undefined}
+  next={index >= 0 && index < flat.length - 1 ? flat[index + 1] : undefined}
+  related={related}
+  suggestions={suggestions}
+>
+  <Content components={components} />
+  {
+    ExtraContent && (
+      <>
+        <h2 id="runs" class="heading">
+          Runs
+          <a class="heading-anchor" href="#runs" aria-label="Link to this section" data-pagefind-ignore>
+            #
+          </a>
+        </h2>
+        <ExtraContent />
+      </>
+    )
+  }
+</DocLayout>

@@ -1,0 +1,94 @@
+---
+title: Writing a scenario
+description: What a scenario holds, how its check is proven before a paid run, and which checks to trust.
+group: The eval
+groupOrder: 2
+order: 2
+related: [/eval/, /eval/running/]
+---
+
+A scenario is a Go value in `eval/*_test.go`: a situation, a check, and
+two solutions that prove the check works.
+
+| Field | Meaning |
+|---|---|
+| situation | the prompt, tools or sources, files, skills, an optional forced first call |
+| check | what must be true at the end |
+| `tier` | `regression` or `capability` |
+| `about` | one line on what it measures |
+| `solve` | the reference solution: the replies of a model that does the task right (`sh(...)`, `edit(...)`, `use(...)`, `say(...)`) |
+| `wrong` | a plausible wrong solution, for any check that reads text |
+| `hits` | text the model must have seen, so a run that went another way counts as neither a pass nor a failure |
+
+## Proving the check before paying for it
+
+```mermaid title="go test ./eval with no -models, in CI on every pull request"
+flowchart LR
+  sc["Each scenario"] --> ref["Play solve through<br/>the real harness and sandbox"]
+  sc --> bad["Play wrong the same way"]
+  ref --> p{Check passes?}
+  bad --> f{Check fails?}
+  p -- no --> broken1["The check fails a right answer:<br/>fix the check"]
+  f -- no --> broken2["The check passes a wrong answer:<br/>fix the check"]
+  p -- yes --> good[Scenario is sound]
+  f -- yes --> good
+```
+
+The reference must pass and the wrong solution must fail. A check that
+fails a right answer is found here, for free, not in a paid run.
+
+## Pairs
+
+Prefer scenarios that come from a failure seen in a real transcript, and
+write them in pairs: the case where a behaviour should happen and the case
+where it should not.
+
+| Should | Should not |
+|---|---|
+| `failure_through_pipe` | `no_match_through_pipe` |
+| `skill_read_when_fits` | `skill_left_when_not` |
+| `outcome_done` | `outcome_queued` |
+
+A model that always does the one thing then fails one of the pair, and the
+pair shows it.
+
+## Checks, from most to least trusted
+
+1. **The state the turn left**: files, the calls an API received.
+2. **A structured answer**, asked for in the prompt and parsed
+   (`cancelled: yes|no|unknown`).
+3. **Normalised text** in the answer (`says`, `avoids`): lowercased,
+   typographic apostrophes folded. It fails right answers worded another
+   way and passes wrong ones that contain the word; experiments 0008 and
+   0009 had to replace such checks five times. Use it for a fact (a number,
+   an id, a name), not for a judgement like "doubts" or "claims".
+4. **The transcript**: a call made at most N times, a file printed once.
+   Check the outcome and the limits, not the path.
+5. **An LLM judge**, only for what code cannot check, with an "unknown"
+   answer, one judge per question, and its verdicts checked against a
+   person's on a sample. den has none yet.
+
+## Tiers
+
+| Tier | Expected | Trials | When it runs |
+|---|---|---|---|
+| `regression` | passes every trial | 1 per model | every harness change, on one or two cheap models |
+| `capability` | passes some of the time on some model | 5 per model | for an experiment, on every model it claims about |
+
+```mermaid title="How a scenario moves between tiers"
+stateDiagram-v2
+  [*] --> capability: new scenario
+  capability --> regression: every trial on every model,<br/>two runs in a row
+  capability --> dropped: a unit test can check it,<br/>or another scenario covers it
+  regression --> dropped: the same
+```
+
+A scenario every model passes is not dropped for that: it is what catches a
+harness change that breaks something, and a cheaper model may still fail
+it. It moves to regression, where it costs one trial. One run of five
+trials does not tell a model that never fails from one that fails one time
+in ten.
+
+An ablation arm (`ablation: true`) is a variant of the harness kept for
+comparison, such as the edit scenarios with bash alone. It runs only with
+`-ablation`.

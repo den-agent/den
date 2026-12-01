@@ -1,0 +1,27 @@
+---
+import { inline } from "../../lib/inline";
+
+interface Props {
+  doTitle?: string;
+  dontTitle?: string;
+  do: string[];
+  dont: string[];
+}
+
+const { doTitle = "Do", dontTitle = "Don't", do: yes, dont } = Astro.props;
+---
+
+<div class="dodont">
+  <section class="dodont-col dodont-yes">
+    <p class="dodont-title">{doTitle}</p>
+    <ul>
+      {yes.map((item) => <li><span set:html={inline(item)} /></li>)}
+    </ul>
+  </section>
+  <section class="dodont-col dodont-no">
+    <p class="dodont-title">{dontTitle}</p>
+    <ul>
+      {dont.map((item) => <li><span set:html={inline(item)} /></li>)}
+    </ul>
+  </section>
+</div>

@@ -1,0 +1,40 @@
+@import "tailwindcss";
+@import "./tokens.css";
+@import "./base.css" layer(components);
+@import "./prose.css" layer(components);
+@import "./code.css" layer(components);
+@import "./diagram.css" layer(components);
+@import "./sequence.css" layer(components);
+@import "./components.css" layer(components);
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+  --font-sans: var(--sans);
+  --font-mono: var(--mono);
+
+  --color-page: var(--bg-page);
+  --color-nav: var(--bg-nav);
+  --color-subtle: var(--bg-subtle);
+  --color-hover: var(--bg-hover);
+  --color-selected: var(--bg-selected);
+  --color-raised: var(--bg-raised);
+  --color-line: var(--stroke-soft);
+  --color-line-sub: var(--stroke-sub);
+  --color-line-strong: var(--stroke-strong);
+  --color-strong: var(--text-strong);
+  --color-body: var(--text-body);
+  --color-sub: var(--text-sub);
+  --color-faint: var(--text-soft);
+  --color-brand: var(--brand);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-line: var(--brand-line);
+  --color-brand-text: var(--brand-text);
+  --color-on-brand: var(--on-brand);
+  --color-accent: var(--accent);
+  --color-inverse: var(--inverse-bg);
+  --color-on-inverse: var(--inverse-fg);
+  --shadow-popover: var(--shadow-pop);
+
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}

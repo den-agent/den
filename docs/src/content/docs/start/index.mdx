@@ -1,0 +1,86 @@
+---
+title: What den is
+description: An LLM agent in a Linux sandbox, where your APIs are commands the model can pipe.
+group: Start here
+groupOrder: 1
+order: 1
+related: [/start/quickstart/, /design/]
+---
+
+den runs an LLM agent in a Linux sandbox. The model works with a shell and
+a workspace, and your APIs show up as commands it can pipe.
+
+```sh
+$ shop listOrders status=open | jq '.items | length'
+42
+```
+
+## Why a shell
+
+Most agent frameworks give the model a list of tools and paste each result
+into the context. One large API response, and the context fills with JSON
+the model never needed.
+
+A shell avoids most of that. The model can cut a response down with `jq`
+before reading it, save long output to a file and search it, and chain
+calls with pipes. Models have seen a lot of shell, so they are already good
+at this.
+
+```mermaid title="The same question, two ways"
+flowchart TB
+  subgraph classic["Tool list"]
+    direction LR
+    m1["Model"] -- "listOrders()" --> t1["Tool"]
+    t1 -- "300KB of JSON,<br/>all of it in the context" --> m1
+  end
+  subgraph den["den"]
+    direction LR
+    m2["Model"] -- "shop listOrders | jq length" --> s2["Sandbox"]
+    s2 -- "42" --> m2
+  end
+```
+
+## What den does, and what it leaves to you
+
+den gives the model that shell and keeps it contained:
+
+- **The sandbox has no network and holds no secrets.** Tool calls leave
+  through a broker outside it, which checks them against their schema and
+  hands them to your server, which runs them with its own rights. den
+  never holds a credential of yours.
+- **A tool is a schema and a handler**, registered in one place in your
+  code.
+- **Skills use the [Agent Skills](https://agentskills.io) format**, so
+  published skills work as they are.
+- **The history only grows**, so the provider's prompt cache keeps working
+  from turn to turn.
+
+```mermaid title="Who owns what"
+flowchart LR
+  subgraph you["Your server"]
+    h["History"]
+    t["Tools and their handlers"]
+    s["Skills"]
+    r["Users, rights, approvals"]
+  end
+  subgraph den["den"]
+    loop["Agent loop"]
+    sb["Sandbox per turn"]
+    ws["Workspace per conversation"]
+  end
+  you -- "a turn: history, tools, skills" --> den
+  den -- "events, calls, new messages" --> you
+```
+
+den is a Go service. You send it a conversation, it runs the turn and
+streams back what happened. It keeps no state between turns except each
+conversation's files, which it saves to S3.
+
+## Where to go next
+
+<Cards>
+  <Card title="Quickstart" href="/start/quickstart/">Run the image, send a turn with curl, give it a tool from Go.</Card>
+  <Card title="A turn, end to end" href="/design/turn/">Every step between the request and the result.</Card>
+  <Card title="Tool sources and calls" href="/design/tool-calls/">How a call leaves the sandbox and comes back.</Card>
+  <Card title="Deploy" href="/operations/">The image, its settings, containers and Kubernetes.</Card>
+</Cards>

@@ -1,0 +1,70 @@
+---
+import "@fontsource-variable/ibm-plex-sans";
+import "@fontsource/ibm-plex-mono/400.css";
+import "@fontsource/ibm-plex-mono/500.css";
+import "@fontsource/ibm-plex-mono/600.css";
+import "../styles/global.css";
+import { ClientRouter } from "astro:transitions";
+import TopBar from "../components/layout/top-bar.astro";
+import SearchModal from "../components/search/search-modal.astro";
+import { withBase } from "../lib/base";
+import type { PageLink } from "../lib/related";
+import { SITE_TITLE } from "../lib/site";
+
+interface Props {
+  title: string;
+  description?: string;
+  tabId?: string;
+  /** Pages suggested in the empty search state. */
+  suggestions?: PageLink[];
+}
+
+const { title, description, tabId, suggestions = [] } = Astro.props;
+const fullTitle = title === SITE_TITLE ? title : `${title} · ${SITE_TITLE}`;
+const canonical = new URL(Astro.url.pathname, Astro.site).href;
+---
+
+<!doctype html>
+<html lang="en" data-theme="light" transition:animate="none">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{fullTitle}</title>
+    {description && <meta name="description" content={description} />}
+    <link rel="canonical" href={canonical} />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0e111b" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" type="image/svg+xml" href={withBase("/favicon.svg")} />
+    <meta property="og:title" content={fullTitle} />
+    {description && <meta property="og:description" content={description} />}
+    <script is:inline>
+      (() => {
+        const apply = (doc) => {
+          let pref = "system";
+          try {
+            pref = localStorage.getItem("docs-theme") || "system";
+          } catch {}
+          const dark = pref === "dark" || (pref === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+          doc.documentElement.dataset.theme = dark ? "dark" : "light";
+          doc.documentElement.dataset.themePref = pref;
+        };
+        apply(document);
+        if (!window.__docsTheme) {
+          window.__docsTheme = apply;
+          document.addEventListener("astro:before-swap", (e) => apply(e.newDocument));
+        }
+      })();
+    </script>
+    <ClientRouter />
+  </head>
+  <body class="bg-page text-strong">
+    <a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:px-3 focus:py-2 focus:rounded focus:bg-raised focus:border focus:border-line">Skip to content</a>
+    <TopBar tabId={tabId} />
+    <slot />
+    <SearchModal suggestions={suggestions} />
+    <div hidden data-page-meta data-tab={tabId ?? ""}></div>
+    <script>
+      import "../scripts/main";
+    </script>
+  </body>
+</html>

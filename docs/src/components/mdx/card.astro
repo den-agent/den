@@ -1,0 +1,18 @@
+---
+import { withBase } from "../../lib/base";
+
+interface Props {
+  title: string;
+  href: string;
+}
+
+const { title, href } = Astro.props;
+---
+
+<a href={withBase(href)} class="card">
+  <span class="card-title">
+    {title}
+    <span class="card-arrow" aria-hidden="true">→</span>
+  </span>
+  <span class="card-desc"><slot /></span>
+</a>

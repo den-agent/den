@@ -1,0 +1,171 @@
+---
+title: Go client
+description: Register tools from Go types, start a turn, read its events, and let the client run the calls.
+group: Clients
+groupOrder: 3
+order: 1
+related: [/api/turns/, /api/calls/, /operations/shopnexus/]
+---
+
+The `client` package is den's API for a Go caller. Its main job is to keep
+a tool's schema and its handler in one place: each tool is registered with
+the function that runs it, and the client runs every call the model makes.
+
+```sh
+go get github.com/den-agent/harness/client
+```
+
+## Tools from Go types
+
+`NewTool` builds a tool from a handler. The input and output schemas come
+from the Go types: properties in field order, the `json` tag names each
+one, `omitempty` or `omitzero` makes it optional, the `jsonschema` tag
+describes it, and no other input properties are allowed.
+
+```go
+type ListOrdersIn struct {
+	Status string `json:"status,omitempty" jsonschema:"open or paid"`
+	Limit  int    `json:"limit,omitempty"  jsonschema:"at most 50"`
+}
+
+type OrderPage struct {
+	Items []Order `json:"items"`
+	Total int     `json:"total"`
+}
+
+shop := client.NewSource("shop",
+	client.NewTool("listOrders", "List orders, newest first.",
+		func(ctx context.Context, in ListOrdersIn) (OrderPage, error) {
+			call := client.CallOf(ctx) // conversation, turn, call id
+			return orders.List(ctx, userOf(call.TurnID), in)
+		}),
+	client.NewTool("cancelOrder", "Cancel a pending order.",
+		func(ctx context.Context, in CancelIn) (Approval, error) {
+			return approvals.Hold(ctx, "cancelOrder", in) // stored, not run
+		},
+		client.Approval(),
+		client.Description("Cancels an order that has not shipped. A person approves it first.")),
+)
+```
+
+| Option | Effect |
+|---|---|
+| `client.Description(text)` | the longer text `shop help <tool>` shows |
+| `client.Approval()` | lists the tool as `[approval]`; every result is sent as pending |
+| `client.Schemas(opts)` | passes options to `jsonschema.For`, such as a type's own schema |
+
+A handler's error is what the model reads, so write it for the model:
+`order o-17 is in state shipped`, not `internal error`. A panic in a
+handler becomes the call's error. A handler whose output type is
+`struct{}` returns nothing, which the model reads as `ok`.
+
+For a tool whose schema is not a Go type (built from an OpenAPI spec, for
+example), build a `client.Tool` yourself: `{Spec: source.Tool{...}, Run:
+func(ctx, input json.RawMessage) (client.Result, error)}`.
+
+## Only the tools a turn may use
+
+Register a source once, at startup, and give each turn the tools it may
+use with `Only`:
+
+```go
+tools := shop.Only(allowedFor(agent, user)...)
+```
+
+A source left with no tools is dropped from the turn, so a user who may use
+none of a source's tools needs no special case.
+
+## Running a turn
+
+```go
+c := &client.Client{
+	URL: "http://den:8080/invocations", // or an AgentCore runtime's invocation URL
+	Key: os.Getenv("AGENT_KEY"),        // "" on AgentCore, with an HTTP client that signs requests
+	Bundle: func(ctx context.Context, s api.Skill) (io.ReadCloser, error) {
+		return bucket.Open(ctx, "skills/"+s.Digest) // for a missing_skills refusal
+	},
+}
+
+stream, err := c.Start(ctx, api.TurnRequest{
+	ConversationID: conv.ID,
+	TurnID:         turn.ID,
+	Instructions:   instructions,
+	History:        history,
+	Skills:         skills,
+	Deadline:       time.Now().Add(10 * time.Minute),
+}, tools)
+switch {
+case errors.Is(err, client.ErrBusy):
+	// a turn is already running in this conversation
+case err != nil:
+	// *client.RefusalError: bad_request, missing_skills without Bundle, unavailable
+	// *client.StatusError: 401, or an error of AgentCore's own such as 429
+}
+
+for e := range stream.Events() {
+	switch e.Type {
+	case "text", "reasoning":
+		ui.Delta(e.Type, e.Delta)
+	case "tool_call", "tool_result":
+		ui.Tool(e)
+	case "step":
+		store.Append(turn.ID, e.Messages) // store each step at once
+	case "step_failed":
+		ui.DropSinceLastStep()
+	}
+}
+res, err := stream.Result()
+```
+
+<Sequence
+  caption="What Start and Events do for you."
+  actors={[
+    { id: "app", label: "Your code" },
+    { id: "client", label: "client" },
+    { id: "den", label: "den" },
+  ]}
+  steps={[
+    { from: "app", to: "client", label: "Start(ctx, req, sources…)" },
+    { from: "client", to: "den", label: "turn, with the sources' specs", detail: "session header = conversation id" },
+    { from: "den", to: "client", label: "refused: missing_skills", back: true },
+    { from: "client", to: "den", label: "Bundle() + upload, each", detail: "checks the digest den answers" },
+    { from: "client", to: "den", label: "turn again" },
+    { from: "den", to: "client", label: "200, the stream", back: true },
+    { from: "app", to: "client", label: "range stream.Events()" },
+    { from: "den", to: "client", label: "call event", back: true },
+    { from: "client", to: "client", label: "Run the handler in its own goroutine" },
+    { from: "client", to: "den", label: "call_result" },
+    { from: "client", to: "app", label: "text, tool_call, step, … (call events are not yielded)" },
+    { from: "den", to: "client", label: "result event", back: true },
+    { from: "app", to: "client", label: "Result()" },
+  ]}
+/>
+
+- **`Events` runs the calls.** Each `call` event runs its handler in its
+  own goroutine and posts the result; your loop never sees a `call`.
+- **Leaving early ends the turn.** Breaking out of the loop, or calling
+  `stream.Close()`, closes the stream, which cancels the turn, and waits
+  for the handlers still running.
+- **`Result`** returns the turn's result once `Events` has ended. Its
+  error is set when the stream ended without one, for example because the
+  connection broke.
+
+## Controls
+
+```go
+c.Pause(ctx, conv.ID, turn.ID)
+c.Stop(ctx, conv.ID, turn.ID)
+c.Steer(ctx, conv.ID, turn.ID, "Only today's orders", "now: 2026-11-27 10:05")
+```
+
+`client.ErrNoTurn` means the turn is not running or is already ending. See
+[Controls](/api/controls/).
+
+## Errors
+
+| Error | Meaning |
+|---|---|
+| `client.ErrBusy` | refused as `busy`: a turn is already running in this conversation |
+| `client.ErrNoTurn` | a control named a turn that is not running |
+| `*client.RefusalError` | any other refusal: `Code` (an `api.Code…` constant), `Message`, and `MissingSkills` on `missing_skills` |
+| `*client.StatusError` | an answer that is not 200: a bad key (401), or AgentCore's own error such as throttling (429) |

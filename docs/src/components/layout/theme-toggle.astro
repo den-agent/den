@@ -1,0 +1,48 @@
+---
+import Svg from "../svg.astro";
+
+interface Props {
+  /** "button" cycles system → light → dark; "segmented" shows all three. */
+  variant?: "button" | "segmented";
+}
+
+const { variant = "button" } = Astro.props;
+const OPTIONS = ["system", "light", "dark"] as const;
+const GLYPH = { system: "system", light: "sun", dark: "moon" } as const;
+---
+
+{
+  variant === "button" ? (
+    <button
+      type="button"
+      class="w-9 h-9 rounded-[4px] flex items-center justify-center text-sub hover:bg-hover hover:text-strong shrink-0"
+      data-theme-cycle
+      aria-label="Theme: system"
+      title="Theme: system (system, light, dark)"
+    >
+      {OPTIONS.map((o) => (
+        <Svg name={GLYPH[o]} size={16} class="theme-icon" data-theme-icon={o} />
+      ))}
+    </button>
+  ) : (
+    <div class="segmented" role="group" aria-label="Theme">
+      {OPTIONS.map((o) => (
+        <button type="button" data-theme-set={o} aria-pressed="false">
+          {o}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+<style is:global>
+  .theme-icon {
+    display: none;
+  }
+  :root[data-theme-pref="system"] .theme-icon[data-theme-icon="system"],
+  :root[data-theme-pref="light"] .theme-icon[data-theme-icon="light"],
+  :root[data-theme-pref="dark"] .theme-icon[data-theme-icon="dark"],
+  :root:not([data-theme-pref]) .theme-icon[data-theme-icon="system"] {
+    display: block;
+  }
+</style>

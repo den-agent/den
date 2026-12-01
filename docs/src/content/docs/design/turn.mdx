@@ -1,0 +1,200 @@
+---
+title: A turn, end to end
+description: What happens between the caller's turn invocation and the last result event, in order.
+group: Flows
+groupOrder: 2
+order: 1
+related: [/design/tool-calls/, /design/agent-loop/, /api/turns/]
+---
+
+A turn is one request: the caller sends the whole conversation, den runs the
+agent until it answers or stops, and streams back what happened. den keeps
+nothing in memory between turns. The workspace is the only thing that lasts.
+
+## The whole turn
+
+<Sequence
+  caption="One turn with a tool source and a skill. Every arrow to the caller is an SSE event on the turn's stream, except the refusals before it starts."
+  actors={[
+    { id: "caller", label: "Caller's server", note: "owns history, tools, skills" },
+    { id: "rt", label: "den runtime" },
+    { id: "store", label: "Object storage", note: "workspaces" },
+    { id: "sb", label: "Sandbox", note: "one per turn" },
+    { id: "model", label: "Model gateway" },
+  ]}
+  steps={[
+    { from: "caller", to: "rt", label: "POST /invocations {turn}", detail: "history, instructions, `sources`, `skills`, deadline" },
+    { from: "rt", to: "rt", label: "Check the request", detail: "`bad_request` on a bad field, source or skill reference" },
+    { from: "rt", to: "rt", label: "Get missing skills", detail: "fetch from the skill's URL, or refuse as `missing_skills`" },
+    { from: "rt", to: "rt", label: "Take a slot, lock the conversation", detail: "`unavailable` when full, `busy` when a turn already runs here" },
+    { from: "rt", to: "caller", label: "200, the stream starts", back: true },
+    { from: "rt", to: "model", label: "First model call", detail: "system prompt + history; does not wait for the sandbox" },
+    { from: "rt", to: "store", label: "Meanwhile: open the workspace", detail: "local copy if it is the saved version, else download" },
+    { from: "rt", to: "sb", label: "Meanwhile: start bubblewrap", detail: "workspace, `/skills`, broker socket, package forward" },
+    { from: "model", to: "rt", label: "Text and tool calls", back: true },
+    { from: "rt", to: "sb", label: "Run bash, write or edit", detail: "the first one waits until the sandbox is up" },
+    { from: "sb", to: "rt", label: "A source's command asks the broker", detail: "`shop listOrders status=open`" },
+    { from: "rt", to: "caller", label: "call event", detail: "input already checked against the schema" },
+    { from: "caller", to: "rt", label: "POST /invocations {call_result}", detail: "output, error, or pending" },
+    { from: "rt", to: "sb", label: "Checked result back to the command", back: true },
+    { from: "rt", to: "caller", label: "step event", detail: "the messages this step added, to store now" },
+    { from: "rt", to: "model", label: "Next request: the last one plus what is new" },
+    { from: "model", to: "rt", label: "Final answer, no tool calls", back: true },
+    { from: "rt", to: "sb", label: "Close: kill every process" },
+    { from: "rt", to: "store", label: "Save the workspace", detail: "tar.zst, its own 5 minute context" },
+    { from: "rt", to: "caller", label: "result event", detail: "`messages`, `usage`, `stop`, errors" },
+  ]}
+/>
+
+## Before the stream starts
+
+Everything that can refuse a turn does so before the first byte of the
+stream, with a JSON body `{"error": "...", "code": "..."}` (status 200, so
+AgentCore passes the code through). Once the caller sees a stream, the turn
+has its slot, its lock and its skills, and it always ends with a `result`
+event.
+
+```mermaid title="The checks in the order den runs them"
+flowchart TD
+  start([POST /invocations, turn]) --> decode{Body parses?}
+  decode -- no --> e400a[bad_request]
+  decode -- yes --> fields{"conversation_id, instructions,<br/>history, sources, skills,<br/>model valid?"}
+  fields -- no --> e400b[bad_request with what is wrong]
+  fields -- yes --> last{"History ends with a<br/>user or tool message?"}
+  last -- no --> e400c[bad_request]
+  last -- yes --> fetch["Fetch skills the store lacks<br/>from their URLs, in parallel"]
+  fetch --> lacks{Any digest still missing?}
+  lacks -- yes --> e424["missing_skills + why"]
+  lacks -- no --> slot{Free slot?}
+  slot -- no --> e503a["unavailable: too many turns"]
+  slot -- yes --> lock{"Runtime draining?<br/>Conversation busy?"}
+  lock -- draining --> e503b[unavailable: shutting down]
+  lock -- busy --> e409[busy]
+  lock -- free --> open["Open skills, build the catalog"]
+  open --> budget{"Catalog fits<br/>its budget?"}
+  budget -- no --> e400d[bad_request: over the catalog budget]
+  budget -- yes --> ok([SSE stream])
+```
+
+A few things this order buys:
+
+- **Skills are fetched before a slot is taken.** A slow bundle download
+  does not hold one of the runtime's turn slots.
+- **The lock is per conversation and per process.** Two turns on the same
+  conversation would write the same workspace, so the second is refused
+  as `busy`.
+  A lock on one replica is not seen by another, so with several replicas
+  the caller keeps its own rule of one turn per conversation.
+- **The catalog check needs the opened skills**, so it runs last. A skill
+  that fails to open is left out and reported in `skill_errors`; it does
+  not refuse the turn.
+
+## Inside the stream
+
+Once the stream is open, the runtime:
+
+1. **Starts the turn's sockets.** A temporary directory holds the broker's
+   socket (if the turn has tool sources) and the package forward's socket
+   (if the runtime has a package proxy). It is mounted read-only at
+   `/run/agent/sock` in the sandbox.
+2. **Builds the system prompt**: the caller's instructions, then
+   `<harness>`, `<tools>` and `<skills>` (see
+   [What the model reads](/design/context/)).
+3. **Calls the model and, at the same time, restores the workspace and
+   starts the sandbox.** The model needs neither until it calls a tool, so
+   the first model call does not wait for a download.
+4. **Runs the agent loop** and forwards every event to the stream. See
+   [The agent loop](/design/agent-loop/).
+
+```mermaid title="The first model call overlaps the sandbox's start"
+sequenceDiagram
+  participant L as Agent loop
+  participant M as Model
+  participant W as Workspace + sandbox
+  par
+    L->>M: first request
+    M-->>L: streaming… then a bash call
+  and
+    W->>W: open the workspace (maybe download)
+    W->>W: start bubblewrap on it
+  end
+  L->>W: run the bash call (waits here if the start is not done)
+  W-->>L: result
+```
+
+If the workspace or the sandbox fails to start, the turn ends at once with
+`error` saying why. A workspace that never opened is not saved, so a failed
+download cannot overwrite the last good one.
+
+A comment line (`: keepalive`) goes out every 15 seconds, so a proxy does
+not close a stream that is quiet during a long command or a long model
+call. SSE clients skip comments.
+
+## How a turn ends
+
+```mermaid title="A turn's states, from the caller's side"
+stateDiagram-v2
+  [*] --> Refused: bad_request, busy,<br/>missing_skills, unavailable
+  [*] --> Running: stream
+  Running --> Running: step events
+  Running --> Closing: model answered
+  Running --> Closing: deadline, loop, context full,<br/>budget, length
+  Running --> Closing: pause or stop control
+  Running --> Closing: caller disconnected
+  Closing --> Saved: kill sandbox, save workspace
+  Saved --> [*]: result event
+  Refused --> [*]
+```
+
+Whatever ends the turn, the order is the same: the sandbox is closed first,
+which kills every process in it, and only then is the workspace saved. A
+process cannot write to the workspace while it is being packed.
+
+The save runs on its own five-minute context, so a turn that hit its
+deadline still keeps its files. If the save fails, `workspace_error` says
+why, and the last saved workspace stays.
+
+The `result` event carries:
+
+| Field | Meaning |
+|---|---|
+| `messages` | Everything the turn added. The same messages as the `step` events, in order. |
+| `usage` | Input, cached and output tokens over every model call. |
+| `stop` | Why the loop ended: `done`, `length`, `deadline`, `cancelled`, `paused`, `stopped`, `loop`, `context_full`, `budget`. |
+| `error` | A model call failed, or the workspace or sandbox did not start. `messages` still holds the finished steps. |
+| `workspace_error` | The workspace was not saved. |
+| `skill_errors` | By skill name, why a skill was left out. |
+
+The caller stores `messages` even when `error` is set. Storing each `step`
+as it arrives is better still: a broken connection then loses at most the
+step in progress.
+
+## Shutdown
+
+When the runtime gets SIGTERM it stops taking turns (`unavailable`) and waits up
+to `SHUTDOWN_WAIT` for the running ones. Turns still running after that
+are paused: each finishes its running tool calls, saves its workspace and
+sends `stop: paused`. The caller resumes them on another runtime by sending
+the stored history again.
+
+```mermaid title="Draining a runtime"
+sequenceDiagram
+  participant K as Kubernetes
+  participant R as den runtime
+  participant T as Running turn
+  participant C as Caller
+  K->>R: SIGTERM
+  R->>R: new turns refused as unavailable
+  alt turns end within SHUTDOWN_WAIT
+    T->>C: result (done, ...)
+  else still running
+    R->>T: pause
+    T->>T: finish running tool calls
+    T->>C: result, stop = paused
+    C->>R: (later, another replica) the stored history as a new turn
+  end
+  R->>K: exit after the last result
+```
+
+The pod's grace period must cover `SHUTDOWN_WAIT`, one tool call's timeout
+and a workspace save.

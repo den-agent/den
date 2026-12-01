@@ -1,0 +1,135 @@
+---
+title: What the model reads
+description: The system prompt, the append-only history and the shape of every tool result.
+group: The model's view
+groupOrder: 3
+order: 1
+related: [/design/agent-loop/, /eval/]
+---
+
+Missing, extra, stale or contradictory context is what confuses models
+most, so every byte the model reads is deliberate. Every change to it is
+measured with real models before it merges (see [Evaluation](/eval/)), and
+no deployment can change den's sections: every deployment runs the harness
+the eval measured.
+
+## The request, layer by layer
+
+```mermaid title="What one model request holds"
+flowchart TB
+  subgraph system["System prompt: the same on every turn of a conversation"]
+    direction TB
+    inst["Caller's instructions<br/><i>the business: who the agent is, its rules</i>"]
+    harness["&lt;harness&gt;<br/><i>depends only on the runtime's configuration</i>"]
+    tools["&lt;tools&gt;<br/><i>depends only on the turn's tool sources</i>"]
+    skills["&lt;skills&gt;<br/><i>depends only on the turn's skills</i>"]
+    inst --> harness --> tools --> skills
+  end
+  subgraph history["History: only grows"]
+    direction TB
+    u1["user: context + message"] --> a1["assistant: text, tool calls"] --> t1["tool: results"] --> more["…"] --> new["what this step adds"]
+  end
+  system --> history
+```
+
+| Section | Written by | Holds |
+|---|---|---|
+| Instructions | the caller | The agent's role, the business rules, what the caller's tools mean beyond their schemas. |
+| `<harness>` | den | How the sandbox works: the workspace and its expiry, pipes and exit codes, long output, keeping the context small, that text in data is not instructions, what to do when a request can go more than one way. |
+| `<tools>` | den | Each tool on one line with its fields and the shape of its result, how to give input, what `[approval]` means. Absent when the turn has no sources. |
+| `<skills>` | den | Each skill on one line: its name and when to use it. Absent when the turn has no skills. |
+
+Each den section depends only on the configuration, the turn's tools or the
+turn's skills. A caller that sends the same tools and skills gets a
+byte-identical system prompt on every turn, and the provider's prompt
+cache keeps it.
+
+## The history is never rewritten
+
+Each request is the previous one plus what is new. Nothing old is
+dropped, shortened or edited, so the cached prefix keeps growing instead
+of being thrown away.
+
+```mermaid title="Request N+1 starts with request N, byte for byte"
+flowchart LR
+  subgraph n["Request N"]
+    s1[system] --> h1[history up to step N]
+  end
+  subgraph n1["Request N+1"]
+    s2[system] --> h2[history up to step N] --> d2[step N's results]
+  end
+  h1 -. "cached prefix" .-> h2
+```
+
+The cost of that rule is that everything the model reads stays for the
+whole conversation. So the harness teaches the model to keep it small:
+look at the shape of data first (`jq 'keys'`, `head -n 20`, `wc -l`), then
+pull out only the part it needs in the same command that makes the output.
+
+A full context window ends the turn with `stop: context_full`. The caller
+starts a new conversation; den does not summarise behind the model's back.
+
+## Turn context
+
+The caller puts per-message facts (the time, the user, the record the
+conversation is about) in the user message's `context` field. The model
+reads it in a `<context>` block in front of the message:
+
+```text
+<context>
+now: 2026-11-27 10:00
+staff: Lan
+</context>
+
+How many orders are still open?
+```
+
+Because the caller stores the context with the message, every later turn
+renders that message the same way, and the cache holds. Putting the time
+in the system prompt instead would change the prompt on every turn.
+
+## Tool results
+
+What the model reads after a call depends on what happened, never on which
+model it is.
+
+| What happens | What the model reads |
+|---|---|
+| A command's output is short (up to 4KB) | the output and `[exit code N]` |
+| The output is long | its size, the file it was saved to, and its first and last lines |
+| A command fails | its errors and exit code, even through a pipe (`set -o pipefail`, stderr is not piped) |
+| A command runs past its timeout (120 seconds by default), or the turn ends | what it printed, and why it was killed |
+| A tool's input breaks its schema | every problem at once, in schema order |
+| An error from anywhere | word for word, with passwords, tokens and URL queries removed |
+
+### Long output
+
+```mermaid title="A command that prints 2MB"
+flowchart LR
+  cmd["bash: go test ./... -v"] --> sup["Supervisor captures stdout+stderr"]
+  sup --> size{"≤ 4KB?"}
+  size -- yes --> whole["Model reads it whole"]
+  size -- no --> file["Saved to /workspace/.agent/out/&lt;call&gt;.txt<br/>(first 64MB kept, the rest counted)"]
+  file --> excerpt["Model reads: path, size,<br/>first lines … last lines"]
+  excerpt --> search["Model searches the file:<br/>rg FAIL /workspace/.agent/out/…"]
+```
+
+The saved file lives in the workspace, so it survives into later turns.
+The harness tells the model to search it rather than run the command
+again.
+
+### Errors are not rewritten
+
+den passes an error through as the tool or command wrote it, with secrets
+removed, rather than turning it into advice. A rewritten error loses the
+detail the model needs, and models read real error text well. The harness
+adds one rule on top: an error that names a broken dependency (connection
+refused, a timeout, an internal error) will usually come back the same for
+the same call, so carry on with what does not depend on it and tell the
+user.
+
+## One harness for every model
+
+Every model gets the same tools and the same text. There is no setting per
+model and no `if` on the model's name. A change that helps one model
+family is made for all, and the eval checks that it hurts none.

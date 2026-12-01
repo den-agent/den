@@ -1,0 +1,77 @@
+---
+import { withBase } from "../../lib/base";
+import type { NavGroup } from "../../lib/pages";
+
+interface Props {
+  groups: NavGroup[];
+  currentUrl: string;
+}
+
+const { groups, currentUrl } = Astro.props;
+---
+
+<nav class="docs-nav" aria-label="Pages" data-docs-nav>
+  {
+    groups.map((group) => (
+      <div class="nav-group">
+        <p class="nav-group-label">{group.label}</p>
+        <ul>
+          {group.pages.map((page) => (
+            <li>
+              <a
+                href={withBase(page.url)}
+                class="nav-link"
+                data-nav-link
+                aria-current={page.url === currentUrl ? "page" : undefined}
+              >
+                {page.navLabel ?? page.title}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ))
+  }
+</nav>
+
+<style is:global>
+  .docs-nav {
+    padding: 18px 12px 32px;
+  }
+  .nav-group + .nav-group {
+    margin-top: 18px;
+  }
+  .nav-group-label {
+    padding: 4px 10px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 16px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-soft);
+  }
+  .nav-link {
+    position: relative;
+    display: block;
+    padding: 5px 10px;
+    border-left: 1px solid var(--stroke-soft);
+    margin-left: 10px;
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--text-sub);
+    transition:
+      color 0.15s,
+      border-color 0.15s;
+  }
+  .nav-link:hover {
+    color: var(--text-strong);
+    border-left-color: var(--stroke-strong);
+  }
+  .nav-link[aria-current="page"] {
+    color: var(--brand-text);
+    font-weight: 500;
+    border-left: 2px solid var(--brand);
+    padding-left: 9px;
+    background: linear-gradient(90deg, var(--brand-soft), transparent);
+  }
+</style>

@@ -1,0 +1,121 @@
+---
+title: The agent loop
+description: Call the model, run the tools it asks for, repeat, and the rules that end the loop.
+group: Flows
+groupOrder: 2
+order: 2
+related: [/design/turn/, /api/controls/, /api/failures/]
+---
+
+The loop is a Go library of its own (`agent`). It knows nothing about the
+sandbox or HTTP: it gets a model, a system prompt, some tools and the
+history, and returns the messages the turn added. The runtime wraps it with
+the sandbox's tools and the turn's controls.
+
+## One step
+
+A step is one model call and the tool calls it asked for. The loop runs
+steps until the model answers without a tool call, or something stops it.
+
+```mermaid title="The loop, one step per pass"
+flowchart TD
+  top([Next step]) --> ctx{"Deadline passed,<br/>stopped or cancelled?"}
+  ctx -- yes --> endctx["stop: deadline / stopped / cancelled"]
+  ctx -- no --> between["Between: take steers,<br/>check pause"]
+  between --> paused{Pause asked?}
+  paused -- yes --> endpause[stop: paused]
+  paused -- no --> modelcall["Stream the model's reply<br/>(text and reasoning go out as they come)"]
+  modelcall --> err{Call failed?}
+  err -- "context full" --> endfull[stop: context_full]
+  err -- "budget spent (402)" --> endbudget[stop: budget]
+  err -- other --> enderr["turn ends with error,<br/>finished steps kept"]
+  err -- no --> cut{"Output limit cut<br/>the last tool call?"}
+  cut -- yes --> mark["Store its input as {},<br/>do not run it"]
+  cut -- no --> run
+  mark --> run["Run each tool call in order,<br/>emit tool_call and tool_result"]
+  run --> step["Emit step: the assistant message<br/>and the tool results"]
+  step --> answered{"No tool calls<br/>(an answer)?"}
+  answered -- yes --> late{Steer waiting?}
+  late -- yes --> top
+  late -- no --> len{Answer cut by the limit?}
+  len -- yes --> endlen[stop: length]
+  len -- no --> done[stop: done]
+  answered -- no --> loop{"Same calls, same results<br/>3 steps in a row?"}
+  loop -- yes --> endloop[stop: loop]
+  loop -- no --> twocuts{"A cut call in<br/>2 steps in a row?"}
+  twocuts -- yes --> endlen
+  twocuts -- no --> top
+```
+
+## The rules, and why
+
+- **No step limit.** A long task is not a runaway one. A runaway turn is
+  stopped by the deadline and by the loop check, not by a count that also
+  cuts honest work short.
+- **The loop check** compares each step's calls and results with the step
+  before. Three identical steps in a row means the model is not getting
+  anywhere: `stop: loop`.
+- **A cut tool call is not run.** When the output token limit cuts the
+  model off inside a tool call's input, what is left is not JSON. den
+  stores the input as `{}` (a provider refuses any later request that
+  carries broken JSON) and gives the model a failed result that says the
+  limit cut the call and how big the limit is, so it can split the work.
+  The second cut in a row ends the turn with `stop: length`.
+- **An empty cut answer is not stored.** If the limit cut the reply before
+  any text or whole tool call, there is nothing to store. The loop emits
+  `step_failed` and ends.
+- **A failed model call is not retried.** The finished steps are kept, and
+  the turn ends with the error. A retry would write a different reply on
+  top of the text the caller already showed.
+
+## Steering and pausing
+
+`Between` is the hook the runtime uses for the turn's controls. It runs
+before every model call, after all tool calls of the previous step have
+finished, so a steer never lands between a tool call and its result.
+
+```mermaid title="A steer that arrives while a command runs"
+sequenceDiagram
+  participant U as Caller
+  participant R as Runtime
+  participant L as Loop
+  participant M as Model
+  L->>M: step 3
+  M-->>L: bash: go test ./...
+  U->>R: control: steer "skip the slow tests"
+  R->>R: queue the steer, answer {}
+  L->>L: command finishes, step 3 stored
+  L->>R: Between()
+  R-->>L: the steer, as a user message
+  L->>U: step event with the steer
+  L->>M: step 4, the steer now in the history
+```
+
+When the model answers and no steer is waiting, the turn closes to new
+controls at once. A steer that arrives after that is refused as `no_turn`
+(the turn is ending) instead of being silently dropped; the caller sends it as the next
+turn.
+
+A pause takes effect at the same point: the running tool calls finish, the
+step is stored, and the turn ends with `stop: paused`. The history then
+ends with tool results, and sending it again resumes the loop where it
+stopped. A stop does not wait: it cancels the turn's context, running
+commands are killed, and the model reads on the next turn that the user
+stopped them.
+
+## Events
+
+Every event goes straight to the turn's stream, in this order within a
+step:
+
+| Event | When | Data |
+|---|---|---|
+| `reasoning` | as the model thinks, if the provider streams it | `delta` |
+| `text` | as the model writes | `delta` |
+| `tool_call` | before a tool runs | `tool_call_id`, `tool`, `input` |
+| `tool_result` | after it ran | `output` (what the model reads), `is_error`, `err` (detail for logs) |
+| `step` | the step is finished | `messages`: store these |
+| `step_failed` | the model call failed | `err`: drop the text and reasoning streamed since the last step |
+
+`text` and `reasoning` are for showing progress. The `step` event is what
+to store: its messages are exactly what the next request will carry.

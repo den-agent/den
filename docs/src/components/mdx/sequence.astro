@@ -1,0 +1,82 @@
+---
+import { inline } from "../../lib/inline";
+
+interface Actor {
+  id: string;
+  label: string;
+  /** One short line under the name. */
+  note?: string;
+}
+
+interface Message {
+  from: string;
+  to: string;
+  label: string;
+  /** One short line under the arrow; `code` is allowed. */
+  detail?: string;
+  /** A reply or data flowing back: drawn dashed and grey. */
+  back?: boolean;
+}
+
+interface Props {
+  actors: Actor[];
+  steps: Message[];
+  caption?: string;
+}
+
+const { actors, steps, caption } = Astro.props;
+const n = actors.length;
+const actor = (id: string) => {
+  const found = actors.find((a) => a.id === id);
+  if (!found) throw new Error(`<Sequence>: unknown actor "${id}"`);
+  return found;
+};
+const col = (id: string) => actors.indexOf(actor(id)) + 1;
+
+// Grid line 2i is the lifeline of actor i (each actor spans two columns).
+const rows = steps.map((s, k) => {
+  const a = col(s.from);
+  const b = col(s.to);
+  const self = a === b;
+  // A self step loops to the right of its lifeline, or to the left on the last actor.
+  const left = self && a === n && n > 1;
+  const span = self ? (left ? `${2 * a - 1} / ${2 * a}` : `${2 * a} / ${2 * a + 1}`) : `${2 * Math.min(a, b)} / ${2 * Math.max(a, b)}`;
+  const route = self ? actor(s.from).label : `${actor(s.from).label} → ${actor(s.to).label}`;
+  return { ...s, k: k + 1, self, left, rtl: b < a, span, route };
+});
+---
+
+<figure class="diagram seq-fig" style={`--n:${n}`}>
+  <div class="seq-actors">
+    {
+      actors.map((a) => (
+        <div class="seq-actor">
+          <span class="seq-name">{a.label}</span>
+          {a.note && <span class="seq-note">{a.note}</span>}
+        </div>
+      ))
+    }
+  </div>
+  <ol class="seq-body">
+    {actors.map((_, i) => <span class="seq-life" aria-hidden="true" style={`left:${((2 * i + 1) / (2 * n)) * 100}%`} />)}
+    {
+      rows.map((s) => (
+        <li class="seq-row">
+          <div
+            class:list={["seq-arrow", s.rtl && "seq-rtl", s.back && "seq-back", s.self && "seq-self", s.left && "seq-self-left"]}
+            style={`grid-column:${s.span}`}
+          >
+            <div class="seq-label">
+              <span class="seq-num">{s.k}</span>
+              <span>{s.label}</span>
+            </div>
+            <div class="seq-route">{s.route}</div>
+            <div class={s.self ? "seq-loop" : "seq-line"} aria-hidden="true" />
+            {s.detail && <div class="seq-detail" set:html={inline(s.detail)} />}
+          </div>
+        </li>
+      ))
+    }
+  </ol>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>

@@ -1,0 +1,104 @@
+---
+title: Running and comparing
+description: Running the eval against real models, reading its report, comparing two runs, and recording one.
+group: The eval
+groupOrder: 2
+order: 3
+related: [/eval/scenarios/, /eval/experiments/, /eval/runs/]
+---
+
+## Running
+
+```sh
+EVAL_BASE_URL=... EVAL_API_KEY=... go test ./eval -run TestEval -v -timeout 240m \
+  -models claude-haiku-5-5,gpt-5.6-terra -out out/E-suite-r7
+```
+
+| Flag | Meaning |
+|---|---|
+| `-models` | comma-separated model names at the gateway |
+| `-tier regression\|capability` | only one tier |
+| `-scenario <regexp>` | only matching scenarios |
+| `-ablation` | include the ablation arms |
+| `-runs N` | trials per scenario and model, overriding the tier's |
+| `-out <dir>` | where the run's output goes; name it after the run id |
+| `-compare a,b` | compare two runs instead of running |
+
+Each trial starts from a fresh workspace. A trial the API or the harness
+did not finish is an infrastructure failure: reported, not counted.
+
+`out/<run id>/` gets `results.jsonl` (one line per trial: pass, reason,
+calls, tokens, seconds), `report.txt`, and each trial's transcript. A
+recorded run commits its `results.jsonl`; the transcripts stay on the
+machine that ran them.
+
+The report gives, per model and tier, the passed trials with a 95% Wilson
+interval, and how many scenarios passed in every trial (pass^k). For a
+harness, passing every time matters more than passing on average. It also
+flags results that contradict a tier: a regression that failed, a
+capability every model passed every time (a candidate for regression), a
+scenario that never passed (check the scenario before the harness).
+
+## Comparing two runs
+
+```sh
+go test ./eval -run TestEval -v -compare out/ENNNN-r1,out/ENNNN-r2
+```
+
+Each side is a run's output directory or its committed records
+(`../docs/experiments/suite/runs/E-suite-r8.jsonl`).
+
+```mermaid title="What -compare does"
+flowchart LR
+  a["Run A<br/>results.jsonl"] --> pair
+  b["Run B<br/>results.jsonl"] --> pair["Pair by cell:<br/>one scenario on one model"]
+  pair --> moved["List the cells that moved"]
+  moved --> sign["Sign test: more cells up than<br/>down, beyond chance?"]
+```
+
+Pairing by cell takes out the differences between scenarios and between
+models. With five trials a cell, one more pass is noise; a change is real
+when many cells move the same way, or one cell moves from 0/5 to 5/5. Both
+runs must hold the models and the infrastructure fixed.
+
+## Reading transcripts
+
+Read the failures of every run before believing its numbers. Most
+surprises in den's history were the check, not the model: a phrase that
+also appears in right answers, a count that left out a command, a check
+that rewarded the conclusion the harness had told the model.
+
+## Recording a run
+
+<Steps>
+<Step title="Run with the run id as the output directory">
+
+`go test ./eval -run TestEval -v -models ... -scenario ... -out out/ENNNN-r2`.
+A run id is `E` + the experiment's four digits + `-rN`, or `E-suite-rN`.
+`eval/out/` is git-ignored.
+
+</Step>
+<Step title="Commit the records">
+
+Copy `eval/out/<id>/results.jsonl` to `runs/<id>.jsonl` in the
+experiment's folder. It is small, and it is what `-compare` reads, so a
+later run can be compared with this one on another machine.
+
+</Step>
+<Step title="Write the numbers once">
+
+Add a row to the experiment's `results.md`, and a section under it with
+the report and what the failures were. For a before and after, add the
+output of `-compare <before>,<after>`. Everything else cites the run id,
+never the number.
+
+</Step>
+<Step title="Update the experiment and the index">
+
+Update the README's Results and Decision, citing the id, then run
+`go test ./docs -update` to rewrite the [Runs](/eval/runs/) index.
+`go test ./docs` fails when an id is malformed, repeated, in the wrong
+folder, cited but never recorded, or when the index is stale.
+
+</Step>
+</Steps>

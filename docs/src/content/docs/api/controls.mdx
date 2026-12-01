@@ -1,0 +1,87 @@
+---
+title: Controls
+description: Pause, stop and steer a running turn, and resume one that ended.
+group: Endpoints
+groupOrder: 2
+order: 3
+related: [/design/agent-loop/, /api/turns/]
+---
+
+A running turn is controlled by conversation and `turn_id`, so a control
+meant for a turn that already ended never reaches the next one.
+
+`POST /invocations`:
+
+```json
+{"control": {
+  "conversation_id": "c-1",
+  "turn_id": "t-9",
+  "action": "steer",
+  "content": "Only the orders from today",
+  "context": "now: 2026-11-27 10:05"
+}}
+```
+
+`action` is `pause`, `stop` or `steer`; `content` and `context` are for
+`steer` only. A control answers `{}`, or is refused as `no_turn` when no
+turn with that id is running or the turn is already ending.
+
+| Control | Takes effect | The turn |
+|---|---|---|
+| `pause` | once the running tool calls finish | ends with `stop: paused`; its history ends with tool results |
+| `stop` | at once | running commands are killed; the model reads that the user stopped them; `stop: stopped` |
+| `steer` | before the next model call | goes on, with a new user message in its history |
+| resume | not a control | the caller sends the stored history again in a new turn |
+
+Controls go in requests of their own, not on the stream, so any of the
+caller's replicas can send one and it reaches the turn directly.
+
+## When each takes effect
+
+```mermaid title="Where controls land in the loop"
+flowchart LR
+  model["Model call"] --> tools["Tool calls run"]
+  tools --> between{{"Between<br/>(steers join,<br/>pause checked)"}}
+  between --> model
+  stop(["stop"]) -. "cancels at once,<br/>anywhere" .-> tools
+  stop -.-> model
+  steer(["steer"]) -. queued until .-> between
+  pause(["pause"]) -. checked at .-> between
+```
+
+- A **steer** never lands between a tool call and its result. It waits for
+  the step to finish, so the history stays valid.
+- When the model answers with no steer waiting, the turn closes to new
+  controls at once. A steer sent after that is refused as `no_turn` rather
+  than being lost; send it as the next turn instead.
+- A **stop** cancels the turn's context. A command that is running is
+  killed, and its result says the user stopped it. That result is stored
+  with the turn, so the model knows on the next turn why the work is half
+  done.
+
+## Pause, then resume
+
+<Sequence
+  caption="Pausing hands the turn back with a history that ends in tool results; sending it again picks up where it stopped."
+  actors={[
+    { id: "user", label: "User" },
+    { id: "caller", label: "Caller" },
+    { id: "den", label: "den" },
+  ]}
+  steps={[
+    { from: "user", to: "caller", label: "Pause" },
+    { from: "caller", to: "den", label: "control: pause, turn t-9" },
+    { from: "den", to: "caller", label: "{}", back: true },
+    { from: "den", to: "den", label: "Running calls finish, step stored" },
+    { from: "den", to: "caller", label: "result, stop = paused", back: true },
+    { from: "caller", to: "caller", label: "History ends with tool results" },
+    { from: "user", to: "caller", label: "Continue" },
+    { from: "caller", to: "den", label: "turn t-10, the same history" },
+    { from: "den", to: "den", label: "Loop calls the model with those results" },
+  ]}
+/>
+
+A history may end with a `tool` message only to resume. The next model call
+reads the results it was waiting for, as if nothing had happened in
+between. A runtime that shuts down pauses its turns the same way, and the
+caller resumes them on another replica.

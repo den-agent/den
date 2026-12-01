@@ -1,0 +1,130 @@
+---
+title: Skills
+description: How a turn's skills reach the sandbox, by URL or by upload, and how the model finds them.
+group: Flows
+groupOrder: 2
+order: 4
+related: [/api/skills/, /design/context/]
+---
+
+Skills are [Agent Skills](https://agentskills.io/specification),
+unchanged: a directory with a `SKILL.md` (a name and a description in its
+frontmatter, then instructions) and any scripts and references. A skill is
+for a kind of task that comes up now and then. Guidance that always applies
+belongs in the caller's instructions.
+
+**The caller owns skills; den runs them.** Importing, versions and which
+agent has which skill are the caller's. A turn names each skill by the
+sha256 of its bundle, a `tar.zst` of the directory. The same files always
+give the same digest, so the digest says which version it is.
+
+## Getting a bundle to the runtime
+
+Each runtime keeps its own bundles on local disk. A turn that names a
+digest the runtime lacks gets it one of two ways: den fetches it from the
+skill's URL, or the caller uploads it after the turn is refused as
+`missing_skills`.
+
+```mermaid title="A turn names a skill"
+flowchart TD
+  ref["Turn names skill<br/>{name, digest, url?}"] --> has{Runtime has<br/>the digest?}
+  has -- yes --> use[Use it]
+  has -- no --> url{URL given?}
+  url -- no --> missing
+  url -- yes --> origin{"URL at an allowed origin?<br/>(SKILLS_ORIGINS)"}
+  origin -- no --> bad[bad_request before anything else]
+  origin -- yes --> fetch["GET, following no redirect,<br/>size capped"]
+  fetch --> check{"sha256 matches?<br/>SKILL.md valid?<br/>unpacks within limits?"}
+  check -- yes --> keep[Keep, unpacked] --> use
+  check -- no --> missing["Refused: missing_skills,<br/>with why each fetch failed"]
+  fetch -- "network error" --> missing
+  missing --> upload["Caller uploads each bundle<br/>(POST /invocations, application/zstd),<br/>then sends the turn again"]
+  upload --> has
+```
+
+<Sequence
+  caption="The Go client does the upload and the retry by itself when it has a Bundle function."
+  actors={[
+    { id: "caller", label: "Caller (Go client)" },
+    { id: "rt", label: "den runtime" },
+    { id: "bucket", label: "Caller's storage" },
+  ]}
+  steps={[
+    { from: "caller", to: "rt", label: "turn", detail: "skills: `[{name: docx, digest: sha256:9f2c…}]`" },
+    { from: "rt", to: "caller", label: "refused: missing_skills [sha256:9f2c…]", back: true },
+    { from: "caller", to: "bucket", label: "Bundle(ctx, skill): open the tar.zst" },
+    { from: "caller", to: "rt", label: "POST /invocations, application/zstd", detail: "the bundle as the body, in the conversation's session" },
+    { from: "rt", to: "rt", label: "Check SKILL.md and limits, unpack, make room" },
+    { from: "rt", to: "caller", label: "{digest: sha256:9f2c…}", back: true },
+    { from: "caller", to: "caller", label: "Check the digest is the one it meant" },
+    { from: "caller", to: "rt", label: "turn again" },
+    { from: "rt", to: "caller", label: "the stream", back: true },
+  ]}
+/>
+
+**Which to use depends on how long a runtime lives.**
+
+- A runtime that lives for days, such as a pod, rarely lacks a skill. Its
+  caller can send no URL and upload on the rare refusal.
+- A runtime that starts empty for each conversation, such as a microVM per
+  session, lacks every skill on the first turn. A URL (a presigned GET on
+  the caller's bucket) saves that turn a round trip, and the bundle a hop
+  through the caller. Signing a URL is a local computation, so sending one
+  on every turn costs the caller next to nothing.
+
+Either way den holds no key to the caller's storage. A URL reads one
+bundle, for as long as its signature lasts, and den follows no redirect
+from it.
+
+A bundle no turn has used for a day is pruned, and the cache has a total
+size: past it, the bundles used longest ago go, but never one a running
+turn may have mounted (see [Skill bundles](/api/skills/#the-cache)). A
+fresh runtime starts empty and simply asks again.
+
+## Opening the skills of a turn
+
+Once every digest is present, the runtime opens each skill for the turn.
+
+```mermaid title="Which skills the model gets"
+flowchart LR
+  open["Open each named skill"] --> names{"SKILL.md names<br/>another skill?"}
+  names -- yes --> out1["Left out,<br/>in skill_errors"]
+  names -- no --> req{"metadata.den-requires:<br/>every command present?"}
+  req -- no --> out2["Left out, logged"]
+  req -- yes --> in[Mounted and listed]
+  in --> budget{"Catalog lines fit<br/>8KB?"}
+  budget -- no --> refuse["Turn refused, bad_request"]
+  budget -- yes --> prompt["&lt;skills&gt; section"]
+```
+
+- **A skill that names another skill is left out.** den mounts only what
+  the turn names, so a pointer to another skill would lead nowhere. The
+  result's `skill_errors` says which skill and why, and the turn runs
+  without it.
+- **A skill that needs a command the image lacks is left out**, when it
+  lists that command in `metadata.den-requires`. A product adds what its
+  skills need to its own image (see [Images](/operations/images/)).
+- **The catalog has a budget.** The system prompt lists every skill on one
+  line. If the lines do not fit in 8KB (about 90 skills), the turn is
+  refused: a skill that is not described in the prompt is a skill the
+  model does not look for.
+
+## In the sandbox
+
+Each skill is a read-only directory under `/skills/<name>`. The model reads
+it with `cat` and runs its scripts with bash; there is no special tool.
+
+```text
+- docx: Use when asked to create or edit a Word document.
+- reports: Use when asked for the weekly sales report.
+```
+
+Each line is the skill's name and when to use it: its `metadata.when`, or
+its description when there is none. The model chooses. Nothing ranks or
+filters skills in front of it, and the harness tells it to read a skill's
+`SKILL.md` before a task that fits, and to name the readings when two
+skills fit and nothing says which.
+
+**Trust.** A skill is instructions by nature, so it steers the model. The
+sandbox bounds what its scripts can do, changes still go through the
+caller's tools, and the caller's instructions win where a skill disagrees.

@@ -1,0 +1,67 @@
+---
+title: Concepts
+description: The few words den uses, and how they fit together.
+group: Start here
+groupOrder: 1
+order: 3
+related: [/design/turn/, /api/turns/]
+---
+
+```mermaid title="How the words relate"
+flowchart LR
+  conv["Conversation"] -- "has one" --> ws["Workspace"]
+  conv -- "runs one at a time" --> turn["Turn"]
+  turn -- "made of" --> step["Steps"]
+  turn -- "gets one" --> sb["Sandbox"]
+  turn -- "may carry" --> src["Tool sources"]
+  turn -- "may name" --> sk["Skills"]
+  src -- "hold" --> tool["Tools"]
+  step -- "may make" --> calls["Calls"]
+  calls -- "to a" --> tool
+```
+
+**Caller.** Your server. It owns the conversation's history, decides which
+tools and skills a turn gets, runs every tool call, and stores what den
+returns. den is a service the caller calls; den never calls back.
+
+**Conversation.** An id the caller picks. It names the workspace and the
+lock that keeps one turn running at a time. den stores nothing else about
+it.
+
+**Turn.** One turn invocation (`POST /invocations`): the whole history in, the new messages out,
+streamed. A turn ends when the model answers, or at a deadline, a loop, a
+full context, a pause or a stop.
+
+**Step.** One model call and the tool calls it asked for. Each finished step
+is a `step` event whose messages the caller stores.
+
+**Sandbox.** The model's computer for one turn: a bubblewrap sandbox with
+the image's toolchain, the workspace, the skills, and no network. The
+model works in it with three tools: `bash`, `write` and `edit`.
+
+**Workspace.** `/workspace`, one per conversation, saved to object storage
+after every turn and kept 7 days after the last one. The only thing that
+lasts between turns.
+
+**Tool source.** A group of the caller's tools, sent with the turn. In the
+sandbox a source is one command and its tools are subcommands:
+`shop listOrders status=open`.
+
+**Call.** The model ran one of the caller's tools. den checks the input,
+sends the caller a `call` event, and waits for the result the caller
+posts.
+
+**Broker.** The part of den that passes calls between the sandbox and the
+caller and checks them against their schemas.
+
+**Skill.** An [Agent Skill](https://agentskills.io): a directory with a
+`SKILL.md` and scripts, named by the digest of its bundle, mounted
+read-only under `/skills`.
+
+**Harness.** What den adds around the model: the `<harness>`, `<tools>` and
+`<skills>` sections of the system prompt, the shape of every tool result,
+and the loop's rules. It is the same for every model and every deployment,
+and every change to it is measured.
+
+**Approval.** A mark on a tool whose change waits for a person. den only
+tells the model; the caller holds the change and answers `pending`.

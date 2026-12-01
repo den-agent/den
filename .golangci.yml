@@ -1,7 +1,7 @@
 # Taken from ShopNexus's server/.golangci.yml, without its project rules,
 # and without two linters that do not fit den:
 # - wrapcheck: an error a tool returns is what the model reads, word for
-#   word (ARCHITECTURE.md, "Errors"), so wrapping one changes the model's
+#   word (docs: "What the model reads"), so wrapping one changes the model's
 #   view, which takes an experiment, not a lint fix.
 # - paralleltest: the tests that start sandboxes run bwrap and share the
 #   host's limits, and some set package variables (keepalive); the eval

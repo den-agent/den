@@ -1,0 +1,120 @@
+---
+title: Network and secrets
+description: Where the trust boundaries are, what can leave the sandbox, and why den holds no credential.
+group: The model's computer
+groupOrder: 4
+order: 3
+related: [/design/sandbox/, /design/tool-calls/, /operations/containers/]
+---
+
+den assumes that what the model reads can be hostile. Product descriptions,
+messages and web pages are written by other people and can carry prompt
+injection. Models make up package names, and attackers register them. So
+code that runs in the sandbox is treated as hostile, and the design limits
+what it can reach rather than trusting the model to refuse.
+
+## Trust boundaries
+
+```mermaid title="Who holds what"
+flowchart LR
+  subgraph caller["Caller's server: trusted, holds the credentials"]
+    handlers["Tool handlers"]
+    services[("Caller's services and data")]
+    handlers --> services
+  end
+  subgraph den["den runtime: holds no caller credential"]
+    broker["Broker"]
+    loop["Agent loop"]
+    egress["Package egress"]
+  end
+  subgraph sb["Sandbox: assumed hostile"]
+    code["Model's commands,<br/>packages, skill scripts"]
+  end
+  gateway["Model gateway"]
+  proxy["package-proxy"]
+  code -- "tools.sock" --> broker
+  code -- "packages.sock" --> egress
+  broker -- "checked call" --> handlers
+  loop --> gateway
+  egress --> proxy
+```
+
+| Holds | Caller | den runtime | Sandbox |
+|---|---|---|---|
+| Credentials to the caller's services | yes | no | no |
+| The deployment key (`AGENT_KEY`) | yes | yes | no |
+| The model gateway key | per turn, if it sends one | default key, if configured | no |
+| Object storage keys | no | yes | no |
+| Network | its own | gateway, storage, package proxy | none |
+
+## The sandbox has no network and holds no secret
+
+- **No network namespace is shared.** The sandbox's only ways out are two
+  unix sockets: the broker for tool calls and the package forward. Both
+  are served by the runtime, outside the sandbox.
+- **No secret is in its environment.** The environment is cleared and set
+  from a fixed list. The runtime's own environment, which holds the
+  storage and gateway keys, never reaches it.
+- **It has its own `/proc`.** Binding the pod's `/proc` would show every
+  process in the pod, other turns' command lines among them, and since the
+  sandbox runs as the runtime's user, the runtime's environment. That is
+  why the container needs an unmasked `/proc` rather than a shared one (see
+  [Containers and Kubernetes](/operations/containers/)).
+
+This does not rely on a network policy. A policy works per pod and cannot
+tell the sandbox's processes from the runtime's.
+
+## Tool calls carry no credential
+
+A tool's command in the sandbox only names the tool and its input. The
+broker checks the input and hands the call to the caller, whose handler
+runs it with the caller's own rights. So:
+
+- **den never holds a credential of the caller's**, and needs no route to
+  the caller's services. It calls nothing; the caller reads the stream.
+- **The caller's checks still apply to every call.** The handler decides
+  what this user may do, and a change can wait for a person (see
+  [Changes that need a person](/design/tool-calls/#changes-that-need-a-person)).
+- **A compromised sandbox can at most make the calls the turn offers**,
+  with inputs that pass their schemas, and every one of them reaches the
+  caller's own checks.
+
+## Packages
+
+Installing a package is the most common way untrusted code runs, so den
+narrows it twice.
+
+```mermaid title="pip install requests, from the sandbox"
+sequenceDiagram
+  participant P as pip (sandbox)
+  participant S as Supervisor forward
+  participant R as Runtime egress
+  participant X as package-proxy
+  participant Y as PyPI
+  P->>S: GET 127.0.0.1:4873/pypi/simple/requests
+  S->>R: over packages.sock
+  R->>X: TCP to PACKAGE_PROXY
+  X->>Y: fetch, cache
+  X-->>P: versions older than 7 days only
+  Note over P: wheels only (PIP_ONLY_BINARY),<br/>npm install scripts off
+```
+
+- **Installing runs none of the package's code.** npm runs no install
+  scripts, pip takes wheels only, and Go's toolchain stays local.
+- **The package proxy serves no version published in the last 7 days.**
+  That stops most freshly compromised or squatted packages, which are
+  often found and pulled within days. The harness tells the model, so a
+  recent version that fails to install reads as expected.
+- **Without a package proxy**, there is no forward, and installs fail.
+
+## Errors and logs
+
+Errors reach the model word for word, but with passwords, tokens and URL
+queries removed first: a presigned URL's signature or a connection
+string's password never lands in the history. The same redaction applies
+to what the broker logs.
+
+## Not built yet
+
+The [status page](/start/status/) lists what is missing, such as secrets a
+user gives and a disk quota during the turn.

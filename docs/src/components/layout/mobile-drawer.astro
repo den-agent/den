@@ -1,0 +1,90 @@
+---
+import { withBase } from "../../lib/base";
+import type { NavGroup } from "../../lib/pages";
+import { REPO } from "../../lib/site";
+import { TABS } from "../../lib/tabs";
+import Svg from "../svg.astro";
+import Brand from "./brand.astro";
+import LeftNav from "./left-nav.astro";
+import ThemeToggle from "./theme-toggle.astro";
+
+interface Props {
+  tabId?: string;
+  groups: NavGroup[];
+  currentUrl: string;
+}
+
+const { tabId, groups, currentUrl } = Astro.props;
+---
+
+<dialog class="drawer" data-drawer aria-label="Menu">
+  <div class="h-12 shrink-0 px-3 flex items-center gap-2 border-b border-line">
+    <Brand />
+    <span class="flex-1"></span>
+    <button type="button" class="w-9 h-9 rounded-[4px] flex items-center justify-center text-body hover:bg-hover" aria-label="Close" data-drawer-close>
+      <Svg name="close" size={18} />
+    </button>
+  </div>
+  <div class="px-3 pt-3">
+    <button type="button" class="w-full h-9 px-3 rounded-[4px] border border-line-sub flex items-center gap-2 text-[14px] text-faint" data-search-open>
+      <Svg name="search" size={15} />
+      <span class="flex-1 text-left">Search docs…</span>
+    </button>
+  </div>
+  <nav class="flex-1 min-h-0 overflow-y-auto no-scrollbar px-3 py-3" aria-label="Sections">
+    {
+      TABS.map((tab) => (
+        <div>
+          <a
+            href={withBase(`/${tab.id}/`)}
+            class:list={[
+              "h-10 px-2.5 rounded-[4px] flex items-center font-mono text-[13.5px] hover:bg-hover",
+              tab.id === tabId ? "text-strong bg-selected" : "text-body",
+            ]}
+          >
+            {tab.label}
+          </a>
+          {tab.id === tabId && groups.length > 0 && (
+            <div class="drawer-nav -mx-3 mb-2">
+              <LeftNav groups={groups} currentUrl={currentUrl} />
+            </div>
+          )}
+        </div>
+      ))
+    }
+  </nav>
+  <div class="shrink-0 px-3 py-3 border-t border-line flex items-center gap-2">
+    <a href={REPO} class="font-mono text-[13px] text-sub hover:text-strong" data-plain>GitHub</a>
+    <span class="flex-1"></span>
+    <ThemeToggle variant="segmented" />
+  </div>
+</dialog>
+
+<style is:global>
+  .drawer {
+    position: fixed;
+    inset: 0 auto 0 0;
+    margin: 0;
+    width: min(320px, 88vw);
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    padding: 0;
+    border: 0;
+    border-right: 1px solid var(--stroke-soft);
+    background: var(--bg-nav);
+    color: var(--text-strong);
+  }
+  .drawer[open] {
+    display: flex;
+    flex-direction: column;
+    animation: drawer-in 0.2s var(--ease-out-expo) both;
+  }
+  .drawer::backdrop {
+    background: var(--scrim);
+    animation: fade-in 0.12s ease-out both;
+  }
+  .drawer-nav .docs-nav {
+    padding: 6px 12px 8px 14px;
+  }
+</style>

@@ -1,0 +1,79 @@
+---
+import type { MarkdownHeading } from "astro";
+import { withBase } from "../../lib/base";
+import type { PageLink } from "../../lib/related";
+
+interface Props {
+  headings: MarkdownHeading[];
+  related: PageLink[];
+}
+
+const { headings, related } = Astro.props;
+---
+
+<div class="sticky top-[84px] max-h-[calc(100dvh-108px)] overflow-y-auto no-scrollbar pb-6" data-pagefind-ignore>
+  {
+    headings.length > 0 && (
+      <>
+        <p class="font-mono text-[11.5px] uppercase tracking-[0.04em] text-faint mb-3">On this page</p>
+        <div class="toc relative pl-3 border-l border-line" data-toc>
+          <span class="toc-bar" aria-hidden="true" data-toc-bar />
+          <ul class="space-y-2 text-[13px] leading-5">
+            {headings.map((h) => (
+              <li class:list={[h.depth === 3 && "pl-3"]}>
+                <a href={`#${h.slug}`} class="toc-link" data-toc-link={h.slug}>
+                  {h.text}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </>
+    )
+  }
+  {
+    related.length > 0 && (
+      <>
+        <p class:list={["font-mono text-[11.5px] uppercase tracking-[0.04em] text-faint mb-3", headings.length > 0 && "mt-8"]}>Related</p>
+        <ul class="space-y-2 text-[13px]">
+          {related.map((r) => (
+            <li>
+              <a href={withBase(r.url)} class="block text-body hover:text-brand-text leading-5">
+                <span class="font-mono text-faint" aria-hidden="true">→ </span>
+                {r.title}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </>
+    )
+  }
+</div>
+
+<style is:global>
+  .toc-bar {
+    position: absolute;
+    left: -1px;
+    top: 0;
+    width: 2px;
+    height: var(--toc-h, 20px);
+    background: var(--brand);
+    transform: translateY(var(--toc-y, 0));
+    opacity: var(--toc-o, 0);
+    transition:
+      transform 0.2s var(--ease-out-expo),
+      height 0.2s var(--ease-out-expo),
+      opacity 0.2s;
+  }
+  .toc-link {
+    display: block;
+    color: var(--text-soft);
+    transition: color 0.15s;
+  }
+  .toc-link:hover {
+    color: var(--text-strong);
+  }
+  .toc-link.is-active {
+    color: var(--brand-text);
+  }
+</style>

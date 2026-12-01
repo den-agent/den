@@ -1,0 +1,45 @@
+---
+import { withBase } from "../../lib/base";
+import type { Page } from "../../lib/pages";
+
+interface Props {
+  prev?: Page;
+  next?: Page;
+}
+
+const { prev, next } = Astro.props;
+---
+
+{
+  (prev || next) && (
+    <footer class="mt-14 pt-6 border-t border-line grid grid-cols-1 sm:grid-cols-2 gap-3" data-pagefind-ignore>
+      {prev ? (
+        <a href={withBase(prev.url)} class="pager">
+          <span class="font-mono text-[11.5px] text-faint">← Previous</span>
+          <span class="mt-0.5 block text-[14.5px] font-medium text-strong">{prev.navLabel ?? prev.title}</span>
+        </a>
+      ) : (
+        <span class="hidden sm:block" />
+      )}
+      {next && (
+        <a href={withBase(next.url)} class="pager text-right">
+          <span class="font-mono text-[11.5px] text-faint">Next →</span>
+          <span class="mt-0.5 block text-[14.5px] font-medium text-strong">{next.navLabel ?? next.title}</span>
+        </a>
+      )}
+    </footer>
+  )
+}
+
+<style is:global>
+  .pager {
+    display: block;
+    padding: 10px 14px;
+    border: 1px solid var(--stroke-soft);
+    border-radius: 4px;
+    transition: border-color 0.15s;
+  }
+  .pager:hover {
+    border-color: var(--brand);
+  }
+</style>

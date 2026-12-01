@@ -1,0 +1,173 @@
+---
+title: Tool sources and calls
+description: How the caller's tools become commands in the sandbox, and the path one call takes out and back.
+group: Flows
+groupOrder: 2
+order: 3
+related: [/api/calls/, /api/go-client/, /design/security/]
+---
+
+The caller's tools come with each turn, grouped in **sources**. In the
+sandbox each source is one command, and each tool is a subcommand of it:
+
+```sh
+shop listOrders status=open | jq '.items[] | .id'
+shop cancelOrder id=o-17 reason='customer asked'
+```
+
+The model calls a tool the way it runs any program, so it can pipe the
+result, save it to a file and search it. den checks every call against the
+tool's schemas, but **the caller runs it**, with its own rights. den holds
+no credential and never calls the caller's services.
+
+## One call, out and back
+
+<Sequence
+  caption="The model calls shop listOrders. Only the broker's socket connects the sandbox to the runtime; only the turn's stream and one POST connect the runtime to the caller."
+  actors={[
+    { id: "model", label: "Model" },
+    { id: "bash", label: "bash in the sandbox" },
+    { id: "tool", label: "agent-tool", note: "linked as `shop`" },
+    { id: "broker", label: "Broker", note: "in the runtime" },
+    { id: "caller", label: "Caller's server" },
+  ]}
+  steps={[
+    { from: "model", to: "bash", label: "bash: shop listOrders status=open | jq …" },
+    { from: "bash", to: "tool", label: "exec shop, argv[0] = shop" },
+    { from: "tool", to: "tool", label: "name=value pairs to one JSON object", detail: "`{\"status\":\"open\"}`" },
+    { from: "tool", to: "broker", label: "POST /v1/sources/shop/tools/listOrders", detail: "HTTP over `$AGENT_TOOLS_SOCKET`" },
+    { from: "broker", to: "broker", label: "Check input against the input schema", detail: "a bad input is answered here, the caller never sees it" },
+    { from: "broker", to: "caller", label: "call event on the turn's stream", detail: "`{id: call-3, source, tool, input}`" },
+    { from: "caller", to: "caller", label: "Run the handler with its own rights" },
+    { from: "caller", to: "broker", label: "POST /invocations {call_result}", detail: "`call_id`, and `output`, `error` or `pending`" },
+    { from: "broker", to: "broker", label: "Check output against the output schema" },
+    { from: "broker", to: "tool", label: "200 JSON, or an error as text", back: true },
+    { from: "tool", to: "bash", label: "JSON on stdout, notes and errors on stderr", back: true },
+    { from: "bash", to: "model", label: "jq's output and [exit code N]", back: true },
+  ]}
+/>
+
+The command in the sandbox waits for the whole round trip. Meanwhile the
+loop is waiting on that bash call, so the turn does nothing else; several
+calls in one pipeline (`a | b`) or in the background run at the same time,
+and the caller's client runs each in its own goroutine.
+
+## The parts
+
+```mermaid title="Where each part runs"
+flowchart LR
+  subgraph sandbox["Sandbox (no network)"]
+    bash["bash"] --> shop["shop → agent-tool"]
+  end
+  subgraph runtime["den runtime"]
+    broker["Broker<br/>one per turn<br/>schemas compiled"]
+    calls["Waiting calls<br/>by id, with timers"]
+  end
+  subgraph caller["Caller's server"]
+    stream["Reads the SSE stream"]
+    handlers["Tool handlers<br/>(own services, own rights)"]
+  end
+  shop -- "unix socket<br/>/run/agent/sock/tools.sock" --> broker
+  broker --> calls
+  calls -- "call event" --> stream
+  stream --> handlers
+  handlers -- "call_result invocation" --> calls
+```
+
+- **agent-tool** is one binary, installed once and linked under each
+  source's name in `/run/agent/bin`, which comes after the system's own
+  directories on `PATH`. It reads the source's name from `argv[0]`. It
+  holds no secret and knows no address: only the broker's socket.
+- **The broker** is an HTTP server on a unix socket, started for the turn
+  and closed with it. It knows the turn's sources, with their schemas
+  compiled when the turn was checked.
+- **The caller** reads the `call` event, runs the tool, and sends the
+  result in an invocation of its own. Plain SSE plus a POST passes through
+  every proxy and load balancer, AgentCore included, and any of the
+  caller's replicas can send a result, since it names the conversation and
+  the turn.
+
+## What the model reads
+
+agent-tool keeps stdout pure JSON, so `jq` always works on it, and says
+everything else on stderr, which a pipe never swallows.
+
+| What happened | stdout | stderr | exit |
+|---|---|---|---|
+| A result | the JSON | | 0 |
+| An empty result | | `ok` | 0 |
+| Accepted, not finished (`pending`) | the JSON, if any | `accepted, not finished yet` | 0 |
+| Input breaks the schema | | every problem, in schema order | 1 |
+| The handler returned an error | | the error, word for word, secrets removed | 1 |
+| The result breaks the output schema | | that it is a fault in the tool, not in the call | 1 |
+| No answer within the call timeout (2 minutes) | | that it may still have run, so check before calling again | 1 |
+| Unknown tool | | the tool does not exist, run `shop` to list them | 1 |
+
+Before `ok` and `accepted, not finished yet` were printed, an empty result
+and a queued change both read as a bare `[exit code 0]`: models doubted the
+one and reported the other as done (experiment 0009).
+
+## How a tool is listed
+
+The `<tools>` section of the system prompt lists every tool on one line:
+its fields, their values and ranges, and the shape of its result.
+
+```text
+shop
+- listOrders status?=open|paid limit?=1..50 → {id}: List orders.
+- cancelOrder id reason? → {id}: [approval] Cancel a pending order.
+```
+
+`?` marks an optional field, `[]` a list, `{}` an object, `=a|b` the values
+a field takes, `=1..50` its range. `shop help cancelOrder` prints the full
+description and schemas, and `shop` alone lists the tools again.
+
+The model gives a tool its input as one JSON object (an argument or stdin),
+or its top-level fields as `name=value`. agent-tool reads each value as
+the type the field's schema gives, so `limit=10` is a number and
+`tags='["a"]'` a list. A value that does not fit goes as a string, and the
+broker reports the problem in the same words as any bad input.
+
+## Which tools a turn gets
+
+The caller sends only the tools this turn may use: what the agent is
+allowed, cut down to what the user is allowed. Two things follow:
+
+- **The list stays the same across a user's turns**, so the `<tools>`
+  section stays in the prompt cache.
+- **Rights are still checked on every call**, in the caller's handler. The
+  list is what the model is told; the handler is what enforces it.
+
+A source's name must be lowercase letters, digits and `-`, and must not be
+a command the sandbox already has (`git` as a source would never run,
+since the system's `git` comes first on `PATH`). The turn is refused with
+`bad_request` otherwise.
+
+## Changes that need a person
+
+A tool marked `approval: true` is listed as `[approval]`. den does nothing
+else with the mark: it is the caller's handler that holds the change and
+answers `pending`. The harness tells the model what that means.
+
+```mermaid title="A change held for approval, across two turns"
+sequenceDiagram
+  participant M as Model
+  participant D as den
+  participant C as Caller
+  participant P as A person
+  M->>D: shop cancelOrder id=o-17
+  D->>C: call event
+  C->>C: store the request, do not run it
+  C-->>D: {"output": {"approval_id": "a-9"}, "pending": true}
+  D-->>M: {"approval_id":"a-9"} + "accepted, not finished yet"
+  M->>D: answer: "cancelling o-17 waits for your approval"
+  Note over D,C: turn ends, result event
+  P->>C: approve a-9
+  C->>C: run the stored request as that person
+  Note over C: the next turn's user message<br/>carries the decision in its context
+```
+
+The `<tools>` section tells the model that such a tool is not done when it
+returns, that later reads will not show the change until it is approved,
+and that it works best to gather first and ask for the changes together
+near the end.

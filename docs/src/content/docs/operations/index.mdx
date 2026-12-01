@@ -1,0 +1,96 @@
+---
+title: Deploy
+description: What a den deployment is made of, and every setting the runtime reads.
+group: Running den
+groupOrder: 2
+order: 1
+related: [/operations/containers/, /operations/images/]
+---
+
+A deployment is the runtime's image plus three things it talks to: a model
+gateway, an S3 bucket for workspaces, and optionally a package proxy. The
+image speaks AgentCore Runtime's HTTP contract (`POST /invocations`,
+`GET /ping` on port 8080), so the same image runs in a cluster, as below,
+or as an Amazon Bedrock AgentCore runtime, where each session is a microVM
+and AgentCore checks the caller instead of `AGENT_KEY`.
+
+```mermaid title="A deployment"
+flowchart LR
+  caller["Caller's server"] -- "AGENT_KEY" --> den
+  subgraph pod["den pod"]
+    den["agent<br/>(runtime + sandboxes)"]
+    wc[("WORKSPACE_CACHE<br/>emptyDir")]
+    sc[("SKILLS_CACHE<br/>emptyDir")]
+    den --- wc
+    den --- sc
+  end
+  den -- "MODEL_BASE_URL" --> gw["Model gateway<br/>OpenAI-compatible"]
+  den -- "S3_ENDPOINT" --> s3[("Bucket: WORKSPACE_BUCKET<br/>7-day lifecycle rule")]
+  den -- "PACKAGE_PROXY" --> pp["package-proxy<br/>7-day cooldown"]
+  den -. "SKILLS_ORIGINS" .-> bucket[("Caller's skill bucket")]
+```
+
+The bucket's lifecycle rule (delete objects 7 days after their last write)
+is the deployment's to set; den never deletes a workspace itself.
+
+## Settings
+
+The runtime reads its settings from the environment. None comes with a
+turn: a limit is the operator's, and a caller that could send one could
+lift it.
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `LISTEN` | address | `:8080` |
+| `AGENT_KEY` | the key callers send | |
+| `MODEL_BASE_URL` | the OpenAI-compatible endpoint | |
+| `MODEL`, `MODEL_API_KEY` | the model and key for a turn that names none | |
+| `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_SECURE` | the object store | `S3_SECURE=false` |
+| `WORKSPACE_BUCKET` | the workspaces' bucket | `agent-workspaces` |
+| `WORKSPACE_CACHE` | local copies of workspaces | `/var/lib/agent/workspaces` |
+| `WORKSPACE_MAX_BYTES` | the largest workspace that is saved | 1GB |
+| `WORKSPACE_EXPIRE_DAYS` | what the harness tells the model; match the bucket's rule | 7 |
+| `TOOL_CALL_TIMEOUT` | how long the caller has to answer a call | `2m` |
+| `SKILLS_CACHE` | unpacked skill bundles | `/var/lib/agent/skills` |
+| `SKILLS_ORIGINS` | where a skill's URL may point: scheme and host, optional port, separated by commas or spaces; unset means a turn whose skill has a URL is refused as `bad_request` | |
+| `SKILLS_CACHE_MAX_BYTES` | how much the unpacked bundles may take together; past it the least recently used go, but none used within `TURN_MAX_DEADLINE` | 2GB |
+| `SKILLS_MAX_BYTES`, `SKILLS_MAX_UNPACKED_BYTES`, `SKILLS_MAX_ENTRIES` | a bundle's limits; the unpacked limit must be at most half of `SKILLS_CACHE_MAX_BYTES` | 256MB, 1GB, 10000 |
+| `SKILLS_MAX_CATALOG_BYTES` | the skills' catalog in the system prompt | 8KB |
+| `PACKAGE_PROXY` | `host:port` of package-proxy; unset means no package installs | |
+| `SANDBOX_CGROUP` | a writable cgroup v2 directory for per-sandbox limits | |
+| `SANDBOX_MEMORY_BYTES`, `SANDBOX_PIDS`, `SANDBOX_CPUS` | per-sandbox limits, with a cgroup | 2GB, 512, 2 |
+| `SANDBOX_READ_ONLY` | more host paths for the sandbox, `:`-separated | |
+| `MAX_TURNS` | turns running at once; one more is refused as `unavailable` | 16 |
+| `TURN_MAX_DEADLINE` | the longest a turn may run | `30m` |
+| `SHUTDOWN_WAIT` | how long a stopping runtime waits before pausing turns | `2m` |
+
+Every limit is also a field of the Go library's config (`server.Config`,
+`skills.Store`, `workspace.Store`), where 0 means its default, for a
+program that embeds the runtime.
+
+## Model gateway
+
+den speaks the OpenAI chat completions API with streaming. A gateway in
+front of the providers (LiteLLM, Bifrost, or a provider's own compatible
+endpoint) gives one address for every model.
+
+- **A turn may name its model and key** (`model`, `model_key`). Send a key
+  per user or team, and the gateway's budget for that key applies. A `402`
+  from the gateway ends the turn with `stop: budget`.
+- **A turn that names neither** uses `MODEL` and `MODEL_API_KEY`. If
+  those are empty, such a turn is refused as `bad_request`.
+
+## Package proxy
+
+[git-pkgs/proxy](https://github.com/git-pkgs/proxy) serves npm, PyPI and Go
+modules from one address and holds back versions newer than its cooldown.
+The sandbox reaches it at `127.0.0.1:4873`, which must be the proxy's
+`base_url`, since the proxy writes that address into the download URLs it
+returns. Without it, the sandbox cannot install packages.
+
+## Next
+
+- [Containers and Kubernetes](/operations/containers/): the seccomp
+  profile, `/proc`, memory and grace periods.
+- [Images](/operations/images/): adding tools to the sandbox, and release
+  tags.

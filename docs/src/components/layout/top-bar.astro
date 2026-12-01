@@ -1,0 +1,81 @@
+---
+import { withBase } from "../../lib/base";
+import { REPO } from "../../lib/site";
+import { TABS } from "../../lib/tabs";
+import Svg from "../svg.astro";
+import Brand from "./brand.astro";
+import ThemeToggle from "./theme-toggle.astro";
+
+interface Props {
+  tabId?: string;
+}
+
+const { tabId } = Astro.props;
+---
+
+<header
+  class="sticky top-0 z-40 h-12 flex items-center gap-1 lg:gap-5 px-2 lg:px-5 border-b border-line bg-page/95 backdrop-blur"
+  data-topbar
+  transition:persist="topbar"
+>
+  <button
+    type="button"
+    class="lg:hidden w-9 h-9 rounded-[4px] flex items-center justify-center text-body hover:bg-hover"
+    aria-label="Menu"
+    data-drawer-open
+  >
+    <Svg name="menu" size={18} />
+  </button>
+  <Brand />
+  <nav class="hidden lg:flex self-stretch items-stretch gap-0.5 min-w-0 overflow-x-auto no-scrollbar" aria-label="Sections">
+    {
+      TABS.map((tab) => (
+        <a
+          href={withBase(`/${tab.id}/`)}
+          class="tab-link relative px-2.5 flex items-center whitespace-nowrap font-mono text-[12.5px] text-sub hover:text-strong"
+          data-tab-link={tab.id}
+          aria-current={tab.id === tabId ? "page" : undefined}
+        >
+          {tab.label}
+        </a>
+      ))
+    }
+  </nav>
+  <span class="flex-1"></span>
+  <button
+    type="button"
+    class="h-9 w-9 lg:h-8 lg:w-[220px] lg:px-2.5 rounded-[4px] lg:border border-line-sub flex items-center justify-center lg:justify-start gap-2 text-[13px] text-faint hover:border-line-strong shrink-0"
+    aria-label="Search docs"
+    data-search-open
+  >
+    <Svg name="search" size={15} class="text-body lg:text-faint" />
+    <span class="hidden lg:block flex-1 text-left truncate">Search docs…</span>
+    <span class="hidden lg:flex kbd" data-mod-key>⌘K</span>
+  </button>
+  <a
+    href={REPO}
+    class="hidden sm:flex h-8 px-2.5 items-center rounded-[4px] font-mono text-[12.5px] text-sub hover:text-strong hover:bg-hover"
+    data-plain>GitHub</a
+  >
+  <ThemeToggle />
+</header>
+
+<style is:global>
+  .tab-link::after {
+    content: "";
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: -1px;
+    height: 2px;
+    background: var(--brand);
+    transform: scaleX(0);
+    transition: transform 0.18s var(--ease-out-expo);
+  }
+  .tab-link[aria-current="page"] {
+    color: var(--text-strong);
+  }
+  .tab-link[aria-current="page"]::after {
+    transform: none;
+  }
+</style>

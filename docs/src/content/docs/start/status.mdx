@@ -1,0 +1,100 @@
+---
+title: Status
+description: What den has, as an open-source harness, and what it does not have yet.
+group: Start here
+groupOrder: 1
+order: 4
+related: [/eval/runs/]
+---
+
+den is early. It runs on Linux only, since the sandbox is bubblewrap.
+Checked means built and tested.
+
+## Loop
+
+- [x] One call per turn, stateless runtime, workspace per conversation
+- [x] Pause, stop, steer; deadline; loop check
+- [x] A tool call cut at the output limit comes back to the model as a failed call, not a failed turn
+- [x] Keepalive on the SSE stream through long reasoning
+- [ ] Approval in two modes: a request the turn goes on past, or a pause the turn resumes from once approved
+- [ ] Hooks for the caller's guardrails: on input, tool results and the answer
+
+## Context
+
+- [x] Append-only history, for the prompt cache
+- [x] Long output saved to a file, head and tail shown
+- [ ] Compaction (a summary) when the context is nearly full, instead of ending the turn
+- [ ] Memory: what an agent keeps across conversations
+- [ ] Images: in user messages and in tool results, released once seen
+- [ ] Workspace per branch: a snapshot per turn, so the caller can fork a conversation
+
+## Tools
+
+- [x] Tool sources as commands; input and output checked by the broker
+- [x] The caller's tools sent with the turn and run by the caller; a Go client that registers each tool with its handler
+- [x] `[approval]` tools: the label, for a caller that holds changes for a person
+- [ ] Untrusted sources: descriptions and results marked as data
+- [ ] Large catalogues: a capped list in the prompt, the rest behind `help` or search
+- [x] Skills: Agent Skills by digest, fetched from a URL or uploaded, mounted at `/skills`, listed in the prompt
+- [ ] Skill dependencies: an environment per digest from the bundle's manifest
+
+## Security
+
+- [x] No secrets and no network in the sandbox; package proxy with a cooldown
+- [ ] Secrets as placeholders, swapped by an egress proxy bound to a host
+- [x] A command's saved output capped at 64MB; what a background process prints after its command ends is dropped
+- [ ] A disk quota for the workspace and `/tmp` during a turn (the size limit is checked only when the workspace is saved)
+
+## Operations
+
+- [ ] Per-call attribution (user, org, department) sent to the gateway
+- [ ] Usage and cost per tool call
+
+## Eval
+
+- [x] Real-model scenarios with pass rates per model
+- [x] Runs recorded with an id, numbers in one place ([Runs](/eval/runs/))
+- [x] Regression and capability tiers; every scenario's reference and wrong solution played in CI
+- [x] A run's records committed, and two runs compared cell by cell
+- [ ] Run after every change to what the model reads (a rule in CONTRIBUTING.md, not enforced)
+- [ ] Checks that accept every correct wording
+
+## How it was tested
+
+The checked items were tested with `go test -race ./...`, the eval, the
+image end to end with an S3 store and a real model, a compose stack (a turn
+through a model gateway that installed an npm package through the package
+proxy, then a second turn on a recreated container), and a k3s cluster (a
+turn that installed npm and PyPI packages through the package proxy). By
+part:
+
+- **the loop**: every stop reason, the loop check, redaction, saving long
+  output
+- **the history**: `context` on user messages, the append-only view and its
+  golden file
+- **the sandbox**: bash with state between calls, write, edit, timeouts,
+  background processes, loopback forwards, close, cgroup limits
+- **the workspace store** against Garage: local cache by ETag, download on
+  another pod, expiry, size cap, safe pack and unpack
+- **tool sources**: `agent-tool` under each source's name, the broker
+  (input and output checked, each call handed to the caller as a `call`
+  event and answered by a POST, a timeout the model reads), the client
+  (tools from Go types, calls run concurrently, panics and errors returned
+  to the model), the `<tools>` section
+- **skills**: the store (bundles fetched from the turn's URL at an allowed
+  origin with no redirects, or uploaded, hash and `SKILL.md` checked, kept
+  per digest, pruned, and capped in total with the least recently used
+  removed and skills in use spared, size and unpacking capped), the
+  `missing_skills` refusal and the client's upload and retry, a skill that names another left out and
+  reported, the mount at `/skills`, the catalog and its cap,
+  `den-requires`, stable bundle digests, and the skill scenarios of the
+  eval
+- **the runtime**: the API (AgentCore's HTTP contract: `/invocations` with
+  200 refusals and codes, `/ping` busy while a turn runs, the session
+  header from the client), SSE, the lock, slots, the deadline, the
+  workspace and sandbox started alongside the first model call, egress to
+  the package proxy (npm, PyPI and Go installs), the model and key per
+  turn, the harness section
+- **the eval**: the schema and error scenarios through the loop, the
+  sandbox scenarios through the runtime, the edit scenarios in two arms.
+  Every run's numbers are in [Runs](/eval/runs/).

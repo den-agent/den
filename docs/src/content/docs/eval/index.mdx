@@ -1,0 +1,95 @@
+---
+title: How den is measured
+description: Why den is measured with real models, the two suites, and the path a change takes from idea to merge.
+group: The eval
+groupOrder: 2
+order: 1
+related: [/eval/scenarios/, /eval/running/, /eval/experiments/]
+---
+
+den is measured with real models, because what it changes is what a model
+reads: the harness section, tool results, error text. A unit test can say
+that den printed `accepted, not finished yet`; only a model can say whether
+that stopped it from reporting a queued change as done.
+
+## Two suites
+
+- **The harness suite** (`eval/` in the repository) measures den: does a
+  model read what den shows it the way den means it. Its fixtures are
+  neutral (a shop API with fake data); nothing in it belongs to a product.
+- **A product's suite** lives in the product's repository and runs turns
+  through `POST /invocations`, with the product's real tools against a test
+  deployment. It measures the product, and it is the held-out check for
+  den: a harness change tuned on den's suite should not get worse there.
+
+A harness change is evaluated as the harness and the model together, so a
+comparison holds the model, the scenarios and the infrastructure fixed and
+changes only the harness.
+
+## Which changes need an experiment
+
+A pull request needs an experiment when it changes what the model reads or
+what its calls do:
+
+- the harness section, a tool's description, its input schema or the lines
+  that list it,
+- a tool result, a message, an error's text or a note the model sees,
+- which tools a turn offers,
+- how the loop treats a call: retries, limits, what ends a turn.
+
+The golden files hold what the model reads: `agent/testdata/` a history,
+`server/testdata/` the whole system prompt. A diff there is the sign that a
+pull request needs an experiment. Everything else (a bug fix that leaves
+the model's view alone, the server, the sandbox, the deployment, refactors,
+docs) needs only the tests.
+
+## From idea to merge
+
+```mermaid title="An experiment's path"
+flowchart TD
+  idea["A failure seen in a transcript"] --> scen{"A scenario<br/>covers it?"}
+  scen -- no --> add["Add one: reference and wrong<br/>solution, both proven in CI"]
+  add --> before
+  scen -- yes --> before["Run before the change:<br/>capability tier, 5 trials,<br/>one Claude and one GPT model"]
+  before --> readme["Open docs/experiments/NNNN-…/<br/>README with Status: proposed"]
+  readme --> change["Make the change"]
+  change --> after["Run after, same models,<br/>same scenarios"]
+  after --> reg["Whole regression tier<br/>on one cheap model"]
+  reg --> compare["-compare before,after"]
+  compare --> read["Read the failures<br/>in the transcripts"]
+  read --> decide{Decision}
+  decide -- accepted --> merge["Merge with the experiment's folder"]
+  decide -- rejected --> keep["Keep the folder anyway:<br/>the next person finds it"]
+```
+
+1. **Open the experiment** with the next number and a README:
+   `Status: proposed`, why (with the runs or transcripts that show the
+   problem), the change, the risks.
+2. **Run before and after** on at least one Claude and one GPT model, at
+   the capability tier's five trials. Then run the whole regression tier on
+   one cheap model.
+3. **Record both runs**: the rows and reports in `results.md`, the records
+   in `runs/`, and `-compare <before>,<after>`.
+4. **Read the failures** and write down what they were. A number is not
+   evidence until the failures behind it are understood.
+5. **Write the Decision** and set the status. A rejected experiment is
+   kept.
+
+Without access to models, open the pull request with the README, the
+Results section as `Not measured.` and the plan; a maintainer runs it.
+
+## What does not go in den
+
+- **Code for one model.** No branch, fork, per-model setting or `if` on the
+  model's name. A change that helps one family is made for all, and the
+  eval shows it hurts none.
+- **One product's behaviour.** A product shapes its agent with its
+  instructions, its sources and its skills, through the turn API. den's
+  eval fixtures are neutral for the same reason.
+
+## Records
+
+Every experiment, with its runs and decision, is under
+[Experiments](/eval/experiments/), and every run's id with its experiment
+in [Runs](/eval/runs/). Numbers are written once, in the `results.md` of
+the experiment a run tested; everything else cites the run id.

@@ -1,0 +1,31 @@
+---
+import { inline } from "../../lib/inline";
+
+type Tone = "brand" | "accent" | "info" | "feature" | "warning" | "danger" | "neutral";
+
+interface Props {
+  items: { name: string; desc: string; tone?: Tone }[];
+}
+
+const DOT: Record<Tone, string> = {
+  brand: "var(--brand)",
+  accent: "var(--accent)",
+  info: "var(--info)",
+  feature: "var(--feature)",
+  warning: "var(--warning)",
+  danger: "var(--danger)",
+  neutral: "var(--text-soft)",
+};
+const { items } = Astro.props;
+---
+
+<div class="statuses">
+  {
+    items.map((s) => (
+      <div class="status" style={`--dot:${DOT[s.tone ?? "neutral"]}`}>
+        <span class="status-name">{s.name}</span>
+        <p class="status-desc" set:html={inline(s.desc)} />
+      </div>
+    ))
+  }
+</div>

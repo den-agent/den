@@ -1,0 +1,9 @@
+---
+import { withBase } from "../../lib/base";
+import { SITE_NAME, SITE_TITLE } from "../../lib/site";
+---
+
+<a href={withBase("/")} class="flex items-center gap-2 shrink-0" aria-label={SITE_TITLE} data-plain>
+  <img src={withBase("/favicon.svg")} alt="" width="22" height="22" class="w-[22px] h-[22px]" />
+  <span class="font-mono text-[15px] font-semibold text-strong whitespace-nowrap">{SITE_NAME}<span class="text-faint font-normal">/docs</span></span>
+</a>

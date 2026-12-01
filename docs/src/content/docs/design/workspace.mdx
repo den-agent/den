@@ -1,0 +1,84 @@
+---
+title: Workspace
+description: The one thing that lasts between turns, how it is restored and saved, and when it goes away.
+group: The model's computer
+groupOrder: 4
+order: 2
+related: [/design/sandbox/, /operations/]
+---
+
+Each conversation has one workspace, mounted read-write at `/workspace`.
+What the model leaves there is still there on the next turn. Between turns
+it is a single `tar.zst` object in an S3 bucket; during a turn it is a
+directory on the runtime's local disk.
+
+## Restoring it
+
+```mermaid title="Open: which copy a turn starts from"
+flowchart TD
+  open([Turn starts]) --> stat["HEAD the object<br/>&lt;conversation&gt;.tar.zst"]
+  stat --> exists{Object exists?}
+  exists -- "no: new, or expired" --> empty["Drop any local copy,<br/>start empty"]
+  exists -- yes --> etag{"Local copy's ETag file<br/>equals the object's ETag?"}
+  etag -- yes --> local["Use the local copy,<br/>download nothing"]
+  etag -- no --> dl["Download and unpack<br/>to a temp dir"]
+  dl --> swap["Replace the local copy"]
+  empty --> mark
+  local --> mark["Remove the ETag file,<br/>mark the copy in use"]
+  swap --> mark
+  mark --> run(["Sandbox starts<br/>(all of this alongside the first model call)"])
+```
+
+The ETag file is the trick that keeps this correct without a database. A
+local copy has one only while it is exactly the saved version: from a
+successful save until the next open, which removes it. So:
+
+- **The next turn on the same machine downloads nothing.** Its copy still
+  has the ETag file from the last save, and the object has not changed.
+- **A turn on another machine sees a different ETag** (or none) and
+  downloads the saved version.
+- **A turn whose save failed leaves a copy with no ETag file.** The next
+  open downloads the last saved version instead of trusting the changed,
+  unsaved copy.
+
+## Saving it
+
+After the sandbox is closed, the runtime packs the directory and streams it
+to the bucket, then writes the new ETag next to the local copy.
+
+```mermaid title="Save, after every turn"
+flowchart LR
+  closed([Sandbox closed]) --> pack["Pack as tar.zst,<br/>skipping caches"]
+  pack --> size{"File content<br/>over 1GB?"}
+  size -- yes --> fail["Not saved:<br/>workspace_error in the result,<br/>the last saved one stays"]
+  size -- no --> put["PUT the object<br/>(parts of 16MB)"]
+  put --> ok["Write the new ETag file"]
+  put -- error --> fail2["workspace_error,<br/>no ETag file"]
+```
+
+- **Caches stay local.** `/workspace/.cache` (package and build caches) is
+  never uploaded. It speeds up the next turn on the same machine and is
+  rebuilt anywhere else.
+- **The save has its own five-minute context**, so a turn that ran out of
+  time still keeps its work.
+- **The size limit is checked when saving.** A workspace over 1GB is not
+  saved, the result says so, and the last saved one stays. There is no
+  disk quota during the turn yet.
+- **Packing follows no symlink** and unpacking refuses paths that escape
+  the directory, so a workspace cannot write outside its own.
+
+## When it goes away
+
+A lifecycle rule on the bucket deletes a workspace no turn has saved for 7
+days. The deployment sets the rule; den never deletes a workspace itself.
+The harness tells the model so, so a missing old file reads as expired, not
+as a bug.
+
+Local copies that no turn has opened or saved for a day are pruned from the
+runtime's disk. That only costs a download.
+
+## What the caller does not get
+
+den has no API to read or write a workspace. It is the model's scratch
+space, not a file service: what the caller gets is the turn's messages,
+and anything the model sends through the caller's tools.

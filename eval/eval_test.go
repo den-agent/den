@@ -11,7 +11,8 @@
 //	  -timeout 240m -models claude-haiku-5-5,gpt-5.6-terra -out out/E-suite-r7
 //
 // writes results.jsonl, report.txt and each trial's transcript to -out.
-// How to write, run and compare: docs/eval.md.
+// How to write, run and compare: the docs site's Evaluation tab
+// (docs/src/content/docs/eval).
 package eval
 
 import (
@@ -54,7 +55,7 @@ var (
 	against  = flag.String("compare", "", "compare two runs instead of running: out/A,out/B (a directory or a .jsonl file each)")
 )
 
-// The tiers. See docs/eval.md.
+// The tiers. See docs/src/content/docs/eval/scenarios.mdx.
 const (
 	tierRegression = "regression"
 	tierCapability = "capability"

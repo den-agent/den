@@ -1,0 +1,111 @@
+/* Design tokens. `data-theme` on <html> always holds the resolved theme. */
+:root {
+  --sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-page: #ffffff;
+  --bg-nav: #f8fafc;
+  --bg-subtle: #f1f5f9;
+  --bg-hover: #eaeff5;
+  --bg-selected: #eef2ff;
+  --bg-raised: #ffffff;
+  --stroke-soft: #e2e8f0;
+  --stroke-sub: #cbd5e1;
+  --stroke-strong: #94a3b8;
+  --text-strong: #0f172a;
+  --text-body: #334155;
+  --text-sub: #475569;
+  --text-soft: #5b6779;
+  --brand: #4338ca;
+  --brand-soft: #eef2ff;
+  --brand-line: #c7d2fe;
+  --brand-text: #3730a3;
+  --on-brand: #ffffff;
+  --link: #4338ca;
+  --link-line: rgba(67, 56, 202, 0.35);
+  --accent: #b45309;
+  --accent-soft: #fffbeb;
+  --accent-line: #fcd34d;
+  --info: #0369a1;
+  --info-soft: #f0f9ff;
+  --info-line: #bae6fd;
+  --warning: #c2410c;
+  --warning-soft: #fff7ed;
+  --warning-line: #fdba74;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+  --danger-line: #fca5a5;
+  --feature: #6d28d9;
+  --feature-soft: #f5f3ff;
+  --feature-line: #ddd6fe;
+  --inverse-bg: #0f172a;
+  --inverse-fg: #f8fafc;
+  --mark-bg: rgba(67, 56, 202, 0.14);
+  --scrim: rgba(15, 23, 42, 0.35);
+  --shadow-pop: 0 16px 48px -12px rgba(15, 23, 42, 0.28);
+  --code-bg: #f8fafc;
+  /* Mermaid needs plain hex: it mixes these colours itself (src/scripts/mermaid.ts). */
+  --diagram-node: #ffffff;
+  --diagram-store: #eef2ff;
+  --diagram-line: #818cf8;
+  --diagram-edge: #64748b;
+  --diagram-text: #0f172a;
+  --diagram-note: #fffbeb;
+  --diagram-note-line: #f59e0b;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-page: #0e111b;
+  --bg-nav: #111522;
+  --bg-subtle: #161b2b;
+  --bg-hover: #1c2235;
+  --bg-selected: #1f2546;
+  --bg-raised: #161b2b;
+  --stroke-soft: #232a3f;
+  --stroke-sub: #313a55;
+  --stroke-strong: #4b5576;
+  --text-strong: #e7eaf3;
+  --text-body: #c4c9d9;
+  --text-sub: #a1a8bf;
+  --text-soft: #8890a8;
+  --brand: #a5b4fc;
+  --brand-soft: rgba(165, 180, 252, 0.12);
+  --brand-line: #3a4380;
+  --brand-text: #c7d2fe;
+  --on-brand: #1e1b4b;
+  --link: #a5b4fc;
+  --link-line: rgba(165, 180, 252, 0.4);
+  --accent: #fbbf24;
+  --accent-soft: rgba(251, 191, 36, 0.09);
+  --accent-line: #6b5414;
+  --info: #7dd3fc;
+  --info-soft: rgba(125, 211, 252, 0.09);
+  --info-line: #1f4a63;
+  --warning: #fb923c;
+  --warning-soft: rgba(251, 146, 60, 0.09);
+  --warning-line: #6a3a17;
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.09);
+  --danger-line: #6b2626;
+  --feature: #c4b5fd;
+  --feature-soft: rgba(196, 181, 253, 0.1);
+  --feature-line: #463a78;
+  --inverse-bg: #e7eaf3;
+  --inverse-fg: #0e111b;
+  --mark-bg: rgba(165, 180, 252, 0.22);
+  --scrim: rgba(0, 0, 0, 0.55);
+  --shadow-pop: 0 16px 48px -12px rgba(0, 0, 0, 0.7);
+  --code-bg: #111522;
+  --diagram-node: #161b2b;
+  --diagram-store: #1f2546;
+  --diagram-line: #5b67b8;
+  --diagram-edge: #8890a8;
+  --diagram-text: #e7eaf3;
+  --diagram-note: #2a2412;
+  --diagram-note-line: #a07a1c;
+}

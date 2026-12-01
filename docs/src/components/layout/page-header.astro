@@ -1,0 +1,30 @@
+---
+import { withBase } from "../../lib/base";
+import type { Page } from "../../lib/pages";
+
+interface Props {
+  page: Page;
+}
+
+const { page } = Astro.props;
+const isLanding = page.slug === "";
+const showGroup = !isLanding && page.group !== page.tab.label;
+---
+
+<header class="page-header">
+  <div class="flex flex-wrap items-center gap-1.5 font-mono text-[12px] text-faint" data-pagefind-ignore>
+    <a href={withBase(`/${page.tab.id}/`)} class="hover:text-strong">{page.tab.label}</a>
+    {
+      showGroup && (
+        <>
+          <span aria-hidden="true">/</span>
+          <span>{page.group}</span>
+        </>
+      )
+    }
+  </div>
+  <h1 class="mt-2 text-[28px] leading-[36px] md:text-[34px] md:leading-[42px] font-semibold tracking-[-0.02em] text-strong" data-pagefind-meta="title">
+    {page.title}
+  </h1>
+  <p class="mt-2 text-[16px] leading-[26px] md:text-[17px] md:leading-[28px] text-sub">{page.description}</p>
+</header>

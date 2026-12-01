@@ -1,0 +1,17 @@
+---
+interface Props {
+  title: string;
+}
+
+const { title } = Astro.props;
+---
+
+<li class="step" data-step>
+  <button type="button" class="step-marker" data-step-marker aria-pressed="false">
+    <span class="step-num" aria-hidden="true"></span>
+  </button>
+  <div class="step-body">
+    <p class="step-title">{title}</p>
+    <div class="step-content"><slot /></div>
+  </div>
+</li>

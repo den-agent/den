@@ -1,0 +1,174 @@
+---
+title: Turns
+description: The turn invocation, the events on its stream, and the result at the end.
+group: Endpoints
+groupOrder: 2
+order: 1
+related: [/design/turn/, /api/calls/, /api/go-client/]
+---
+
+Starts a turn and streams it. One request per turn: the caller sends the
+whole conversation every time, and den returns only what the turn added.
+
+```sh
+curl -N http://localhost:8080/invocations \
+  -H "Authorization: Bearer $AGENT_KEY" \
+  -H "Content-Type: application/json" \
+  -H "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id: c-1" \
+  -d '{"turn": {
+    "conversation_id": "c-1",
+    "turn_id": "t-1",
+    "instructions": "You help the support team.",
+    "history": [{"role": "user", "content": "How many orders are still open?"}]
+  }}'
+```
+
+## Request
+
+`POST /invocations` with `{"turn": {...}}`:
+
+```json
+{"turn": {
+  "conversation_id": "c-123",
+  "turn_id": "t-9",
+  "instructions": "You are the store's support assistant. ...",
+  "history": [
+    {"role": "user", "context": "now: 2026-11-27 10:00\nstaff: Lan", "content": "Cancel order o-17"}
+  ],
+  "sources": [{"name": "shop", "tools": [
+    {"name": "listOrders", "summary": "List orders, newest first.", "inputSchema": {}, "outputSchema": {}},
+    {"name": "cancelOrder", "summary": "Cancel an order.", "approval": true, "inputSchema": {}}
+  ]}],
+  "skills": [{"name": "docx", "digest": "sha256:9f2c…", "url": "https://skills.s3.example.com/9f2c…?X-Amz-Signature=…"}],
+  "model": "console-agent",
+  "model_key": "sk-user-…",
+  "deadline": "2026-11-27T10:30:00+07:00"
+}}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `conversation_id` | yes | 1 to 128 letters, digits, `_` or `-`. Names the workspace and the lock. |
+| `turn_id` | no | The caller's id for the turn. Controls and call results must name it, so they never reach the next turn. |
+| `instructions` | yes | The caller's part of the system prompt, first in it. |
+| `history` | yes | Every stored message. Must end with a `user` message, or with `tool` results to resume a paused or stopped turn. |
+| `sources` | no | The turn's tool sources. Send only the tools this turn may use. See [Tool sources and calls](/design/tool-calls/). |
+| `skills` | no | Skills by name and digest, each with an optional `url`. See [Skills](/design/skills/). |
+| `model` | no | The model's name at the gateway. Empty means the runtime's default. |
+| `model_key` | no | The gateway key for this turn, so a per-user budget applies. Empty means the runtime's own. |
+| `deadline` | no | When the turn must end. Capped at the runtime's longest, 30 minutes by default. |
+
+### Messages
+
+| Field | Role | Meaning |
+|---|---|---|
+| `role` | all | `user`, `assistant` or `tool` |
+| `content` | all | the text |
+| `context` | user | facts about this message (time, user, record), rendered in a `<context>` block before it |
+| `reasoning` | assistant | the model's thinking, as the turn returned it |
+| `tool_calls` | assistant | `[{id, name, input}]`, `input` a JSON object as a string |
+| `tool_call_id`, `is_error` | tool | the call this answers, and whether it failed |
+
+Store the messages exactly as den returns them and send them back
+unchanged. den never rewrites old messages, which is what keeps the
+provider's prompt cache working.
+
+### A tool
+
+A tool has MCP's shape:
+
+| Field | Meaning |
+|---|---|
+| `name` | letters, digits, `_`, `.` and `-`; starts with a letter; not `help` |
+| `summary` | one line, shown in the tool list |
+| `description` | more text, shown by `<source> help <tool>` |
+| `inputSchema` | JSON Schema of the input, an object |
+| `outputSchema` | JSON Schema of the result; omit when it returns nothing |
+| `approval` | `true` for a change the caller holds for a person |
+
+## Refusals
+
+Before the stream starts, a turn can be refused with a JSON body and
+status 200 (see [Refusals](/api/#refusals)):
+
+| Code | When | What to do |
+|---|---|---|
+| `bad_request` | a field is wrong, a source or skill is malformed, a skill's URL is not at an allowed origin, the skills catalog is over its budget | fix the request |
+| `busy` | a turn is already running in this conversation | wait for it, or stop it |
+| `missing_skills` | a skill the runtime lacks and could not fetch; `missing_skills` lists the digests | upload them (see [Skill bundles](/api/skills/)), send the turn again |
+| `unavailable` | the runtime is full, or shutting down | retry, on another replica if there is one |
+
+## The stream
+
+Otherwise the body is a server-sent event stream (`text/event-stream`). Each event is named by its
+type, and its data is one JSON object:
+
+```text
+event: text
+data: {"type":"text","delta":"Let me check"}
+
+event: tool_call
+data: {"type":"tool_call","tool_call_id":"tc_1","tool":"bash","input":"{\"command\":\"shop listOrders status=open | jq '.items | length'\"}"}
+
+event: call
+data: {"id":"call-1","source":"shop","tool":"listOrders","input":{"status":"open"}}
+
+event: tool_result
+data: {"type":"tool_result","tool_call_id":"tc_1","tool":"bash","output":"42\n[exit code 0]"}
+
+event: step
+data: {"type":"step","messages":[{"role":"assistant","tool_calls":[…]},{"role":"tool","tool_call_id":"tc_1","content":"42\n[exit code 0]"}]}
+
+: keepalive
+
+event: result
+data: {"messages":[…],"usage":{"input_tokens":5120,"cached_tokens":4096,"output_tokens":210},"stop":"done"}
+```
+
+| Event | Data |
+|---|---|
+| `text`, `reasoning` | `delta`: a piece of the reply or the thinking, to show as it comes |
+| `tool_call` | the model called `bash`, `write` or `edit`: `tool_call_id`, `tool`, `input` |
+| `call` | the model called one of the turn's tools: run it, post its result (see [Calls](/api/calls/)) |
+| `tool_result` | `output` as the model reads it, `is_error`, `err` with extra detail for logs |
+| `step` | `messages`: what this step added. Store them now. |
+| `step_failed` | `err`: the model call failed; drop the text and reasoning since the last step |
+| `result` | the turn's result, always last |
+
+A line starting with `:` is a keepalive comment, sent every 15 seconds.
+
+## Result
+
+```json
+{
+  "messages": [],
+  "usage": {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0},
+  "stop": "done",
+  "error": "",
+  "workspace_error": "",
+  "skill_errors": {}
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `messages` | Everything the turn added, the same messages as the `step` events. Store them even when `error` is set. |
+| `usage` | Tokens over every model call. `input_tokens` includes `cached_tokens`. |
+| `stop` | Why the turn ended (below). |
+| `error` | A model call failed, or the workspace or sandbox did not start. |
+| `workspace_error` | The workspace was not saved; the last saved one stays. |
+| `skill_errors` | By skill name, why a skill was left out. |
+
+| `stop` | Meaning | Next |
+|---|---|---|
+| `done` | the model answered | wait for the user |
+| `length` | the output limit cut the answer (kept), or cut a tool call twice in a row | ask for less, or go on |
+| `deadline` | the deadline passed | resume, or tell the user |
+| `paused` | a pause control, or a runtime shutting down | resume: send the stored history again |
+| `stopped` | a stop control | wait for the user |
+| `cancelled` | the caller disconnected | |
+| `loop` | the same calls gave the same results three steps in a row | tell the user |
+| `context_full` | the history no longer fits the model's window | start a new conversation |
+| `budget` | the gateway said the budget is spent (402) | |
+
+Every stop leaves a valid history the next turn can continue from.

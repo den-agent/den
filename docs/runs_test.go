@@ -54,7 +54,8 @@ func TestRuns(t *testing.T) {
 		}
 	}
 	// Every run id cited anywhere in the docs must exist.
-	for _, file := range append(glob(t, "experiments/*/*.md"), "../ARCHITECTURE.md", "../README.md", "checklist.md", "deploy.md", "eval.md", "../CONTRIBUTING.md", "../examples/shopnexus.md") {
+	pages := append(glob(t, "src/content/docs/*/*.mdx"), glob(t, "src/content/docs/*.mdx")...)
+	for _, file := range append(append(glob(t, "experiments/*/*.md"), pages...), "../README.md", "../CONTRIBUTING.md") {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			continue

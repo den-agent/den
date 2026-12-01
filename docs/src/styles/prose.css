@@ -1,0 +1,174 @@
+/* Reading styles for page bodies. */
+.prose {
+  font-size: 16px;
+  line-height: 27px;
+  color: var(--text-body);
+}
+.prose > :first-child {
+  margin-top: 0;
+}
+.prose :where(p) {
+  margin-top: 14px;
+}
+.prose :where(h2) {
+  margin-top: 44px;
+  padding-top: 20px;
+  border-top: 1px solid var(--stroke-soft);
+  font-size: 22px;
+  line-height: 30px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-strong);
+}
+.prose :where(h3) {
+  margin-top: 30px;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.prose :where(h4) {
+  margin-top: 22px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.prose :where(h2, h3) + :where(p, ul, ol) {
+  margin-top: 10px;
+}
+.prose .heading {
+  position: relative;
+  scroll-margin-top: 72px;
+}
+.prose .heading-anchor {
+  margin-left: 8px;
+  font-family: var(--mono);
+  font-weight: 400;
+  color: var(--text-soft);
+  opacity: 0;
+  text-decoration: none;
+  transition:
+    opacity 0.15s,
+    color 0.15s;
+}
+.prose .heading:hover .heading-anchor,
+.prose .heading-anchor:focus-visible {
+  opacity: 1;
+}
+.prose .heading-anchor:hover {
+  color: var(--brand);
+}
+.prose :where(strong) {
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.prose :where(ul, ol) {
+  margin-top: 12px;
+  padding-left: 22px;
+}
+.prose :where(ul) {
+  list-style: square;
+}
+.prose :where(ol) {
+  list-style: decimal;
+}
+.prose :where(li) {
+  margin-top: 6px;
+  padding-left: 2px;
+}
+.prose :where(li)::marker {
+  color: var(--stroke-strong);
+}
+.prose :where(ol > li)::marker {
+  font-family: var(--mono);
+  font-size: 0.875em;
+  color: var(--text-soft);
+}
+.prose :where(ul ul, ol ol, ul ol, ol ul) {
+  margin-top: 6px;
+}
+.prose :where(hr) {
+  margin: 40px 0;
+  border-color: var(--stroke-soft);
+}
+.prose :where(blockquote) {
+  margin-top: 16px;
+  padding-left: 14px;
+  border-left: 2px solid var(--stroke-sub);
+  color: var(--text-sub);
+}
+.prose :where(:not(pre) > code) {
+  font-family: var(--mono);
+  font-size: 0.875em;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--bg-subtle);
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+.prose :where(img) {
+  margin-top: 20px;
+  border-radius: 4px;
+  border: 1px solid var(--stroke-soft);
+}
+
+/* Tables: hairline frame, mono header, scroll on narrow screens. */
+.prose :where(.table-wrap) {
+  margin-top: 20px;
+  overflow-x: auto;
+  border: 1px solid var(--stroke-soft);
+  border-radius: 4px;
+  scrollbar-width: thin;
+}
+.prose :where(table) {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 14px;
+  line-height: 22px;
+}
+.prose :where(thead th) {
+  background: var(--bg-nav);
+  color: var(--text-sub);
+  font-family: var(--mono);
+  font-weight: 500;
+  text-align: left;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.prose :where(th, td) {
+  padding: 8px 12px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--stroke-soft);
+}
+.prose :where(tbody tr:last-child td) {
+  border-bottom: 0;
+}
+.prose :where(tbody tr:hover td) {
+  background: var(--bg-nav);
+}
+.prose :where(td) {
+  min-width: 112px;
+}
+.prose :where(td:first-child) {
+  min-width: 0;
+  white-space: nowrap;
+}
+/* Code in a cell keeps its line; a wide table scrolls instead. */
+.prose :where(td code) {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+@media (max-width: 640px) {
+  .prose {
+    font-size: 15.5px;
+    line-height: 26px;
+  }
+  .prose :where(h2) {
+    margin-top: 36px;
+    font-size: 20px;
+    line-height: 28px;
+  }
+}

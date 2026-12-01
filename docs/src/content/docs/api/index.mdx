@@ -1,0 +1,106 @@
+---
+title: API overview
+description: den's HTTP API in one page, one endpoint for everything, the key, the session header and the refusals.
+group: Overview
+groupOrder: 1
+order: 1
+related: [/api/turns/, /api/go-client/]
+---
+
+den speaks the HTTP contract of Amazon Bedrock AgentCore Runtime: one
+`POST /invocations` for everything, and `GET /ping`, on port 8080. The same
+image then runs in a cluster, where callers reach it directly, or as an
+AgentCore runtime, where every session is a microVM of its own.
+
+| Request | Body | Answer |
+|---|---|---|
+| `POST /invocations` | `{"turn": {...}}` | an SSE stream, see [Turns](/api/turns/) |
+| `POST /invocations` | `{"call_result": {...}}` | `{}`, see [Calls](/api/calls/) |
+| `POST /invocations` | `{"control": {...}}` | `{}`, see [Controls](/api/controls/) |
+| `POST /invocations` | a skill's bundle, `Content-Type: application/zstd` | `{"digest": "sha256:…"}`, see [Skill bundles](/api/skills/) |
+| `GET /ping` | | `{"status": "Healthy"}`, or `"HealthyBusy"` while a turn runs |
+| `GET /healthz` | | `ok`, for a cluster's probes |
+
+A JSON invocation sets exactly one of `turn`, `control` and `call_result`.
+
+## Headers
+
+| Header | Value |
+|---|---|
+| `Authorization` | `Bearer <AGENT_KEY>` in a cluster. On AgentCore, AgentCore checks the caller and the runtime's key is empty. |
+| `X-Amzn-Bedrock-AgentCore-Runtime-Session-Id` | the conversation's id, on every request. AgentCore sends all requests of a session to the same microVM, so a turn's controls, call results and missing bundles reach the runtime that runs it. A runtime in a cluster ignores it. |
+
+A conversation id is 1 to 128 letters, digits, `_` and `-`. On AgentCore a
+session id must be at least 33 characters, so there it is 33 to 128.
+
+## Refusals
+
+A refusal is JSON with a code, sent with status **200**:
+
+```json
+{"error": "a turn is already running in this conversation", "code": "busy"}
+```
+
+AgentCore replaces any 4xx or 5xx from the runtime with an error of its
+own, and the code would be lost. Only a bad key gets another status
+(`401`, code `unauthorized`).
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `bad_request` | the request is wrong; `error` says how | fix it |
+| `unauthorized` | bad key, status 401 | |
+| `busy` | the conversation already has a turn running | wait for it, or stop it |
+| `unavailable` | the runtime is full or shutting down | retry, elsewhere if you can |
+| `missing_skills` | the turn names bundles the runtime lacks; `missing_skills` lists them | upload them, send the turn again |
+| `no_turn` | the turn a control or call result names is not running, or is ending | |
+| `no_call` | the call is not waiting: it timed out, or already has a result | |
+| `too_large` | a bundle over the runtime's limit | |
+| `cache_full` | no room for a bundle: the skills in the cache are in use | retry later |
+
+A turn's answer is either a refusal (`Content-Type: application/json`) or a
+stream (`text/event-stream`); the content type tells them apart.
+
+## One turn on the wire
+
+```mermaid title="Every request and event of a turn with one tool call"
+sequenceDiagram
+  participant C as Caller
+  participant D as den
+  C->>D: POST /invocations {"turn": ...}
+  D-->>C: 200 text/event-stream
+  D-->>C: event: text / reasoning (deltas)
+  D-->>C: event: tool_call (bash)
+  D-->>C: event: call {id: call-1, source, tool, input}
+  C->>D: POST /invocations {"call_result": {call_id: call-1, ...}}
+  D-->>C: {}
+  D-->>C: event: tool_result
+  D-->>C: event: step {messages}
+  opt the user types while it runs
+    C->>D: POST /invocations {"control": {action: steer, ...}}
+    D-->>C: {}
+  end
+  D-->>C: event: text (the answer)
+  D-->>C: event: step {messages}
+  D-->>C: event: result {messages, usage, stop}
+```
+
+## Why it is shaped this way
+
+- **The caller sends, den never calls.** den needs no address, route or
+  credential for the caller. Results and controls come back as requests of
+  their own, which any of the caller's replicas can send.
+- **Plain SSE plus POSTs.** That passes through every proxy and load
+  balancer, AgentCore included. A WebSocket or a callback would not, or
+  would need den to reach the caller.
+- **One contract for a cluster and for AgentCore.** A microVM per session
+  starts empty and lives only while the session does; the same API serves
+  both, and `/ping` answers `HealthyBusy` during a turn so AgentCore keeps
+  the session alive.
+- **The whole history every time.** den keeps no turn state, so any runtime
+  can serve any turn, a runtime can restart between turns, and a paused
+  turn resumes anywhere.
+- **Ids from the caller.** `conversation_id` and `turn_id` are the caller's,
+  so a control or a result can never reach the wrong turn.
+
+For Go there is a [client](/api/go-client/) that does all of this,
+including running the calls and uploading missing skills.

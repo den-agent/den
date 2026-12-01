@@ -1,0 +1,86 @@
+---
+title: Design at a glance
+description: The decisions behind den, and how its parts fit together.
+group: Overview
+groupOrder: 1
+order: 1
+related: [/design/turn/, /start/concepts/]
+---
+
+den runs one turn of an LLM agent per request, with a Linux sandbox as the
+model's computer. These pages are the design and the reasons for it. What
+is built is on [Status](/start/status/), and the measured changes in
+[Runs](/eval/runs/).
+
+## How it fits together
+
+```mermaid title="den's parts and everything they talk to"
+flowchart LR
+  caller["Caller's server<br/>history, tools, skills"]
+  subgraph runtime["den runtime (one process, many turns)"]
+    api["HTTP API<br/>POST /invocations, GET /ping"]
+    loop["Agent loop"]
+    broker["Broker<br/>one per turn"]
+    egress["Package egress"]
+    skillstore["Skill store<br/>local cache"]
+    wsstore["Workspace store<br/>local cache"]
+  end
+  subgraph sandbox["Sandbox, one per turn (no network)"]
+    tools["bash, write, edit"]
+    cmds["source commands<br/>(agent-tool)"]
+    fs["/workspace, /skills"]
+  end
+  gateway["Model gateway<br/>OpenAI-compatible"]
+  storage[("Object storage<br/>workspaces")]
+  proxy["package-proxy<br/>npm, PyPI, Go"]
+
+  caller -- "turn, call results,<br/>controls, skill uploads" --> api
+  api -- "SSE: events, calls, result" --> caller
+  api --> loop
+  loop --> gateway
+  loop -- "JSON lines to the supervisor" --> tools
+  cmds -- "tools.sock" --> broker
+  broker --> api
+  tools -- "packages.sock" --> egress --> proxy
+  wsstore <--> storage
+  wsstore --> fs
+  skillstore --> fs
+```
+
+- **The runtime** takes turns, runs the agent loop, calls the model, and
+  starts the sandbox. Many turns run at once in one process.
+- **The broker**, inside the runtime, passes on every tool call: it checks
+  the input, hands the call to the caller on the turn's stream, waits for
+  the result, and checks that.
+- **The sandbox** is the model's computer for one turn: the conversation's
+  workspace, the skills and the toolchain, with no way out except the
+  broker and the package mirror.
+- **The agent loop** is a library on its own: call the model, run the tools
+  it asks for, repeat. It knows nothing about the sandbox.
+
+## Decisions
+
+| Topic | Decision | Page |
+|---|---|---|
+| Who calls whom | The caller's server sends a turn to den and gets the events and the new messages back as a stream. den never calls the caller. | [A turn](/design/turn/) |
+| State | den keeps nothing between turns. The caller owns the history. The workspace is the only thing that lasts, one per conversation. | [Workspace](/design/workspace/) |
+| Model tools | `bash`, `write` and `edit`. Bash is the main tool, so the model can pipe; `write` and `edit` exist because with bash alone models wrote wrong files and reported them as done. | [Sandbox](/design/sandbox/) |
+| Caller's tools | Sent with each turn, already filtered to what this turn may use. Each source is a command in the sandbox. The caller runs every call, with its own rights, so den holds no credential. | [Tool calls](/design/tool-calls/) |
+| Sandbox | One per turn, with no network and no secrets, so background processes live until the turn ends. | [Sandbox](/design/sandbox/) |
+| Toolchain | den's image is a base. A product builds its own image from it and adds what its tasks need. | [Images](/operations/images/) |
+| Workspace | Saved between turns, kept 7 days after the last one, 1GB at most. | [Workspace](/design/workspace/) |
+| Skills | Agent Skills, unchanged. The caller sends them by digest; den mounts them read-only and lists them in the system prompt. | [Skills](/design/skills/) |
+| Changes | den never holds a change itself: a tool marked `[approval]` tells the model the caller holds it until a person approves. | [Approval](/design/tool-calls/#changes-that-need-a-person) |
+| Context | The history is never trimmed, so the prompt cache keeps working. A full context window ends the turn. | [What the model reads](/design/context/) |
+| Steps | No step limit. A deadline and a loop check stop a runaway turn. | [The agent loop](/design/agent-loop/) |
+| Errors | The model reads them word for word, with secrets removed. | [What the model reads](/design/context/) |
+| Models | One harness for every model: the same tools and the same text, no setting per model. A change that helps one model is made for all, and the eval checks it hurts none. | [Evaluation](/eval/) |
+
+## Reading order
+
+The **Flows** pages follow a turn in time: [the turn](/design/turn/),
+[the loop](/design/agent-loop/) inside it, [a tool call](/design/tool-calls/)
+inside a step, and [the skills](/design/skills/) a turn names. Then
+[what the model reads](/design/context/), and the model's computer:
+[sandbox](/design/sandbox/), [workspace](/design/workspace/),
+[network and secrets](/design/security/).

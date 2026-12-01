@@ -1,0 +1,79 @@
+---
+import MobileDrawer from "../components/layout/mobile-drawer.astro";
+import SiteFooter from "../components/layout/site-footer.astro";
+import BaseLayout from "../layouts/base-layout.astro";
+import { withBase } from "../lib/base";
+import { REPO, SITE_TITLE } from "../lib/site";
+import { TABS } from "../lib/tabs";
+
+const pitch = "Run an LLM agent in a Linux sandbox. Your APIs become commands it can pipe.";
+---
+
+<BaseLayout title={SITE_TITLE} description={pitch}>
+  <main id="main">
+    <section class="max-w-[1040px] mx-auto px-4 sm:px-8 pt-14 sm:pt-20 pb-12 grid gap-10 lg:grid-cols-[1fr_440px] lg:items-center">
+      <div>
+        <p class="font-mono text-[12.5px] text-faint">open-source LLM agent harness, in Go</p>
+        <h1 class="mt-3 font-mono text-[48px] leading-[52px] sm:text-[60px] sm:leading-[64px] font-semibold tracking-[-0.03em] text-strong">den</h1>
+        <p class="mt-4 max-w-[520px] text-[19px] leading-[30px] text-body">{pitch}</p>
+        <div class="mt-7 flex flex-wrap gap-2.5">
+          <a href={withBase("/start/")} class="btn btn-primary">Get started</a>
+          <a href={withBase("/design/")} class="btn">Design</a>
+          <a href={REPO} class="btn">GitHub</a>
+        </div>
+      </div>
+      <figure class="code-block home-shell" aria-label="A shell inside den's sandbox">
+        <div class="code-head"><span class="code-title">sandbox</span></div>
+        <pre><code><span class="text-faint">$</span> shop listOrders status=open | jq '.items | length'
+<span class="text-strong">42</span></code></pre>
+      </figure>
+    </section>
+    <section class="max-w-[1040px] mx-auto px-4 sm:px-8 pb-20">
+      <h2 class="font-mono text-[12px] uppercase tracking-[0.04em] text-faint">Documentation</h2>
+      <ul class="mt-3 border-t border-line">
+        {
+          TABS.map((tab) => (
+            <li class="border-b border-line">
+              <a href={withBase(`/${tab.id}/`)} class="home-row group">
+                <span class="font-mono text-[13.5px] font-medium text-strong group-hover:text-brand-text">{tab.label}</span>
+                <span class="text-[15px] leading-[24px] text-sub">{tab.blurb}</span>
+                <span class="hidden sm:block font-mono text-faint group-hover:text-brand-text" aria-hidden="true">→</span>
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+    <SiteFooter />
+  </main>
+  <MobileDrawer groups={[]} currentUrl="/" />
+</BaseLayout>
+
+<style is:global>
+  .home-shell {
+    margin: 0;
+  }
+  .home-shell pre {
+    padding: 16px 16px 18px;
+    font-size: 14px;
+    line-height: 24px;
+    color: var(--text-body);
+  }
+  .home-row {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 2px 24px;
+    padding: 14px 4px;
+    transition: background-color 0.15s;
+  }
+  .home-row:hover {
+    background: var(--bg-nav);
+  }
+  @media (min-width: 640px) {
+    .home-row {
+      grid-template-columns: 160px 1fr 20px;
+      align-items: baseline;
+      padding: 14px 8px;
+    }
+  }
+</style>

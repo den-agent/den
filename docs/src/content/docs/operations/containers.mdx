@@ -1,0 +1,134 @@
+---
+title: Containers and Kubernetes
+description: What bubblewrap needs from a container or a pod, and why each setting is there.
+group: Running den
+groupOrder: 2
+order: 2
+related: [/operations/, /design/sandbox/, /design/security/]
+---
+
+bubblewrap creates namespaces and mounts a fresh `/proc`. A container's
+defaults take both away, so the runtime's container needs two changes. Both
+were found by testing, with a non-root user running
+`bwrap --unshare-all --proc /proc`:
+
+| Container settings | Result |
+|---|---|
+| default seccomp profile | fails: no permission to create a namespace |
+| default profile plus `clone`, `clone3`, `unshare`, `mount`, `umount2`, `pivot_root`, `setns` | namespaces work, mounting a fresh `/proc` fails |
+| that profile, and an unmasked `/proc` | works |
+
+```mermaid title="Why each setting is needed"
+flowchart TD
+  bwrap["bwrap --unshare-all --proc /proc"] --> ns{"Create namespaces"}
+  ns -- "default seccomp blocks<br/>unshare, clone, mount, …" --> fix1["Seccomp profile:<br/>default + 7 calls"]
+  fix1 --> proc{"Mount a fresh /proc"}
+  proc -- "masked /proc paths<br/>(/proc/kcore, /proc/sys, …)<br/>make the kernel refuse" --> fix2["Unmasked /proc"]
+  fix2 --> ok["Sandbox gets its own /proc<br/>for its own PID namespace"]
+  proc -. "bind the pod's /proc instead?" .-> no["No: the sandbox would see every<br/>process and the runtime's environ"]
+```
+
+## Docker and compose
+
+```yaml
+services:
+  den:
+    image: ghcr.io/den-agent/harness:0.1.0
+    security_opt:
+      - seccomp=./seccomp/den.json   # Docker's default profile + the seven calls
+      - systempaths=unconfined       # an unmasked /proc
+    environment:
+      AGENT_KEY: ${AGENT_KEY}
+      MODEL_BASE_URL: http://gateway:8080/v1
+      S3_ENDPOINT: storage:3900
+      # ...
+```
+
+`sethostname` is not in the profile, so the sandbox keeps the container's
+hostname.
+
+## Kubernetes
+
+The pod needs the same two things, which Kubernetes expresses as:
+
+- **a `Localhost` seccomp profile**, installed on every node under
+  `/var/lib/kubelet/seccomp/`. A DaemonSet that copies the profile to each
+  node is the simplest way to keep it there.
+- **`procMount: Unmasked`**, which Kubernetes allows only together with
+  **`hostUsers: false`**. The user namespace is also what makes the wider
+  profile safe: root in the pod is an unprivileged user on the node.
+
+```yaml
+spec:
+  hostUsers: false
+  securityContext:
+    runAsUser: 10001
+    runAsNonRoot: true
+    seccompProfile:
+      type: Localhost
+      localhostProfile: den/den.json
+  containers:
+    - name: den
+      image: ghcr.io/den-agent/harness:0.1.0
+      securityContext:
+        procMount: Unmasked
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: { drop: [ALL] }
+      volumeMounts:
+        - { name: workspaces, mountPath: /var/lib/agent/workspaces }
+        - { name: skills, mountPath: /var/lib/agent/skills }
+        - { name: tmp, mountPath: /tmp }
+  volumes:
+    - { name: workspaces, emptyDir: {} }
+    - { name: skills, emptyDir: {} }
+    - { name: tmp, emptyDir: {} }
+  terminationGracePeriodSeconds: 600
+```
+
+This exact shape (uid 10001, no capabilities, read-only root,
+`hostUsers: false`, the `Localhost` profile, `procMount: Unmasked`) passes
+every sandbox test on k3s. The pod's root is an idmapped overlay, and each
+sandbox gets its own `/proc`.
+
+The grace period must cover `SHUTDOWN_WAIT`, one tool call's timeout
+(`TOOL_CALL_TIMEOUT`) and a workspace save.
+
+## Memory
+
+In a pod `/sys/fs/cgroup` is read-only, so `SANDBOX_CGROUP` stays empty and
+there is no memory limit per sandbox, only the pod's. By default the
+kubelet puts each container in one OOM group: one sandbox filling the
+pod's memory would kill the runtime and every turn in it.
+
+```mermaid title="One sandbox runs out of memory"
+flowchart LR
+  oom["A sandbox allocates<br/>past the pod's limit"] --> group{"kubelet<br/>singleProcessOOMKill?"}
+  group -- "false (default)" --> all["The whole container is killed:<br/>the runtime and every turn"]
+  group -- true --> one["The kernel kills the largest process:<br/>the sandbox's. Exit 137 in that<br/>command, the runtime keeps serving"]
+```
+
+Run the nodes' kubelet with `singleProcessOOMKill: true` (a drop-in in
+`kubelet.conf.d`). Tested: a 7GB allocation against a 6GiB pod limit was
+killed with exit 137, and the runtime kept serving.
+
+## Disks
+
+Both caches are only caches:
+
+- `WORKSPACE_CACHE` holds the local copies of workspaces. An `emptyDir` is
+  enough: a new pod downloads what it needs.
+- `SKILLS_CACHE` holds unpacked bundles. A new pod starts empty, and its
+  callers upload again on `missing_skills`, or den fetches from the skill's
+  URL. Its total is capped by `SKILLS_CACHE_MAX_BYTES`; give the volume room
+  beyond that for one bundle as sent and one as unpacked.
+
+Size them for the workspaces and skills in use at once, not for all of
+them: both are pruned after a day without use.
+
+## Replicas
+
+The conversation lock is per process. With more than one replica, the
+caller keeps its own rule of one turn per conversation, or routes a
+conversation to one replica. Workspaces move between replicas through
+object storage, so any replica can serve any conversation's next turn.

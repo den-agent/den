@@ -13,4 +13,4 @@
 
 ## Decisions
 
-<!-- A design decision this makes, and where ARCHITECTURE.md now says it. Or "none". -->
+<!-- A design decision this makes, and which Design page of the docs site now says it. Or "none". -->

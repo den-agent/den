@@ -1,0 +1,239 @@
+/* <Sequence> (src/components/mdx/sequence.astro): actors in columns, numbered messages between their lifelines. */
+.seq-fig {
+  padding: 16px 12px 14px;
+}
+.seq-actors,
+.seq-row {
+  display: grid;
+  grid-template-columns: repeat(calc(var(--n) * 2), minmax(0, 1fr));
+}
+.seq-actor {
+  grid-column: span 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+  position: relative;
+  z-index: 1;
+}
+.seq-name {
+  padding: 5px 10px;
+  border: 1px solid var(--stroke-sub);
+  border-radius: 4px;
+  background: var(--bg-page);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.seq-note {
+  max-width: 150px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-soft);
+}
+.seq-body {
+  position: relative;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.seq-life {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 1px dashed var(--stroke-strong);
+}
+.seq-row {
+  position: relative;
+  min-height: 56px;
+  align-items: center;
+}
+.seq-arrow {
+  padding: 8px 0;
+  min-width: 0;
+}
+.seq-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 8px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  text-align: center;
+  color: var(--text-strong);
+}
+.seq-num {
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--brand);
+  color: var(--on-brand);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+.seq-line {
+  position: relative;
+  height: 1.5px;
+  margin: 6px 0 5px;
+  background: var(--brand);
+}
+.seq-line::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  right: -1px;
+  border: 4.75px solid transparent;
+  border-left: 8px solid var(--brand);
+  border-right: 0;
+}
+.seq-back .seq-line {
+  background: repeating-linear-gradient(90deg, var(--text-soft) 0 5px, transparent 5px 9px);
+}
+.seq-back .seq-line::after {
+  border-left-color: var(--text-soft);
+}
+.seq-rtl .seq-line::after {
+  right: auto;
+  left: -1px;
+  border-left: 0;
+  border-right: 8px solid var(--brand);
+}
+.seq-rtl.seq-back .seq-line::after {
+  border-right-color: var(--text-soft);
+}
+.seq-detail {
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 16px;
+  text-align: center;
+  color: var(--text-sub);
+}
+.seq-detail code {
+  padding: 0;
+  background: none;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-body);
+  white-space: nowrap;
+}
+.seq-route {
+  display: none;
+}
+
+/* A self step: a small loop out of the lifeline and back. */
+.seq-self .seq-label,
+.seq-self .seq-detail {
+  justify-content: flex-start;
+  text-align: left;
+  padding: 0 4px 0 12px;
+}
+/* Rightward self steps may use the next column for their label. */
+.seq-self:not(.seq-self-left) .seq-label,
+.seq-self:not(.seq-self-left) .seq-detail {
+  width: max-content;
+  max-width: 200%;
+}
+.seq-loop {
+  position: relative;
+  width: min(48px, 70%);
+  height: 14px;
+  margin: 5px 0 4px;
+  border: 1.5px solid var(--brand);
+  border-left: 0;
+  border-radius: 0 4px 4px 0;
+}
+.seq-loop::after {
+  content: "";
+  position: absolute;
+  bottom: -5.5px;
+  left: -1px;
+  border: 4.75px solid transparent;
+  border-right: 8px solid var(--brand);
+  border-left: 0;
+}
+.seq-back .seq-loop {
+  border-style: dashed;
+  border-color: var(--text-soft);
+}
+.seq-back .seq-loop::after {
+  border-right-color: var(--text-soft);
+}
+.seq-self-left .seq-label,
+.seq-self-left .seq-detail {
+  justify-content: flex-end;
+  text-align: right;
+  padding: 0 12px 0 4px;
+}
+.seq-self-left .seq-loop {
+  margin-left: auto;
+  border-left: 1.5px solid var(--brand);
+  border-right: 0;
+  border-radius: 4px 0 0 4px;
+}
+.seq-self-left .seq-loop::after {
+  left: auto;
+  right: -1px;
+  border-right: 0;
+  border-left: 8px solid var(--brand);
+}
+.seq-self-left.seq-back .seq-loop {
+  border-left-color: var(--text-soft);
+}
+.seq-self-left.seq-back .seq-loop::after {
+  border-left-color: var(--text-soft);
+}
+
+/* On a phone the columns are too narrow: the same steps as a numbered list. */
+@media (max-width: 640px) {
+  .seq-actors {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px 10px;
+  }
+  .seq-note,
+  .seq-life,
+  .seq-line,
+  .seq-loop {
+    display: none;
+  }
+  .seq-row {
+    display: block;
+    min-height: 0;
+    padding: 10px 0;
+    border-top: 1px solid var(--stroke-soft);
+  }
+  .seq-arrow {
+    padding: 0;
+  }
+  .seq-label,
+  .seq-detail,
+  .seq-self .seq-label,
+  .seq-self .seq-detail {
+    justify-content: flex-start;
+    text-align: left;
+    padding: 0;
+  }
+  .seq-detail {
+    margin: 2px 0 0 26px;
+  }
+  .seq-route {
+    display: block;
+    margin: 2px 0 0 26px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--text-soft);
+  }
+}

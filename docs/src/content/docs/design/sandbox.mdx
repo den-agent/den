@@ -1,0 +1,162 @@
+---
+title: Sandbox
+description: The model's computer for one turn, how a command runs in it, and what it can reach.
+group: The model's computer
+groupOrder: 4
+order: 1
+related: [/design/workspace/, /design/security/, /operations/containers/]
+---
+
+The sandbox is the model's computer for one turn. It is
+[bubblewrap](https://github.com/containers/bubblewrap): one sandbox for the
+whole turn, started after the workspace is open and closed before it is
+saved. It has no network and holds no secret.
+
+## The model's tools
+
+| Tool | What it does | Why it exists |
+|---|---|---|
+| `bash` | runs a command, with an optional `timeout` | the main tool: the model can pipe, filter, save and search |
+| `write` | writes a whole file | with bash alone, models wrote wrong files through heredocs and reported them as done |
+| `edit` | replaces exact text in a file, once | the same reason, for changes to an existing file (experiments 0003 to 0006) |
+
+The caller's tools are not here: they are commands that bash runs (see
+[Tool sources and calls](/design/tool-calls/)).
+
+## What the sandbox sees
+
+```mermaid title="The sandbox's filesystem"
+flowchart LR
+  subgraph host["Runtime's container"]
+    usr["/usr (the image's toolchain)"]
+    etc["parts of /etc<br/>ssl, passwd, hosts, ..."]
+    ws["workspace cache/&lt;conversation&gt;"]
+    sk["skills cache/&lt;digest&gt;"]
+    sock["turn's socket dir"]
+    bin["runtime binary"]
+  end
+  subgraph sb["Sandbox"]
+    s_usr["/usr  read-only"]
+    s_etc["/etc/...  read-only"]
+    s_ws["/workspace  read-write"]
+    s_sk["/skills/&lt;name&gt;  read-only"]
+    s_sock["/run/agent/sock  read-only"]
+    s_sup["/run/agent/supervisor"]
+    s_tmp["/tmp  empty tmpfs"]
+    s_proc["/proc  its own PID namespace"]
+  end
+  usr --> s_usr
+  etc --> s_etc
+  ws --> s_ws
+  sk --> s_sk
+  sock --> s_sock
+  bin --> s_sup
+```
+
+- **Only `/usr` of the image reaches the sandbox**, which is where apt, a
+  system pip and `npm -g` install. That is why the image is also the
+  sandbox's system: the tools in the image are the model's tools.
+- **Every namespace is unshared**: no network, its own PIDs, its own
+  `/proc`. The sandbox dies with the runtime.
+- **The environment is cleared** and set from a fixed list: `PATH`, `HOME`
+  in the workspace, caches under `/workspace/.cache`, no pager, no colour,
+  and the settings that keep installs from running package code.
+
+## How a command runs
+
+A supervisor process inside the sandbox runs each command. It is the
+runtime's own binary, mounted read-only and started with a special
+argument. The runtime talks to it in JSON lines over its stdin and stdout,
+one request at a time.
+
+<Sequence
+  caption="Two bash calls in one turn. The directory, exported variables and background processes carry over."
+  actors={[
+    { id: "loop", label: "Agent loop" },
+    { id: "rt", label: "Sandbox (runtime side)" },
+    { id: "sup", label: "Supervisor", note: "PID 1's child, in the sandbox" },
+    { id: "bash", label: "bash" },
+  ]}
+  steps={[
+    { from: "rt", to: "sup", label: "bwrap … /run/agent/supervisor __supervise", detail: "setup: max inline bytes, port forwards" },
+    { from: "sup", to: "rt", label: "ready", back: true },
+    { from: "loop", to: "rt", label: "bash: cd app && export X=1 && ./serve &" },
+    { from: "rt", to: "sup", label: "{op: run, command, timeout_ms}" },
+    { from: "sup", to: "bash", label: "prelude: restore dir and env, pipefail, trap" },
+    { from: "bash", to: "sup", label: "exit; trap saves dir and env", back: true },
+    { from: "sup", to: "rt", label: "{output or saved file, exit code}", back: true },
+    { from: "loop", to: "rt", label: "bash: curl localhost:8000" },
+    { from: "rt", to: "sup", label: "{op: run, …}" },
+    { from: "sup", to: "bash", label: "starts in app/, X=1; the server still answers" },
+    { from: "sup", to: "rt", label: "reply", back: true },
+  ]}
+/>
+
+- **State carries over between calls**: the current directory, exported
+  variables and background processes. A server started in one call
+  answers in the next.
+- **Output is captured** up to 64MB per command. What a background process
+  prints after its command ends is dropped, so the harness tells the model
+  to send such output to a file.
+- **A timeout kills the command**, not the sandbox: 120 seconds unless the
+  model sets `timeout`. The model reads what it printed and why it was
+  killed.
+- **`write` and `edit`** go to the supervisor as their own operations, so
+  a file's content never passes through a shell's quoting. Their paths are
+  relative to the directory the last command ended in, as the next bash
+  call would see them.
+
+## Closing
+
+Closing kills every process in the sandbox (bwrap's child is PID 1 of its
+namespace), then the runtime saves the workspace. Processes live exactly as
+long as the turn, which is why a background server never outlives it and
+never writes to a workspace that is being packed.
+
+## Reaching the outside
+
+The sandbox has exactly two ways out, both served by the runtime on unix
+sockets in `/run/agent/sock`:
+
+```mermaid title="The only two paths out of the sandbox"
+flowchart LR
+  subgraph sb["Sandbox"]
+    tool["shop listOrders"]
+    pip["pip install / npm install / go get"]
+    fwd["supervisor forward<br/>127.0.0.1:4873"]
+  end
+  subgraph rt["Runtime"]
+    broker["Broker<br/>tools.sock"]
+    egress["Egress<br/>packages.sock"]
+  end
+  caller["Caller's server"]
+  proxy["package-proxy<br/>7-day cooldown"]
+  reg["npm, PyPI, Go"]
+  tool -- "unix socket" --> broker -- "call event" --> caller
+  pip --> fwd -- "unix socket" --> egress -- TCP --> proxy --> reg
+```
+
+- **Tool calls** go to the broker, which hands them to the caller.
+- **Package installs** go to `127.0.0.1:4873`, where the supervisor listens
+  and passes each connection to the runtime's egress socket, which
+  connects to the package proxy. npm, pip and go are pointed there
+  through the environment. Without a package proxy configured there is no
+  forward and installs fail.
+
+Nothing else leaves. This does not rely on a network policy, which cannot
+tell the sandbox's processes from the runtime's. See
+[Network and secrets](/design/security/).
+
+## Limits
+
+| Limit | Default | Where |
+|---|---|---|
+| Memory, processes, CPU per sandbox | 2GB, 512, 2 | a cgroup, when the runtime has a writable one (`SANDBOX_CGROUP`) |
+| Command timeout | 120 seconds | the model may set `timeout` |
+| Output kept per command | 64MB | the rest is counted, its end shown |
+| Workspace size | 1GB | checked when the workspace is saved |
+| Turn | 30 minutes | the turn's deadline, capped by `TURN_MAX_DEADLINE` |
+
+Without a writable cgroup (the usual case in Kubernetes) there is no limit
+per sandbox, only the pod's. See [Containers and Kubernetes](/operations/containers/)
+for how to keep one sandbox from taking the runtime down with it.

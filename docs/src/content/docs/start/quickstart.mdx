@@ -1,0 +1,125 @@
+---
+title: Quickstart
+description: Run den in a container, send it a turn with curl, then give it a tool from Go.
+group: Start here
+groupOrder: 1
+order: 2
+related: [/api/turns/, /api/go-client/, /operations/containers/]
+---
+
+You need Linux with Docker, an OpenAI-compatible model endpoint, and an S3
+bucket for workspaces (any S3-compatible store, such as Garage or MinIO,
+works).
+
+<Steps>
+<Step title="Get the seccomp profile">
+
+bubblewrap needs a few system calls Docker's default profile blocks. Take
+Docker's default profile and add `clone`, `clone3`, `unshare`, `mount`,
+`umount2`, `pivot_root` and `setns` to its allowed calls. Save it as
+`den-seccomp.json`. [Containers and Kubernetes](/operations/containers/)
+explains why.
+
+</Step>
+<Step title="Run the runtime">
+
+```sh
+docker run --rm -p 8080:8080 \
+  --security-opt seccomp=den-seccomp.json \
+  --security-opt systempaths=unconfined \
+  -e AGENT_KEY=dev-key \
+  -e MODEL_BASE_URL=https://gateway.example.com/v1 \
+  -e MODEL=claude-sonnet-5-5 -e MODEL_API_KEY=$MODEL_API_KEY \
+  -e S3_ENDPOINT=storage.example.com -e S3_ACCESS_KEY=… -e S3_SECRET_KEY=… -e S3_SECURE=true \
+  -e WORKSPACE_BUCKET=den-workspaces \
+  ghcr.io/den-agent/harness:main
+```
+
+`curl localhost:8080/ping` answers `{"status":"Healthy"}`. Every setting is in
+[Deploy](/operations/).
+
+</Step>
+<Step title="Send a turn">
+
+```sh
+curl -N http://localhost:8080/invocations \
+  -H "Authorization: Bearer dev-key" \
+  -H "Content-Type: application/json" \
+  -d '{"turn": {
+    "conversation_id": "c-1",
+    "turn_id": "t-1",
+    "instructions": "You are a careful assistant.",
+    "history": [{"role": "user", "content": "Write fizzbuzz in Python to /workspace/fb.py and run it for 1 to 15."}]
+  }}'
+```
+
+The answer is a stream of events: `tool_call` and `tool_result` as the
+model writes and runs the file, a `step` after each model call, and a
+`result` last. Send a second turn on `c-1` and `fb.py` is still there.
+
+</Step>
+<Step title="Give it a tool">
+
+Tools come from your server. With the Go client, a tool is a function:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/harness/api"
+	"github.com/den-agent/harness/client"
+)
+
+type In struct {
+	Status string `json:"status,omitempty" jsonschema:"open or paid"`
+}
+type Out struct {
+	Count int `json:"count"`
+}
+
+func main() {
+	ctx := context.Background()
+	shop := client.NewSource("shop",
+		client.NewTool("countOrders", "Count orders by status.",
+			func(ctx context.Context, in In) (Out, error) {
+				return Out{Count: 42}, nil // your code, your rights
+			}),
+	)
+	c := &client.Client{URL: "http://localhost:8080/invocations", Key: "dev-key"}
+	stream, err := c.Start(ctx, api.TurnRequest{
+		ConversationID: "c-2",
+		TurnID:         "t-1",
+		Instructions:   "You help the support team.",
+		History:        []agent.Message{{Role: agent.RoleUser, Content: "How many orders are open?"}},
+	}, shop)
+	if err != nil {
+		panic(err)
+	}
+	for e := range stream.Events() {
+		if e.Type == "text" {
+			fmt.Print(e.Delta)
+		}
+	}
+	res, err := stream.Result()
+	fmt.Fprintln(os.Stderr, "\nstop:", res.Stop, err)
+}
+```
+
+The model sees `shop countOrders status?=… → {count}` in its prompt, runs
+`shop countOrders status=open`, and your function answers through the
+client.
+
+</Step>
+</Steps>
+
+## Next
+
+- [A turn, end to end](/design/turn/) for what happened behind that stream.
+- [Tool sources and calls](/design/tool-calls/) for the path of each call.
+- [Deploy](/operations/) for the settings, and
+  [Containers and Kubernetes](/operations/containers/) for production.

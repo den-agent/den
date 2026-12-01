@@ -1,0 +1,96 @@
+---
+title: Skill bundles
+description: Uploading a skill's bundle after a missing_skills refusal, the bundle's format, and the cache's limits.
+group: Endpoints
+groupOrder: 2
+order: 4
+related: [/design/skills/, /api/go-client/]
+---
+
+Uploads one skill's bundle to the runtime. A caller uploads only after a
+turn was refused as `missing_skills`, naming the digest.
+
+```sh
+curl http://localhost:8080/invocations \
+  -H "Authorization: Bearer $AGENT_KEY" \
+  -H "Content-Type: application/zstd" \
+  -H "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id: c-1" \
+  --data-binary @docx.tar.zst
+# {"digest":"sha256:9f2c…"}
+```
+
+The body is the bundle; the content type is what tells it from a JSON
+invocation. The runtime computes the digest and answers with it, and the
+caller checks that it is the one it meant to send. Send it in the
+conversation's session: on AgentCore that is what puts the bundle on the
+microVM that will run the turn.
+
+| Answer | Meaning |
+|---|---|
+| `{"digest": "sha256:…"}` | kept, or already there |
+| `bad_request` | the bundle does not unpack, or its `SKILL.md` is invalid, or the runtime has no skill store |
+| `too_large` | the bundle is over its size limit |
+| `cache_full` | the cache is full of skills that turns may still have mounted; retry later |
+
+## The bundle
+
+A bundle is a `tar.zst` of the skill's directory: a `SKILL.md` at the root,
+and any scripts and references. Its digest is `sha256:` and the hex sha256
+of the bundle's bytes.
+
+The same files must give the same digest, or a runtime would keep a copy
+per caller build. The Go package `skills` writes bundles that way
+(`skills.Bundle(dir, w)` returns the digest): entries in a fixed order, no
+timestamps, owners or modes beyond executable.
+
+`SKILL.md` follows the [Agent Skills specification](https://agentskills.io/specification):
+
+```md
+---
+name: docx
+description: Create and edit Word documents.
+metadata:
+  when: Use when asked to create or edit a Word document.
+  den-requires: pandoc soffice
+---
+
+# Word documents
+...
+```
+
+| Field | Meaning in den |
+|---|---|
+| `name` | must equal the name the turn gives; lowercase letters, digits and single hyphens, at most 64 |
+| `description` | the catalog line, when there is no `metadata.when` |
+| `metadata.when` | the catalog line: when to use the skill |
+| `metadata.den-requires` | commands the skill needs; it is left out of a turn when the image lacks one |
+
+## Limits
+
+| Limit | Default | Setting |
+|---|---|---|
+| Bundle size | 256MB | `SKILLS_MAX_BYTES` |
+| Unpacked size | 1GB | `SKILLS_MAX_UNPACKED_BYTES`, at most half the cache |
+| Entries | 10000 | `SKILLS_MAX_ENTRIES` |
+| All unpacked bundles together | 2GB | `SKILLS_CACHE_MAX_BYTES` |
+| Catalog in the system prompt | 8KB | `SKILLS_MAX_CATALOG_BYTES` |
+
+## The cache
+
+```mermaid title="Keeping a new bundle"
+flowchart TD
+  new["New bundle, checked and unpacked"] --> fits{"Cache under<br/>SKILLS_CACHE_MAX_BYTES?"}
+  fits -- yes --> kept[Kept]
+  fits -- no --> evict["Remove the bundles used longest ago,<br/>but none used within TURN_MAX_DEADLINE"]
+  evict --> again{Fits now?}
+  again -- yes --> kept
+  again -- no --> full["Not kept: cache_full on upload,<br/>missing_skills on a fetch"]
+```
+
+- **A skill a turn may still have mounted is never removed.** A bundle used
+  within the longest turn's deadline is spared, so eviction never pulls a
+  directory out from under a running sandbox.
+- **A bundle no turn has used for a day is pruned** anyway, so a long-lived
+  runtime does not keep every version it ever saw.
+- **The disk needs room beyond the cap** for one bundle as sent and one as
+  it is unpacked.

@@ -1,0 +1,86 @@
+/* Steps: a numbered vertical list; a step can be ticked off (remembered in this browser). */
+.steps {
+  margin-top: 20px;
+}
+.steps-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  counter-reset: step;
+}
+.step {
+  counter-increment: step;
+  position: relative;
+  display: flex;
+  gap: 14px;
+  padding-bottom: 24px;
+  margin: 0;
+}
+.step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 11.5px;
+  top: 28px;
+  bottom: 4px;
+  width: 1px;
+  background: var(--stroke-soft);
+}
+.step:last-child {
+  padding-bottom: 0;
+}
+.step-marker {
+  position: relative;
+  z-index: 1;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  border: 1px solid var(--stroke-sub);
+  background: var(--bg-page);
+  color: var(--text-sub);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s,
+    color 0.15s;
+}
+.step-marker:hover {
+  border-color: var(--brand);
+}
+.step-num::before {
+  content: counter(step);
+}
+.step.is-done .step-marker {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
+}
+.step.is-done .step-num::before {
+  content: "✓";
+}
+.step-body {
+  min-width: 0;
+  flex: 1;
+}
+.step-title {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.step-content {
+  margin-top: 4px;
+  font-size: 15px;
+  line-height: 24px;
+  color: var(--text-body);
+}
+.step-content > :first-child {
+  margin-top: 0;
+}

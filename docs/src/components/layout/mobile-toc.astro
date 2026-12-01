@@ -1,0 +1,54 @@
+---
+import type { MarkdownHeading } from "astro";
+
+interface Props {
+  headings: MarkdownHeading[];
+}
+
+const { headings } = Astro.props;
+---
+
+<details class="mobile-toc xl:hidden" data-mobile-toc data-pagefind-ignore>
+  <summary class="h-10 px-4 lg:px-12 flex items-center gap-2 text-[13.5px] cursor-pointer">
+    <span class="font-mono text-[12px] text-faint whitespace-nowrap">On this page</span>
+    <span class="text-line-strong" aria-hidden="true">/</span>
+    <span class="flex-1 min-w-0 text-left font-medium truncate" data-mobile-toc-current>{headings[0]?.text}</span>
+    <span class="font-mono text-[11.5px] text-faint" data-mobile-toc-count>1/{headings.length}</span>
+    <span class="mobile-toc-chevron font-mono text-sub" aria-hidden="true">+</span>
+  </summary>
+  <ul class="px-4 lg:px-12 pb-3 space-y-1 text-[14px]">
+    {
+      headings.map((h) => (
+        <li class:list={[h.depth === 3 && "pl-3"]}>
+          <a href={`#${h.slug}`} class="toc-link py-1" data-toc-link={h.slug}>
+            {h.text}
+          </a>
+        </li>
+      ))
+    }
+  </ul>
+  <div class="h-px bg-line"><div class="h-full bg-brand w-0 transition-[width] duration-150" data-read-progress></div></div>
+</details>
+
+<style is:global>
+  .mobile-toc {
+    position: sticky;
+    top: 48px;
+    z-index: 20;
+    background: color-mix(in srgb, var(--bg-page) 94%, transparent);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--stroke-soft);
+  }
+  .mobile-toc summary {
+    list-style: none;
+  }
+  .mobile-toc summary::-webkit-details-marker {
+    display: none;
+  }
+  .mobile-toc[open] .mobile-toc-chevron {
+    transform: rotate(45deg);
+  }
+  .mobile-toc-chevron {
+    transition: transform 0.18s var(--ease-out-expo);
+  }
+</style>

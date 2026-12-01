@@ -1,0 +1,67 @@
+---
+title: Images
+description: den's base image, a product's image built from it, and how releases are tagged.
+group: Running den
+groupOrder: 2
+order: 3
+related: [/operations/, /design/sandbox/]
+---
+
+den's image is both the runtime and the sandbox's system: the sandbox sees
+the image's `/usr`, so the tools in the image are the model's tools.
+
+```mermaid title="From den's base to a product's image"
+flowchart LR
+  base["ghcr.io/den-agent/harness:X.Y.Z<br/>runtime + base toolchain"] --> product["FROM … @sha256:…<br/>+ what the product's tasks need"]
+  product --> deploy["The product's deployment"]
+  skills["The product's skills<br/>(metadata.den-requires)"] -. need .-> product
+```
+
+## The base
+
+What den itself relies on: bash, coreutils, `rg`, `jq`, `fzf`, git, curl,
+python, node, npm, go, bubblewrap, and den's own binaries (`agent`, which
+is the runtime and the sandbox supervisor, and `agent-tool`). The harness
+section names these tools to the model, so a product image must keep them.
+
+## A product's image
+
+A product builds its own image from a den release and adds what its tasks
+and skills need:
+
+```dockerfile
+FROM ghcr.io/den-agent/harness:0.1.0@sha256:...
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libreoffice-writer-nogui pandoc poppler-utils \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --break-system-packages --no-cache-dir openpyxl pypdf
+USER agent
+```
+
+- **Only `/usr` reaches the sandbox**, which is where apt, a system pip
+  and `npm -g` install. Anything elsewhere (`/opt/tool`) must be added with
+  `SANDBOX_READ_ONLY`.
+- **The model learns of the extra tools** from the skills that use them, or
+  from the caller's instructions. den's harness section lists only the
+  base.
+- **A skill that needs a command** lists it in `metadata.den-requires`; on
+  an image without it, the skill is left out instead of failing halfway.
+- **Each den release is a rebuild** of the product's image, which pins the
+  release by digest.
+
+## Tags
+
+CI builds `ghcr.io/den-agent/harness` on every push to main and tags it
+`:main` and `:sha-<commit>`. A tag `vX.Y.Z` on a commit that main built
+releases that image as `:X.Y.Z`, without a rebuild, so the release is the
+image that was tested.
+
+| Tag | Use |
+|---|---|
+| `:main` | follow den's main, for a dev stack |
+| `:X.Y.Z` | pin a release, by digest, for production |
+| `:sha-<commit>` | one build, for bisecting |
+
+Old builds are cleaned up; `:main`, every `:X.Y.Z` and the ten newest other
+builds stay.

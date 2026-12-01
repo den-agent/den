@@ -1,0 +1,85 @@
+---
+title: Calls
+description: Answering the call events of a turn with a call_result invocation.
+group: Endpoints
+groupOrder: 2
+order: 2
+related: [/design/tool-calls/, /api/go-client/]
+---
+
+When the model calls one of the turn's tools, the stream carries a `call`
+event. The caller runs the tool and sends the result in an invocation of
+its own. Until then, the command in the sandbox waits.
+
+```mermaid title="A call's life, from the caller's side"
+sequenceDiagram
+  participant R as den
+  participant C as Caller
+  R->>C: event: call {"id":"call-3","source":"shop","tool":"listOrders","input":{...}}
+  activate C
+  C->>C: run the handler (input already checked)
+  C->>R: POST /invocations {"call_result": {"call_id":"call-3", ...}}
+  deactivate C
+  R-->>C: {}
+  Note over R: checks output against the schema,<br/>the command in the sandbox goes on
+```
+
+## The call event
+
+```json
+{"id": "call-3", "source": "shop", "tool": "listOrders", "input": {"status": "open"}}
+```
+
+The input has already been checked against the tool's input schema. A
+call that broke it never reaches the caller: the model read the problem
+and can try again.
+
+Call ids are unique within a turn, not across turns. Run calls as they
+come and in parallel: the model can start several at once, in a pipeline
+or in the background.
+
+## The result
+
+`POST /invocations`:
+
+```json
+{"call_result": {
+  "conversation_id": "c-123",
+  "turn_id": "t-9",
+  "call_id": "call-3",
+  "output": {"items": [], "total": 0}
+}}
+```
+
+| Field | Meaning |
+|---|---|
+| `conversation_id`, `turn_id` | Must name the running turn. |
+| `call_id` | The `id` of the call event. |
+| `output` | The result, checked against the tool's output schema. Empty means the tool returns nothing, which the model reads as `ok`. |
+| `error` | The call failed. The model reads it as is, with secrets removed, so say what failed and why. |
+| `pending` | Accepted but not finished, such as a change waiting for approval. The model reads `accepted, not finished yet`. |
+
+Write `error` for the model, not for a log. `409 Conflict: order is in
+state shipped` tells it what to do next; `internal error` does not.
+
+The answer is `{}` when the result is taken, or a refusal: `no_turn` when
+no such turn is running, `no_call` when the call is not waiting (it timed
+out, or it already has a result), `bad_request` when the
+body is wrong.
+
+## Timeouts
+
+The caller has `TOOL_CALL_TIMEOUT` (2 minutes by default) to answer. After
+that the call fails, and the model reads that it got no result in time and
+may still have run, so it checks before calling again. A result sent
+later is refused as `no_call`.
+
+If the command that made the call is killed (its timeout, a stop, the end
+of the turn), the call is dropped as well, and a late result is refused.
+
+## Output that breaks its schema
+
+If `output` does not match the tool's output schema, the model reads that
+the tool answered with a result that breaks its schema, *a fault in the
+tool rather than in your call*, with the problem. The caller's log gets
+the same line. Fix the schema or the handler; the model cannot.
