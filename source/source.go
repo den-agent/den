@@ -1,22 +1,20 @@
-// Package source lets the model use tools that run outside the sandbox.
+// Package source is the shape of the tools a caller gives a turn, and the
+// text that describes them to the model.
 //
-// A deployment gives the runtime a set of tool sources. Each source becomes
+// A turn names its tool sources, each with its tools. Each source becomes
 // one command in the sandbox (agent-tool, from cmd/agent-tool, installed
-// under the source's name), and the source's tools become that command's
+// under the source's name), and its tools become that command's
 // subcommands. The command talks to a broker outside the sandbox. The
-// broker checks the input, calls the source with the source's own
-// credentials, and checks the result. This way the sandbox holds no
-// secrets and does not need to know how the source is reached.
+// broker checks the input, hands the call to the caller, which runs it
+// with its own rights, and checks the result. This way the sandbox, and
+// den, hold no secrets.
 //
-// A tool has the same shape as an MCP tool, so a source can be an MCP
-// server, an HTTP API described by an OpenAPI document or a Catalog (see
-// HTTP), or Go code.
+// A tool has the same shape as an MCP tool.
 package source
 
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -24,12 +22,10 @@ import (
 	"strings"
 )
 
-// The JSON Schema types and the OpenAPI parameter locations den reads.
+// The JSON Schema types den reads.
 const (
 	typeObject = "object"
 	typeArray  = "array"
-	inPath     = "path"
-	inQuery    = "query"
 )
 
 // Tool is one tool from a source, in the same shape as an MCP tool.
@@ -43,29 +39,8 @@ type Tool struct {
 	// OutputSchema, if set, is a schema that every result must match.
 	OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
 	// Approval marks a tool whose call does not make the change itself but
-	// asks a person to approve it. The deployment sets this, not the tool.
+	// asks a person to approve it.
 	Approval bool `json:"approval,omitempty"`
-}
-
-// Source is a set of tools and a way to call them. The runtime lists a
-// source's tools once, when a turn starts.
-type Source interface {
-	// Tools lists the source's tools.
-	Tools(ctx context.Context) ([]Tool, error)
-	// Call runs tool with input, which has already been checked against
-	// the tool's InputSchema. An error's text is shown to the model as is,
-	// after secrets are redacted.
-	Call(ctx context.Context, tool string, input json.RawMessage) (Result, error)
-}
-
-// Result is what a call that did not fail returns.
-type Result struct {
-	// JSON is the result, or empty if the tool returns nothing.
-	JSON json.RawMessage
-	// Pending marks a call the source accepted but has not finished, such
-	// as an HTTP 202: what it asked for may still fail. The model is told
-	// so (experiment 0009).
-	Pending bool
 }
 
 // Line formats a tool as one line of a tool list. The line has its name,

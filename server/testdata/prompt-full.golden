@@ -41,8 +41,6 @@ These commands call tools that run outside the sandbox: `shop`. Each tool is a s
 shop
 - listOrders status?=open|paid limit?=1..50 → {id}: List orders.
 - cancelOrder id reason? → {id}: [approval] Cancel a pending order.
-
-`crm` is unavailable in this turn: listing its tools failed (list the tools: 503 Service Unavailable: crm is restarting), so every call to it fails. Tell the user what you could not do without it.
 </tools>
 
 <skills>

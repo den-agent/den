@@ -23,8 +23,9 @@ den gives the model that shell and keeps it contained:
 
 - The sandbox (bubblewrap) has no network and holds no secrets. Tool calls
   leave through a broker outside it, which checks them against their
-  schema and adds the credentials.
-- An HTTP API becomes a command, from its OpenAPI document.
+  schema and hands them to your server, which runs them with its own
+  rights. den never holds a credential of yours.
+- A tool is a schema and a handler, registered in one place in your code.
 - Skills use the [Agent Skills](https://agentskills.io) format, so
   published skills work as they are.
 - The history only grows, so the provider's prompt cache keeps working
@@ -46,23 +47,26 @@ curl -N http://localhost:8080/v1/turns \
   }'
 ```
 
-Tool sources are listed in a YAML file:
+A turn can carry tools. With the Go client, each tool is registered with
+its handler, and your server runs every call the model makes:
 
-```yaml
-sources:
-  - name: shop
-    base: https://shop.example
-    openapi: /openapi.json
-    headers:
-      Authorization: Bearer {token}   # the token the turn was sent with
+```go
+shop := client.NewSource("shop",
+	client.NewTool("listOrders", "List orders, newest first.",
+		func(ctx context.Context, in ListOrdersIn) (OrderPage, error) {
+			return orders.List(ctx, userOf(client.CallOf(ctx)), in)
+		}),
+)
+stream, err := c.Start(ctx, api.TurnRequest{ConversationID: "c-1", Instructions: "...", History: history}, shop)
+for e := range stream.Events() {
+	// store the messages of each finished step
+}
 ```
 
 ## Status
 
-Early. [ShopNexus](examples/shopnexus.md) runs den for its staff console,
-in its dev environment for now. It runs on Linux only, since the sandbox
-is bubblewrap. Context compaction and MCP sources are not built yet; the
-[checklist](docs/checklist.md) has the rest.
+Early. It runs on Linux only, since the sandbox is bubblewrap. The
+[checklist](docs/checklist.md) has what is built.
 
 ## Docs
 

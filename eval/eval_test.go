@@ -22,8 +22,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"maps"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -36,6 +36,8 @@ import (
 	"time"
 
 	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/harness/api"
+	"github.com/den-agent/harness/client"
 	"github.com/den-agent/harness/openai"
 	"github.com/den-agent/harness/sandbox"
 	"github.com/den-agent/harness/server"
@@ -101,7 +103,7 @@ type scenario struct {
 	sandboxTools []string
 	// sources are the turn's tool sources, each one a command in the
 	// sandbox.
-	sources []server.Source
+	sources []*client.Source
 	// skills are the turn's skills. Each maps a name to the files in its
 	// directory, including SKILL.md. The turn lists them in skillOrder,
 	// or by name if it is nil.
@@ -437,8 +439,8 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 	return sc.check(o), transcript, o
 }
 
-// runSandbox runs the turn through the runtime's HTTP handler, the same
-// way a caller would, and reads the events back from the SSE stream.
+// runSandbox runs the turn through the runtime's HTTP API with the client,
+// the same way a caller would, which runs the calls to the turn's tools.
 // It also returns the workspace's files as the turn left them.
 func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []agent.Message) (res agent.Result, events []agent.Event, files map[string]string, err error) {
 	root, err := os.MkdirTemp("", "eval-ws-")
@@ -454,7 +456,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 			return agent.Result{}, nil, nil, err
 		}
 	}
-	cfg := server.Config{Model: model, Store: localStore(root), Sources: sc.sources, Tools: sc.sandboxTools}
+	cfg := server.Config{Model: model, Store: localStore(root), Tools: sc.sandboxTools}
 	if len(sc.sources) > 0 {
 		cmd, terr := agentTool()
 		if terr != nil {
@@ -463,49 +465,44 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		cfg.ToolCommand = cmd
 		cfg.Sandbox.ReadOnly = []string{filepath.Dir(cmd)}
 	}
-	var refs []skills.Ref
+	var refs []api.Skill
+	bundles := map[string][]byte{}
 	if len(sc.skills) > 0 {
-		bundles := filepath.Join(root, "bundles")
-		os.MkdirAll(bundles, 0o755)
-		bucket := httptest.NewServer(http.FileServer(http.Dir(bundles)))
-		defer bucket.Close()
 		order := sc.skillOrder
 		if order == nil {
 			order = slices.Sorted(maps.Keys(sc.skills))
 		}
 		for _, name := range order {
-			ref, serr := makeSkill(filepath.Join(root, "skill-"+name), bundles, name, sc.skills[name])
+			ref, bundle, serr := makeSkill(filepath.Join(root, "skill-"+name), name, sc.skills[name])
 			if serr != nil {
 				return agent.Result{}, nil, nil, serr
 			}
-			ref.URL = bucket.URL + "/" + strings.TrimPrefix(ref.Digest, "sha256:") + ".tar.zst"
 			refs = append(refs, ref)
+			bundles[ref.Digest] = bundle
 		}
-		cfg.Skills = &skills.Store{Origins: []string{bucket.URL}, Cache: filepath.Join(root, "skills")}
+		cfg.Skills = &skills.Store{Cache: filepath.Join(root, "skills")}
 	}
 	srv, err := server.New(cfg)
 	if err != nil {
 		return agent.Result{}, nil, nil, err
 	}
-	body, _ := json.Marshal(server.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs})
-	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/turns", bytes.NewReader(body))
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		return agent.Result{}, nil, nil, fmt.Errorf("status %d: %s", w.Code, w.Body)
+	hs := httptest.NewServer(srv)
+	defer hs.Close()
+	// The runtime starts without the skills: the client uploads them when
+	// the turn is refused for them.
+	c := &client.Client{URL: hs.URL, Bundle: func(_ context.Context, s api.Skill) (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(bundles[s.Digest])), nil
+	}}
+	stream, err := c.Start(ctx, api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs}, sc.sources...)
+	if err != nil {
+		return agent.Result{}, nil, nil, err
 	}
-	var result server.TurnResult
-	for block := range strings.SplitSeq(w.Body.String(), "\n\n") {
-		name, data, _ := strings.Cut(block, "\ndata: ")
-		switch strings.TrimPrefix(name, "event: ") {
-		case "":
-		case "result":
-			json.Unmarshal([]byte(data), &result)
-		default:
-			var e agent.Event
-			json.Unmarshal([]byte(data), &e)
-			events = append(events, e)
-		}
+	for e := range stream.Events() {
+		events = append(events, e)
+	}
+	result, err := stream.Result()
+	if err != nil {
+		return agent.Result{}, events, nil, err
 	}
 	res = agent.Result{Messages: result.Messages, Usage: result.Usage, Stop: result.Stop}
 	if result.Error != "" {
@@ -551,20 +548,17 @@ var agentTool = sync.OnceValues(func() (string, error) {
 	return path, nil
 })
 
-// makeSkill writes a skill's files to dir and its bundle to bundles.
-func makeSkill(dir, bundles, name string, files map[string]string) (skills.Ref, error) {
+// makeSkill writes a skill's files to dir and returns it with its bundle.
+func makeSkill(dir, name string, files map[string]string) (ref api.Skill, bundle []byte, err error) {
 	for p, content := range files {
 		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o755)
-		if err := os.WriteFile(filepath.Join(dir, p), []byte(content), 0o755); err != nil {
-			return skills.Ref{}, err
+		if err = os.WriteFile(filepath.Join(dir, p), []byte(content), 0o755); err != nil {
+			return api.Skill{}, nil, err
 		}
 	}
 	var buf bytes.Buffer
 	digest, err := skills.Bundle(dir, &buf)
-	if err != nil {
-		return skills.Ref{}, err
-	}
-	return skills.Ref{Name: name, Digest: digest}, os.WriteFile(filepath.Join(bundles, strings.TrimPrefix(digest, "sha256:")+".tar.zst"), buf.Bytes(), 0o644)
+	return api.Skill{Name: name, Digest: digest}, buf.Bytes(), err
 }
 
 // localStore keeps workspaces in a local directory.

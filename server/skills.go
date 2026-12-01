@@ -2,12 +2,15 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/sandbox"
 	"github.com/den-agent/harness/skills"
 )
@@ -16,9 +19,9 @@ import (
 // directory per skill.
 const SkillDir = "/skills"
 
-// checkSkills checks a turn's skill references before anything is
-// fetched. It returns what is wrong, or "" if nothing is.
-func (s *Server) checkSkills(refs []skills.Ref) string {
+// checkSkills checks a turn's skills. It returns what is wrong, or "" if
+// nothing is.
+func (s *Server) checkSkills(refs []api.Skill) string {
 	if len(refs) > 0 && s.cfg.Skills == nil {
 		return "this runtime has no skill store, so it takes no skills"
 	}
@@ -35,19 +38,28 @@ func (s *Server) checkSkills(refs []skills.Ref) string {
 	return ""
 }
 
+// missingSkills returns the digests of a turn's skills that the store
+// does not have.
+func (s *Server) missingSkills(refs []api.Skill) []string {
+	var out []string
+	for _, r := range refs {
+		if !s.cfg.Skills.Has(r.Digest) {
+			out = append(out, r.Digest)
+		}
+	}
+	return out
+}
+
 // openSkills opens the turn's skills in the order the turn lists them. A
 // skill that needs a command this sandbox does not have is left out. So is
-// one that cannot be opened (its fetch failed, or its bundle is bad): the
-// turn goes on without it, as it does without a source that is down, and
+// one that cannot be opened (its SKILL.md names another skill, or it was
+// pruned since the turn was checked): the turn goes on without it, and
 // failed holds why, by name, for the caller. The model is not told, since
 // a skill it never saw is not one it can miss.
-func (s *Server) openSkills(ctx context.Context, log *slog.Logger, refs []skills.Ref) (out []skills.Skill, failed map[string]string, err error) {
+func (s *Server) openSkills(ctx context.Context, log *slog.Logger, refs []api.Skill) (out []skills.Skill, failed map[string]string) {
 	for _, r := range refs {
-		sk, oerr := s.cfg.Skills.Open(ctx, r)
+		sk, oerr := s.cfg.Skills.Open(r)
 		if oerr != nil {
-			if ctx.Err() != nil {
-				return nil, nil, ctx.Err()
-			}
 			log.WarnContext(ctx, "skill left out", "skill", r.Name, "error", oerr)
 			if failed == nil {
 				failed = map[string]string{}
@@ -61,7 +73,24 @@ func (s *Server) openSkills(ctx context.Context, log *slog.Logger, refs []skills
 		}
 		out = append(out, sk)
 	}
-	return out, failed, nil
+	return out, failed
+}
+
+// putSkill takes a skill's bundle: PUT /v1/skills/{digest}.
+func (s *Server) putSkill(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Skills == nil {
+		httpError(w, http.StatusNotFound, "this runtime has no skill store, so it takes no skills")
+		return
+	}
+	err := s.cfg.Skills.Put(r.PathValue("digest"), http.MaxBytesReader(w, r.Body, s.cfg.Skills.MaxBundle()+1))
+	switch {
+	case errors.Is(err, skills.ErrTooLarge), errors.As(err, new(*http.MaxBytesError)):
+		httpError(w, http.StatusRequestEntityTooLarge, err.Error())
+	case err != nil:
+		httpError(w, http.StatusBadRequest, err.Error())
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 // missing returns the first command in cmds that the sandbox does not

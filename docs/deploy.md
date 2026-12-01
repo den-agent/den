@@ -18,8 +18,8 @@ runtime reads its settings from the environment:
 | `MODEL`, `MODEL_API_KEY` | the model and key for a turn that names none; empty in the stacks |
 | `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_SECURE` | Garage, `garage:3900` |
 | `WORKSPACE_BUCKET`, `WORKSPACE_CACHE`, `WORKSPACE_MAX_BYTES`, `WORKSPACE_EXPIRE_DAYS` | `agent-workspaces`, `/var/lib/agent/workspaces`, 1GB, 7 (the harness section names it) |
-| `SOURCES_FILE` | the tool sources, a YAML file (see "Tool sources and secrets"); unset means none |
-| `SKILLS_ORIGINS`, `SKILLS_CACHE` | where skill bundles may be fetched from, the origins (`scheme://host[:port]`, comma- or space-separated) of the URLs turns give, such as `http://garage:3900`; unset means no skills. The cache is `/var/lib/agent/skills`; a digest unused for a day is pruned |
+| `TOOL_CALL_TIMEOUT` | how long the caller has to answer a call to one of the turn's tools, `2m`; the model then reads that it timed out |
+| `SKILLS_CACHE` | where uploaded skill bundles are kept unpacked, `/var/lib/agent/skills`. The caller uploads a bundle (`PUT /v1/skills/{digest}`) when a turn gets a 424 naming it; a digest no turn used for a day is pruned, and a new pod starts empty |
 | `SKILLS_MAX_BYTES`, `SKILLS_MAX_UNPACKED_BYTES`, `SKILLS_MAX_ENTRIES`, `SKILLS_MAX_CATALOG_BYTES` | a bundle's limits, 256MB, 1GB and 10000, and the bytes the skills' catalog may take in the system prompt, 8KB (a turn over it gets a 400) |
 | `PACKAGE_PROXY` | `host:port` of package-proxy; unset means no package installs |
 | `SANDBOX_CGROUP`, `SANDBOX_MEMORY_BYTES`, `SANDBOX_PIDS`, `SANDBOX_CPUS` | per-sandbox limits; 2GB, 512, 2 |

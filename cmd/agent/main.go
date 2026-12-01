@@ -96,6 +96,8 @@ func run(log *slog.Logger) error {
 	errs = append(errs, err)
 	maxCatalog, err := number("SKILLS_MAX_CATALOG_BYTES", 0)
 	errs = append(errs, err)
+	callTimeout, err := time.ParseDuration(env("TOOL_CALL_TIMEOUT", "2m"))
+	errs = append(errs, err)
 	if err = errors.Join(errs...); err != nil {
 		return err
 	}
@@ -130,16 +132,7 @@ func run(log *slog.Logger) error {
 	if ro := os.Getenv("SANDBOX_READ_ONLY"); ro != "" {
 		sb.ReadOnly = strings.Split(ro, ":")
 	}
-	var skillStore *skills.Store
-	if origins := strings.Fields(strings.ReplaceAll(os.Getenv("SKILLS_ORIGINS"), ",", " ")); len(origins) > 0 {
-		skillStore = &skills.Store{Cache: env("SKILLS_CACHE", "/var/lib/agent/skills"), Origins: origins, MaxSize: skillBytes, MaxUnpacked: skillUnpacked, MaxEntries: skillEntries}
-	}
-	var sources []server.Source
-	if f := os.Getenv("SOURCES_FILE"); f != "" {
-		if sources, err = loadSources(f); err != nil {
-			return fmt.Errorf("SOURCES_FILE: %w", err)
-		}
-	}
+	skillStore := &skills.Store{Cache: env("SKILLS_CACHE", "/var/lib/agent/skills"), MaxSize: skillBytes, MaxUnpacked: skillUnpacked, MaxEntries: skillEntries}
 
 	// A turn can name its model and gateway key. MODEL and MODEL_API_KEY
 	// are the defaults for a turn that doesn't.
@@ -158,7 +151,7 @@ func run(log *slog.Logger) error {
 		WorkspaceLimit:  maxBytes,
 		Sandbox:         sb,
 		Key:             key,
-		Sources:         sources,
+		CallTimeout:     callTimeout,
 		PackageProxy:    os.Getenv("PACKAGE_PROXY"),
 		Skills:          skillStore,
 		MaxCatalogBytes: maxCatalog,
@@ -176,10 +169,8 @@ func run(log *slog.Logger) error {
 			if perr := store.Prune(24 * time.Hour); perr != nil {
 				log.WarnContext(ctx, "agent", "prune", perr)
 			}
-			if skillStore != nil {
-				if perr := skillStore.Prune(24 * time.Hour); perr != nil {
-					log.WarnContext(ctx, "agent", "prune_skills", perr)
-				}
+			if perr := skillStore.Prune(24 * time.Hour); perr != nil {
+				log.WarnContext(ctx, "agent", "prune_skills", perr)
 			}
 		}
 	}()
@@ -197,7 +188,7 @@ func run(log *slog.Logger) error {
 		srv.Drain(drain)
 		_ = hs.Shutdown(context.Background()) // Drain has ended every turn
 	}()
-	log.Info("agent", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"), "sources", len(sources), "skills", skillStore != nil)
+	log.Info("agent", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"))
 	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

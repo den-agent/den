@@ -13,7 +13,7 @@ it is in [docs/deploy.md](docs/deploy.md), what is built in
 | Who calls whom | The caller's server sends a turn to den and gets the events and the new messages back as a stream |
 | State | den keeps nothing between turns. The caller owns the history. The workspace is the only thing that lasts, one per conversation |
 | Model tools | `bash`, `write` and `edit`. Bash is the main tool, so the model can pipe; `write` and `edit` exist because with bash alone models wrote wrong files and reported them as done |
-| Caller's tools | Tool sources: each source is a command in the sandbox whose subcommands are its tools (`shop listOrders status=open \| jq`). The call itself is made outside the sandbox |
+| Caller's tools | Sent with each turn, already filtered to what this turn may use. Each source is a command in the sandbox whose subcommands are its tools (`shop listOrders status=open \| jq`). The caller runs every call, with its own rights, so den holds no credential |
 | Sandbox | One per turn, with no network and no secrets, so background processes live until the turn ends |
 | Toolchain | den's image is a base (bash, git, rg, jq, python, node, go). A product builds its own image from it and adds what its tasks need |
 | Workspace | Saved between turns, kept 7 days after the last one, 1GB at most |
@@ -35,8 +35,8 @@ flowchart LR
   storage["Object storage"]
   registries["npm, PyPI, Go"]
 
-  caller -->|turn| runtime
-  runtime -->|events, tool calls| caller
+  caller -->|turn, call results| runtime
+  runtime -->|events, calls| caller
   runtime <-->|unix sockets| sandbox
   runtime --> gateway
   runtime -->|workspaces| storage
@@ -45,10 +45,11 @@ flowchart LR
 
 - **The runtime** takes turns, runs the agent loop, calls the model, and
   starts the sandbox. Many turns run at once in one process.
-- **The broker**, inside the runtime, makes every tool call. A tool's
+- **The broker**, inside the runtime, passes on every tool call. A tool's
   command in the sandbox only names the tool and its input; the broker
-  checks the input, calls the caller's API with the turn's token, and
-  checks the result. The sandbox never sees the token or builds a request.
+  checks the input, hands the call to the caller on the turn's stream,
+  waits for its result, and checks that. The caller runs the call with its
+  own rights, so neither the sandbox nor den holds a credential.
 - **The sandbox** is the model's computer for one turn: the conversation's
   workspace, the skills, and the toolchain, with no way out except the
   broker and the package mirror.
@@ -58,12 +59,13 @@ flowchart LR
 ## A turn
 
 1. The caller sends the conversation's history, its instructions (its part
-   of the system prompt), a token for the turn's user, and a deadline.
+   of the system prompt), the tools this turn may use, the skills, and a
+   deadline.
 2. den locks the conversation (one turn at a time), restores its
-   workspace, lists the tools of each source, opens the skills, and starts
-   the sandbox.
+   workspace, opens the skills, and starts the sandbox.
 3. The loop runs: call the model, run the tools it asks for, stream every
-   event back.
+   event back. A call to one of the caller's tools goes to the caller on
+   the stream, and its result comes back in a request of its own.
 4. The turn ends when the model answers, or at the deadline, a loop, a full
    context, or a stop. den kills everything in the sandbox, saves the
    workspace, and sends the result: the new messages, which the caller
@@ -187,23 +189,37 @@ the image's `/usr`, so the tools in the image are the model's tools.
   "turn_id": "t-9",
   "instructions": "You are the store's support assistant. ...",
   "history": [{"role": "user", "context": "now: 2026-11-27 10:00\nstaff: Lan", "content": "..."}],
-  "token": "<the turn's token>",
-  "skills": [{"name": "docx", "digest": "sha256:9f2c...", "url": "https://..."}],
+  "sources": [{"name": "shop", "tools": [
+    {"name": "listOrders", "summary": "List orders, newest first.", "inputSchema": {...}, "outputSchema": {...}},
+    {"name": "cancelOrder", "summary": "Cancel an order.", "approval": true, "inputSchema": {...}}
+  ]}],
+  "skills": [{"name": "docx", "digest": "sha256:9f2c..."}],
   "model": "console-agent",
   "deadline": "2026-11-27T10:30:00+07:00"
 }
 ```
 
-A bad request gets 400, a conversation that already has a turn running
-409, and a full runtime 503, before the stream starts. Then the response is
-a stream of events (text, tool calls and results, finished steps) and a
-last `result`:
+A bad request gets 400, a skill the runtime lacks 424 (see Skills), a
+conversation that already has a turn running 409, and a full runtime 503,
+before the stream starts. Then the response is
+a stream of events (text, tool calls and results, finished steps, calls for
+the caller to run) and a last `result`:
 
 ```json
 {"messages": [...], "usage": {...}, "stop": "done", "error": "", "workspace_error": "", "skill_errors": {}}
 ```
 
 The caller stores `messages`, even when `error` is set.
+
+**Running a call.** When the model calls one of the turn's tools, the
+stream carries a `call` event: `{"id": "call-3", "source": "shop", "tool":
+"listOrders", "input": {...}}`, its input already checked. The caller runs
+it and posts the result to `/v1/turns/{conversation}/calls/{id}`:
+`{"turn_id": "t-9", "output": {...}}`, or `"error"` with what the model
+should read, or `"pending": true` for a change that waits for approval.
+Results go in a request of their own, like the controls below, because
+plain SSE plus a POST passes through every proxy and load balancer, and a
+stop from any of the caller's replicas reaches the turn directly.
 
 **Controlling a running turn**, by conversation and `turn_id`, so a control
 never reaches the next turn:
@@ -227,16 +243,22 @@ never reaches the next turn:
 | The context window is full | `stop: context_full`; the caller starts a new conversation |
 | The model gateway says the budget is spent | `stop: budget` |
 | The caller disconnects | `stop: cancelled` |
-| A tool source cannot list its tools | that source is down for the turn: the model reads so, and the other sources work |
+| The caller does not answer a call in time (2 minutes by default) | the call fails, and the model reads that it may still have run, so it checks before calling again |
 | The runtime is shutting down | new turns get 503; running ones get time to finish, then are paused for the caller to resume elsewhere |
 
 ## Tool sources
 
-A deployment gives den tool sources. Each holds tools in MCP's shape (a
-name, a description, input and output schemas) and runs them outside the
-sandbox: an HTTP API (from an OpenAPI document or a catalog the API serves
-per caller).
+The caller's tools come with each turn, grouped in sources. A tool has
+MCP's shape: a name, a summary, input and output schemas.
 
+- **The caller runs every call.** A tool is a schema and a handler,
+  registered in one place in the caller's code (the Go client does this
+  from Go types). den passes each call to the caller and checks the
+  result, so den never holds a credential, and the caller's code calls its
+  own services directly, without an API built only for the agent.
+- **The caller sends only the tools a turn may use**, from the agent's
+  capabilities and the user's rights. The list stays the same, and cached,
+  across a user's turns. Rights are still checked on every call.
 - **One command per source.** In the sandbox each source is a command
   under its own name (`shop`, `github`), so the model calls a tool the
   way it runs any program and pipes the result.
@@ -248,9 +270,6 @@ per caller).
 - **The outcome is always said.** A call that returns nothing prints `ok`,
   and one that is accepted but not finished says so; otherwise both read as
   a bare exit code, and models doubted the one or trusted the other.
-- **The tool list is read at the start of a turn**, from the user's rights,
-  so it stays the same, and cached, across a user's turns. Rights are still
-  checked on every call.
 - **Approval is the caller's.** A tool marked `[approval]` makes a request
   that a person approves; den only tells the model so.
 
@@ -264,10 +283,14 @@ the instructions.
 
 - **The caller owns skills; den runs them.** Importing, versions and which
   agent has which skill are the caller's. A turn names each skill by the
-  hash of its bundle and a URL to fetch it from. den fetches a hash once,
-  checks it, and keeps it; the same files always give the same hash.
-- **Only URLs from allowed origins are fetched**, since den fetches from
-  inside the cluster.
+  hash of its bundle; the same files always give the same hash.
+- **The caller uploads; den never downloads.** A turn that names a hash
+  den lacks gets 424 with the missing hashes. The caller uploads each
+  bundle (`PUT /v1/skills/{digest}`, a tar.zst) and sends the turn again;
+  the client does both. den checks the hash and the `SKILL.md`, and keeps
+  the bundle until no turn has used it for a day. So den needs no access to
+  the caller's storage, and a fresh runtime, such as a new pod or session,
+  just asks again.
 - **In the sandbox** each skill is a read-only directory under `/skills`.
   The model reads it with `cat` and runs its scripts; there is no special
   tool for it.
@@ -276,9 +299,9 @@ the instructions.
   chooses; nothing ranks skills in front of it. If the lines do not fit in
   8KB (about 90 skills) the turn is refused: a skill that is not described
   in the prompt is one the model does not look for.
-- **A skill that cannot be fetched is left out**, and the result tells the
-  caller which and why. A skill that needs a command the image lacks
-  (`metadata.den-requires`) is left out too.
+- **A skill whose `SKILL.md` names another skill is left out**, and the
+  result tells the caller which and why. A skill that needs a command the
+  image lacks (`metadata.den-requires`) is left out too.
 - **Trust.** A skill is instructions by nature, so it steers the model. The
   sandbox bounds what its scripts can do, changes still wait for a person,
   and the caller's instructions win over a skill's.

@@ -2,20 +2,18 @@ package skills
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/workspace"
 )
 
@@ -40,49 +38,26 @@ func write(t *testing.T, root string, files map[string]string) string {
 	return root
 }
 
-// bucket serves bundles over HTTP, as a caller's bucket would, and counts
-// the requests it gets.
-type bucket struct {
-	dir, url string
-	gets     atomic.Int32
-}
-
-func newBucket(t *testing.T) *bucket {
-	t.Helper()
-	b := &bucket{dir: t.TempDir()}
-	files := http.FileServer(http.Dir(b.dir))
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b.gets.Add(1)
-		files.ServeHTTP(w, r)
-	}))
-	t.Cleanup(srv.Close)
-	b.url = srv.URL
-	return b
-}
-
-// put stores a bundle under its digest and returns a ref to it as the
-// skill docx.
-func (b *bucket) put(digest string, data []byte) Ref {
-	sum := strings.TrimPrefix(digest, "sha256:")
-	_ = os.WriteFile(filepath.Join(b.dir, sum+".tar.zst"), data, 0o644)
-	return Ref{Name: "docx", Digest: digest, URL: b.url + "/" + sum + ".tar.zst?X-Amz-Signature=secret"}
-}
-
-// store returns a store that fetches from b.
-func (b *bucket) store(t *testing.T) *Store {
-	t.Helper()
-	return &Store{Cache: t.TempDir(), Origins: []string{b.url}}
-}
-
-// makeBundle packs dir into b and returns a ref to it as the skill docx.
-func makeBundle(t *testing.T, b *bucket, dir string) Ref {
+// pack packs dir with Bundle and returns the skill docx with its digest,
+// and the bundle.
+func pack(t *testing.T, dir string) (ref api.Skill, bundle []byte) {
 	t.Helper()
 	var buf bytes.Buffer
 	digest, err := Bundle(dir, &buf)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b.put(digest, buf.Bytes())
+	return api.Skill{Name: "docx", Digest: digest}, buf.Bytes()
+}
+
+// put packs dir into s and returns the skill docx.
+func put(t *testing.T, s *Store, dir string) api.Skill {
+	t.Helper()
+	ref, data := pack(t, dir)
+	if err := s.Put(ref.Digest, bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	return ref
 }
 
 const docx = `---
@@ -101,13 +76,27 @@ Run scripts/make.py.
 `
 
 func TestOpen(t *testing.T) {
-	b := newBucket(t)
-	ref := makeBundle(t, b, write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "scripts/make.py": "print(1)\n"}))
-	s := b.store(t)
+	s := &Store{Cache: t.TempDir()}
+	ref, data := pack(t, write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "scripts/make.py": "print(1)\n"}))
+	if _, err := s.Open(ref); !errors.Is(err, ErrMissing) || s.Has(ref.Digest) {
+		t.Fatalf("before the upload: %v", err)
+	}
+	// Two uploads of the same bundle at once are fine.
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
-			sk, err := s.Open(context.Background(), ref)
+			if err := s.Put(ref.Digest, bytes.NewReader(data)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if !s.Has(ref.Digest) {
+		t.Fatal("not kept")
+	}
+	for range 4 {
+		wg.Go(func() {
+			sk, err := s.Open(ref)
 			if err != nil {
 				t.Error(err)
 				return
@@ -121,13 +110,7 @@ func TestOpen(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	// Once cached, the bundle is not fetched again, whatever the URL.
-	gets := b.gets.Load()
-	ref.URL = b.url + "/gone.tar.zst"
-	if _, err := s.Open(context.Background(), ref); err != nil || b.gets.Load() != gets {
-		t.Fatalf("%v, %d fetches", err, b.gets.Load()-gets)
-	}
-	if _, err := s.Open(context.Background(), Ref{Name: "pdf", Digest: ref.Digest, URL: ref.URL}); err == nil || !strings.Contains(err.Error(), `names it "docx"`) {
+	if _, err := s.Open(api.Skill{Name: "pdf", Digest: ref.Digest}); err == nil || !strings.Contains(err.Error(), `names it "docx"`) {
 		t.Fatalf("other name: %v", err)
 	}
 }
@@ -135,7 +118,6 @@ func TestOpen(t *testing.T) {
 // A bundle that contains the skill's directory itself, as
 // `tar -C parent name` produces.
 func TestTopLevelDir(t *testing.T) {
-	b := newBucket(t)
 	parent := t.TempDir()
 	write(t, parent, map[string]string{"docx/SKILL.md": docx})
 	var buf bytes.Buffer
@@ -143,32 +125,38 @@ func TestTopLevelDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := b.store(t)
-	sk, err := s.Open(context.Background(), b.put(digest, buf.Bytes()))
+	s := &Store{Cache: t.TempDir()}
+	if err = s.Put(digest, &buf); err != nil {
+		t.Fatal(err)
+	}
+	sk, err := s.Open(api.Skill{Name: "docx", Digest: digest})
 	if err != nil || filepath.Base(sk.Dir) != strings.TrimPrefix(digest, "sha256:") {
 		t.Fatalf("%+v %v", sk, err)
 	}
 }
 
 func TestBadBundles(t *testing.T) {
-	b := newBucket(t)
-	ref := makeBundle(t, b, write(t, t.TempDir(), map[string]string{"SKILL.md": docx}))
+	s := &Store{Cache: t.TempDir()}
+	_, data := pack(t, write(t, t.TempDir(), map[string]string{"SKILL.md": docx}))
 	// A bundle whose bytes do not match its digest.
-	sum := strings.TrimPrefix(ref.Digest, "sha256:")
-	data, _ := os.ReadFile(filepath.Join(b.dir, sum+".tar.zst"))
 	other := strings.Repeat("a", 64)
-	s := b.store(t)
-	if _, err := s.Open(context.Background(), b.put("sha256:"+other, data)); err == nil || !strings.Contains(err.Error(), "not the digest") {
+	if err := s.Put("sha256:"+other, bytes.NewReader(data)); err == nil || !strings.Contains(err.Error(), "not the digest") {
 		t.Fatalf("wrong hash: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(s.Cache, other)); err == nil {
-		t.Fatal("a bundle with the wrong hash was cached")
+	if entries, _ := os.ReadDir(s.Cache); len(entries) != 0 {
+		t.Fatalf("a bundle with the wrong hash left %v", entries)
 	}
-	// A missing bundle fails, and the error does not show the URL's
-	// query, where a presigned URL keeps its signature.
-	missing := Ref{Name: "docx", Digest: "sha256:" + strings.Repeat("b", 64), URL: b.url + "/missing.tar.zst?X-Amz-Signature=secret"}
-	if _, err := s.Open(context.Background(), missing); err == nil || !strings.Contains(err.Error(), "404") || strings.Contains(err.Error(), "secret") {
-		t.Fatalf("missing bundle: %v", err)
+	if err := s.Put("md5:x", bytes.NewReader(data)); err == nil {
+		t.Fatal("a bad digest was taken")
+	}
+	// A bundle without a valid SKILL.md is refused.
+	var badData bytes.Buffer
+	bad, err := bundleDir(write(t, t.TempDir(), map[string]string{"SKILL.md": "# docx\n"}), &badData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put(bad, &badData); err == nil || s.Has(bad) {
+		t.Fatalf("no frontmatter: %v", err)
 	}
 	// A SKILL.md that links outside the bundle is not read: the runtime
 	// would read a host file, and a link to /dev/zero would never end.
@@ -180,75 +168,42 @@ func TestBadBundles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.Open(context.Background(), b.put(digest, buf.Bytes())); err == nil {
-			t.Errorf("SKILL.md linked to %s opened", target)
+		if err := s.Put(digest, &buf); err == nil {
+			t.Errorf("SKILL.md linked to %s taken", target)
 		}
 	}
 }
 
 func TestCheck(t *testing.T) {
-	s := &Store{Origins: []string{"https://s3.example.com", "http://minio.storage.svc:9000/"}}
-	good := Ref{Name: "docx", Digest: "sha256:" + strings.Repeat("a", 64), URL: "https://s3.example.com/skills/a.tar.zst?X-Amz-Signature=x"}
+	s := &Store{}
+	good := api.Skill{Name: "docx", Digest: "sha256:" + strings.Repeat("a", 64)}
 	if p := s.Check(good); p != "" {
 		t.Fatal(p)
 	}
-	if p := s.Check(Ref{Name: good.Name, Digest: good.Digest, URL: "http://MINIO.storage.svc:9000/a"}); p != "" {
-		t.Fatal(p)
-	}
-	for _, r := range []Ref{
-		{"Docx", good.Digest, good.URL},
-		{"a--b", good.Digest, good.URL},
-		{"docx", "sha256:xyz", good.URL},
-		{"docx", strings.Repeat("a", 64), good.URL},
-		{"docx", good.Digest, ""},
-		{"docx", good.Digest, "http://s3.example.com/a"},          // another scheme
-		{"docx", good.Digest, "https://s3.example.com:8443/a"},    // another port
-		{"docx", good.Digest, "https://evil.example/a"},           // another host
-		{"docx", good.Digest, "https://u:p@s3.example.com/a"},     // a user
-		{"docx", good.Digest, "file:///etc/passwd"},               // not http
-		{"docx", good.Digest, "https://s3.example.com.evil.io/a"}, // a host that only starts the same
+	for _, r := range []api.Skill{
+		{Name: "Docx", Digest: good.Digest},
+		{Name: "a--b", Digest: good.Digest},
+		{Name: "docx", Digest: "sha256:xyz"},
+		{Name: "docx", Digest: strings.Repeat("a", 64)},
 	} {
 		if s.Check(r) == "" {
 			t.Errorf("ref %+v passed", r)
 		}
 	}
-	if (&Store{}).Check(good) == "" {
-		t.Error("a store with no origins took a ref")
-	}
 }
 
-// A redirect is not followed: it could lead to an origin that is not
-// allowed.
-func TestNoRedirect(t *testing.T) {
-	b := newBucket(t)
-	ref := makeBundle(t, b, write(t, t.TempDir(), map[string]string{"SKILL.md": docx}))
-	redirect := httptest.NewServer(http.RedirectHandler(ref.URL, http.StatusFound))
-	defer redirect.Close()
-	s := &Store{Cache: t.TempDir(), Origins: []string{b.url, redirect.URL}}
-	ref.URL = redirect.URL + "/x"
-	if _, err := s.Open(context.Background(), ref); err == nil || !strings.Contains(err.Error(), "302") {
-		t.Fatalf("redirect: %v", err)
-	}
-}
-
-// Prune removes what no turn opened for maxAge, and what a fetch left.
+// Prune removes what no turn opened for maxAge, and what an upload left.
 func TestPrune(t *testing.T) {
-	b := newBucket(t)
-	old := makeBundle(t, b, write(t, t.TempDir(), map[string]string{"SKILL.md": docx}))
-	used := makeBundle(t, b, write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "v2": "x"}))
-	s := b.store(t)
-	for _, r := range []Ref{old, used} {
-		if _, err := s.Open(context.Background(), r); err != nil {
-			t.Fatal(err)
-		}
-	}
+	s := &Store{Cache: t.TempDir()}
+	old := put(t, s, write(t, t.TempDir(), map[string]string{"SKILL.md": docx}))
+	used := put(t, s, write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "v2": "x"}))
 	long := time.Now().Add(-48 * time.Hour)
 	leftover := filepath.Join(s.Cache, strings.Repeat("c", 64)+".unpack-1")
 	os.Mkdir(leftover, 0o555) // read-only, as a bundle's directory may be
 	for _, p := range []string{filepath.Join(s.Cache, strings.TrimPrefix(old.Digest, "sha256:")), filepath.Join(s.Cache, strings.TrimPrefix(used.Digest, "sha256:")), leftover} {
 		os.Chtimes(p, long, long)
 	}
-	if _, err := s.Open(context.Background(), used); err != nil { // touches it
+	if _, err := s.Open(used); err != nil { // touches it
 		t.Fatal(err)
 	}
 	if err := s.Prune(24 * time.Hour); err != nil {
@@ -258,9 +213,8 @@ func TestPrune(t *testing.T) {
 	if len(entries) != 1 || entries[0].Name() != strings.TrimPrefix(used.Digest, "sha256:") {
 		t.Fatalf("left %v", entries)
 	}
-	// A pruned skill is fetched again.
-	if _, err := s.Open(context.Background(), old); err != nil {
-		t.Fatal(err)
+	if _, err := s.Open(old); !errors.Is(err, ErrMissing) {
+		t.Fatalf("pruned: %v", err)
 	}
 }
 
@@ -319,30 +273,31 @@ func TestRead(t *testing.T) {
 	}
 }
 
-// A bundle that exceeds the store's limits when unpacked fails and is not
-// cached.
+// A bundle that exceeds the store's limits is refused and not kept.
 func TestLimits(t *testing.T) {
-	b := newBucket(t)
-	ref := makeBundle(t, b, write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "zeros": strings.Repeat("\x00", 2<<20), "a": "1", "b": "2"}))
-	if info, _ := os.Stat(filepath.Join(b.dir, strings.TrimPrefix(ref.Digest, "sha256:")+".tar.zst")); info.Size() > 4<<10 {
-		t.Fatalf("bundle is %d bytes; want a small one that unpacks large", info.Size())
+	ref, data := pack(t, write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "zeros": strings.Repeat("\x00", 2<<20), "a": "1", "b": "2"}))
+	if len(data) > 4<<10 {
+		t.Fatalf("bundle is %d bytes; want a small one that unpacks large", len(data))
 	}
 	for what, s := range map[string]*Store{
 		"files":   {MaxUnpacked: 1 << 20},
 		"entries": {MaxEntries: 3},
 		"bundle":  {MaxSize: 100},
 	} {
-		s.Origins, s.Cache = []string{b.url}, t.TempDir()
-		_, err := s.Open(context.Background(), ref)
+		s.Cache = t.TempDir()
+		err := s.Put(ref.Digest, bytes.NewReader(data))
 		if err == nil {
-			t.Errorf("%s: opened", what)
+			t.Errorf("%s: taken", what)
+		}
+		if what == "bundle" && !errors.Is(err, ErrTooLarge) {
+			t.Errorf("bundle: %v", err)
 		}
 		if entries, _ := os.ReadDir(s.Cache); len(entries) != 0 {
 			t.Errorf("%s: left %v in the cache", what, entries)
 		}
 	}
-	s := &Store{Origins: []string{b.url}, Cache: t.TempDir(), MaxUnpacked: 3 << 20, MaxEntries: 4}
-	if _, err := s.Open(context.Background(), ref); err != nil {
+	s := &Store{Cache: t.TempDir(), MaxUnpacked: 3 << 20, MaxEntries: 4}
+	if err := s.Put(ref.Digest, bytes.NewReader(data)); err != nil {
 		t.Fatalf("within the limits: %v", err)
 	}
 }

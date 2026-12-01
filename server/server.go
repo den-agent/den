@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/sandbox"
 	"github.com/den-agent/harness/skills"
 	"github.com/den-agent/harness/workspace"
@@ -55,12 +56,12 @@ type Config struct {
 
 	// Key is the secret the caller sends as "Authorization: Bearer <Key>".
 	Key string
-	// Sources are the tool sources every turn gets. Each one is a command
-	// in the sandbox (see Source).
-	Sources []Source
-	// ToolCommand is the path of agent-tool in the sandbox. "" means
-	// DefaultToolCommand.
+	// ToolCommand is the path of agent-tool in the sandbox, which each of
+	// a turn's tool sources runs as. "" means DefaultToolCommand.
 	ToolCommand string
+	// CallTimeout is how long the caller has to post a call's result; 0
+	// means 2 minutes. The model reads that the call timed out.
+	CallTimeout time.Duration
 	// PackageProxy is the host:port of a git-pkgs/proxy, which serves npm,
 	// PyPI and Go modules from one address and holds back versions newer
 	// than its cooldown. The sandbox reaches it at 127.0.0.1:4873, which
@@ -121,7 +122,9 @@ type running struct {
 	mu     sync.Mutex
 	steers []agent.Message
 	pause  bool
-	closed bool // the turn is ending and accepts no more controls
+	closed bool                           // the turn is ending and accepts no more controls
+	calls  map[string]chan api.CallResult // the calls waiting for their result, by ID
+	nextID int
 }
 
 // between is called before each model call. It returns the steers that
@@ -180,8 +183,8 @@ func New(cfg Config) (*Server, error) {
 	if cfg.ToolCommand == "" {
 		cfg.ToolCommand = DefaultToolCommand
 	}
-	if err := checkSources(cfg.Sources); err != nil {
-		return nil, err
+	if cfg.CallTimeout <= 0 {
+		cfg.CallTimeout = 2 * time.Minute
 	}
 	s := &Server{cfg: cfg, slots: make(chan struct{}, cfg.MaxTurns), busy: map[string]*running{}}
 	env := map[string]string{}
@@ -191,61 +194,14 @@ func New(cfg Config) (*Server, error) {
 		forwards = append(forwards, sandbox.Forward{Port: packageProxyPort, Socket: packageSocket})
 		maps.Copy(env, packageEnv)
 	}
-	commands := map[string]string{}
-	maps.Copy(commands, cfg.Sandbox.Commands)
-	if len(cfg.Sources) > 0 {
-		env[toolSocketEnv] = sandbox.SocketDir + "/" + toolSocket
-		for _, src := range cfg.Sources {
-			commands[src.Name] = cfg.ToolCommand
-		}
-	}
-	s.cfg.Sandbox.Env, s.cfg.Sandbox.Forwards, s.cfg.Sandbox.Commands = env, forwards, commands
+	env[toolSocketEnv] = sandbox.SocketDir + "/" + toolSocket
+	s.cfg.Sandbox.Env, s.cfg.Sandbox.Forwards = env, forwards
 	s.mux = s.routes()
 	s.system = harness(&s.cfg)
 	return s, nil
 }
 
-// TurnRequest is the body of POST /v1/turns.
-type TurnRequest struct {
-	ConversationID string          `json:"conversation_id"`
-	TurnID         string          `json:"turn_id,omitempty"` // the caller's ID for the turn, which controls must name
-	Instructions   string          `json:"instructions"`      // the caller's part of the system prompt
-	History        []agent.Message `json:"history"`
-	Token          string          `json:"token,omitempty"`     // the turn's token, which a source may add to its calls (see Source.Token)
-	Skills         []skills.Ref    `json:"skills,omitempty"`    // the turn's skills, mounted at /skills and listed in the system prompt
-	Model          string          `json:"model,omitempty"`     // the model name at the gateway; "" means the runtime's default
-	ModelKey       string          `json:"model_key,omitempty"` // the gateway key for this turn; "" means the runtime's own
-	Deadline       time.Time       `json:"deadline,omitzero"`   // capped at MaxDeadline from now
-}
-
-// TurnResult is the data of a turn's last SSE event, "result".
-type TurnResult struct {
-	Messages []agent.Message `json:"messages"` // what the turn added; the same messages as in the step events
-	Usage    agent.Usage     `json:"usage"`
-	Stop     string          `json:"stop,omitempty"`
-	// Error is set when the turn failed, because a model call failed or
-	// the workspace or sandbox did not start. Messages still holds the
-	// steps that finished.
-	Error string `json:"error,omitempty"`
-	// WorkspaceError is set when the workspace could not be saved. The
-	// previously saved workspace is kept.
-	WorkspaceError string `json:"workspace_error,omitempty"`
-	// SkillErrors says, by skill name, why a skill the turn named was left
-	// out: its fetch failed or its bundle is bad. The turn ran without it.
-	SkillErrors map[string]string `json:"skill_errors,omitempty"`
-}
-
-// ControlRequest is the body of POST /v1/turns/{conversation_id}/pause,
-// /stop and /steer. TurnID must name the turn that is running, so a
-// control meant for a turn that has already ended never affects the next
-// one.
-type ControlRequest struct {
-	TurnID  string `json:"turn_id"`
-	Content string `json:"content,omitempty"` // steer: what the user wrote
-	Context string `json:"context,omitempty"` // steer: used as the user message's Context
-}
-
-// ServeHTTP serves POST /v1/turns, the turn controls and /healthz.
+// ServeHTTP serves den's API (see package api) and /healthz.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
 
 func (s *Server) routes() *http.ServeMux {
@@ -255,6 +211,10 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /v1/turns/{conversation}/{action}", s.authorized(func(w http.ResponseWriter, r *http.Request) {
 		s.control(w, r, r.PathValue("conversation"), r.PathValue("action"))
 	}))
+	mux.HandleFunc("POST /v1/turns/{conversation}/calls/{call}", s.authorized(func(w http.ResponseWriter, r *http.Request) {
+		s.callResult(w, r, r.PathValue("conversation"), r.PathValue("call"))
+	}))
+	mux.HandleFunc("PUT /v1/skills/{digest}", s.authorized(s.putSkill))
 	return mux
 }
 
@@ -284,7 +244,7 @@ const (
 // effect at once and kills running commands. A steer is added to the
 // history before the next model call. A 404 means no such turn is running.
 func (s *Server) control(w http.ResponseWriter, r *http.Request, conversation, action string) {
-	var req ControlRequest
+	var req api.ControlRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		httpError(w, http.StatusBadRequest, "body: "+err.Error())
 		return
@@ -328,19 +288,20 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request, conversation, a
 func httpError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	_ = json.NewEncoder(w).Encode(api.Error{Error: msg})
 }
 
 // keepalive is how often a turn's stream gets a comment line.
 var keepalive = 15 * time.Second
 
 func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
-	var req TurnRequest
+	var req api.TurnRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&req); err != nil {
 		httpError(w, http.StatusBadRequest, "body: "+err.Error())
 		return
 	}
 	skillProblem := s.checkSkills(req.Skills)
+	sources, sourceProblem := openSources(req.Sources)
 	switch {
 	case !ConversationID.MatchString(req.ConversationID):
 		httpError(w, http.StatusBadRequest, "conversation_id must be 1 to 128 letters, digits, _ or -")
@@ -351,8 +312,8 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	case len(req.History) == 0:
 		httpError(w, http.StatusBadRequest, "history is empty")
 		return
-	case req.Token == "" && s.needsToken():
-		httpError(w, http.StatusBadRequest, "token is empty")
+	case sourceProblem != "":
+		httpError(w, http.StatusBadRequest, sourceProblem)
 		return
 	case skillProblem != "":
 		httpError(w, http.StatusBadRequest, skillProblem)
@@ -366,6 +327,14 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	}
 	if last := req.History[len(req.History)-1].Role; last != agent.RoleUser && last != agent.RoleTool {
 		httpError(w, http.StatusBadRequest, fmt.Sprintf("history ends with a %s message; want user or tool", last))
+		return
+	}
+	// A turn that names a skill the runtime lacks is refused before it
+	// takes a slot: the caller uploads the skill and sends it again.
+	if missing := s.missingSkills(req.Skills); len(missing) > 0 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusFailedDependency)
+		_ = json.NewEncoder(w).Encode(api.Error{Error: "upload these skills, then send the turn again", MissingSkills: missing})
 		return
 	}
 	select {
@@ -383,7 +352,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	ctx, stop := context.WithCancelCause(dctx)
 	defer stop(nil)
-	t := &running{turnID: req.TurnID, stop: stop}
+	t := &running{turnID: req.TurnID, stop: stop, calls: map[string]chan api.CallResult{}}
 	if status, msg := s.lock(req.ConversationID, t); status != 0 {
 		httpError(w, status, msg)
 		return
@@ -392,11 +361,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	log := s.cfg.Log.With("conversation", req.ConversationID)
 	// The skills are opened before the stream starts, so a turn whose
 	// catalog does not fit gets a 400.
-	skillList, skillErrors, err := s.openSkills(ctx, log, req.Skills)
-	if err != nil {
-		httpError(w, http.StatusGatewayTimeout, "skills: "+err.Error())
-		return
-	}
+	skillList, skillErrors := s.openSkills(ctx, log, req.Skills)
 	if problem := overBudget(skillList, s.cfg.MaxCatalogBytes); problem != "" {
 		httpError(w, http.StatusBadRequest, problem)
 		return
@@ -446,7 +411,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 		wmu.Unlock()
 	}()
 	start := time.Now()
-	res := s.run(ctx, log, req, skillList, t.between, func(e agent.Event) { send(e.Type, e) })
+	res := s.run(ctx, log, req, sources, skillList, t, send)
 	res.SkillErrors = skillErrors
 	t.close()
 	if res.Messages == nil {
@@ -455,7 +420,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	log.InfoContext(r.Context(), "turn", "stop", res.Stop, "error", res.Error, "workspace_error", res.WorkspaceError,
 		"messages", len(res.Messages), "input_tokens", res.Usage.InputTokens, "cached_tokens", res.Usage.CachedTokens,
 		"output_tokens", res.Usage.OutputTokens, "took", time.Since(start).Round(time.Millisecond).String())
-	send("result", res)
+	send(api.EventResult, res)
 }
 
 // lock makes t the running turn of a conversation, or returns the status
@@ -509,10 +474,12 @@ func (s *Server) Drain(ctx context.Context) {
 	<-done
 }
 
-func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, skillList []skills.Skill, between func(bool) ([]agent.Message, bool), emit func(agent.Event)) (res TurnResult) {
+// run runs a turn and sends its events with send. t is nil in tests that
+// need no controls.
+func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest, sources []*opened, skillList []skills.Skill, t *running, send func(event string, v any)) (res api.TurnResult) {
 	dir, err := s.cfg.Store.Open(ctx, req.ConversationID)
 	if err != nil {
-		return TurnResult{Error: "workspace: " + err.Error()}
+		return api.TurnResult{Error: "workspace: " + err.Error()}
 	}
 	// Saving uses its own context, so a turn that ran out of time still
 	// keeps its work.
@@ -526,7 +493,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, ski
 
 	sockets, err := os.MkdirTemp("", "agent-turn-")
 	if err != nil {
-		return TurnResult{Error: err.Error()}
+		return api.TurnResult{Error: err.Error()}
 	}
 	defer func() { _ = os.RemoveAll(sockets) }()
 	var closers []func()
@@ -535,28 +502,35 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, ski
 			c()
 		}
 	}()
-	sources := s.openSources(ctx, log, req)
+	cfg := s.cfg.Sandbox
 	if len(sources) > 0 {
-		c, berr := toolBroker(filepath.Join(sockets, toolSocket), sources, log)
+		b := &broker{sources: sources, turn: t, send: send, timeout: s.cfg.CallTimeout, log: log}
+		c, berr := b.serve(filepath.Join(sockets, toolSocket))
 		if berr != nil {
-			return TurnResult{Error: "tool broker: " + berr.Error()}
+			return api.TurnResult{Error: "tool broker: " + berr.Error()}
 		}
 		closers = append(closers, c)
+		cfg.Commands = maps.Clone(cfg.Commands)
+		if cfg.Commands == nil {
+			cfg.Commands = map[string]string{}
+		}
+		for _, o := range sources {
+			cfg.Commands[o.name] = s.cfg.ToolCommand
+		}
 	}
 	if s.cfg.PackageProxy != "" {
 		c, eerr := egress(filepath.Join(sockets, packageSocket), s.cfg.PackageProxy, log.With("egress", "packages"))
 		if eerr != nil {
-			return TurnResult{Error: "package proxy: " + eerr.Error()}
+			return api.TurnResult{Error: "package proxy: " + eerr.Error()}
 		}
 		closers = append(closers, c)
 	}
 
-	cfg := s.cfg.Sandbox
 	cfg.Workspace, cfg.Sockets = dir, sockets
 	cfg.Mounts = append(slices.Clip(cfg.Mounts), skillMounts(skillList)...)
 	sb, err := sandbox.Start(cfg)
 	if err != nil {
-		return TurnResult{Error: err.Error()}
+		return api.TurnResult{Error: err.Error()}
 	}
 	defer func() { _ = sb.Close() }() // runs before the deferred save above
 
@@ -570,24 +544,18 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, ski
 		Tools:        slices.DeleteFunc(sb.Tools(), func(t agent.Tool) bool { return !slices.Contains(s.cfg.Tools, t.Name) }),
 	})
 	if err != nil {
-		return TurnResult{Error: err.Error()}
+		return api.TurnResult{Error: err.Error()}
 	}
-	out, err := a.Run(ctx, agent.Turn{History: req.History, Between: between}, emit)
-	res = TurnResult{Messages: out.Messages, Usage: out.Usage, Stop: out.Stop}
+	turn := agent.Turn{History: req.History}
+	if t != nil {
+		turn.Between = t.between
+	}
+	out, err := a.Run(ctx, turn, func(e agent.Event) { send(e.Type, e) })
+	res = api.TurnResult{Messages: out.Messages, Usage: out.Usage, Stop: out.Stop}
 	if err != nil {
 		res.Error = err.Error()
 	}
 	return res
-}
-
-// needsToken reports whether any source needs the turn's token.
-func (s *Server) needsToken() bool {
-	for _, src := range s.cfg.Sources {
-		if src.Token {
-			return true
-		}
-	}
-	return false
 }
 
 // systemPrompt is a turn's whole system prompt: the caller's instructions,

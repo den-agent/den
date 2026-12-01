@@ -1,0 +1,186 @@
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"slices"
+
+	"github.com/google/jsonschema-go/jsonschema"
+
+	"github.com/den-agent/harness/api"
+	"github.com/den-agent/harness/source"
+)
+
+// Source is a set of tools that the model runs as one command in the
+// sandbox, named after the source: `shop listOrders status=open`. Each tool
+// carries the handler that runs it, so the place that registers a tool is
+// the place that runs it.
+//
+// Register a source's tools once, and give each turn the ones it may use
+// with Only.
+type Source struct {
+	name  string
+	tools []Tool
+}
+
+// NewSource returns a source named name, which must be lowercase letters,
+// digits and -, and not a command the sandbox already has.
+func NewSource(name string, tools ...Tool) *Source {
+	return &Source{name: name, tools: tools}
+}
+
+// Name returns the source's name.
+func (s *Source) Name() string { return s.name }
+
+// Only returns the source with only the named tools, in the source's
+// order. Names it does not have are skipped.
+func (s *Source) Only(names ...string) *Source {
+	out := &Source{name: s.name}
+	for _, t := range s.tools {
+		if slices.Contains(names, t.Spec.Name) {
+			out.tools = append(out.tools, t)
+		}
+	}
+	return out
+}
+
+func (s *Source) find(name string) (Tool, bool) {
+	for _, t := range s.tools {
+		if t.Spec.Name == name {
+			return t, true
+		}
+	}
+	return Tool{}, false
+}
+
+// Tool is a tool and its handler. NewTool builds one from Go types; build
+// one directly for a tool whose schemas are written by hand.
+type Tool struct {
+	Spec source.Tool
+	// Run runs a call. Its input has been checked against
+	// Spec.InputSchema. An error's text is what the model reads, so it
+	// should say what failed and why ("order SN-1 is in state shipped").
+	Run func(ctx context.Context, input json.RawMessage) (Result, error)
+}
+
+// Result is what a call that did not fail returns.
+type Result struct {
+	// JSON is the result. Empty means the tool returns nothing, which the
+	// model reads as "ok".
+	JSON json.RawMessage
+	// Pending means the call was accepted but has not finished, such as a
+	// change that waits for approval: what it asked for may still fail.
+	Pending bool
+}
+
+// Option sets something about a tool built with NewTool.
+type Option func(*options)
+
+type options struct {
+	description string
+	approval    bool
+	schemas     *jsonschema.ForOptions
+}
+
+// Description gives the tool a longer description, which the model reads
+// with `<source> help <tool>`. The summary is what the tool list shows.
+func Description(text string) Option { return func(o *options) { o.description = text } }
+
+// Approval marks a tool that does not make its change but asks a person
+// to approve it. The model is told so, and every result is pending.
+func Approval() Option { return func(o *options) { o.approval = true } }
+
+// Schemas passes opts to jsonschema.For when the tool's schemas are built,
+// for example TypeSchemas that give a Go type its own schema.
+func Schemas(opts *jsonschema.ForOptions) Option { return func(o *options) { o.schemas = opts } }
+
+// NewTool builds a tool whose input is decoded into In and whose result is
+// Out, encoded as JSON. The schemas come from jsonschema.For: properties
+// follow field order, the json tag names each one, omitempty or omitzero
+// makes it optional, the jsonschema tag describes it, and no other input
+// properties are allowed. A tool whose Out is struct{} returns nothing.
+//
+// It panics if no schema can be built for In or Out, which is a bug in the
+// tool's code.
+func NewTool[In, Out any](name, summary string, run func(ctx context.Context, in In) (Out, error), opts ...Option) Tool {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	nothing := reflect.TypeFor[Out]() == reflect.TypeFor[struct{}]()
+	spec := source.Tool{Name: name, Summary: summary, Description: o.description, Approval: o.approval, InputSchema: schemaOf[In](name, o.schemas)}
+	if !nothing {
+		spec.OutputSchema = schemaOf[Out](name, o.schemas)
+	}
+	return Tool{Spec: spec, Run: func(ctx context.Context, input json.RawMessage) (Result, error) {
+		var in In
+		if err := json.Unmarshal(input, &in); err != nil {
+			return Result{}, fmt.Errorf("%s: read the input: %w", name, err)
+		}
+		out, err := run(ctx, in)
+		if err != nil {
+			return Result{}, err
+		}
+		res := Result{Pending: o.approval}
+		if !nothing {
+			if res.JSON, err = json.Marshal(out); err != nil {
+				return Result{}, fmt.Errorf("%s: encode the result: %w", name, err)
+			}
+		}
+		return res, nil
+	}}
+}
+
+func schemaOf[T any](tool string, opts *jsonschema.ForOptions) json.RawMessage {
+	s, err := jsonschema.For[T](opts)
+	if err != nil {
+		panic(fmt.Sprintf("client: schema of tool %s: %v", tool, err))
+	}
+	data, err := json.Marshal(s)
+	if err != nil {
+		panic(fmt.Sprintf("client: schema of tool %s: %v", tool, err))
+	}
+	return data
+}
+
+// Call says which call a handler runs.
+type Call struct {
+	ConversationID string
+	TurnID         string
+	ID             string // the call's ID in the turn
+	Source         string
+	Tool           string
+}
+
+type callKey struct{}
+
+// CallOf returns the call that a handler's context belongs to, so the
+// handler can find the turn's user and act with their rights.
+func CallOf(ctx context.Context) Call {
+	c, _ := ctx.Value(callKey{}).(Call)
+	return c
+}
+
+// run runs a call with the tool that matches it. A panic in the handler
+// becomes the call's error.
+func run(ctx context.Context, sources []*Source, c api.Call) (res Result, err error) {
+	var t Tool
+	ok := false
+	for _, s := range sources {
+		if s.name == c.Source {
+			t, ok = s.find(c.Tool)
+			break
+		}
+	}
+	if !ok {
+		return Result{}, fmt.Errorf("%s has no tool %s", c.Source, c.Tool)
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("panic: %v", p)
+		}
+	}()
+	return t.Run(ctx, c.Input)
+}

@@ -6,6 +6,8 @@
 !/.dockerignore
 !/.golangci.yml
 !/agent/
+!/api/
+!/client/
 !/cmd/
 !/docs/
 !/eval/

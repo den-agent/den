@@ -4,48 +4,26 @@ ShopNexus, a marketplace, runs den as the assistant of its staff console.
 This page shows the code on both sides, taken from that deployment and cut
 down to what matters. It is one way to use den, not the only one.
 
-The two sides meet in three places only:
+The two sides meet in one place: den's HTTP API, which the server calls
+with den's Go client (`client`).
 
 | Where | What |
 |---|---|
-| `POST /v1/turns` and its SSE stream | the server sends a turn and stores what comes back |
-| a sources file | den learns which API is a tool source, and how to call it |
-| a catalog endpoint | the server says, per turn, which tools this agent may use |
+| `POST /v1/turns` and its SSE stream | the server sends a turn, with the tools it may use, and stores what comes back |
+| `call` events and `POST /v1/turns/{conversation}/calls/{call}` | den hands each tool call to the server, which runs it and posts the result |
 
 Who does what:
 
 - **den** runs the loop and the sandbox. Its broker checks each tool call's
-  input and output and adds the turn's token. It writes the `<tools>` and
-  `<skills>` sections and keeps the workspace.
+  input and output, hands the call to the server and waits for its result.
+  It writes the `<tools>` and `<skills>` sections and keeps the workspace.
 - **The server** decides which tools a turn gets (the agent's
-  capabilities and the staff member's role). It also stores the history,
-  holds changes for approval and draws the UI.
+  capabilities and the staff member's role) and runs every call. It also
+  stores the history, holds changes for approval and draws the UI.
 
-## 1. The tool source
+den never calls the server, and has no credentials for it.
 
-`infra/stack/agent/sources.yaml`, which the service reads from
-`SOURCES_FILE`:
-
-```yaml
-sources:
-  - name: shopnexus                         # the command in the sandbox
-    base: ${SERVER_URL}                     # from the environment
-    catalog: /v1/console/agent/operations   # the server picks the tools per turn
-    timeout: 2m
-    headers:
-      Authorization: Bearer {token}         # the turn's token, added by the broker
-      X-Requested-With: shopnexus-console   # the console API's CSRF header
-      X-Agent-Conversation: "{conversation_id}"
-```
-
-The token never enters the sandbox: the command talks to the broker over a
-unix socket, and the broker adds the header.
-
-An API that offers the same tools to everyone would use `openapi:
-/openapi.json` instead of `catalog`, and den would read the OpenAPI
-document itself.
-
-## 2. Which operations an agent may use
+## 1. Which operations an agent may use
 
 The server marks them in its OpenAPI spec:
 
@@ -72,23 +50,49 @@ o := Operation{
 // Output is the schema of the first 2xx application/json response
 ```
 
-`GET /v1/console/agent/operations`, called with the turn's token, returns
-the operations that this agent's capabilities and this staff member's role
-allow, in den's catalog format (`source.Catalog`):
+## 2. The operations as tools
 
-```json
-{"operations": [
-  {"name": "listTickets", "method": "GET", "path": "/v1/console/tickets",
-   "summary": "The ticket queue, newest first.", "approval": false,
-   "parameters": [{"name": "status", "in": "query", "required": true,
-                   "schema": {"type": "string", "enum": ["open", "resolved"]}}],
-   "output": {"type": "object", "required": ["items"], "properties": {"items": {"type": "array"}}}},
-  {"name": "replyTicket", "method": "POST", "path": "/v1/console/tickets/{id}/replies",
-   "summary": "Reply in a ticket's chat as ShopNexus.", "approval": true,
-   "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
-   "body": {"type": "object", "required": ["body"], "properties": {"body": {"type": "string"}}}}
-]}
+Per turn, the server turns the operations the turn may use into one
+source, `shopnexus`. A tool's input is one object, its path and query
+parameters first, then the body's fields. Its handler makes the
+operation's request through the server's own root handler, in process,
+with the turn's token:
+
+```go
+func (h *Handler) Tools(ops []domain.Operation, token string) *client.Source {
+    tools := make([]client.Tool, 0, len(ops))
+    for _, op := range ops {
+        spec, call, err := toolOf(op) // the input schema, and how input becomes a request
+        if err != nil {
+            continue
+        }
+        tools = append(tools, client.Tool{Spec: spec, Run: func(ctx context.Context, input json.RawMessage) (client.Result, error) {
+            return h.callTool(ctx, token, call, input)
+        }})
+    }
+    return client.NewSource("shopnexus", tools...)
+}
+
+func (h *Handler) callTool(ctx context.Context, token string, c opCall, input json.RawMessage) (client.Result, error) {
+    method, target, body, err := c.request(input)
+    // ...
+    r, _ := http.NewRequestWithContext(context.WithValue(ctx, toolKey{}, true), method, target, bytes.NewReader(body))
+    r.Header.Set("Authorization", "Bearer "+token)
+    r.Header.Set("X-Requested-With", "shopnexus-console") // the console API's CSRF header
+    rec := &recorder{header: http.Header{}, status: http.StatusOK}
+    root.ServeHTTP(rec, r)
+    if rec.status < 200 || rec.status > 299 {
+        return client.Result{}, fmt.Errorf("%d %s: %s", rec.status, http.StatusText(rec.status), rec.body.Bytes())
+    }
+    return client.Result{JSON: rec.body.Bytes(), Pending: rec.status == http.StatusAccepted}, nil
+}
 ```
+
+Going through the root handler, rather than calling the services, keeps
+every check a console request has: the request validator, the console's
+guard, the gate (capabilities, role, approvals) and the call's record. The
+gate takes a turn token only from a request marked `toolKey`, so the token
+is no credential outside the process.
 
 ## 3. Sending a turn
 
@@ -96,20 +100,18 @@ The server keeps the history and sends all of it on every turn; den keeps
 nothing between turns but the workspace.
 
 ```go
-body, _ := json.Marshal(runtimeTurn{
+req := api.TurnRequest{
     ConversationID: conversation.ID.String(),
     TurnID:         turn.ID.String(),
     Instructions:   instructionsOf(agent), // the agent's instructions + the console's conventions
     History:        history,               // every stored message
-    Token:          token,                 // a turn token, expires at the deadline
     Model:          route.model,           // model and gateway key per turn,
     ModelKey:       route.key,             // so each caller's budget applies
     Deadline:       turn.DeadlineAt,
-})
-req, _ := http.NewRequestWithContext(ctx, http.MethodPost, runtimeURL+"/v1/turns", bytes.NewReader(body))
-req.Header.Set("Authorization", "Bearer "+runtimeKey)
-// 409: a turn is already running in this conversation.
-// 200: an SSE stream follows.
+}
+tools := h.Tools(catalog.Granted(turn.Capabilities, turn.Role), token)
+stream, err := runtime.Start(runCtx, req, tools)
+// client.ErrBusy: a turn is already running in this conversation.
 ```
 
 What the server adds to the system prompt about its tools, beyond den's
@@ -131,27 +133,31 @@ later turns read it the same way and the prompt cache holds.
 
 ## 4. Reading the stream
 
+`Events` runs the turn's calls as they come, each in its own goroutine,
+and yields the rest:
+
 ```go
-switch e.Type {
-case "text", "reasoning":
-    // batched into text.delta / reasoning.delta for the console
-case "tool_call":
-    emit("tool.started", ...)
-case "tool_result":
-    emit("tool.finished", ...)
-case "step":
-    store.AppendMessages(turn.ID, e.Messages) // each finished step is stored at once
+for e := range stream.Events() {
+    switch e.Type {
+    case "text", "reasoning":
+        // batched into text.delta / reasoning.delta for the console
+    case "tool_call":
+        emit("tool.started", ...)
+    case "tool_result":
+        emit("tool.finished", ...)
+    case "step":
+        store.AppendMessages(turn.ID, e.Messages) // each finished step is stored at once
+    }
 }
-// The last event, "result", has the usage, the stop reason
-// (done, stopped, context_full, ...) and any error.
+res, err := stream.Result() // the usage, the stop reason (done, stopped, context_full, ...) and any error
 ```
 
-A running turn is controlled with `POST /v1/turns/{conversation_id}/pause`,
-`/stop` or `/steer`, each with `{"turn_id": "..."}`.
+A running turn is controlled with `runtime.Pause`, `Stop` or `Steer`, which
+name the conversation and the turn.
 
 ## 5. What the model sees and does
 
-den lists the catalog in the system prompt:
+den lists the turn's tools in the system prompt:
 
 ```
 shopnexus
@@ -179,15 +185,21 @@ A call the API refuses reads as its status line, then the body:
 409 Conflict: {"code":"ORDER_STATE","message":"order is in state shipped"}
 ```
 
-An empty answer reads `ok`, and a 202 `accepted, not finished yet`, so a
-queued change is not reported as done.
+An empty answer reads `ok`, and a pending result (the 202 of a held
+change) `accepted, not finished yet`, so a queued change is not reported
+as done.
 
 ## 6. Holding changes for approval
 
 den only labels a tool `[approval]`; holding the change is the API's job.
-The server's gate sits in front of the console API:
+The server's gate sits in front of the console API, so a tool's request
+meets it as any request with a turn token does:
 
 ```go
+if !fromTool(r.Context()) { // a turn token from outside the process
+    httpx.WriteError(w, r, log, domain.ErrTokenInvalid)
+    return
+}
 op, ok := svc.Operation(r.Method, route(r.Method, r.URL.Path))
 if !ok || !domain.Grants(turn.Capabilities, turn.Role, op) {
     httpx.WriteError(w, r, log, domain.ErrOperationForbidden) // the model reads this error
@@ -213,14 +225,14 @@ server's REST API, not tools written for the agent: the console's
 endpoints, their checks and their audit serve the agent too, and the MCP
 server goes.
 
-- **The `shopnexus` tools** are the operations this turn may call, which
-  the broker lists from the server when the turn starts
-  (`GET /v1/console/agent/operations`, with each operation's answer
-  schema) and calls as REST (`source.HTTP` with a `source.Catalog`). The
-  source is configured in the umbrella's `infra/stack/agent/sources.yaml`
-  (`SOURCES_FILE`); den has no code of its own for it. The model runs them as
-  `shopnexus <op> name=value ...` or with one JSON object ("Tool sources
-  and secrets"). Nothing needs a new build when the API changes.
+- **The `shopnexus` tools** are the operations this turn may call. The
+  server lists them from its catalog when the turn starts and sends them
+  with the turn; each call comes back to the server as a `call` event and
+  runs as a request through the server's own handler. Updated 2026-12-01:
+  before, den called the REST API itself from a sources file and a catalog
+  endpoint; now den holds no ShopNexus code, address or token. The model
+  runs them as `shopnexus <op> name=value ...` or with one JSON object
+  ("Tool sources"). Nothing needs a new build of den when the API changes.
 - **Capabilities.** Each console operation in the server's OpenAPI names
   one, `x-capability` (`tickets.read`, `accounts.suspend`, ...), or `none`
   for what an agent never calls (sign-in, members, settings, the agent's
@@ -230,8 +242,9 @@ server goes.
   not looked at; the handler's own checks (a record the member may not see
   is 404) still apply.
 - **The turn token** is minted per turn, stored hashed with the turn, and
-  valid while the turn runs and until its deadline. The broker adds it; the
-  sandbox never sees it.
+  valid while the turn runs and until its deadline. It never leaves the
+  server: tool handlers add it, and the gate refuses it on any request that
+  does not come from one.
 - **Every change waits for approval.** An operation that is not a GET has a
   side effect: called with a turn token it does not run but becomes an
   approval request (202, with its id), which a staff member approves or
@@ -246,8 +259,11 @@ server goes.
 
 - `x-capability` on every console operation, and a test that none lacks it.
 - The turn token and its middleware on the console routes; approvals and
-  their console endpoints; `GET /v1/console/agent/operations`.
-- The turn caller: calls `POST /v1/turns`, stores each `step` event's
+  their console endpoints; `GET /v1/console/agent/operations`, which the
+  console shows.
+- The tools: each granted operation as a `client.Tool` whose handler calls
+  the root handler in process.
+- The turn caller: starts turns with den's client, stores each `step` event's
   messages (the conversation's history is those messages, in order), turns
   the events into the console's live events, and drives pause, stop, steer
   and resume through the runtime. One conversation runs one turn at a time;
@@ -265,9 +281,9 @@ step:
 - **Shared settings**: `infra/stack/env/agent.env` (compose's
   `env_file`, the chart's `.Files.Get`) and
   `infra/stack/package-proxy/config.yaml`. Garage answers as
-  `garage:3900` in both, so `S3_ENDPOINT` is in `agent.env`. The server's
-  address and the keys differ, so they are in compose's `x-agent-env-*`
-  blocks and in `templates/agent.yaml`.
+  `garage:3900` in both, so `S3_ENDPOINT` is in `agent.env`. The keys
+  differ, so they are in compose's `x-agent-env-*` blocks and in
+  `templates/agent.yaml`. den needs no route to the server.
 - **compose**: `agent-*`, `package-proxy-*` and
   `objectstore-init-agent-*` in each stack, the runtime with
   `security_opt: [seccomp=./infra/stack/seccomp/agent.json,

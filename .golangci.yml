@@ -180,7 +180,7 @@ linters:
       case:
         rules:
           json: snake
-          # SOURCES_FILE and SKILL.md front matter.
+          # SKILL.md front matter.
           yaml: snake
     sloglint:
       no-global: all

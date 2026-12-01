@@ -1,6 +1,6 @@
 # Checklist
 
-What den should have, as an open-source harness with ShopNexus as its first user. Checked means built.
+What den should have, as an open-source harness. Checked means built.
 
 ## Loop
 
@@ -8,7 +8,7 @@ What den should have, as an open-source harness with ShopNexus as its first user
 - [x] Pause, stop, steer; deadline; loop check
 - [x] A tool call cut at the output limit comes back to the model as a failed call, not a failed turn
 - [x] Keepalive on the SSE stream through long reasoning
-- [ ] Approval in two modes: a request the turn goes on past (ShopNexus), or a pause the turn resumes from once approved
+- [ ] Approval in two modes: a request the turn goes on past, or a pause the turn resumes from once approved
 - [ ] Hooks for the caller's guardrails: on input, tool results and the answer
 
 ## Context
@@ -23,9 +23,8 @@ What den should have, as an open-source harness with ShopNexus as its first user
 ## Tools
 
 - [x] Tool sources as commands; input and output checked by the broker
-- [x] `[approval]` tools: the label, for an API that holds changes for a person (den holds none itself)
-- [x] HTTP sources from an OpenAPI 3 document or a catalog; sources from a YAML file
-- [ ] An MCP source
+- [x] The caller's tools sent with the turn and run by the caller; a Go client that registers each tool with its handler
+- [x] `[approval]` tools: the label, for a caller that holds changes for a person (den holds none itself)
 - [ ] Untrusted sources: descriptions and results marked as data
 - [ ] Large catalogues: a capped list in the prompt, the rest behind `help`/search
 - [x] Skills: Agent Skills by digest, mounted at `/skills`, listed in the prompt
@@ -67,14 +66,17 @@ installed npm and PyPI packages through package-proxy. By part:
   background processes, loopback forwards, close, cgroup limits
 - the workspace store against Garage (2026-11-28): local cache by ETag,
   download on another pod, expiry, size cap, safe pack and unpack
-- tool sources (2026-11-30): `agent-tool` under each source's name, the
-  broker (input and output checked, the token added outside the sandbox),
-  `source.HTTP` with a catalog against the server's real one (every schema
-  compiles) or an OpenAPI 3 document, the sources file, the `<tools>`
+- tool sources (2026-11-30, run by the caller 2026-12-01): `agent-tool`
+  under each source's name, the broker (input and output checked, each
+  call handed to the caller as a `call` event and answered by a POST, a
+  timeout the model reads), the client (tools from Go types, calls run
+  concurrently, panics and errors returned to the model), the `<tools>`
   section
-- skills (2026-11-30, URLs 2026-12-01): the store (fetched from the turn's
-  URL at an allowed origin, no redirects, hash checked, cached per digest
-  and pruned, unpacking capped), a bundle that fails left out and reported, the frontmatter checks, the mount at `/skills`, the
+- skills (2026-11-30, uploads 2026-12-01): the store (bundles uploaded by
+  the caller with `PUT /v1/skills/{digest}`, hash and `SKILL.md` checked,
+  kept per digest and pruned, size and unpacking capped), a turn naming one
+  the runtime lacks refused with 424 and the client's upload and retry, a
+  skill whose `SKILL.md` names another left out and reported, the frontmatter checks, the mount at `/skills`, the
   `<skills>` catalog of `metadata.when` lines with a 400 past its cap,
   `den-requires`, stable bundle digests; the eval scenarios
   `skill_read_when_fits`, `skill_left_when_not`, `skill_among_many`,

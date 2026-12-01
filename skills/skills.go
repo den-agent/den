@@ -1,22 +1,19 @@
 // Package skills provides the skills a turn names. These are Agent Skills
 // (https://agentskills.io/specification): each one is a directory with a
-// SKILL.md, sent as a tar.zst bundle named by its sha256. A turn gives
-// each bundle's URL; a Store fetches it once, checks its hash and its
-// frontmatter, and keeps it unpacked on local disk for the sandbox to
-// mount read-only.
+// SKILL.md, sent as a tar.zst bundle named by its sha256. The caller
+// uploads a bundle once; a Store checks its hash and its frontmatter, and
+// keeps it unpacked on local disk for the sandbox to mount read-only. A
+// turn names its skills by digest.
 package skills
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -28,19 +25,9 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/workspace"
 )
-
-// Ref is how a turn names a skill.
-type Ref struct {
-	Name   string `json:"name"`
-	Digest string `json:"digest"` // sha256:<hex> of the bundle
-	// URL is where the bundle can be fetched, such as a presigned GET on
-	// the caller's bucket. It is used only when the digest is not cached,
-	// and its origin must be one of the store's Origins. The digest, not
-	// the URL, says which bundle it is: one whose sha256 differs fails.
-	URL string `json:"url"`
-}
 
 // Skill is a skill that has been unpacked and checked.
 type Skill struct {
@@ -69,22 +56,16 @@ func (s Skill) When() string {
 // MaxWhen is the most characters metadata.when may have.
 const MaxWhen = 200
 
-// Store fetches bundles from the URLs that refs give and keeps them
-// unpacked in Cache, one directory per digest. It is safe for two turns to
-// open the same skill at the same time.
+// Store keeps the bundles callers upload unpacked in Cache, one
+// directory per digest. A turn names its skills by digest; one the store
+// lacks is uploaded first (Put). It is safe for two turns to open the same
+// skill at the same time.
 type Store struct {
 	Cache string
-	// Origins are where bundles may be fetched from, each a scheme and
-	// host with an optional port (https://s3.example.com,
-	// http://minio.storage.svc:9000). The runtime fetches what a turn
-	// names, from inside the cluster, so a URL elsewhere is refused before
-	// the turn starts. With none, every ref is refused.
-	Origins []string
-	// Limits on a bundle, which may come from the web. MaxSize is its size
-	// as fetched (0 means 256MB). MaxUnpacked is the total size of its
-	// files (0 means 1GB). MaxEntries is the number of files, directories
-	// and links (0 means 10000). A bundle that exceeds any limit fails and
-	// is not cached.
+	// Limits on a bundle. MaxSize is its size as uploaded (0 means 256MB).
+	// MaxUnpacked is the total size of its files (0 means 1GB). MaxEntries
+	// is the number of files, directories and links (0 means 10000). A
+	// bundle that exceeds any limit is refused and not kept.
 	MaxSize     int64
 	MaxUnpacked int64
 	MaxEntries  int
@@ -92,56 +73,55 @@ type Store struct {
 	mu sync.Mutex // between Open's use of a cached skill and Prune
 }
 
-// client fetches bundles. It follows no redirects, so a URL cannot lead
-// it to an origin that is not allowed; how long a fetch may take is the
-// turn's.
-var client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+// ErrMissing means the store does not have a skill's bundle: the caller
+// uploads it with Put.
+var ErrMissing = errors.New("the bundle is not on this runtime")
+
+// ErrTooLarge means a bundle is over the store's MaxSize.
+var ErrTooLarge = errors.New("the bundle is too large")
 
 var (
 	digestForm = regexp.MustCompile(`^sha256:([0-9a-f]{64})$`)
 	nameForm   = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 )
 
-// Check checks a ref before anything is fetched: its name, its digest,
-// and that its URL is at one of the store's origins. It returns what is
-// wrong, or "" if nothing is.
-func (s *Store) Check(r Ref) string {
+// Check checks a turn's skill: its name and the form of its digest. It
+// returns what is wrong, or "" if nothing is.
+func (*Store) Check(r api.Skill) string {
 	switch {
 	case !nameForm.MatchString(r.Name) || len(r.Name) > 64:
 		return fmt.Sprintf("skill name %q: want at most 64 lowercase letters, digits and single hyphens, as the spec says", r.Name)
 	case !digestForm.MatchString(r.Digest):
 		return fmt.Sprintf("skill %s: digest %q: want sha256:<64 hex digits>", r.Name, r.Digest)
+	default:
+		return ""
 	}
-	u, err := url.Parse(r.URL)
-	if err != nil || r.URL == "" || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
-		return fmt.Sprintf("skill %s: url: want an http or https URL with a host and no user", r.Name)
-	}
-	origin := strings.ToLower(u.Scheme + "://" + u.Host)
-	for _, o := range s.Origins {
-		if strings.ToLower(strings.TrimSuffix(o, "/")) == origin {
-			return ""
-		}
-	}
-	return fmt.Sprintf("skill %s: url: %s is not an origin this runtime fetches skills from", r.Name, origin)
 }
 
-// Open returns the skill a ref names. It fetches the bundle the first time
-// the skill is opened.
-func (s *Store) Open(ctx context.Context, r Ref) (Skill, error) {
+// MaxBundle is the largest bundle Put takes.
+func (s *Store) MaxBundle() int64 { return or(s.MaxSize, 256<<20) }
+
+// Has reports whether the store has the bundle of a digest.
+func (s *Store) Has(digest string) bool {
+	m := digestForm.FindStringSubmatch(digest)
+	return len(m) == 2 && isDir(filepath.Join(s.Cache, m[1]))
+}
+
+// Open returns the skill a turn names. It fails with ErrMissing if the
+// bundle has not been uploaded.
+func (s *Store) Open(r api.Skill) (Skill, error) {
 	if problem := s.Check(r); problem != "" {
 		return Skill{}, errors.New(problem)
 	}
-	sum := digestForm.FindStringSubmatch(r.Digest)[1]
-	dir := filepath.Join(s.Cache, sum)
+	dir := filepath.Join(s.Cache, digestForm.FindStringSubmatch(r.Digest)[1])
 	// The touch tells Prune the copy is in use.
 	s.mu.Lock()
 	err := touch(dir)
 	s.mu.Unlock()
 	if errors.Is(err, fs.ErrNotExist) {
-		if err = s.fetch(ctx, sum, r.URL, dir); err != nil {
-			return Skill{}, fmt.Errorf("skill %s: %w", r.Name, err)
-		}
-	} else if err != nil {
+		return Skill{}, fmt.Errorf("skill %s: %w", r.Name, ErrMissing)
+	}
+	if err != nil {
 		return Skill{}, err
 	}
 	sk, err := Read(dir)
@@ -154,28 +134,40 @@ func (s *Store) Open(ctx context.Context, r Ref) (Skill, error) {
 	return sk, nil
 }
 
-// fetch downloads the bundle, checks its hash, and unpacks it into dir.
-func (s *Store) fetch(ctx context.Context, sum, rawURL, dir string) error {
-	limit := or(s.MaxSize, 256<<20)
+// Put reads a bundle (a tar.zst of the skill's directory, as Bundle
+// writes it), checks that its sha256 is digest and that it holds a valid
+// SKILL.md, and keeps it unpacked. Putting a bundle the store has is a
+// no-op.
+func (s *Store) Put(digest string, body io.Reader) error {
+	m := digestForm.FindStringSubmatch(digest)
+	if m == nil {
+		return fmt.Errorf("digest %q: want sha256:<64 hex digits>", digest)
+	}
+	sum := m[1]
+	dir := filepath.Join(s.Cache, sum)
+	if isDir(dir) {
+		return nil
+	}
+	limit := s.MaxBundle()
 	if err := os.MkdirAll(s.Cache, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(s.Cache, sum+".fetch-")
+	tmp, err := os.CreateTemp(s.Cache, sum+".put-")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
 	defer func() { _ = tmp.Close() }()
 	h := sha256.New()
-	n, err := download(ctx, rawURL, io.MultiWriter(tmp, h), limit+1)
+	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(body, limit+1))
 	if err != nil {
-		return err
+		return fmt.Errorf("read the bundle: %w", err)
 	}
 	if n > limit {
-		return fmt.Errorf("bundle is over %dMB", limit>>20)
+		return fmt.Errorf("%w: over %dMB", ErrTooLarge, limit>>20)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
-		return fmt.Errorf("bundle's sha256 is %s, not the digest", got)
+		return fmt.Errorf("the bundle's sha256 is %s, not the digest", got)
 	}
 	if _, err = tmp.Seek(0, io.SeekStart); err != nil {
 		return err
@@ -199,46 +191,17 @@ func (s *Store) fetch(ctx context.Context, sum, rawURL, dir string) error {
 	if err = touch(root); err != nil {
 		return err
 	}
-	// Another turn may have unpacked the same digest in the meantime. Its
-	// copy is identical, so that is fine.
-	if err = os.Rename(root, dir); err != nil {
-		if _, serr := os.Stat(dir); serr == nil {
-			return nil
-		}
+	// Another upload of the same digest may have finished first. Its copy
+	// is identical, so that is fine.
+	if err = os.Rename(root, dir); err != nil && !isDir(dir) {
 		return err
 	}
 	return nil
 }
 
-// download writes at most limit bytes of the body at rawURL to w. Its
-// errors name the URL without its query, which holds a presigned URL's
-// signature.
-func download(ctx context.Context, rawURL string, w io.Writer, limit int64) (int64, error) {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return 0, err
-	}
-	shown := u.Scheme + "://" + u.Host + u.EscapedPath()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody)
-	if err != nil {
-		return 0, fmt.Errorf("fetch %s: %w", shown, err)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		if ue, ok := errors.AsType[*url.Error](err); ok {
-			err = ue.Err
-		}
-		return 0, fmt.Errorf("fetch %s: %w", shown, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("fetch %s: %s", shown, resp.Status)
-	}
-	n, err := io.Copy(w, io.LimitReader(resp.Body, limit))
-	if err != nil {
-		return n, fmt.Errorf("fetch %s: %w", shown, err)
-	}
-	return n, nil
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // touch marks a directory as in use, for Prune.
@@ -247,10 +210,10 @@ func touch(dir string) error {
 	return os.Chtimes(dir, now, now)
 }
 
-// Prune removes the cached skills that no turn has opened for maxAge, and
-// what fetches that did not finish left behind. maxAge must be longer
-// than a turn. A skill that is removed is fetched again when a turn names
-// it.
+// Prune removes the skills that no turn has opened for maxAge, and what
+// uploads that did not finish left behind. maxAge must be longer than a
+// turn. A turn that names a removed skill is refused until the caller
+// uploads it again.
 func (s *Store) Prune(maxAge time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

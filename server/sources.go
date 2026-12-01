@@ -12,24 +12,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/source"
 )
-
-// Source is a tool source that every turn gets. It appears in the sandbox
-// as one command, named Name, whose subcommands are the source's tools.
-type Source struct {
-	Name string
-	// Token means the source needs the turn's token. A turn without a
-	// token is refused.
-	Token bool
-	// Open creates the source for one turn. The source may use the turn's
-	// token.
-	Open func(turn TurnRequest) source.Source
-}
 
 // DefaultToolCommand is the path of agent-tool (cmd/agent-tool) inside the
 // sandbox, as installed in the runtime's image.
@@ -43,47 +33,21 @@ const (
 	toolSocketEnv = "AGENT_TOOLS_SOCKET"
 )
 
-var sourceName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+var (
+	sourceName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	toolName   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$`)
+)
 
 // systemPath is the part of the sandbox's PATH that comes before its own
 // commands. It matches the host, since the sandbox mounts the host's /usr.
 var systemPath = []string{"/usr/local/go/bin", "/usr/local/bin", "/usr/bin", "/bin"}
 
-// checkSources rejects a source whose name is not a plain command name. It
-// also rejects a name the sandbox already has as a command, since the
-// system command would come first on PATH and the source could never be
-// reached.
-func checkSources(sources []Source) error {
-	seen := map[string]bool{}
-	for _, s := range sources {
-		if !sourceName.MatchString(s.Name) || s.Name == "agent-tool" {
-			return fmt.Errorf("server: source name %q: want lowercase letters, digits and -", s.Name)
-		}
-		if seen[s.Name] {
-			return fmt.Errorf("server: two sources named %q", s.Name)
-		}
-		seen[s.Name] = true
-		if s.Open == nil {
-			return fmt.Errorf("server: source %q has no Open", s.Name)
-		}
-		for _, dir := range systemPath {
-			if _, err := os.Stat(filepath.Join(dir, s.Name)); err == nil {
-				return fmt.Errorf("server: source name %q is a command the sandbox has (%s)", s.Name, dir)
-			}
-		}
-	}
-	return nil
-}
-
-// opened is a source opened for one turn, with its tools listed once.
+// opened is one of a turn's tool sources, with its tools' schemas
+// compiled.
 type opened struct {
-	name   string
-	source source.Source
-	list   []source.Tool   // as the source listed them, in its order
-	tools  map[string]tool // by name
-	// down, if set, is why the source is unavailable for this turn. Its
-	// command is still there, and every call to it fails with msgDown.
-	down string
+	name  string
+	list  []source.Tool   // in the caller's order
+	tools map[string]tool // by name
 }
 
 // tool is a source's tool with its schemas compiled. nil means none.
@@ -93,35 +57,47 @@ type tool struct {
 	input, output *agent.Schema
 }
 
-// openSources opens each source for the turn and lists its tools. A source
-// whose tools cannot be listed is down for the turn rather than failing
-// it: the other sources still work, and the model, told in the tools
-// section, can tell the user. A tool whose schema does not compile is left
-// out. Both are logged.
-func (s *Server) openSources(ctx context.Context, log *slog.Logger, req TurnRequest) []*opened {
-	var out []*opened
-	for _, src := range s.cfg.Sources {
-		o := &opened{name: src.Name, source: src.Open(req), tools: map[string]tool{}}
-		out = append(out, o)
-		lctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		list, err := o.source.Tools(lctx)
-		cancel()
-		if err != nil {
-			o.down = agent.Redact(err.Error())
-			log.WarnContext(ctx, "source down", "source", src.Name, "error", o.down)
-			continue
+// openSources checks a turn's tool sources and compiles their tools'
+// schemas. If the caller sent something wrong, it says what, and the turn
+// is refused: a source's name must be a plain command name that the
+// sandbox does not already have (the system command would come first on
+// PATH), and each tool needs a name that agent-tool can take and schemas
+// that compile.
+func openSources(list []api.Source) (out []*opened, problem string) {
+	seen := map[string]bool{}
+	for _, src := range list {
+		switch {
+		case !sourceName.MatchString(src.Name) || src.Name == "agent-tool":
+			return nil, fmt.Sprintf("source %q: a source's name must be lowercase letters, digits and -, at most 32", src.Name)
+		case seen[src.Name]:
+			return nil, fmt.Sprintf("two sources named %q", src.Name)
+		case len(src.Tools) == 0:
+			return nil, fmt.Sprintf("source %q has no tools", src.Name)
 		}
-		for _, t := range list {
+		seen[src.Name] = true
+		for _, dir := range systemPath {
+			if _, err := os.Stat(filepath.Join(dir, src.Name)); err == nil {
+				return nil, fmt.Sprintf("source %q: the sandbox already has a command of that name (%s)", src.Name, dir)
+			}
+		}
+		o := &opened{name: src.Name, tools: map[string]tool{}}
+		for _, t := range src.Tools {
+			if !toolName.MatchString(t.Name) || t.Name == "help" {
+				return nil, fmt.Sprintf("source %q, tool %q: a tool's name must be letters, digits, _, . and -, start with a letter, and not be help", src.Name, t.Name)
+			}
+			if _, dup := o.tools[t.Name]; dup {
+				return nil, fmt.Sprintf("source %q has two tools named %q", src.Name, t.Name)
+			}
 			tl, err := compileTool(t)
 			if err != nil {
-				log.WarnContext(ctx, "tool left out", "source", src.Name, "tool", t.Name, "error", err)
-				continue
+				return nil, fmt.Sprintf("source %q, tool %q: %v", src.Name, t.Name, err)
 			}
 			o.tools[t.Name] = tl
 			o.list = append(o.list, t)
 		}
+		out = append(out, o)
 	}
-	return out
+	return out, ""
 }
 
 func compileTool(t source.Tool) (tool, error) {
@@ -140,37 +116,45 @@ func compileTool(t source.Tool) (tool, error) {
 	return out, nil
 }
 
-// toolBroker serves agent-tool on a unix socket:
+// broker serves agent-tool on a unix socket, for one turn:
 //
 //	GET  /v1/sources/{source}               returns {"tools": [...]}
 //	POST /v1/sources/{source}/tools/{tool}  takes the input, returns the result
 //
-// It checks the input against the tool's input schema, calls the source
-// outside the sandbox, and checks the result against the output schema. An
-// error is returned as text/plain, which agent-tool prints for the model.
-// A pending result has the header Agent-Pending: true.
-func toolBroker(path string, sources []*opened, log *slog.Logger) (func(), error) {
+// It checks the input against the tool's input schema, hands the call to
+// the caller (a "call" event, answered by a CallResult), and checks the
+// result against the output schema. An error is returned as text/plain,
+// which agent-tool prints for the model. A pending result has the header
+// Agent-Pending: true.
+type broker struct {
+	sources []*opened
+	turn    *running
+	send    func(event string, v any)
+	timeout time.Duration
+	log     *slog.Logger
+}
+
+func (b *broker) serve(path string) (func(), error) {
+	if b.turn == nil {
+		return nil, errors.New("a turn with tool sources needs a caller to run its calls")
+	}
 	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", path)
 	if err != nil {
 		return nil, err
 	}
 	byName := map[string]*opened{}
-	for _, o := range sources {
+	for _, o := range b.sources {
 		byName[o.name] = o
 	}
 	// find returns the source a request names, or answers it and returns
 	// nil.
 	find := func(w http.ResponseWriter, r *http.Request) *opened {
 		o := byName[r.PathValue("source")]
-		switch {
-		case o == nil:
+		if o == nil {
 			http.Error(w, msgNoSource(r.PathValue("source")), http.StatusNotFound)
-		case o.down != "":
-			http.Error(w, msgDown(o), http.StatusServiceUnavailable)
-		default:
-			return o
+			return nil
 		}
-		return nil
+		return o
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/sources/{source}", func(w http.ResponseWriter, r *http.Request) {
@@ -206,86 +190,128 @@ func toolBroker(path string, sources []*opened, log *slog.Logger) (func(), error
 			return
 		}
 		start := time.Now()
-		result, err := o.source.Call(r.Context(), name, json.RawMessage(in))
+		res, err := b.call(r.Context(), o.name, name, json.RawMessage(in))
 		took := time.Since(start).Round(time.Millisecond).String()
+		if err == nil && res.Error != "" {
+			err = errors.New(res.Error)
+		}
 		if err != nil {
 			msg := agent.Redact(err.Error())
-			attrs := []any{"source", o.name, "tool", name, "error", msg, "took", took}
-			if se := (*source.StatusError)(nil); errors.As(err, &se) {
-				attrs = append(attrs, "status", se.Code)
-			}
-			log.InfoContext(r.Context(), "tool", attrs...)
+			b.log.InfoContext(r.Context(), "tool", "source", o.name, "tool", name, "error", msg, "took", took)
 			http.Error(w, msg, http.StatusBadGateway)
 			return
 		}
-		// A pending result, or an empty one (a 204), has no body to check.
-		if sch := t.output; sch != nil && !result.Pending && strings.TrimSpace(string(result.JSON)) != "" {
-			if problem := sch.CheckValue(string(result.JSON)); problem != "" {
-				log.WarnContext(r.Context(), "tool", "source", o.name, "tool", name, "output_schema", problem, "took", took)
+		// A pending result, or an empty one, has no body to check.
+		if sch := t.output; sch != nil && !res.Pending && strings.TrimSpace(string(res.Output)) != "" {
+			if problem := sch.CheckValue(string(res.Output)); problem != "" {
+				b.log.WarnContext(r.Context(), "tool", "source", o.name, "tool", name, "output_schema", problem, "took", took)
 				http.Error(w, msgBadOutput(o.name, name, problem), http.StatusBadGateway)
 				return
 			}
 		}
-		log.InfoContext(r.Context(), "tool", "source", o.name, "tool", name, "pending", result.Pending, "took", took)
+		b.log.InfoContext(r.Context(), "tool", "source", o.name, "tool", name, "pending", res.Pending, "took", took)
 		w.Header().Set("Content-Type", "application/json")
-		if result.Pending {
+		if res.Pending {
 			w.Header().Set("Agent-Pending", "true")
 		}
-		_, _ = w.Write(result.JSON)
+		_, _ = w.Write(res.Output)
 	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Warn("tool broker", "error", err)
+			b.log.Warn("tool broker", "error", err)
 		}
 	}()
 	return func() { _ = srv.Close() }, nil
 }
 
+// call sends a call to the caller and waits for its result. ctx ends when
+// the command that made the call is killed or the turn ends.
+func (b *broker) call(ctx context.Context, src, tool string, input json.RawMessage) (api.CallResult, error) {
+	t := b.turn
+	t.mu.Lock()
+	t.nextID++
+	id := "call-" + strconv.Itoa(t.nextID)
+	wait := make(chan api.CallResult, 1)
+	t.calls[id] = wait
+	t.mu.Unlock()
+	defer func() {
+		t.mu.Lock()
+		delete(t.calls, id)
+		t.mu.Unlock()
+	}()
+	b.send(api.EventCall, api.Call{ID: id, Source: src, Tool: tool, Input: input})
+	timer := time.NewTimer(b.timeout)
+	defer timer.Stop()
+	select {
+	case res := <-wait:
+		return res, nil
+	case <-timer.C:
+		return api.CallResult{}, errors.New(msgTimeout(src, tool, b.timeout))
+	case <-ctx.Done():
+		return api.CallResult{}, ctx.Err()
+	}
+}
+
+// callResult takes a call's result from the caller. A 404 means no such
+// call is waiting: the turn ended, or the call timed out.
+func (s *Server) callResult(w http.ResponseWriter, r *http.Request, conversation, id string) {
+	var req api.CallResult
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<20)).Decode(&req); err != nil {
+		httpError(w, http.StatusBadRequest, "body: "+err.Error())
+		return
+	}
+	s.mu.Lock()
+	t := s.busy[conversation]
+	s.mu.Unlock()
+	if t == nil || t.turnID != req.TurnID {
+		httpError(w, http.StatusNotFound, "no such turn is running")
+		return
+	}
+	t.mu.Lock()
+	wait := t.calls[id]
+	t.mu.Unlock()
+	if wait == nil {
+		httpError(w, http.StatusNotFound, "no such call is waiting")
+		return
+	}
+	select {
+	case wait <- req:
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		httpError(w, http.StatusConflict, "the call already has a result")
+	}
+}
+
 // toolsSection returns the system prompt's section about the turn's tools,
-// from prompts/tools.tmpl, which comes after the harness section. It depends only on the sources'
-// tools, so it is the same on every turn of a conversation as long as the
-// tools do not change and no source is down.
+// from prompts/tools.tmpl, which comes after the harness section. It
+// depends only on the turn's tools, so it is the same on every turn of a
+// conversation as long as the caller sends the same tools.
 func toolsSection(sources []*opened) string {
 	if len(sources) == 0 {
 		return ""
 	}
-	var up, down []*opened
-	for _, o := range sources {
-		if o.down != "" {
-			down = append(down, o)
-		} else {
-			up = append(up, o)
-		}
-	}
-	type upSource struct {
+	type listed struct {
 		Name  string
 		Lines []string
 	}
-	data := map[string]any{"Up": []upSource(nil), "Down": []string(nil), "Approval": false}
-	if len(up) > 0 {
-		var names []string
-		var list []upSource
-		approval := false
-		for _, o := range up {
-			names = append(names, "`"+o.name+"`")
-			u := upSource{Name: o.name}
-			for _, t := range o.list {
-				approval = approval || t.Approval
-				u.Lines = append(u.Lines, source.Line(t))
-			}
-			list = append(list, u)
+	var names []string
+	var list []listed
+	approval := false
+	for _, o := range sources {
+		names = append(names, "`"+o.name+"`")
+		l := listed{Name: o.name}
+		for _, t := range o.list {
+			approval = approval || t.Approval
+			l.Lines = append(l.Lines, source.Line(t))
 		}
-		cmd, tool, field := example(up)
-		data["Up"], data["Names"], data["Approval"] = list, strings.Join(names, ", "), approval
-		data["Cmd"], data["Tool"], data["Field"] = cmd, tool, field
+		list = append(list, l)
 	}
-	var downs []string
-	for _, o := range down {
-		downs = append(downs, msgDown(o))
-	}
-	data["Down"] = downs
-	return render("tools.tmpl", data)
+	cmd, tool, field := example(sources)
+	return render("tools.tmpl", map[string]any{
+		"Sources": list, "Names": strings.Join(names, ", "), "Approval": approval,
+		"Cmd": cmd, "Tool": tool, "Field": field,
+	})
 }
 
 // example picks a source, its first tool that has a required field, and
@@ -317,17 +343,16 @@ func msgNoTool(src, tool string) string {
 	return fmt.Sprintf("%s has no tool %q; run %s to list its tools", src, tool, src)
 }
 
-func msgBadOutput(src, tool, problem string) string {
-	return fmt.Sprintf("%s %s answered with a result that breaks its output schema, a fault in the tool rather than in your call: %s", src, tool, problem)
+// msgTimeout says that the caller did not answer a call in time. It may
+// still have run it.
+func msgTimeout(src, tool string, after time.Duration) string {
+	d := after.String()
+	if after%time.Minute == 0 {
+		d = strconv.Itoa(int(after/time.Minute)) + "m"
+	}
+	return fmt.Sprintf("%s %s got no result within %s; it may still have run, so check before you call it again", src, tool, d)
 }
 
-// msgDown says that a source is down for the turn, in the tools section
-// and as the error of every call to it. The source's error is cut to its
-// first line: the logs have all of it.
-func msgDown(o *opened) string {
-	why, _, _ := strings.Cut(o.down, "\n")
-	if len(why) > 300 {
-		why = strings.ToValidUTF8(why[:300], "") + "..."
-	}
-	return fmt.Sprintf("`%s` is unavailable in this turn: listing its tools failed (%s), so every call to it fails. Tell the user what you could not do without it.", o.name, why) //nolint:gocritic // %#q would quote a name with a backquote differently
+func msgBadOutput(src, tool, problem string) string {
+	return fmt.Sprintf("%s %s answered with a result that breaks its output schema, a fault in the tool rather than in your call: %s", src, tool, problem)
 }
