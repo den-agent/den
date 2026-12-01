@@ -42,10 +42,18 @@ flowchart LR
 | Holds | Caller | den runtime | Sandbox |
 |---|---|---|---|
 | Credentials to the caller's services | yes | no | no |
-| The deployment key (`AGENT_KEY`) | yes | yes | no |
 | The model gateway key | per turn, if it sends one | default key, if configured | no |
-| Object storage keys | no | yes | no |
+| Object storage access (a key, or the runtime's role) | no | yes | no |
 | Network | its own | gateway, storage, package proxy | none |
+
+## den checks no caller
+
+Whoever reaches den can run turns on it, so what reaches it is the
+deployment's to limit. In a cluster, a network policy lets only the
+caller's pods in. On AgentCore, AWS checks the caller: only an identity the
+runtime's IAM policy allows can invoke it. A key of den's own would add a
+secret to keep and rotate in the cluster, and nothing on AgentCore, where
+the caller signs its requests and no key reaches the runtime.
 
 ## The sandbox has no network and holds no secret
 

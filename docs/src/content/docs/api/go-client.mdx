@@ -79,8 +79,7 @@ none of a source's tools needs no special case.
 
 ```go
 c := &client.Client{
-	URL: "http://den:8080/invocations", // or an AgentCore runtime's invocation URL
-	Key: os.Getenv("AGENT_KEY"),        // "" on AgentCore, with an HTTP client that signs requests
+	URL: "http://den:8080/invocations", // or an AgentCore runtime's invocation URL, with an HTTP client that signs requests
 	Bundle: func(ctx context.Context, s api.Skill) (io.ReadCloser, error) {
 		return bucket.Open(ctx, "skills/"+s.Digest) // for a missing_skills refusal
 	},
@@ -99,7 +98,7 @@ case errors.Is(err, client.ErrBusy):
 	// a turn is already running in this conversation
 case err != nil:
 	// *client.RefusalError: bad_request, missing_skills without Bundle, unavailable
-	// *client.StatusError: 401, or an error of AgentCore's own such as 429
+	// *client.StatusError: an error of AgentCore's own, such as 429
 }
 
 for e := range stream.Events() {
@@ -168,4 +167,4 @@ c.Steer(ctx, conv.ID, turn.ID, "Only today's orders", "now: 2026-11-27 10:05")
 | `client.ErrBusy` | refused as `busy`: a turn is already running in this conversation |
 | `client.ErrNoTurn` | a control named a turn that is not running |
 | `*client.RefusalError` | any other refusal: `Code` (an `api.Code…` constant), `Message`, and `MissingSkills` on `missing_skills` |
-| `*client.StatusError` | an answer that is not 200: a bad key (401), or AgentCore's own error such as throttling (429) |
+| `*client.StatusError` | an answer that is not 200, such as AgentCore's own error for throttling (429) |

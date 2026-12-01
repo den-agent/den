@@ -12,11 +12,12 @@ gateway, an S3 bucket for workspaces, and optionally a package proxy. The
 image speaks AgentCore Runtime's HTTP contract (`POST /invocations`,
 `GET /ping` on port 8080), so the same image runs in a cluster, as below,
 or as an Amazon Bedrock AgentCore runtime, where each session is a microVM
-and AgentCore checks the caller instead of `AGENT_KEY`.
+and AgentCore checks the caller. den checks no caller itself: in a
+cluster, a network policy lets only the caller reach it.
 
 ```mermaid title="A deployment"
 flowchart LR
-  caller["Caller's server"] -- "AGENT_KEY" --> den
+  caller["Caller's server"] -- "network policy" --> den
   subgraph pod["den pod"]
     den["agent<br/>(runtime + sandboxes)"]
     wc[("WORKSPACE_CACHE<br/>emptyDir")]
@@ -42,10 +43,10 @@ lift it.
 | Variable | Meaning | Default |
 |---|---|---|
 | `LISTEN` | address | `:8080` |
-| `AGENT_KEY` | the key callers send | |
 | `MODEL_BASE_URL` | the OpenAI-compatible endpoint | |
 | `MODEL`, `MODEL_API_KEY` | the model and key for a turn that names none | |
-| `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_SECURE` | the object store | `S3_SECURE=false` |
+| `S3_ENDPOINT`, `S3_SECURE`, `S3_REGION` | the object store; `S3_REGION` only where the endpoint does not say it | `S3_SECURE=false` |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | the object store's key. Leave both unset to use the runtime's role: AgentCore's execution role, an IRSA service account or an instance profile | |
 | `WORKSPACE_BUCKET` | the workspaces' bucket | `agent-workspaces` |
 | `WORKSPACE_CACHE` | local copies of workspaces | `/var/lib/agent/workspaces` |
 | `WORKSPACE_MAX_BYTES` | the largest workspace that is saved | 1GB |

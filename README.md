@@ -39,7 +39,6 @@ conversation's files, which it saves to S3.
 
 ```sh
 curl -N http://localhost:8080/invocations \
-  -H "Authorization: Bearer $AGENT_KEY" \
   -H "Content-Type: application/json" \
   -d '{"turn": {
     "conversation_id": "c-1",

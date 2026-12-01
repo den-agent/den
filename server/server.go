@@ -7,7 +7,6 @@ package server
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,8 +54,6 @@ type Config struct {
 	WorkspaceLimit int64          // the store's MaxSize, stated in the harness section; 0 means 1GB
 	Sandbox        sandbox.Config // template for every turn's sandbox: Env, ReadOnly, Cgroup, Limits, MaxInline
 
-	// Key is the secret the caller sends as "Authorization: Bearer <Key>".
-	Key string
 	// ToolCommand is the path of agent-tool in the sandbox, which each of
 	// a turn's tool sources runs as. "" means DefaultToolCommand.
 	ToolCommand string
@@ -210,20 +207,8 @@ func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /ping", s.ping)
-	mux.HandleFunc("POST /invocations", s.authorized(s.invoke))
+	mux.HandleFunc("POST /invocations", s.invoke)
 	return mux
-}
-
-func (s *Server) authorized(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if s.cfg.Key != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.cfg.Key)) != 1 {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusUnauthorized)
-			_ = json.NewEncoder(w).Encode(api.Error{Error: "bad key", Code: api.CodeUnauthorized})
-			return
-		}
-		h(w, r)
-	}
 }
 
 // ConversationID is the form a conversation's ID must have: it names the

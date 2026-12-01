@@ -47,8 +47,8 @@ func runtime(t *testing.T, calls ...api.Call) (*httptest.Server, map[string]api.
 	done := make(chan struct{}, len(calls))
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /invocations", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer k" {
-			http.Error(w, `{"error":"bad key","code":"unauthorized"}`, http.StatusUnauthorized)
+		if r.Header.Get(api.SessionHeader) == "" {
+			http.Error(w, `{"error":"no session"}`, http.StatusUnauthorized)
 			return
 		}
 		var inv api.Invocation
@@ -99,7 +99,7 @@ func TestStream(t *testing.T) {
 		api.Call{ID: "call-3", Source: "shop", Tool: "boom", Input: json.RawMessage(`{}`)},
 		api.Call{ID: "call-4", Source: "shop", Tool: "nope", Input: json.RawMessage(`{}`)},
 	)
-	c := &Client{URL: hs.URL + "/invocations", Key: "k"}
+	c := &Client{URL: hs.URL + "/invocations"}
 	stream, err := c.Start(t.Context(), api.TurnRequest{ConversationID: "c", TurnID: "t"}, shop(calls), NewSource("empty"))
 	if err != nil {
 		t.Fatal(err)
@@ -132,14 +132,14 @@ func TestStream(t *testing.T) {
 
 func TestRefusals(t *testing.T) {
 	hs, _, _ := runtime(t)
-	if _, err := (&Client{URL: hs.URL + "/invocations", Key: "k"}).Start(t.Context(), api.TurnRequest{ConversationID: "busy"}); !errors.Is(err, ErrBusy) {
+	if _, err := (&Client{URL: hs.URL + "/invocations"}).Start(t.Context(), api.TurnRequest{ConversationID: "busy"}); !errors.Is(err, ErrBusy) {
 		t.Fatalf("busy: %v", err)
 	}
-	_, err := (&Client{URL: hs.URL + "/invocations", Key: "nope"}).Start(t.Context(), api.TurnRequest{ConversationID: "c"})
-	if se, ok := errors.AsType[*StatusError](err); !ok || se.Code != http.StatusUnauthorized || se.Message != "bad key" {
-		t.Fatalf("bad key: %v", err)
+	_, err := (&Client{URL: hs.URL + "/invocations"}).Start(t.Context(), api.TurnRequest{})
+	if se, ok := errors.AsType[*StatusError](err); !ok || se.Code != http.StatusUnauthorized || se.Message != "no session" {
+		t.Fatalf("not 200: %v", err)
 	}
-	if err := (&Client{URL: hs.URL + "/invocations", Key: "k"}).Stop(t.Context(), "c", "t"); !errors.Is(err, ErrNoTurn) {
+	if err := (&Client{URL: hs.URL + "/invocations"}).Stop(t.Context(), "c", "t"); !errors.Is(err, ErrNoTurn) {
 		t.Fatalf("stop: %v", err)
 	}
 }

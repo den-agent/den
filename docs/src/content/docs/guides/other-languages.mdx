@@ -47,7 +47,6 @@ import threading
 import requests
 
 URL = "http://localhost:8080/invocations"
-KEY = "dev-key"
 SESSION = "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id"
 
 
@@ -57,7 +56,7 @@ def invoke(conversation, body, stream=False):
         json=body,
         stream=stream,
         timeout=None if stream else 30,
-        headers={"Authorization": f"Bearer {KEY}", SESSION: conversation},
+        headers={SESSION: conversation},
     )
 
 
@@ -101,7 +100,7 @@ def run_turn(conversation, turn_id, history, store):
         "sources": [{"name": "shop", "tools": [t["spec"] for t in TOOLS.values()]}],
     }
     resp = invoke(conversation, {"turn": turn}, stream=True)
-    resp.raise_for_status()  # 401, or an error of AgentCore's own
+    resp.raise_for_status()  # an error of AgentCore's own, such as 429
     if resp.headers["Content-Type"].startswith("application/json"):
         raise RuntimeError(resp.json())  # {"error": ..., "code": ...}
 

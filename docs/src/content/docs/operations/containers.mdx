@@ -38,7 +38,6 @@ services:
       - seccomp=./seccomp/den.json   # Docker's default profile + the seven calls
       - systempaths=unconfined       # an unmasked /proc
     environment:
-      AGENT_KEY: ${AGENT_KEY}
       MODEL_BASE_URL: http://gateway:8080/v1
       S3_ENDPOINT: storage:3900
       # ...
@@ -46,6 +45,10 @@ services:
 
 `sethostname` is not in the profile, so the sandbox keeps the container's
 hostname.
+
+Publish no port for den. den checks no caller, so keep it on a network
+only the caller's service shares, and let the caller reach it as
+`http://den:8080/invocations`.
 
 ## Kubernetes
 
@@ -93,6 +96,32 @@ sandbox gets its own `/proc`.
 
 The grace period must cover `SHUTDOWN_WAIT`, one tool call's timeout
 (`TOOL_CALL_TIMEOUT`) and a workspace save.
+
+### Who may reach den
+
+den checks no caller, so a NetworkPolicy is what keeps everyone but the
+caller out. Let in only the caller's pods, on port 8080; the kubelet's
+probes are not affected.
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-den
+spec:
+  podSelector:
+    matchLabels: { app: den }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: caller-server }
+      ports:
+        - { port: 8080, protocol: TCP }
+```
+
+The policy needs a CNI that enforces NetworkPolicies (k3s's default does).
+Without one, any pod in the cluster can run turns.
 
 ## Memory
 

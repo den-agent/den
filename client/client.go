@@ -48,7 +48,6 @@ type Client struct {
 	// conversation's ID is its session's, so it must be 33 to 256
 	// characters.
 	URL  string
-	Key  string       // the deployment's key; "" on AgentCore, which checks the caller itself
 	HTTP *http.Client // nil means a client without a timeout, since a turn streams for minutes
 	Log  *slog.Logger // receives what cannot be returned, such as a call result that failed to post; nil means slog.Default()
 	// Bundle opens a skill's bundle (tar.zst), for a runtime that does not
@@ -74,7 +73,7 @@ type RefusalError struct {
 
 func (e *RefusalError) Error() string { return fmt.Sprintf("den: %s: %s", e.Code, e.Message) }
 
-// StatusError is an answer that is not 200: a bad key (401), or an error
+// StatusError is an answer that is not 200, such as an error
 // of AgentCore's own, such as throttling (429).
 type StatusError struct {
 	Code    int
@@ -108,9 +107,6 @@ func (c *Client) invoke(ctx context.Context, conversation, contentType string, b
 	}
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set(api.SessionHeader, conversation)
-	if c.Key != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Key)
-	}
 	resp, err := c.http().Do(req)
 	if err != nil {
 		return nil, err

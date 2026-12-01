@@ -16,7 +16,11 @@
 //
 // A refusal is an Error with a Code, sent with status 200: AgentCore
 // replaces a 4xx or 5xx from the runtime with an error of its own, which
-// would lose the code. Only a bad key (401) has another status.
+// would lose the code.
+//
+// den checks no caller: whoever reaches it can run turns. In a cluster a
+// network policy lets only the caller reach it; on AgentCore, AWS lets
+// only the callers the runtime's IAM policy allows invoke it.
 //
 // Every request names its conversation, in SessionHeader too. AgentCore
 // sends the requests with the same session ID to the same microVM, so a
@@ -124,7 +128,6 @@ type Error struct {
 // The codes of a refusal.
 const (
 	CodeBadRequest    = "bad_request"    // the request is wrong; Error says how
-	CodeUnauthorized  = "unauthorized"   // a bad key, with status 401
 	CodeBusy          = "busy"           // the conversation already has a turn running
 	CodeUnavailable   = "unavailable"    // the runtime is full or shutting down; try again, or elsewhere
 	CodeMissingSkills = "missing_skills" // upload MissingSkills, then send the turn again

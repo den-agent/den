@@ -12,7 +12,6 @@ turn was refused as `missing_skills`, naming the digest.
 
 ```sh
 curl http://localhost:8080/invocations \
-  -H "Authorization: Bearer $AGENT_KEY" \
   -H "Content-Type: application/zstd" \
   -H "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id: c-1" \
   --data-binary @docx.tar.zst

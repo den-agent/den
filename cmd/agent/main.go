@@ -70,8 +70,14 @@ func run(log *slog.Logger) error {
 		return v
 	}
 	modelURL := get("MODEL_BASE_URL")
-	s3, s3Key, s3Secret := get("S3_ENDPOINT"), get("S3_ACCESS_KEY"), get("S3_SECRET_KEY")
-	key := get("AGENT_KEY")
+	s3 := get("S3_ENDPOINT")
+	// The object store's key, or, with neither set, the credentials of
+	// the role the runtime runs as: AgentCore's execution role, an IRSA
+	// service account or an instance profile.
+	s3Key, s3Secret := os.Getenv("S3_ACCESS_KEY"), os.Getenv("S3_SECRET_KEY")
+	if (s3Key == "") != (s3Secret == "") {
+		errs = append(errs, errors.New("S3_ACCESS_KEY and S3_SECRET_KEY: set both, or neither to use the runtime's role"))
+	}
 	maxBytes, err := number("WORKSPACE_MAX_BYTES", int64(1<<30))
 	errs = append(errs, err)
 	memory, err := number("SANDBOX_MEMORY_BYTES", int64(2<<30))
@@ -104,8 +110,13 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	creds := credentials.NewStaticV4(s3Key, s3Secret, "")
+	if s3Key == "" {
+		creds = credentials.NewIAM("")
+	}
 	client, err := minio.New(s3, &minio.Options{
-		Creds:  credentials.NewStaticV4(s3Key, s3Secret, ""),
+		Creds:  creds,
+		Region: os.Getenv("S3_REGION"),
 		Secure: env("S3_SECURE", "false") == "true",
 	})
 	if err != nil {
@@ -117,9 +128,9 @@ func run(log *slog.Logger) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	// The bucket, its user and its lifecycle rule are created before the
-	// runtime starts (by the server's objectstore-init job), so the
-	// runtime's key needs no permissions on the bucket itself.
+	// The bucket and its lifecycle rule are created before the runtime
+	// starts, so the runtime's key or role needs no permissions on the
+	// bucket itself, only on its objects and to read that it exists.
 	if ok, berr := client.BucketExists(ctx, store.Bucket); berr != nil || !ok {
 		return fmt.Errorf("bucket %s: missing or unreadable: %w", store.Bucket, berr)
 	}
@@ -166,7 +177,6 @@ func run(log *slog.Logger) error {
 		Store:           store,
 		WorkspaceLimit:  maxBytes,
 		Sandbox:         sb,
-		Key:             key,
 		CallTimeout:     callTimeout,
 		PackageProxy:    os.Getenv("PACKAGE_PROXY"),
 		Skills:          skillStore,

@@ -23,7 +23,7 @@ yet. Try a turn that runs `bash` before relying on it.
 ```mermaid title="One image, two ways to run it"
 flowchart LR
   subgraph cluster["Cluster"]
-    c1["Caller"] -- "Bearer AGENT_KEY" --> p1["den pod<br/>many conversations,<br/>lives for days"]
+    c1["Caller"] -- "network policy" --> p1["den pod<br/>many conversations,<br/>lives for days"]
   end
   subgraph ac["AgentCore Runtime"]
     c2["Caller<br/>(signed requests)"] --> gw["AgentCore"]
@@ -37,7 +37,8 @@ flowchart LR
 
 | | Cluster | AgentCore |
 |---|---|---|
-| Who checks the caller | den, with `AGENT_KEY` | AgentCore; leave `AGENT_KEY` empty |
+| Who lets the caller in | a network policy | AgentCore, by the caller's signature and the runtime's IAM policy |
+| Workspace bucket access | a key (`S3_ACCESS_KEY`, `S3_SECRET_KEY`) | the execution role; leave the key unset |
 | Client URL | `http://den:8080/invocations` | `https://bedrock-agentcore.<region>.amazonaws.com/runtimes/<escaped ARN>/invocations`, with an HTTP client that signs requests |
 | Conversations per runtime | many | one per microVM |
 | Routing a turn's requests | any replica that holds the turn | AgentCore, by the session header |
@@ -87,7 +88,7 @@ Shrink the skill limits to fit:
 
 | Variable | Value |
 |---|---|
-| `AGENT_KEY` | empty |
+| `S3_ENDPOINT` | `s3.<region>.amazonaws.com`, with `S3_SECURE=true` |
 | `SKILLS_CACHE_MAX_BYTES` | about 600MB |
 | `SKILLS_MAX_UNPACKED_BYTES` | 300MB (at most half the cache, or the runtime does not start) |
 | `SKILLS_ORIGINS` | your skill bucket's origin, so turns can carry URLs |

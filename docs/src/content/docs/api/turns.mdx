@@ -12,7 +12,6 @@ whole conversation every time, and den returns only what the turn added.
 
 ```sh
 curl -N http://localhost:8080/invocations \
-  -H "Authorization: Bearer $AGENT_KEY" \
   -H "Content-Type: application/json" \
   -H "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id: c-1" \
   -d '{"turn": {

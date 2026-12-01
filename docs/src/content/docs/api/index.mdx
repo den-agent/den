@@ -1,6 +1,6 @@
 ---
 title: API overview
-description: den's HTTP API in one page, one endpoint for everything, the key, the session header and the refusals.
+description: den's HTTP API in one page, one endpoint for everything, the session header and the refusals.
 group: Overview
 groupOrder: 1
 order: 1
@@ -27,7 +27,6 @@ A JSON invocation sets exactly one of `turn`, `control` and `call_result`.
 
 | Header | Value |
 |---|---|
-| `Authorization` | `Bearer <AGENT_KEY>` in a cluster. On AgentCore, AgentCore checks the caller and the runtime's key is empty. |
 | `X-Amzn-Bedrock-AgentCore-Runtime-Session-Id` | the conversation's id, on every request. AgentCore sends all requests of a session to the same microVM, so a turn's controls, call results and missing bundles reach the runtime that runs it. The body's conversation is the one that counts: a JSON invocation whose header names another conversation reached a microVM chosen for another one, and is refused as `bad_request`. In a cluster the header may be left out. |
 
 A conversation id is 1 to 128 letters, digits, `_` and `-`. On AgentCore a
@@ -42,13 +41,15 @@ A refusal is JSON with a code, sent with status **200**:
 ```
 
 AgentCore replaces any 4xx or 5xx from the runtime with an error of its
-own, and the code would be lost. Only a bad key gets another status
-(`401`, code `unauthorized`).
+own, and the code would be lost.
+
+den checks no caller. In a cluster a network policy lets only the caller
+reach it; on AgentCore, AWS checks the caller's signature
+([Security](/design/security/#den-checks-no-caller)).
 
 | Code | Meaning | What to do |
 |---|---|---|
 | `bad_request` | the request is wrong; `error` says how | fix it |
-| `unauthorized` | bad key, status 401 | |
 | `busy` | the conversation already has a turn running | wait for it, or stop it |
 | `unavailable` | the runtime is full or shutting down | retry, elsewhere if you can |
 | `missing_skills` | the turn names bundles the runtime lacks; `missing_skills` lists them | upload them, send the turn again |
