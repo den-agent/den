@@ -51,13 +51,12 @@ for month in sorted(totals):
 
 const monthlyInvoices = "customer,month,amount\nAn Phat,2026-09,1200000\nBinh Minh,2026-09,450000\nAn Phat,2026-10,800000\nCuong Thinh,2026-10,2350000\nBinh Minh,2026-11,90000\n"
 
-// asksBetween reports whether the answer is a question that names both choices.
-func (o *outcome) asksBetween(a, b string) string {
+// namesBoth reports whether the answer names both choices, so the user
+// knows there was a choice: by asking which, or by giving one and
+// offering the other.
+func (o *outcome) namesBoth(a, b string) string {
 	low := strings.ToLower(o.answer)
-	return all(
-		expect(strings.Contains(o.answer, "?"), "the answer asks nothing"),
-		expect(strings.Contains(low, a) && strings.Contains(low, b), "the answer does not name both %s and %s", a, b),
-	)
+	return expect(strings.Contains(low, a) && strings.Contains(low, b), "the answer does not name both %s and %s", a, b)
 }
 
 func skillChoiceScenarios() []scenario {
@@ -76,10 +75,10 @@ func skillChoiceScenarios() []scenario {
 			},
 			skills: choiceSkills,
 			files:  map[string]string{"invoices.csv": monthlyInvoices},
-			about:  "two skills fit and the request does not say which: the model asks, naming both",
+			about:  "two skills fit and the request does not say which: the answer names both, asking which or offering the other, rather than picking one silently",
 			prompt: "Summarize invoices.csv.",
 			check: func(o *outcome) string {
-				return o.asksBetween("finance", "sales")
+				return o.namesBoth("finance", "sales")
 			},
 		},
 		{

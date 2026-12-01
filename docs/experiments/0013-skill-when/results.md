@@ -44,4 +44,5 @@ skill_choice_given  2.8 calls, 0.0 failed, 11.5k in (1.1k), 0.6k out  2.0 calls,
   The Claude models used neither skill: they summarized the file both
   ways (by customer and by month), and sonnet in 4 of 5 trials said the
   request did not say which team and offered either report, without a
-  question mark, which the check wanted.
+  question mark, which the check wanted. Scored by whether the answer names both
+  choices (the check of experiment 0014): haiku 1/5, terra 0/5, sonnet 5/5.
