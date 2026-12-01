@@ -8,13 +8,18 @@ request.
 
 ## Setup
 
-Linux, Go (the version in `go.mod`), and `bwrap`, `rg` and `jq` on the
-path. Then:
+Linux, Go (the version in `go.mod`), `bwrap`, `rg` and `jq` on the
+path, and golangci-lint v2.15.0. Then:
 
 ```sh
+golangci-lint run ./...
 go vet ./...
 go test -race ./...
 ```
+
+`golangci-lint fmt ./...` formats the code (gofumpt). `.golangci.yml`
+says why the linters it leaves out are left out. A `//nolint` names its
+linter and gives the reason.
 
 This is what CI runs. It includes `go test ./eval` without `-models`,
 which plays every eval scenario's reference solution and wrong solution

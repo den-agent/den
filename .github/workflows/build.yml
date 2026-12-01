@@ -20,7 +20,7 @@ env:
   IMAGE: ghcr.io/den-agent/harness
 
 jobs:
-  # vet and the tests; build waits for it. The sandbox and runtime tests run
+  # lint, vet and the tests; build waits for it. The sandbox and runtime tests run
   # bwrap, which needs unprivileged user namespaces: Ubuntu's AppArmor
   # restricts them by default.
   check:
@@ -34,6 +34,8 @@ jobs:
         with: { go-version-file: go.mod }
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap ripgrep jq
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with: { version: v2.15.0 }
       - run: go vet ./...
       - run: go test -race ./...
 
