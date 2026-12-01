@@ -75,8 +75,11 @@ installed npm and PyPI packages through package-proxy. By part:
 - skills (2026-11-30, URLs 2026-12-01): the store (fetched from the turn's
   URL at an allowed origin, no redirects, hash checked, cached per digest
   and pruned, unpacking capped), a bundle that fails left out and reported, the frontmatter checks, the mount at `/skills`, the
-  `<skills>` catalog with its cap, `den-requires`; the eval scenarios
-  `skill_read_when_fits` and `skill_left_when_not`
+  `<skills>` catalog with its cap and `/skills/INDEX.md` past it,
+  `den-requires`, stable bundle digests; the eval scenarios
+  `skill_read_when_fits`, `skill_left_when_not`, `skill_among_many`,
+  `skill_by_name_only`, `skill_index_not_needed`,
+  `skill_reference_on_demand` and `skill_instructions_win`
 - the runtime: the API, SSE, the lock, slots, the deadline, egress to the package proxy
   (npm, PyPI and Go installs tested), the model and key per turn, the
   harness section

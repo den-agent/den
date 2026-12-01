@@ -545,7 +545,14 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 
 	cfg := s.cfg.Sandbox
 	cfg.Workspace, cfg.Sockets = dir, sockets
-	cfg.Mounts = append(slices.Clip(cfg.Mounts), skillMounts(skillList)...)
+	var index string
+	if text := indexFile(skillList, s.cfg.MaxCatalogBytes); text != "" {
+		index = filepath.Join(sockets, skillIndex)
+		if err = os.WriteFile(index, []byte(text), 0o644); err != nil {
+			return TurnResult{Error: err.Error()}
+		}
+	}
+	cfg.Mounts = append(slices.Clip(cfg.Mounts), skillMounts(skillList, index)...)
 	sb, err := sandbox.Start(cfg)
 	if err != nil {
 		return TurnResult{Error: err.Error()}

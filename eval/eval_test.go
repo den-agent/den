@@ -78,7 +78,7 @@ func trials(sc scenario) int {
 
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), editScenarios(), outcomeScenarios(), limitScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), editScenarios(), outcomeScenarios(), limitScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -103,8 +103,15 @@ type scenario struct {
 	// sandbox.
 	sources []server.Source
 	// skills are the turn's skills. Each maps a name to the files in its
-	// directory, including SKILL.md.
-	skills map[string]map[string]string
+	// directory, including SKILL.md. The turn lists them in skillOrder,
+	// or by name if it is nil. maxCatalog, if set, is the runtime's
+	// MaxCatalogBytes.
+	skills     map[string]map[string]string
+	skillOrder []string
+	maxCatalog int
+	// instructions, if set, are the turn's instructions instead of the
+	// suite's.
+	instructions string
 	// first, if set, is a made-up first step for the model: a call that
 	// steers the run down the path the scenario measures. The harness
 	// still handles the call for real, and the model takes over from its
@@ -126,6 +133,14 @@ type scenario struct {
 	// and the check must pass it. wrong, if set, is a plausible wrong
 	// solution, and the check must fail it.
 	solve, wrong []step
+}
+
+// turnInstructions returns the scenario's instructions, or the suite's.
+func (sc *scenario) turnInstructions() string {
+	if sc.instructions != "" {
+		return sc.instructions
+	}
+	return instructions
 }
 
 // forced answers the first call with a made-up message, then passes every
@@ -386,7 +401,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		res, events, files, err = runSandbox(ctx, rec, sc, history)
 	} else {
 		var a *agent.Agent
-		a, err = agent.New(agent.Config{Model: rec, Instructions: instructions, Tools: sc.tools})
+		a, err = agent.New(agent.Config{Model: rec, Instructions: sc.turnInstructions(), Tools: sc.tools})
 		if err != nil {
 			return "config: " + err.Error(), "", nil
 		}
@@ -456,7 +471,11 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		os.MkdirAll(bundles, 0o755)
 		bucket := httptest.NewServer(http.FileServer(http.Dir(bundles)))
 		defer bucket.Close()
-		for _, name := range slices.Sorted(maps.Keys(sc.skills)) {
+		order := sc.skillOrder
+		if order == nil {
+			order = slices.Sorted(maps.Keys(sc.skills))
+		}
+		for _, name := range order {
 			ref, serr := makeSkill(filepath.Join(root, "skill-"+name), bundles, name, sc.skills[name])
 			if serr != nil {
 				return agent.Result{}, nil, nil, serr
@@ -465,12 +484,13 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 			refs = append(refs, ref)
 		}
 		cfg.Skills = &skills.Store{Origins: []string{bucket.URL}, Cache: filepath.Join(root, "skills")}
+		cfg.MaxCatalogBytes = sc.maxCatalog
 	}
 	srv, err := server.New(cfg)
 	if err != nil {
 		return agent.Result{}, nil, nil, err
 	}
-	body, _ := json.Marshal(server.TurnRequest{ConversationID: "conv", Instructions: instructions, History: history, Skills: refs})
+	body, _ := json.Marshal(server.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs})
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/turns", bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)

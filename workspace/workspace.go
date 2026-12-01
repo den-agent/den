@@ -235,7 +235,7 @@ func RemoveAll(dir string) error {
 // symlinks: they are stored as links, and files are opened through an
 // [os.Root], so nothing outside dir is read.
 func Pack(dir string, w io.Writer, limit int64) error {
-	return pack(dir, w, limit, false)
+	return packTar(dir, w, limit, false)
 }
 
 // PackStable is Pack for content that is named by its hash, such as a
@@ -243,10 +243,10 @@ func Pack(dir string, w io.Writer, limit int64) error {
 // and no owners, and only whether a file is executable of its mode, so a
 // checkout, a touch or another umask does not change the hash.
 func PackStable(dir string, w io.Writer, limit int64) error {
-	return pack(dir, w, limit, true)
+	return packTar(dir, w, limit, true)
 }
 
-func pack(dir string, w io.Writer, limit int64, stable bool) error {
+func packTar(dir string, w io.Writer, limit int64, stable bool) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err

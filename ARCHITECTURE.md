@@ -484,9 +484,12 @@ a skill from the web (Anthropic's `docx`, `pdf`, ...) works as it is.
   and its description, in the turn's order. It depends on the turn's
   skills alone, so it stays in the prompt cache while the caller sends the
   same list; a change misses the cache once. The descriptions fill at most
-  `MaxCatalogBytes` (8KB), in the turn's order, and the skills past it are
-  listed by name only, for the model to search their `SKILL.md`. A
-  description is never cut, since it is all the model chooses by; so the
+  `MaxCatalogBytes` (8KB), in the turn's order. The skills past it are
+  listed by name, with their descriptions in `/skills/INDEX.md`, which the
+  section's first paragraph says to read before a task no description
+  fits (experiment 0012: a bare list of names was ignored; small models
+  still ignore the file). A description is never cut, since it is all the
+  model chooses by; so the
   caller sends the skills it expects to matter first. A count would not
   do: the spec allows 1024 characters a description, and 50 descriptions
   of 300 characters are already 15KB on every turn. The model is the

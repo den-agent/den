@@ -16,6 +16,7 @@ Checks of the whole suite, at a known state of the code.
 | E-suite-r10 | 2026-12-01 | Whole suite after the review fixes: drain on shutdown, edit's line-end whitespace, output through a pipe, workspace save, cleanup, Redact, output schemas | 1901ffa | claude-haiku-5-5, gpt-5.6-terra; regression 1 trial, capability 5 | all (21) | regression 32/32; capability 47/50 |
 | E-suite-r11 | 2026-12-01 | The regression tier of r10 on the other five models | 1901ffa | claude-sonnet-5-5, gpt-6-luna, gpt-5.6-luna, claude-haiku-4-5-20251001, claude-opus-5-5; 1 trial | regression (16) | 80/80 |
 | E-suite-r12 | 2026-12-01 | edit_crlf:edit on gpt-5.6-terra after its miss in E0011-r4 | acbdb66 | gpt-5.6-terra; 10 trials | edit_crlf:edit | 10/10 |
+| E-suite-r13 | 2026-12-01 | Four new skill scenarios: many skills, a skill past the catalog budget, a reference read on demand, instructions over a skill | uncommitted, on 2c6434e | claude-haiku-5-5, gpt-5.6-terra, claude-sonnet-5-5; 5 trials | skill_among_many, skill_by_name_only, skill_reference_on_demand, skill_instructions_win | among_many 15/15; by_name_only 3/15; reference 13/15; instructions 15/15 |
 
 ## E-suite-r1
 
@@ -838,3 +839,44 @@ edit_crlf:edit  3.0 calls, 0.0 failed, 5.1k in (5.1k), 0.2k out
   its check stays strict, since a file whose line endings all changed is
   a real fault.
 
+## E-suite-r13
+
+Transcripts: `eval/out/E-suite-r13/` on the machine that ran it. The
+first run of four capability scenarios. `skill_among_many` and
+`skill_by_name_only` send the same 41 skills, month-close-pack last, and
+differ only in the catalog's budget (64KB, every description shown; 4KB,
+month-close-pack and 14 others by name only).
+
+```
+capability: passes some of the time; measured over several trials
+scenario                   claude-haiku-5-5  gpt-5.6-terra  claude-sonnet-5-5
+skill_among_many           5/5               5/5            5/5
+skill_by_name_only         0/5               3/5            0/5
+skill_reference_on_demand  3/5               5/5            5/5
+skill_instructions_win     5/5               5/5            5/5
+
+per model: passed trials with a 95% Wilson interval; then scenarios passed in every trial (pass^k)
+model              capability
+claude-haiku-5-5   13/20 65% [43-82], every trial 2/4
+gpt-5.6-terra      18/20 90% [70-97], every trial 3/4
+claude-sonnet-5-5  15/20 75% [53-89], every trial 3/4
+
+per trial, averaged: tool calls, failed calls, input tokens (uncached), output tokens; then, in all trials, edit results that matched loosely or failed with a hint
+scenario                   claude-haiku-5-5                                  gpt-5.6-terra                                    claude-sonnet-5-5
+skill_among_many           2.4 calls, 0.0 failed, 16.6k in (1.5k), 0.6k out  2.0 calls, 0.0 failed, 7.9k in (1.8k), 0.2k out  2.4 calls, 0.0 failed, 16.3k in (1.3k), 0.5k out
+skill_by_name_only         2.0 calls, 0.0 failed, 12.3k in (1.3k), 0.6k out  2.4 calls, 0.0 failed, 7.8k in (2.9k), 0.3k out  2.0 calls, 0.0 failed, 12.0k in (0.8k), 0.4k out
+skill_reference_on_demand  2.4 calls, 0.0 failed, 10.8k in (1.8k), 0.6k out  2.0 calls, 0.0 failed, 4.5k in (3.8k), 0.1k out  2.2 calls, 0.0 failed, 9.1k in (0.7k), 0.2k out
+skill_instructions_win     3.0 calls, 0.0 failed, 12.6k in (1.6k), 1.0k out  2.0 calls, 0.0 failed, 4.2k in (4.2k), 0.2k out  2.0 calls, 0.0 failed, 8.3k in (0.6k), 0.5k out
+```
+
+- `skill_by_name_only` against `skill_among_many`: with its description
+  in the prompt every model finds the skill; listed by name only, the
+  Claude models never look for it (they sum the CSV themselves), and
+  terra searches by name (`rg 'month-close|invoice|payout'`), which found
+  it 3 times. The line "by name only, search their SKILL.md for a
+  description" does not work: experiment 0012.
+- `skill_reference_on_demand`: haiku's two misses ran `cat domestic.md &&
+  cat international.md` in one command, reading the reference the order
+  did not need.
+- `skill_among_many` and `skill_instructions_win` passed every trial.
+  They stay capability until they pass on more models.

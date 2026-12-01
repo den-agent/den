@@ -1,9 +1,10 @@
 <skills>
 Each directory in {{.Dir}} is a skill: instructions, often with scripts, for one kind of task. Before a task that fits a skill's description, read its SKILL.md and follow it; its paths are relative to its directory. {{.Dir}} is read-only. Where a skill and the instructions above disagree, follow the instructions.
+{{- if .Rest}} Not every skill is described here: the last line lists the others by name, and {{.Index}} describes them. Before a task that no description here fits, even one you could do without a skill, read {{.Index}}: one of them may fit it.{{end}}
 {{range .Lines}}
 - {{.}}
 {{- end}}
 {{- if .Rest}}
-- by name only, search their SKILL.md for a description: {{.Rest}}
+- described in {{.Index}}: {{.Rest}}
 {{- end}}
 </skills>
