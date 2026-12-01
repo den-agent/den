@@ -53,7 +53,7 @@ type Client struct {
 	Log  *slog.Logger // receives what cannot be returned, such as a call result that failed to post; nil means slog.Default()
 	// Bundle opens a skill's bundle (tar.zst), for a runtime that does not
 	// have it yet. nil means a turn naming a skill the runtime lacks fails
-	// with a 424 StatusError.
+	// with a *RefusalError of code api.CodeMissingSkills.
 	Bundle func(ctx context.Context, skill api.Skill) (io.ReadCloser, error)
 }
 
@@ -343,9 +343,11 @@ func (s *Stream) runCall(c api.Call) {
 		ConversationID: s.req.ConversationID, TurnID: s.req.TurnID, ID: c.ID, Source: c.Source, Tool: c.Tool,
 	})
 	res, err := run(ctx, s.sources, c)
-	out := api.CallResult{ConversationID: s.req.ConversationID, TurnID: s.req.TurnID, CallID: c.ID, Output: res.JSON, Pending: res.Pending}
+	out := api.CallResult{ConversationID: s.req.ConversationID, TurnID: s.req.TurnID, CallID: c.ID}
 	if err != nil {
-		out = api.CallResult{ConversationID: s.req.ConversationID, TurnID: s.req.TurnID, CallID: c.ID, Error: err.Error()}
+		out.Error = err.Error()
+	} else {
+		out.Output, out.Pending = res.JSON, res.Pending
 	}
 	pctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 	defer cancel()

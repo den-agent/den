@@ -104,7 +104,7 @@ type Skill struct {
 	// it, such as a presigned GET on the caller's bucket. It must be at
 	// one of the runtime's origins (SKILLS_ORIGINS). The digest, not the
 	// URL, says which bundle it is: one whose sha256 differs fails, and so
-	// does a fetch, which gets the turn a 424 as if there were no URL.
+	// does a fetch, which gets the turn refused with CodeMissingSkills as if there were no URL.
 	URL string `json:"url,omitempty"`
 }
 

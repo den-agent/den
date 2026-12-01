@@ -92,7 +92,8 @@ type Store struct {
 	MaxTotal int64
 	InUse    time.Duration
 
-	mu sync.Mutex // between the use of a cached skill (Has, Open) and its removal
+	mu    sync.Mutex       // between the use of a cached skill (Has, Open) and its removal
+	sizes map[string]int64 // the unpacked size of each cached bundle, once measured; under mu
 }
 
 // ErrMissing means the store does not have a skill's bundle: it is
@@ -306,6 +307,10 @@ func (s *Store) keep(want string, body io.Reader) (string, error) {
 	if _, err = Read(root); err != nil {
 		return "", err
 	}
+	size, err := dirSize(root) // measured here, outside the lock fit takes
+	if err != nil {
+		return "", err
+	}
 	// Touched before it is in place, so Prune never sees it old.
 	if err = touch(root); err != nil {
 		return "", err
@@ -315,15 +320,21 @@ func (s *Store) keep(want string, body io.Reader) (string, error) {
 	if err = os.Rename(root, dir); err != nil && !isDir(dir) {
 		return "", err
 	}
-	return sum, s.fit(sum)
+	return sum, s.fit(sum, size)
 }
 
 // fit removes the bundles no turn has used for longest until the cache is
 // within MaxTotal, sparing those used within InUse. If that is not
-// enough, it removes the bundle just kept, sum, and returns ErrFull.
-func (s *Store) fit(sum string) error {
+// enough, it removes the bundle just kept, sum, of the given size, and
+// returns ErrFull. A bundle never changes, so each one's size is measured
+// once.
+func (s *Store) fit(sum string, size int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.sizes == nil {
+		s.sizes = map[string]int64{}
+	}
+	s.sizes[sum] = size
 	entries, err := os.ReadDir(s.Cache)
 	if err != nil {
 		return err
@@ -344,9 +355,12 @@ func (s *Store) fit(sum string) error {
 		if err != nil {
 			continue
 		}
-		size, err := dirSize(p)
-		if err != nil {
-			return err
+		size, ok := s.sizes[e.Name()]
+		if !ok {
+			if size, err = dirSize(p); err != nil {
+				return err
+			}
+			s.sizes[e.Name()] = size
 		}
 		copies = append(copies, copyInfo{e.Name(), size, info.ModTime()})
 		total += size
@@ -382,6 +396,7 @@ func (s *Store) remove(name string) error {
 	if err := os.Rename(p, aside); err != nil {
 		return err
 	}
+	delete(s.sizes, name)
 	return workspace.RemoveAll(aside)
 }
 

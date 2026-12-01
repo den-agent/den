@@ -41,13 +41,14 @@ func (s *Server) checkSkills(refs []api.Skill) string {
 
 // fetchSkills fetches, at once, the turn's skills that the store lacks
 // and that have a URL. It returns the digests the store still lacks, in
-// the turn's order, and why the fetches of some failed, for the 424: the
+// the turn's order, and why the fetches of some failed, for the refusal: the
 // caller can still upload those.
 func (s *Server) fetchSkills(ctx context.Context, log *slog.Logger, refs []api.Skill) (missing []string, why string) {
+	have := make([]bool, len(refs))
 	errs := make([]error, len(refs))
 	var wg sync.WaitGroup
 	for i, r := range refs {
-		if r.URL == "" || s.cfg.Skills.Has(r.Digest) {
+		if have[i] = s.cfg.Skills.Has(r.Digest); have[i] || r.URL == "" {
 			continue
 		}
 		wg.Go(func() { errs[i] = s.cfg.Skills.Fetch(ctx, r) })
@@ -55,7 +56,7 @@ func (s *Server) fetchSkills(ctx context.Context, log *slog.Logger, refs []api.S
 	wg.Wait()
 	var reasons strings.Builder
 	for i, r := range refs {
-		if s.cfg.Skills.Has(r.Digest) {
+		if have[i] || (r.URL != "" && errs[i] == nil) {
 			continue
 		}
 		missing = append(missing, r.Digest)

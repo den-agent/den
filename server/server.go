@@ -1,5 +1,5 @@
-// Package server is den's turn service. The caller sends
-// POST /v1/turns once per turn. For each turn the runtime restores the
+// Package server is den's turn service. The caller sends a turn to
+// POST /invocations once per turn. For each turn the runtime restores the
 // conversation's workspace, starts a sandbox, runs the agent loop and
 // streams events back over SSE. It then kills the sandbox and saves the
 // workspace. Nothing is kept in memory between turns.
@@ -72,8 +72,8 @@ type Config struct {
 	// Skills keeps the skills a turn names, fetched from the turn's URLs
 	// or uploaded by the caller. If it is nil, turns cannot use skills. MaxCatalogBytes
 	// is how many bytes the skills' catalog may take in the system prompt,
-	// one line per skill; 0 means 8KB. A turn whose skills take more gets
-	// a 400.
+	// one line per skill; 0 means 8KB. A turn whose skills take more is
+	// refused with api.CodeBadRequest.
 	Skills          *skills.Store
 	MaxCatalogBytes int
 	// Tools are the sandbox's tools a turn offers, by name: bash, and
@@ -82,7 +82,7 @@ type Config struct {
 	// as done (experiments 0003 to 0005).
 	Tools []string
 
-	MaxTurns    int           // turns running at once; 0 means 16. One more gets a 503.
+	MaxTurns    int           // turns running at once; 0 means 16. One more is refused with api.CodeUnavailable.
 	MaxDeadline time.Duration // the longest a turn may run; 0 means 30 minutes
 	ExpireDays  int           // days the bucket's lifecycle rule keeps an unused workspace, stated in the harness section; 0 means 7
 	Log         *slog.Logger
@@ -325,16 +325,6 @@ func answer(w http.ResponseWriter, v any) {
 // keepalive is how often a turn's stream gets a comment line.
 var keepalive = 15 * time.Second
 
-// deadline is when a turn must end: the runtime's longest from now, or
-// the turn's own deadline if that is sooner.
-func (s *Server) deadline(req api.TurnRequest) time.Time {
-	deadline := time.Now().Add(s.cfg.MaxDeadline)
-	if !req.Deadline.IsZero() && req.Deadline.Before(deadline) {
-		return req.Deadline
-	}
-	return deadline
-}
-
 func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnRequest) {
 	skillProblem := s.checkSkills(req.Skills)
 	sources, sourceProblem := openSources(req.Sources)
@@ -366,9 +356,14 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 		return
 	}
 	// The skills the runtime lacks are fetched from their URLs before the
-	// turn takes a slot. One it still lacks gets the turn a 424: the caller
-	// uploads it and sends the turn again.
-	fctx, fcancel := context.WithDeadline(r.Context(), s.deadline(req))
+	// turn takes a slot. One it still lacks gets the turn refused with
+	// api.CodeMissingSkills: the caller uploads it and sends the turn again.
+	// The fetches count against the turn's deadline.
+	deadline := time.Now().Add(s.cfg.MaxDeadline)
+	if !req.Deadline.IsZero() && req.Deadline.Before(deadline) {
+		deadline = req.Deadline
+	}
+	fctx, fcancel := context.WithDeadline(r.Context(), deadline)
 	missing, why := s.fetchSkills(fctx, s.cfg.Log.With("conversation", req.ConversationID), req.Skills)
 	fcancel()
 	if len(missing) > 0 {
@@ -382,7 +377,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 		refuse(w, api.CodeUnavailable, "too many turns running")
 		return
 	}
-	dctx, cancel := context.WithDeadline(r.Context(), s.deadline(req))
+	dctx, cancel := context.WithDeadline(r.Context(), deadline)
 	defer cancel()
 	ctx, stop := context.WithCancelCause(dctx)
 	defer stop(nil)
@@ -394,7 +389,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	defer s.unlock(req.ConversationID)
 	log := s.cfg.Log.With("conversation", req.ConversationID)
 	// The skills are opened before the stream starts, so a turn whose
-	// catalog does not fit gets a 400.
+	// catalog does not fit is refused rather than streamed.
 	skillList, skillErrors := s.openSkills(ctx, log, req.Skills)
 	if problem := overBudget(skillList, s.cfg.MaxCatalogBytes); problem != "" {
 		refuse(w, api.CodeBadRequest, problem)
@@ -481,7 +476,7 @@ func (s *Server) unlock(id string) {
 	s.turns.Done()
 }
 
-// Drain refuses new turns with a 503 and waits for the running ones to
+// Drain refuses new turns with api.CodeUnavailable and waits for the running ones to
 // end. If ctx ends first, it pauses them: each one stops once its running
 // tool calls finish, saves its workspace and sends its result with stop
 // "paused", which the caller can resume on another runtime. Drain returns
