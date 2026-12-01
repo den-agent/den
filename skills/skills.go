@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -81,8 +82,17 @@ type Store struct {
 	MaxSize     int64
 	MaxUnpacked int64
 	MaxEntries  int
+	// MaxTotal is how much the unpacked bundles may take together (0
+	// means 2GB). When a new one takes them over it, the ones no turn has
+	// used for longest are removed, but never one used within InUse (0
+	// means 30 minutes, which should be the longest turn), since a turn may
+	// have it mounted. If that is not enough, the new one is not kept, and
+	// Put and Fetch fail with ErrFull. The disk under Cache needs room
+	// beyond MaxTotal for one bundle as sent and one as it is unpacked.
+	MaxTotal int64
+	InUse    time.Duration
 
-	mu sync.Mutex // between Open's use of a cached skill and Prune
+	mu sync.Mutex // between the use of a cached skill (Has, Open) and its removal
 }
 
 // ErrMissing means the store does not have a skill's bundle: it is
@@ -91,6 +101,19 @@ var ErrMissing = errors.New("the bundle is not on this runtime")
 
 // ErrTooLarge means a bundle is over the store's MaxSize.
 var ErrTooLarge = errors.New("the bundle is too large")
+
+// ErrFull means the cache has no room for a bundle, because the skills
+// that fill it are in use.
+var ErrFull = errors.New("the skill cache is full of skills in use")
+
+// CheckLimits reports limits that cannot work together: the largest
+// bundle must fit in the cache beside another one.
+func (s *Store) CheckLimits() error {
+	if unpacked, total := or(s.MaxUnpacked, 1<<30), or(s.MaxTotal, 2<<30); unpacked > total/2 {
+		return fmt.Errorf("a bundle may unpack to %dMB, over half of the cache's %dMB", unpacked>>20, total>>20)
+	}
+	return nil
+}
 
 // client fetches bundles. It follows no redirects, so a URL cannot lead it
 // to an origin that is not allowed. How long a fetch may take is the
@@ -140,10 +163,17 @@ func checkRef(r api.Skill) string {
 // MaxBundle is the largest bundle Put takes.
 func (s *Store) MaxBundle() int64 { return or(s.MaxSize, 256<<20) }
 
-// Has reports whether the store has the bundle of a digest.
+// Has reports whether the store has the bundle of a digest. It marks the
+// bundle as in use, so it is not removed while the turn that asked runs.
 func (s *Store) Has(digest string) bool {
 	m := digestForm.FindStringSubmatch(digest)
-	return len(m) == 2 && isDir(filepath.Join(s.Cache, m[1]))
+	if len(m) != 2 {
+		return false
+	}
+	dir := filepath.Join(s.Cache, m[1])
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return isDir(dir) && touch(dir) == nil
 }
 
 // Open returns the skill a turn names. It fails with ErrMissing if the
@@ -265,7 +295,90 @@ func (s *Store) Put(digest string, body io.Reader) error {
 	if err = os.Rename(root, dir); err != nil && !isDir(dir) {
 		return err
 	}
-	return nil
+	return s.fit(sum)
+}
+
+// fit removes the bundles no turn has used for longest until the cache is
+// within MaxTotal, sparing those used within InUse. If that is not
+// enough, it removes the bundle just kept, sum, and returns ErrFull.
+func (s *Store) fit(sum string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries, err := os.ReadDir(s.Cache)
+	if err != nil {
+		return err
+	}
+	type copyInfo struct {
+		name string
+		size int64
+		used time.Time
+	}
+	var copies []copyInfo
+	var total int64
+	for _, e := range entries {
+		if len(e.Name()) != 64 || !e.IsDir() {
+			continue
+		}
+		p := filepath.Join(s.Cache, e.Name())
+		info, err := os.Lstat(p)
+		if err != nil {
+			continue
+		}
+		size, err := dirSize(p)
+		if err != nil {
+			return err
+		}
+		copies = append(copies, copyInfo{e.Name(), size, info.ModTime()})
+		total += size
+	}
+	limit, inUse := or(s.MaxTotal, 2<<30), or(s.InUse, 30*time.Minute)
+	slices.SortFunc(copies, func(a, b copyInfo) int { return a.used.Compare(b.used) })
+	var errs []error
+	for _, c := range copies {
+		if total <= limit {
+			break
+		}
+		if c.name == sum || time.Since(c.used) <= inUse {
+			continue
+		}
+		if err := s.remove(c.name); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		total -= c.size
+	}
+	if total > limit {
+		errs = append(errs, s.remove(sum), fmt.Errorf("%w: %dMB of %dMB were used in the last %s", ErrFull, total>>20, limit>>20, inUse))
+	}
+	return errors.Join(errs...)
+}
+
+// remove removes a cached copy. It is moved aside first, so a removal that
+// fails half way never leaves a broken copy that Open would use. The
+// caller holds s.mu.
+func (s *Store) remove(name string) error {
+	p := filepath.Join(s.Cache, name)
+	aside := p + ".prune-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	if err := os.Rename(p, aside); err != nil {
+		return err
+	}
+	return workspace.RemoveAll(aside)
+}
+
+// dirSize is the total size of the files under dir.
+func dirSize(dir string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err == nil {
+			total += info.Size()
+		}
+		return err
+	})
+	return total, err
 }
 
 func isDir(path string) bool {
@@ -300,23 +413,17 @@ func (s *Store) Prune(maxAge time.Duration) error {
 		if err != nil || time.Since(info.ModTime()) <= maxAge {
 			continue
 		}
-		// A copy is moved aside first, so a removal that fails half way
-		// never leaves a broken copy that Open would use.
 		if len(e.Name()) == 64 {
-			aside := p + ".prune-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-			if err = os.Rename(p, aside); err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			p = aside
+			errs = append(errs, s.remove(e.Name()))
+		} else {
+			errs = append(errs, workspace.RemoveAll(p))
 		}
-		errs = append(errs, workspace.RemoveAll(p))
 	}
 	return errors.Join(errs...)
 }
 
 // or returns v, or def if v is not greater than 0.
-func or[T int | int64](v, def T) T {
+func or[T ~int | ~int64](v, def T) T {
 	if v > 0 {
 		return v
 	}

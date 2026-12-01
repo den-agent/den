@@ -252,6 +252,39 @@ func TestFetch(t *testing.T) {
 	}
 }
 
+// A bundle that takes the cache over MaxTotal removes the ones used
+// longest ago, but not one used within InUse; if that is not enough, the
+// new one is not kept.
+func TestCacheLimit(t *testing.T) {
+	s := &Store{Cache: t.TempDir(), MaxTotal: 10 << 10, InUse: time.Hour}
+	bundle := func(n string) api.Skill {
+		return put(t, s, write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "data": strings.Repeat(n, 4000)}))
+	}
+	dir := func(r api.Skill) string { return filepath.Join(s.Cache, strings.TrimPrefix(r.Digest, "sha256:")) }
+	a, b := bundle("a"), bundle("b")
+	long := time.Now().Add(-2 * time.Hour)
+	os.Chtimes(dir(a), long, long)
+	os.Chtimes(dir(b), long, long.Add(time.Minute))
+	c := bundle("c")
+	if s.Has(a.Digest) || !s.Has(b.Digest) || !s.Has(c.Digest) {
+		t.Fatalf("after c: a %v, b %v, c %v", s.Has(a.Digest), s.Has(b.Digest), s.Has(c.Digest))
+	}
+	// b and c were just used, so d has no room.
+	ref, data := pack(t, write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "data": strings.Repeat("d", 4000)}))
+	if err := s.Put(ref.Digest, bytes.NewReader(data)); !errors.Is(err, ErrFull) || s.Has(ref.Digest) {
+		t.Fatalf("d: %v", err)
+	}
+	if !s.Has(b.Digest) || !s.Has(c.Digest) {
+		t.Fatal("a skill in use was removed")
+	}
+	if err := (&Store{MaxTotal: 1 << 30}).CheckLimits(); err == nil {
+		t.Fatal("a 1GB bundle passed in a 1GB cache")
+	}
+	if err := (&Store{}).CheckLimits(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Prune removes what no turn opened for maxAge, and what an upload left.
 func TestPrune(t *testing.T) {
 	s := &Store{Cache: t.TempDir()}

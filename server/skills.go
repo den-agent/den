@@ -103,6 +103,8 @@ func (s *Server) putSkill(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, skills.ErrTooLarge), errors.As(err, new(*http.MaxBytesError)):
 		httpError(w, http.StatusRequestEntityTooLarge, err.Error())
+	case errors.Is(err, skills.ErrFull):
+		httpError(w, http.StatusInsufficientStorage, err.Error())
 	case err != nil:
 		httpError(w, http.StatusBadRequest, err.Error())
 	default:

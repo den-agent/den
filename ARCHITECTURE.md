@@ -294,7 +294,9 @@ the instructions.
   caller uploads each bundle (`PUT /v1/skills/{digest}`, a tar.zst) and
   sends the turn again, and the client does both. Either way den checks
   the hash and the `SKILL.md`, and keeps the bundle until no turn has used
-  it for a day. den holds no key to the caller's storage: a URL reads one
+  it for a day, or until the cache is full and it is the one used longest
+  ago. A skill a turn may still have mounted is never removed; a bundle
+  that finds the cache full of those is refused instead. den holds no key to the caller's storage: a URL reads one
   bundle, for as long as its signature lasts.
 - **Which to use depends on how long a runtime lives.** A runtime that
   lives for days, such as a pod, rarely lacks a skill, so its caller can
