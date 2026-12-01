@@ -511,6 +511,23 @@ func TestRequests(t *testing.T) {
 	if status, refusal, _ := invoke(t, hs.URL, "nope", "application/json", []byte(`{}`)); status != http.StatusUnauthorized || refusal.Code != api.CodeUnauthorized {
 		t.Errorf("bad key: %d %+v", status, refusal)
 	}
+	// The body's conversation counts: a session header that names another
+	// is refused, and one that names the same is not.
+	for session, code := range map[string]string{"other": api.CodeBadRequest, "c": api.CodeNoTurn} {
+		req, _ := http.NewRequest(http.MethodPost, hs.URL+"/invocations", strings.NewReader(`{"control":{"conversation_id":"c","turn_id":"x","action":"stop"}}`))
+		req.Header.Set("Authorization", "Bearer k")
+		req.Header.Set(api.SessionHeader, session)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var refusal api.Error
+		json.NewDecoder(resp.Body).Decode(&refusal)
+		resp.Body.Close()
+		if refusal.Code != code {
+			t.Errorf("session %s: %+v", session, refusal)
+		}
+	}
 	for path, want := range map[string]string{"/healthz": "ok", "/ping": `{"status":"Healthy"}` + "\n"} {
 		resp, err := http.Get(hs.URL + path)
 		if err != nil {

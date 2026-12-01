@@ -247,9 +247,21 @@ func (s *Server) invoke(w http.ResponseWriter, r *http.Request) {
 			set++
 		}
 	}
+	var conversation string
 	switch {
+	case inv.Turn != nil:
+		conversation = inv.Turn.ConversationID
+	case inv.Control != nil:
+		conversation = inv.Control.ConversationID
+	case inv.CallResult != nil:
+		conversation = inv.CallResult.ConversationID
+	default:
+	}
+	switch session := r.Header.Get(api.SessionHeader); {
 	case set != 1:
 		refuse(w, api.CodeBadRequest, "set exactly one of turn, control and call_result")
+	case session != "" && session != conversation:
+		refuse(w, api.CodeBadRequest, "the "+api.SessionHeader+" header names another conversation than the body")
 	case inv.Turn != nil:
 		s.turn(w, r, *inv.Turn)
 	case inv.Control != nil:

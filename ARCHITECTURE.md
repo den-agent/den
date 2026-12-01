@@ -189,8 +189,10 @@ serves a cluster, where the caller reaches it directly with the
 deployment's key, and AgentCore, where every session is a microVM of its
 own and AgentCore checks the caller. Each request also carries the
 conversation's ID as AgentCore's session header, so on AgentCore every
-request of a conversation reaches the microVM that runs it; in a cluster
-the header is ignored.
+request of a conversation reaches the microVM that runs it. The body's
+conversation is the one that counts: a request whose header names another
+reached a microVM chosen for another conversation, and is refused. In a
+cluster there is no header to check.
 
 A turn is `{"turn": {...}}`:
 

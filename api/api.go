@@ -21,14 +21,17 @@
 // Every request names its conversation, in SessionHeader too. AgentCore
 // sends the requests with the same session ID to the same microVM, so a
 // running turn's controls and call results, and the bundles it lacks,
-// reach the runtime that runs it. A runtime in a cluster ignores the
-// header.
+// reach the runtime that runs it. The body's conversation is the one that
+// counts: a request whose header names another is refused with
+// CodeBadRequest, since it reached a runtime chosen for another
+// conversation. A request with no header, as in a cluster, is not checked.
 //
 // A turn names each skill by digest, and may give a URL the runtime
 // fetches the bundle from if it lacks it. A skill the runtime lacks and
 // does not get from its URL gets the turn an Error with CodeMissingSkills:
 // the caller uploads those bundles and sends the turn again. Each runtime
-// keeps its own bundles, and drops one no turn used for a day.
+// keeps its own bundles, and drops the ones used longest ago when they
+// outgrow its cache.
 //
 // The stream's events are named by their type: the agent's events
 // (agent.Event), a Call whenever the model calls one of the turn's tools,
