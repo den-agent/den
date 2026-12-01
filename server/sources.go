@@ -242,7 +242,7 @@ func toolBroker(path string, sources []*opened, log *slog.Logger) (func(), error
 }
 
 // toolsSection returns the system prompt's section about the turn's tools,
-// which comes after the harness section. It depends only on the sources'
+// from prompts/tools.tmpl, which comes after the harness section. It depends only on the sources'
 // tools, so it is the same on every turn of a conversation as long as the
 // tools do not change and no source is down.
 func toolsSection(sources []*opened) string {
@@ -257,42 +257,34 @@ func toolsSection(sources []*opened) string {
 			up = append(up, o)
 		}
 	}
-	var b strings.Builder
-	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	p("<tools>")
+	type upSource struct {
+		Name  string
+		Lines []string
+	}
+	data := map[string]any{"Up": []upSource(nil), "Down": []string(nil), "Approval": false}
 	if len(up) > 0 {
 		var names []string
+		var list []upSource
 		approval := false
 		for _, o := range up {
 			names = append(names, "`"+o.name+"`")
+			u := upSource{Name: o.name}
 			for _, t := range o.list {
 				approval = approval || t.Approval
+				u.Lines = append(u.Lines, source.Line(t))
 			}
+			list = append(list, u)
 		}
 		cmd, tool, field := example(up)
-		p("These commands call tools that run outside the sandbox: %s. Each tool is a subcommand: `%s %s`.", strings.Join(names, ", "), cmd, tool)
-		p("- Give a tool its input as one JSON object, as an argument (`%s %s '{\"%s\": \"...\"}'`) or on stdin, or give its top-level fields as name=value (`%s %s %s=...`), never as --flags. Lists and objects go in JSON.", cmd, tool, field, cmd, tool, field)
-		p("- The result is JSON on stdout: filter it with `jq` in the same call. An error goes to stderr, with exit code 1.")
-		p("- Each tool below lists its fields: ? marks an optional one, [] a list, {} an object, =a|b the values it takes, =1..50 its range. After → comes the shape of its result. `%s help %s` shows a tool's description and full schemas.", cmd, tool)
-		if approval {
-			p("- A tool marked [approval] changes something. It is not done when it returns: it becomes a request that a person approves or rejects, and later reads do not show it until then. So it works best to gather what you need first and ask for the changes together near the end, rather than alternating reads and changes. Tell the user which requests wait for their approval.")
-		}
-		for _, o := range up {
-			p("")
-			p("%s", o.name)
-			for _, t := range o.list {
-				p("- %s", source.Line(t))
-			}
-		}
+		data["Up"], data["Names"], data["Approval"] = list, strings.Join(names, ", "), approval
+		data["Cmd"], data["Tool"], data["Field"] = cmd, tool, field
 	}
-	for i, o := range down {
-		if i > 0 || len(up) > 0 {
-			p("")
-		}
-		p("%s", msgDown(o))
+	var downs []string
+	for _, o := range down {
+		downs = append(downs, msgDown(o))
 	}
-	b.WriteString("</tools>")
-	return b.String()
+	data["Down"] = downs
+	return render("tools.tmpl", data)
 }
 
 // example picks a source, its first tool that has a required field, and

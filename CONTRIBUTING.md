@@ -31,9 +31,11 @@ what the model reads or what its calls do:
 - which tools a turn offers,
 - how the loop treats a call: retries, limits, what ends a turn.
 
-The golden files in `agent/testdata/` hold what the model reads of a
-history; `go test ./agent -update` rewrites them, and a diff there is a
-sign the pull request needs an experiment.
+The golden files hold what the model reads: `agent/testdata/` a
+history, `server/testdata/` the whole system prompt, whose sections are
+the templates in `server/prompts/`. `go test ./agent ./server -update`
+rewrites them, and a diff there is a sign the pull request needs an
+experiment.
 
 Everything else needs only the tests: a bug fix that leaves the model's
 view alone, the server, the sandbox, the deployment, refactors, docs. If

@@ -124,7 +124,7 @@ control.
    same on every later turn.
 3. **The harness writes only about its own mechanics.** The system prompt is
    the server's instructions, then one fixed `<harness>` section
-   (`server/harness.go`). That section covers the workspace and its expiry,
+   (`server/prompts/harness.tmpl`). That section covers the workspace and its expiry,
    pipes and exit codes (how bash keeps state is in the bash
    tool's description), where long output goes, how
    to keep the context small, what an error from a broken dependency means,
@@ -158,8 +158,17 @@ control.
 | A tool doesn't exist | the list of tools that do |
 
 Every change to what the model reads updates the golden files in
-`agent/testdata/` and needs an eval run (`eval/`), recorded as in
+`agent/testdata/` (a history) or `server/testdata/` (the whole system
+prompt) and needs an eval run (`eval/`), recorded as in
 [docs/experiments/README.md](docs/experiments/README.md).
+
+The sections of the system prompt den writes (`<harness>`, `<tools>`,
+`<skills>`) are Go templates in `server/prompts/`, compiled into the
+binary, so they read as the model reads them; the logic that picks what
+goes in them stays in Go. A deployment cannot override them, for the
+same reason den has no model profiles: every deployment runs the harness
+the eval measures. Short messages (errors, notes in tool results) stay
+in each package's `messages.go`.
 
 ## Sandbox
 

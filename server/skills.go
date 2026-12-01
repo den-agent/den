@@ -96,25 +96,16 @@ func skillsSection(list []skills.Skill, budget int) string {
 	if len(list) == 0 {
 		return ""
 	}
-	var b strings.Builder
-	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	p("<skills>")
-	p("Each directory in %s is a skill: instructions, often with scripts, for one kind of task. Before a task that fits a skill's description, read its SKILL.md and follow it; its paths are relative to its directory. %s is read-only. Where a skill and the instructions above disagree, follow the instructions.", SkillDir, SkillDir)
-	p("")
-	var rest []string
+	var lines, rest []string
 	used := 0
 	for _, sk := range list {
-		line := fmt.Sprintf("- %s: %s", sk.Name, strings.Join(strings.Fields(sk.Description), " "))
-		if len(rest) > 0 || used+len(line) > budget {
+		line := fmt.Sprintf("%s: %s", sk.Name, strings.Join(strings.Fields(sk.Description), " "))
+		if len(rest) > 0 || used+len(line)+2 > budget {
 			rest = append(rest, sk.Name)
 			continue
 		}
-		used += len(line) + 1
-		p("%s", line)
+		used += len(line) + 3
+		lines = append(lines, line)
 	}
-	if len(rest) > 0 {
-		p("- by name only, search their SKILL.md for a description: %s", strings.Join(rest, ", "))
-	}
-	b.WriteString("</skills>")
-	return b.String()
+	return render("skills.tmpl", map[string]any{"Dir": SkillDir, "Lines": lines, "Rest": strings.Join(rest, ", ")})
 }

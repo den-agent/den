@@ -1,0 +1,23 @@
+<tools>
+{{- if .Up}}
+These commands call tools that run outside the sandbox: {{.Names}}. Each tool is a subcommand: `{{.Cmd}} {{.Tool}}`.
+- Give a tool its input as one JSON object, as an argument (`{{.Cmd}} {{.Tool}} '{"{{.Field}}": "..."}'`) or on stdin, or give its top-level fields as name=value (`{{.Cmd}} {{.Tool}} {{.Field}}=...`), never as --flags. Lists and objects go in JSON.
+- The result is JSON on stdout: filter it with `jq` in the same call. An error goes to stderr, with exit code 1.
+- Each tool below lists its fields: ? marks an optional one, [] a list, {} an object, =a|b the values it takes, =1..50 its range. After → comes the shape of its result. `{{.Cmd}} help {{.Tool}}` shows a tool's description and full schemas.
+{{- if .Approval}}
+- A tool marked [approval] changes something. It is not done when it returns: it becomes a request that a person approves or rejects, and later reads do not show it until then. So it works best to gather what you need first and ask for the changes together near the end, rather than alternating reads and changes. Tell the user which requests wait for their approval.
+{{- end}}
+{{- range .Up}}
+
+{{.Name}}
+{{- range .Lines}}
+- {{.}}
+{{- end}}
+{{- end}}
+{{- end}}
+{{- range $i, $down := .Down}}
+{{- if or $i $.Up}}
+{{end}}
+{{$down}}
+{{- end}}
+</tools>
