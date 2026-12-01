@@ -96,7 +96,7 @@ func run(log *slog.Logger) error {
 	errs = append(errs, err)
 	maxCatalog, err := number("SKILLS_MAX_CATALOG_BYTES", 0)
 	errs = append(errs, err)
-	if err := errors.Join(errs...); err != nil {
+	if err = errors.Join(errs...); err != nil {
 		return err
 	}
 
@@ -108,7 +108,7 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	store := &workspace.Store{Client: client, Bucket: env("WORKSPACE_BUCKET", "agent-workspaces"), Cache: env("WORKSPACE_CACHE", "/var/lib/agent/workspaces"), MaxSize: maxBytes}
-	if err := os.MkdirAll(store.Cache, 0o755); err != nil {
+	if err = os.MkdirAll(store.Cache, 0o755); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -116,13 +116,13 @@ func run(log *slog.Logger) error {
 	// The bucket, its user and its lifecycle rule are created before the
 	// runtime starts (by the server's objectstore-init job), so the
 	// runtime's key needs no permissions on the bucket itself.
-	if ok, err := client.BucketExists(ctx, store.Bucket); err != nil || !ok {
-		return fmt.Errorf("bucket %s: missing or unreadable: %v", store.Bucket, err)
+	if ok, berr := client.BucketExists(ctx, store.Bucket); berr != nil || !ok {
+		return fmt.Errorf("bucket %s: missing or unreadable: %w", store.Bucket, berr)
 	}
 
 	sb := sandbox.Config{Log: os.Stderr}
 	if cg := os.Getenv("SANDBOX_CGROUP"); cg != "" {
-		if err := sandbox.PrepareCgroup(cg); err != nil {
+		if err = sandbox.PrepareCgroup(cg); err != nil {
 			return fmt.Errorf("SANDBOX_CGROUP: %w", err)
 		}
 		sb.Cgroup, sb.Limits = cg, sandbox.Limits{Memory: memory, PIDs: pids, CPUs: cpus}
@@ -136,8 +136,8 @@ func run(log *slog.Logger) error {
 		if d != "" {
 			skillStore.Fetch = skills.Dir(d)
 		} else {
-			if ok, err := client.BucketExists(ctx, b); err != nil || !ok {
-				return fmt.Errorf("bucket %s: missing or unreadable: %v", b, err)
+			if ok, berr := client.BucketExists(ctx, b); berr != nil || !ok {
+				return fmt.Errorf("bucket %s: missing or unreadable: %w", b, berr)
 			}
 			skillStore.Fetch = skills.S3(client, b)
 		}
@@ -181,7 +181,9 @@ func run(log *slog.Logger) error {
 
 	go func() {
 		for range time.Tick(time.Hour) {
-			store.Prune(24 * time.Hour)
+			if perr := store.Prune(24 * time.Hour); perr != nil {
+				log.WarnContext(ctx, "agent", "prune", perr)
+			}
 		}
 	}()
 	hs := &http.Server{Addr: env("LISTEN", ":8080"), Handler: srv, ReadHeaderTimeout: 10 * time.Second}
@@ -196,7 +198,7 @@ func run(log *slog.Logger) error {
 		drain, cancel := context.WithTimeout(context.Background(), shutdownWait)
 		defer cancel()
 		srv.Drain(drain)
-		hs.Shutdown(context.Background())
+		_ = hs.Shutdown(context.Background()) // Drain has ended every turn
 	}()
 	log.Info("agent", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"), "sources", len(sources), "skills", skillStore != nil)
 	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {

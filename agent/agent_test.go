@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -71,6 +72,7 @@ func echoTool() Tool {
 			return strings.Repeat("x", 100), nil
 		case "empty":
 			return "  ", nil
+		default:
 		}
 		return "echo: " + in.Text, nil
 	})
@@ -102,7 +104,7 @@ func run(t *testing.T, a *Agent, history ...Message) (Result, []Event, error) {
 }
 
 func roles(msgs []Message) string {
-	var r []string
+	r := make([]string, 0, len(msgs))
 	for _, m := range msgs {
 		r = append(r, string(m.Role))
 	}
@@ -270,7 +272,7 @@ func TestStopped(t *testing.T) {
 	ran := 0
 	stopper = NewTool("stop", "Stop.", func(context.Context, struct{}) (string, error) { cancel2(ErrStopped); return "stopped", nil })
 	counter := NewTool("count", "Count.", func(context.Context, struct{}) (string, error) { ran++; return "counted", nil })
-	a, _ = newAgent(t, Config{Tools: []Tool{stopper, counter}}, "tool:count:{}\ntool:stop:{}\ntool:count:{}\ntool:count:{}", "never")
+	a, _ = newAgent(t, Config{Tools: []Tool{stopper, counter}}, "tool:count:{}\ntool:stop:{}\ntool:count:{}\ntool:count:{}", "never") //nolint:dupword // the calls after the stop
 	res, err = a.Run(ctx2, Turn{History: []Message{User("q")}}, nil)
 	if err != nil || res.Stop != StopStopped || roles(res.Messages) != "assistant,tool,tool,tool,tool" || ran != 1 {
 		t.Fatalf("err %v stop %q messages %s, ran %d", err, res.Stop, roles(res.Messages), ran)
@@ -310,7 +312,7 @@ func TestRedact(t *testing.T) {
 }
 
 func TestExcerpt(t *testing.T) {
-	var lines []string
+	lines := make([]string, 0, 100)
 	for i := range 100 {
 		lines = append(lines, fmt.Sprint("line ", i))
 	}
@@ -428,7 +430,7 @@ func TestConcurrentTurns(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range 20 {
 		wg.Go(func() {
-			if _, err := a.Run(context.Background(), Turn{History: []Message{User(fmt.Sprint(i))}}, nil); err != nil {
+			if _, err := a.Run(context.Background(), Turn{History: []Message{User(strconv.Itoa(i))}}, nil); err != nil {
 				t.Error(err)
 			}
 		})
@@ -461,14 +463,14 @@ func TestSchema(t *testing.T) {
 		Page int `json:"page,omitempty"`
 	}
 	type in struct {
-		Query string    `json:"query" jsonschema:"What to look for"`
-		Sort  sortOrder `json:"sort"`
-		Paging
-		Tags  []string          `json:"tags,omitempty"`
-		Meta  map[string]int    `json:"meta,omitempty"`
-		Skip  string            `json:"-"`
-		Next  *struct{ ID int } `json:"next,omitempty"`
-		Limit int               `json:"limit,omitempty"`
+		Query  string            `json:"query" jsonschema:"What to look for"`
+		Sort   sortOrder         `json:"sort"`
+		Paging                   //nolint:embeddedstructfieldcheck // in the middle, to test that its fields keep their place
+		Tags   []string          `json:"tags,omitempty"`
+		Meta   map[string]int    `json:"meta,omitempty"`
+		Skip   string            `json:"-"`
+		Next   *struct{ ID int } `json:"next,omitempty"`
+		Limit  int               `json:"limit,omitempty"`
 	}
 	opts := &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
 		reflect.TypeFor[sortOrder](): {Type: "string", Enum: []any{"new", "old"}},
@@ -482,9 +484,9 @@ func TestSchema(t *testing.T) {
 	// Properties keep the field order, since the model reads the schema
 	// from top to bottom.
 	var order []string
-	for _, f := range strings.Split(string(tool.Schema), `":{`) {
-		if i := strings.LastIndex(f, `"`); i >= 0 {
-			order = append(order, f[i+1:])
+	for f := range strings.SplitSeq(string(tool.Schema), `":{`) {
+		if _, after, ok := strings.CutLast(f, `"`); ok {
+			order = append(order, after)
 		}
 	}
 	if got := strings.Join(order, ","); !strings.Contains(got, "query,sort,page,tags,") {

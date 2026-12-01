@@ -74,11 +74,13 @@ func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *ht
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Tools of %s (%s help <tool> shows one). ? marks an optional field, [] a list, {} an object, =a|b its values, =1..50 its range; → the shape of the result.\n", cmd, cmd)
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "Tools of %s (%s help <tool> shows one). ? marks an optional field, [] a list, {} an object, =a|b its values, =1..50 its range; → the shape of the result.\n", cmd, cmd)
 		for _, t := range list {
-			fmt.Fprintln(out, source.Line(t))
+			fmt.Fprintln(&sb, source.Line(t))
 		}
-		return nil
+		_, err = io.WriteString(out, sb.String())
+		return err
 	}
 	if args[0] == "help" {
 		if len(args) != 2 {
@@ -88,8 +90,8 @@ func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *ht
 		if err != nil {
 			return err
 		}
-		help(out, cmd, t)
-		return nil
+		_, err = io.WriteString(out, help(cmd, t))
+		return err
 	}
 	input, err := b.input(args[0], args[1:], stdin)
 	if err != nil {
@@ -100,17 +102,18 @@ func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *ht
 		return err
 	}
 	if len(result) > 0 {
-		if _, err := out.Write(append(result, '\n')); err != nil {
+		if _, err = out.Write(append(result, '\n')); err != nil {
 			return err
 		}
 	}
 	switch {
 	case pending:
-		fmt.Fprintln(notes, msgPending)
+		_, err = fmt.Fprintln(notes, msgPending)
 	case len(result) == 0:
-		fmt.Fprintln(notes, msgDone)
+		_, err = fmt.Fprintln(notes, msgDone)
+	default:
 	}
-	return nil
+	return err
 }
 
 // What agent-tool says about a call's outcome when its result does not.
@@ -119,18 +122,20 @@ const (
 	msgPending = "accepted, not finished yet"
 )
 
-func help(out io.Writer, cmd string, t source.Tool) {
-	fmt.Fprintf(out, "%s %s: %s\n", cmd, t.Name, strings.TrimSpace(t.Summary))
+func help(cmd string, t source.Tool) string {
+	var out strings.Builder
+	fmt.Fprintf(&out, "%s %s: %s\n", cmd, t.Name, strings.TrimSpace(t.Summary))
 	if t.Approval {
-		fmt.Fprintln(out, "A change: it is not done when the command returns, but waits for a person's approval.")
+		out.WriteString("A change: it is not done when the command returns, but waits for a person's approval.\n")
 	}
 	if d := strings.TrimSpace(t.Description); d != "" {
-		fmt.Fprintf(out, "\n%s\n", d)
+		fmt.Fprintf(&out, "\n%s\n", d)
 	}
-	fmt.Fprintf(out, "\nInput, one JSON object (JSON Schema):\n%s\n", indent(t.InputSchema))
+	fmt.Fprintf(&out, "\nInput, one JSON object (JSON Schema):\n%s\n", indent(t.InputSchema))
 	if len(t.OutputSchema) > 0 {
-		fmt.Fprintf(out, "\nResult (JSON Schema):\n%s\n", indent(t.OutputSchema))
+		fmt.Fprintf(&out, "\nResult (JSON Schema):\n%s\n", indent(t.OutputSchema))
 	}
+	return out.String()
 }
 
 func indent(raw json.RawMessage) string {
@@ -141,12 +146,18 @@ func indent(raw json.RawMessage) string {
 	return b.String()
 }
 
+// broker is a client for the runtime's broker, scoped to one source.
+type broker struct {
+	c      *http.Client
+	source string
+}
+
 // input builds the JSON object a call sends. It comes from the single JSON
 // argument, the name=value arguments, or stdin, and is {} if there is
 // none.
 func (b broker) input(tool string, args []string, stdin io.Reader) ([]byte, error) {
-	if len(args) == 1 && strings.HasPrefix(strings.TrimSpace(args[0]), "{") {
-		return []byte(args[0]), nil
+	if len(args) == 1 && strings.HasPrefix(strings.TrimSpace(args[0]), "{") { //nolint:gosec // len(args) is 1
+		return []byte(args[0]), nil //nolint:gosec // as above
 	}
 	if len(args) == 0 {
 		if stdin == nil {
@@ -167,7 +178,7 @@ func (b broker) input(tool string, args []string, stdin io.Reader) ([]byte, erro
 		case strings.HasPrefix(a, "-"):
 			return nil, fmt.Errorf("%s %s takes no option %q: give the input as one JSON object, or its fields as name=value", b.source, tool, a)
 		case strings.HasPrefix(strings.TrimSpace(a), "{"):
-			return nil, fmt.Errorf("give the input either as one JSON object or as name=value fields, not both")
+			return nil, errors.New("give the input either as one JSON object or as name=value fields, not both")
 		case !ok || name == "":
 			return nil, fmt.Errorf("%q is not name=value: give the input as one JSON object, or its fields as name=value", a)
 		}
@@ -225,14 +236,9 @@ func coerce(name, value, typ string) ([]byte, error) {
 			return nil, fmt.Errorf("field %s is a %s: give it as JSON (%s='[...]'), or give the whole input as one JSON object", name, map[string]string{"array": "list", "object": "JSON object"}[typ], name)
 		}
 		return []byte(value), nil
+	default:
 	}
 	return json.Marshal(value)
-}
-
-// broker is a client for the runtime's broker, scoped to one source.
-type broker struct {
-	c      *http.Client
-	source string
 }
 
 func (b broker) url(parts ...string) string {
@@ -270,7 +276,7 @@ func (b broker) tool(name string) (source.Tool, error) {
 	return source.Tool{}, fmt.Errorf("%s has no tool %q; run %s to list its tools", b.source, name, b.source)
 }
 
-func (b broker) call(tool string, input []byte) ([]byte, bool, error) {
+func (b broker) call(tool string, input []byte) (result []byte, pending bool, err error) {
 	data, h, err := b.send(http.MethodPost, b.url(tool), input)
 	return data, h.Get("Agent-Pending") == "true", err
 }
@@ -280,19 +286,18 @@ func (b broker) send(method, u string, body []byte) ([]byte, http.Header, error)
 	if body != nil {
 		rd = bytes.NewReader(body)
 	}
-	req, err := http.NewRequest(method, u, rd)
+	req, err := http.NewRequest(method, u, rd) //nolint:gosec,noctx // u is the broker's; the call lasts as long as the command
 	if err != nil {
 		return nil, nil, err
 	}
-	resp, err := b.c.Do(req)
+	resp, err := b.c.Do(req) //nolint:gosec // as above
 	if err != nil {
-		var ue *url.Error
-		if errors.As(err, &ue) {
+		if ue, ok := errors.AsType[*url.Error](err); ok {
 			err = ue.Err
 		}
 		return nil, nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, nil, err

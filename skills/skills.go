@@ -75,7 +75,7 @@ func S3(client *minio.Client, bucket string) Fetch {
 		// GetObject is lazy, so call Stat to report a missing object
 		// here.
 		if _, err := obj.Stat(); err != nil {
-			obj.Close()
+			_ = obj.Close()
 			return nil, err
 		}
 		return obj, nil
@@ -115,7 +115,7 @@ func (s *Store) Open(ctx context.Context, r Ref) (Skill, error) {
 	sum := digestForm.FindStringSubmatch(r.Digest)[1]
 	dir := filepath.Join(s.Cache, sum)
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		if err := s.fetch(ctx, sum, dir); err != nil {
+		if err = s.fetch(ctx, sum, dir); err != nil {
 			return Skill{}, fmt.Errorf("skill %s: %w", r.Name, err)
 		}
 	} else if err != nil {
@@ -133,7 +133,7 @@ func (s *Store) Open(ctx context.Context, r Ref) (Skill, error) {
 
 // fetch downloads the bundle, checks its hash, and unpacks it into dir.
 func (s *Store) fetch(ctx context.Context, sum, dir string) error {
-	max := or(s.MaxSize, 256<<20)
+	limit := or(s.MaxSize, 256<<20)
 	if err := os.MkdirAll(s.Cache, 0o755); err != nil {
 		return err
 	}
@@ -141,33 +141,33 @@ func (s *Store) fetch(ctx context.Context, sum, dir string) error {
 	if err != nil {
 		return fmt.Errorf("fetch: %w", err)
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 	tmp, err := os.CreateTemp(s.Cache, sum+".fetch-")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
-	defer tmp.Close()
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	defer func() { _ = tmp.Close() }()
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(rc, max+1))
+	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(rc, limit+1))
 	if err != nil {
 		return fmt.Errorf("fetch: %w", err)
 	}
-	if n > max {
-		return fmt.Errorf("bundle is over %dMB", max>>20)
+	if n > limit {
+		return fmt.Errorf("bundle is over %dMB", limit>>20)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
 		return fmt.Errorf("bundle's sha256 is %s, not the digest", got)
 	}
-	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+	if _, err = tmp.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
 	unpacked, err := os.MkdirTemp(s.Cache, sum+".unpack-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(unpacked)
-	if err := workspace.Extract(tmp, unpacked, workspace.Limits{Bytes: or(s.MaxUnpacked, 1<<30), Entries: or(s.MaxEntries, 10000)}); err != nil {
+	defer func() { _ = os.RemoveAll(unpacked) }()
+	if err = workspace.Extract(tmp, unpacked, workspace.Limits{Bytes: or(s.MaxUnpacked, 1<<30), Entries: or(s.MaxEntries, 10000)}); err != nil {
 		return fmt.Errorf("unpack: %w", err)
 	}
 	root, err := skillRoot(unpacked)
@@ -236,7 +236,7 @@ func Read(dir string) (Skill, error) {
 	if err != nil {
 		return Skill{}, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, maxSkillFile+1))
 	if err != nil {
 		return Skill{}, err

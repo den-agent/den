@@ -16,14 +16,14 @@ const list = `{"tools": [{"name": "listOrders", "summary": "List orders.",
 
 // fake stands in for the broker. It lists one tool and echoes back a
 // call's input.
-func fake(t *testing.T) (*http.Client, *[]string) {
+func fake(t *testing.T) (c *http.Client, sent *[]string) {
 	t.Helper()
 	var calls []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == "GET" && r.URL.Path == "/v1/sources/shopnexus":
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/sources/shopnexus":
 			io.WriteString(w, list)
-		case r.Method == "POST" && r.URL.Path == "/v1/sources/shopnexus/tools/listOrders":
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/sources/shopnexus/tools/listOrders":
 			body, _ := io.ReadAll(r.Body)
 			calls = append(calls, string(body))
 			io.WriteString(w, `{"orders":[]}`)
@@ -126,7 +126,7 @@ func TestNotes(t *testing.T) {
 		"pending result": {`{"job":"J-1"}`, "true", "{\"job\":\"J-1\"}\n", "accepted, not finished yet\n"},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == "GET" {
+			if r.Method == http.MethodGet {
 				io.WriteString(w, list)
 				return
 			}

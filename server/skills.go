@@ -45,7 +45,7 @@ func (s *Server) openSkills(ctx context.Context, log *slog.Logger, refs []skills
 			return nil, err
 		}
 		if missing := s.missing(sk.Requires()); missing != "" {
-			log.Info("skill left out", "skill", sk.Name, "missing", missing)
+			log.InfoContext(ctx, "skill left out", "skill", sk.Name, "missing", missing)
 			continue
 		}
 		out = append(out, sk)
@@ -78,7 +78,7 @@ func (s *Server) missing(cmds []string) string {
 }
 
 func skillMounts(list []skills.Skill) []sandbox.Mount {
-	var out []sandbox.Mount
+	out := make([]sandbox.Mount, 0, len(list))
 	for _, sk := range list {
 		out = append(out, sandbox.Mount{Host: sk.Dir, Path: SkillDir + "/" + sk.Name})
 	}

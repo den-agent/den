@@ -36,7 +36,7 @@ func files(t *testing.T, dir string, fs map[string]string) {
 func list(t *testing.T, dir string) string {
 	t.Helper()
 	var out []string
-	filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
+	_ = filepath.Walk(dir, func(p string, info os.FileInfo, _ error) error {
 		rel, _ := filepath.Rel(dir, p)
 		switch {
 		case rel == ".":
@@ -147,30 +147,30 @@ func TestStore(t *testing.T) {
 		t.Fatalf("new: %v %q", err, list(t, dir))
 	}
 	files(t, dir, map[string]string{"a.txt": "one", ".cache/x": "cache"})
-	if err := s.Save(ctx, "conv-1"); err != nil {
+	if err = s.Save(ctx, "conv-1"); err != nil {
 		t.Fatal(err)
 	}
 
 	// Same pod, next turn: the local copy is used, including the cache.
-	if dir, err := s.Open(ctx, "conv-1"); err != nil || list(t, dir) != ".cache/ .cache/x=cache a.txt=one" {
+	if dir, err = s.Open(ctx, "conv-1"); err != nil || list(t, dir) != ".cache/ .cache/x=cache a.txt=one" {
 		t.Fatalf("cached: %v %q", err, list(t, dir))
 	}
 	// Another pod: the workspace is downloaded, without the cache.
 	other := &Store{Client: client, Bucket: s.Bucket, Cache: t.TempDir()}
-	if dir, err := other.Open(ctx, "conv-1"); err != nil || list(t, dir) != "a.txt=one" {
+	if dir, err = other.Open(ctx, "conv-1"); err != nil || list(t, dir) != "a.txt=one" {
 		t.Fatalf("downloaded: %v %q", err, list(t, dir))
 	}
 	// The other pod saves a change, so the first pod's copy is now stale.
 	os.WriteFile(filepath.Join(other.dir("conv-1"), "a.txt"), []byte("two"), 0o644)
-	if err := other.Save(ctx, "conv-1"); err != nil {
+	if err = other.Save(ctx, "conv-1"); err != nil {
 		t.Fatal(err)
 	}
-	if dir, err := s.Open(ctx, "conv-1"); err != nil || list(t, dir) != "a.txt=two" {
+	if dir, err = s.Open(ctx, "conv-1"); err != nil || list(t, dir) != "a.txt=two" {
 		t.Fatalf("stale: %v %q", err, list(t, dir))
 	}
 	// Expired (removed from the bucket): the workspace is empty.
 	client.RemoveObject(ctx, s.Bucket, "conv-1.tar.zst", minio.RemoveObjectOptions{})
-	if dir, err := s.Open(ctx, "conv-1"); err != nil || list(t, dir) != "" {
+	if dir, err = s.Open(ctx, "conv-1"); err != nil || list(t, dir) != "" {
 		t.Fatalf("expired: %v %q", err, list(t, dir))
 	}
 	if _, err := s.Open(ctx, "../x"); err == nil {
@@ -207,5 +207,29 @@ func TestStore(t *testing.T) {
 	s.Prune(24 * time.Hour)
 	if got := list(t, s.Cache); got != "conv-4/" {
 		t.Fatalf("after Prune: %q", got)
+	}
+}
+
+// removeAll removes a tree with read-only directories in it, as a Go
+// module cache has.
+func TestRemoveAll(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ws")
+	ro := filepath.Join(dir, "mod", "pkg")
+	if err := os.MkdirAll(ro, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ro, "a.go"), []byte("package a"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{ro, filepath.Dir(ro)} {
+		if err := os.Chmod(d, 0o555); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := removeAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("still there: %v", err)
 	}
 }

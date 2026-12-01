@@ -18,7 +18,7 @@ var ordersJSON = func() string {
 		Total    int    `json:"total_vnd"`
 		Created  string `json:"created_at"`
 	}
-	var orders []order
+	orders := make([]order, 0, 300)
 	for i := range 300 {
 		status := "shipped"
 		switch {
@@ -26,6 +26,7 @@ var ordersJSON = func() string {
 			status = "cancelled"
 		case i%5 == 0:
 			status = "pending"
+		default:
 		}
 		orders = append(orders, order{fmt.Sprintf("SN-%d", 5000+i), status, fmt.Sprintf("customer %03d", i), (50 + i) * 1000, fmt.Sprintf("2026-11-%02dT10:00:00Z", 1+i%27)})
 	}

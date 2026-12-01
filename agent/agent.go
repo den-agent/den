@@ -53,7 +53,7 @@ func New(cfg Config) (*Agent, error) {
 			return nil, fmt.Errorf("agent: two tools named %q", t.Name)
 		}
 		if len(t.Schema) > 0 {
-			s, err := compileSchema(t.Name, t.Schema)
+			s, err := compileInput(t.Name, t.Schema)
 			if err != nil {
 				return nil, fmt.Errorf("agent: tool %q: schema: %w", t.Name, err)
 			}

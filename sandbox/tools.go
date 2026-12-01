@@ -17,20 +17,20 @@ const (
 )
 
 type bashInput struct {
-	Command string `json:"command" jsonschema:"Bash script to run"`
+	Command string `json:"command"           jsonschema:"Bash script to run"`
 	Timeout int    `json:"timeout,omitempty" jsonschema:"Seconds before the command is killed; default 120, at most 1800"`
 }
 
 type writeInput struct {
-	Path    string `json:"path" jsonschema:"File path, absolute or relative to bash's current directory"`
+	Path    string `json:"path"    jsonschema:"File path, absolute or relative to bash's current directory"`
 	Content string `json:"content" jsonschema:"The whole content of the file"`
 }
 
 type editInput struct {
-	Path    string    `json:"path" jsonschema:"File path, absolute or relative to bash's current directory"`
+	Path    string    `json:"path"               jsonschema:"File path, absolute or relative to bash's current directory"`
 	OldText string    `json:"old_text,omitempty" jsonschema:"For one replacement: the text to replace, exactly as it is in the file, including whitespace; it must occur once"`
 	NewText string    `json:"new_text,omitempty" jsonschema:"For one replacement: the text to put in its place"`
-	Edits   []Replace `json:"edits,omitempty" jsonschema:"For several replacements in this file, instead of old_text and new_text; each is matched against the file as it is before this call"`
+	Edits   []Replace `json:"edits,omitempty"    jsonschema:"For several replacements in this file, instead of old_text and new_text; each is matched against the file as it is before this call"`
 }
 
 // editSchema makes edits a plain array with at least one item; by

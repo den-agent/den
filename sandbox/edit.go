@@ -41,27 +41,28 @@ func edit(path string, edits []Replace) (_ string, loose bool, err error) {
 	}
 	spans := make([]span, len(edits))
 	for i, e := range edits {
-		old, new := e.Old, e.New
+		old, repl := e.Old, e.New
 		if crlf {
-			old, new = strings.ReplaceAll(old, "\r\n", "\n"), strings.ReplaceAll(new, "\r\n", "\n")
+			old, repl = strings.ReplaceAll(old, "\r\n", "\n"), strings.ReplaceAll(repl, "\r\n", "\n")
 		}
 		start, end, n, fuzzy := locate(text, old)
 		var problem, hint string
 		switch {
 		case old == "":
 			problem = msgEmptyOld
-		case old == new:
+		case old == repl:
 			problem = msgSameText
 		case n == 0:
-			problem, hint = msgOldNotFound(path), missHint(text, old, new)
+			problem, hint = msgOldNotFound(path), missHint(text, old, repl)
 		case n > 1:
 			problem = msgOldNotUnique(path, n)
+		default:
 		}
 		if problem != "" {
 			return "", false, errors.New(msgEditFailed(i, len(edits), problem) + hint)
 		}
 		loose = loose || fuzzy
-		spans[i] = span{start, end, i, new}
+		spans[i] = span{start, end, i, repl}
 	}
 	slices.SortFunc(spans, func(a, b span) int { return a.start - b.start })
 	var b strings.Builder
@@ -219,16 +220,16 @@ const (
 )
 
 // missHint helps the next try after old was not found, without reading
-// the file again: it says that new is already in the file (the edit was
+// the file again: it says that repl is already in the file (the edit was
 // likely made before), or shows the lines most like old, numbered as by
 // cat -n. Each line of old that occurs in the file, ignoring whitespace,
 // votes for where old would start; at least half of them must agree.
-func missHint(text, old, new string) string {
+func missHint(text, old, repl string) string {
 	key := func(line string) string { return strings.Join(strings.Fields(strings.Map(ascii, line)), " ") }
 	distinct := func(s string) bool {
 		return strings.ContainsFunc(s, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
 	}
-	if len(strings.TrimSpace(new)) >= 20 && strings.Contains(key(text), key(new)) {
+	if len(strings.TrimSpace(repl)) >= 20 && strings.Contains(key(text), key(repl)) {
 		return "\n" + msgAlreadyThere
 	}
 	lines := strings.Split(text, "\n")
@@ -295,13 +296,13 @@ func prepareEdit(input string) string {
 	raw, ok := in["edits"]
 	if !ok {
 		old, hasOld := in["old_text"]
-		new, hasNew := in["new_text"]
+		repl, hasNew := in["new_text"]
 		if !hasOld || !hasNew {
 			return input
 		}
 		delete(in, "old_text")
 		delete(in, "new_text")
-		in["edits"], _ = json.Marshal([]map[string]json.RawMessage{{"old_text": old, "new_text": new}})
+		in["edits"], _ = json.Marshal([]map[string]json.RawMessage{{"old_text": old, "new_text": repl}})
 		out, err := json.Marshal(in)
 		if err != nil {
 			return input

@@ -20,7 +20,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func start(t *testing.T, cfg Config) (*Sandbox, map[string]agent.Tool) {
+func startSandbox(t *testing.T, cfg Config) (s *Sandbox, tools map[string]agent.Tool) {
 	t.Helper()
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -33,7 +33,7 @@ func start(t *testing.T, cfg Config) (*Sandbox, map[string]agent.Tool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	tools := map[string]agent.Tool{}
+	tools = map[string]agent.Tool{}
 	for _, tool := range s.Tools() {
 		tools[tool.Name] = tool
 	}
@@ -57,7 +57,7 @@ func bash(t *testing.T, tools map[string]agent.Tool, command string) string {
 
 func TestBash(t *testing.T) {
 	ws := t.TempDir()
-	_, tools := start(t, Config{Workspace: ws})
+	_, tools := startSandbox(t, Config{Workspace: ws})
 	for _, c := range []struct{ cmd, want string }{
 		{"echo hi", "hi\n[exit code 0]"},
 		{"true", "[exit code 0]"},
@@ -80,20 +80,22 @@ func TestBash(t *testing.T) {
 			t.Errorf("%s:\n got  %q\n want %q", c.cmd, got, c.want)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(ws, "a/b")); err != nil {
+	if _, err := os.Stat(filepath.Join(ws, "a", "b")); err != nil {
 		t.Errorf("workspace not on the host: %v", err)
 	}
 }
 
+type ctxKey struct{}
+
 func TestLongOutputIsSaved(t *testing.T) {
 	ws := t.TempDir()
-	_, tools := start(t, Config{Workspace: ws})
-	out, _ := tools["bash"].Run(context.WithValue(context.Background(), struct{}{}, 0), `{"command":"seq 1 5000; echo boom >&2; exit 1"}`)
+	_, tools := startSandbox(t, Config{Workspace: ws})
+	out, _ := tools["bash"].Run(context.WithValue(context.Background(), ctxKey{}, 0), `{"command":"seq 1 5000; echo boom >&2; exit 1"}`)
 	if !strings.HasPrefix(out, "[output is 24KB, 5001 lines: saved to /workspace/.agent/out/output.txt]\n1\n2\n") ||
 		!strings.HasSuffix(out, "\n4999\n5000\nboom\n[exit code 1]") || !strings.Contains(out, "\n20\n[...]\n4982\n") {
 		t.Fatalf("got:\n%s", out)
 	}
-	data, err := os.ReadFile(filepath.Join(ws, ".agent/out/output.txt"))
+	data, err := os.ReadFile(filepath.Join(ws, ".agent", "out", "output.txt"))
 	if err != nil || len(data) != 23898 {
 		t.Fatalf("saved file: %d bytes, %v", len(data), err)
 	}
@@ -101,7 +103,7 @@ func TestLongOutputIsSaved(t *testing.T) {
 	// file behind.
 	bash(t, tools, "seq 1 5000")
 	bash(t, tools, "echo short")
-	if names, _ := filepath.Glob(filepath.Join(ws, ".agent/out/*")); len(names) != 2 {
+	if names, _ := filepath.Glob(filepath.Join(ws, ".agent", "out", "*")); len(names) != 2 {
 		t.Fatalf("out files: %v", names)
 	}
 }
@@ -110,7 +112,7 @@ func TestLongOutputIsSaved(t *testing.T) {
 // writing after the command ends; the result has only what was there when
 // it ended, and comes back at once.
 func TestBackgroundWriter(t *testing.T) {
-	_, tools := start(t, Config{})
+	_, tools := startSandbox(t, Config{})
 	start := time.Now()
 	got := bash(t, tools, "yes & sleep 0.3; echo hi")
 	if took := time.Since(start); took > 2*time.Second || !strings.HasSuffix(got, "[exit code 0]") {
@@ -127,19 +129,19 @@ func TestBackgroundWriter(t *testing.T) {
 // up to maxSaved, and is still counted to the end.
 func TestOutputCap(t *testing.T) {
 	ws := t.TempDir()
-	_, tools := start(t, Config{Workspace: ws})
+	_, tools := startSandbox(t, Config{Workspace: ws})
 	out, _ := call(t, tools["bash"], map[string]any{"command": "yes", "timeout": 2})
 	if !strings.Contains(out, "lines: its first 65536KB saved to /workspace/.agent/out/") || !strings.HasSuffix(out, "[killed after 2s: the command's timeout]") {
 		t.Fatalf("got %.300q", out)
 	}
-	names, _ := filepath.Glob(filepath.Join(ws, ".agent/out/*"))
+	names, _ := filepath.Glob(filepath.Join(ws, ".agent", "out", "*"))
 	if info, err := os.Stat(names[0]); err != nil || info.Size() != maxSaved {
 		t.Fatalf("saved file: %v %v", info, err)
 	}
 }
 
 func TestBackgroundAndTimeout(t *testing.T) {
-	_, tools := start(t, Config{})
+	_, tools := startSandbox(t, Config{})
 	// A background server keeps running between commands.
 	got := bash(t, tools, "python3 -m http.server 8765 >/tmp/srv.log 2>&1 &\nsleep 0.5; echo started")
 	if got != "started\n[exit code 0]" {
@@ -160,7 +162,7 @@ func TestBackgroundAndTimeout(t *testing.T) {
 
 func TestWriteEdit(t *testing.T) {
 	ws := t.TempDir()
-	_, tools := start(t, Config{Workspace: ws})
+	_, tools := startSandbox(t, Config{Workspace: ws})
 	bash(t, tools, "mkdir -p src && cd src")
 	if out, err := call(t, tools["write"], map[string]any{"path": "main.go", "content": "package main\n\nfunc main() {}\n"}); err != nil || out != "wrote 29 bytes to /workspace/src/main.go" {
 		t.Fatalf("write: %q %v", out, err)
@@ -168,7 +170,7 @@ func TestWriteEdit(t *testing.T) {
 	if out, err := call(t, tools["edit"], map[string]any{"path": "/workspace/src/main.go", "edits": []any{map[string]any{"old_text": "func main() {}", "new_text": "func main() { println(1) }"}}}); err != nil || out != "edited /workspace/src/main.go" {
 		t.Fatalf("edit: %q %v", out, err)
 	}
-	if data, _ := os.ReadFile(filepath.Join(ws, "src/main.go")); !strings.Contains(string(data), "println(1)") {
+	if data, _ := os.ReadFile(filepath.Join(ws, "src", "main.go")); !strings.Contains(string(data), "println(1)") {
 		t.Fatalf("file: %s", data)
 	}
 	// Each old_text matches the file as it was, so the first edit's new
@@ -180,10 +182,10 @@ func TestWriteEdit(t *testing.T) {
 	if out, err := call(t, tools["edit"], map[string]any{"path": "main.go", "edits": two}); err != nil || out != "made 2 edits to /workspace/src/main.go" {
 		t.Fatalf("edits: %q %v", out, err)
 	}
-	if data, _ := os.ReadFile(filepath.Join(ws, "src/main.go")); string(data) != "package app\n\nfunc main() { println(\"package main\") }\n" {
+	if data, _ := os.ReadFile(filepath.Join(ws, "src", "main.go")); string(data) != "package app\n\nfunc main() { println(\"package main\") }\n" {
 		t.Fatalf("file: %q", data)
 	}
-	one := func(old, new string) []any { return []any{map[string]any{"old_text": old, "new_text": new}} }
+	one := func(old, repl string) []any { return []any{map[string]any{"old_text": old, "new_text": repl}} }
 	for _, c := range []struct {
 		tool  string
 		input map[string]any
@@ -203,14 +205,14 @@ func TestWriteEdit(t *testing.T) {
 			t.Errorf("%s %v: %v", c.tool, c.input, err)
 		}
 	}
-	if data, _ := os.ReadFile(filepath.Join(ws, "src/main.go")); !strings.HasPrefix(string(data), "package app\n") {
+	if data, _ := os.ReadFile(filepath.Join(ws, "src", "main.go")); !strings.HasPrefix(string(data), "package app\n") {
 		t.Fatalf("a failed edit changed the file: %q", data)
 	}
 }
 
 func TestForwardAndSocket(t *testing.T) {
 	sockets := t.TempDir()
-	ln, err := net.Listen("unix", filepath.Join(sockets, "mirror.sock"))
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", filepath.Join(sockets, "mirror.sock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +220,7 @@ func TestForwardAndSocket(t *testing.T) {
 	go srv.Serve(ln)
 	defer srv.Close()
 
-	_, tools := start(t, Config{Sockets: sockets, Forwards: []Forward{{Port: 4873, Socket: "mirror.sock"}}, Env: map[string]string{"npm_config_registry": "http://127.0.0.1:4873/"}})
+	_, tools := startSandbox(t, Config{Sockets: sockets, Forwards: []Forward{{Port: 4873, Socket: "mirror.sock"}}, Env: map[string]string{"npm_config_registry": "http://127.0.0.1:4873/"}})
 	if got := bash(t, tools, `curl -s "${npm_config_registry}left-pad"`); got != "mirror /left-pad\n[exit code 0]" {
 		t.Fatalf("forward: %q", got)
 	}
@@ -228,11 +230,11 @@ func TestForwardAndSocket(t *testing.T) {
 }
 
 func TestCloseKillsEverything(t *testing.T) {
-	s, tools := start(t, Config{})
+	s, tools := startSandbox(t, Config{})
 	bash(t, tools, "sleep 300 >/dev/null 2>&1 &")
 	pid := s.cmd.Process.Pid
 	s.Close()
-	if err := exec.Command("pgrep", "-f", "sleep 300").Run(); err == nil {
+	if err := exec.CommandContext(context.Background(), "pgrep", "-f", "sleep 300").Run(); err == nil {
 		t.Fatal("a sleep 300 outlived the sandbox")
 	}
 	if _, err := call(t, tools["bash"], map[string]any{"command": "true"}); err == nil {
@@ -241,7 +243,7 @@ func TestCloseKillsEverything(t *testing.T) {
 }
 
 func TestCancel(t *testing.T) {
-	_, tools := start(t, Config{})
+	_, tools := startSandbox(t, Config{})
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	out, err := tools["bash"].Run(ctx, `{"command":"sleep 30"}`)
@@ -266,7 +268,7 @@ func TestCgroup(t *testing.T) {
 	if err := PrepareCgroup(dir); err != nil {
 		t.Fatal(err)
 	}
-	s, tools := start(t, Config{Cgroup: dir, Limits: Limits{Memory: 64 << 20, PIDs: 64}})
+	s, tools := startSandbox(t, Config{Cgroup: dir, Limits: Limits{Memory: 64 << 20, PIDs: 64}})
 	if got := bash(t, tools, `python3 -c 'b = b"x" * (200 << 20); print("allocated")'`); strings.HasPrefix(got, "allocated") || !strings.Contains(got, "Killed") {
 		t.Errorf("memory limit: %q", got)
 	}
@@ -283,7 +285,7 @@ func TestCgroup(t *testing.T) {
 // A command comes after the system's on PATH, and its program receives the
 // command name as argv[0].
 func TestCommands(t *testing.T) {
-	_, tools := start(t, Config{Commands: map[string]string{"hello": "/usr/bin/bash", "ls": "/usr/bin/false"}})
+	_, tools := startSandbox(t, Config{Commands: map[string]string{"hello": "/usr/bin/bash", "ls": "/usr/bin/false"}})
 	out := bash(t, tools, `hello -c 'echo "$0 says hi"'; ls -d /workspace`)
 	if out != "hello says hi\n/workspace\n[exit code 0]" {
 		t.Fatalf("got %q", out)

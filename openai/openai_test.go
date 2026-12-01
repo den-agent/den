@@ -77,7 +77,7 @@ func TestStream(t *testing.T) {
 	if string(got) != want {
 		t.Fatalf("messages:\n%s\nwant\n%s", got, want)
 	}
-	if body["temperature"] != 0.5 || body["tool_choice"] != nil || body["stream"] != true || len(body["tools"].([]any)) != 1 {
+	if body["temperature"] != 0.5 || body["tool_choice"] != nil || body["stream"] != any(true) || len(body["tools"].([]any)) != 1 {
 		t.Fatalf("body: %v", body)
 	}
 }

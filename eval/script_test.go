@@ -28,8 +28,8 @@ func sh(cmd string) step {
 }
 
 // edit is a step that calls the edit tool with one replacement.
-func edit(path, old, new string) step {
-	input, _ := json.Marshal(map[string]string{"path": path, "old_text": old, "new_text": new})
+func edit(path, old, repl string) step {
+	input, _ := json.Marshal(map[string]string{"path": path, "old_text": old, "new_text": repl})
 	return use("edit", string(input))
 }
 

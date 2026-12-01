@@ -2,6 +2,7 @@ package agent
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -57,8 +58,8 @@ func Excerpt(start, end string) (head, tail string) {
 		size += len(l)
 	}
 	var t strings.Builder
-	for i := len(picked) - 1; i >= 0; i-- {
-		t.WriteString(picked[i])
+	for _, p := range slices.Backward(picked) {
+		t.WriteString(p)
 	}
 	return head, t.String()
 }
@@ -93,7 +94,7 @@ var (
 	// after "bearer", or if it looks like one (see secretLike), so that
 	// "password authentication failed" stays as it is.
 	bearer   = regexp.MustCompile(`(?i)\b(bearer|token|api[_-]?key|password|secret)(["']?\s*[:=]\s*["']?|\s+)([A-Za-z0-9._~+/=-]{8,})`)
-	hasDigit = regexp.MustCompile(`[0-9]`)
+	hasDigit = regexp.MustCompile(`\d`)
 )
 
 // Redact removes secrets from an error message before the model sees it.

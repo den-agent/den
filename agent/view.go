@@ -18,12 +18,14 @@ package agent
 //
 // Nothing else is changed, left out or added.
 
+import "slices"
+
 func view(history []Message) []Message {
 	out := make([]Message, len(history))
 	copy(out, history)
 	start := -1 // the user message that started the loop in progress
-	for i := len(out) - 1; i >= 0; i-- {
-		if out[i].Role == RoleUser && (i == 0 || out[i-1].Role != RoleTool) {
+	for i, o := range slices.Backward(out) {
+		if o.Role == RoleUser && (i == 0 || out[i-1].Role != RoleTool) {
 			start = i
 			break
 		}
@@ -35,6 +37,8 @@ func view(history []Message) []Message {
 			m.Content, m.Context = withContext(m.Context, m.Content), ""
 		case m.Role == RoleAssistant && i < start:
 			m.Reasoning = ""
+		default:
+			// Everything else is sent as it is stored.
 		}
 	}
 	return out

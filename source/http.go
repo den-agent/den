@@ -80,8 +80,8 @@ func (c Catalog) Operations(ctx context.Context, h *HTTP) ([]Operation, error) {
 }
 
 // Get fetches a path under the API's base URL with the source's headers.
-func (h *HTTP) Get(ctx context.Context, path string) ([]byte, error) {
-	data, _, err := h.do(ctx, http.MethodGet, path, nil)
+func (o *HTTP) Get(ctx context.Context, path string) ([]byte, error) {
+	data, _, err := o.do(ctx, http.MethodGet, path, nil)
 	return data, err
 }
 
@@ -103,8 +103,9 @@ func (o *HTTP) Tools(ctx context.Context) ([]Tool, error) {
 	}
 	o.ops = map[string]route{}
 	var out []Tool
-	for _, op := range ops {
-		t, r, err := toTool(op)
+	for i := range ops {
+		op := &ops[i]
+		t, r, err := toTool(*op)
 		if err != nil {
 			return nil, err
 		}
@@ -125,12 +126,12 @@ func toTool(op Operation) (Tool, route, error) {
 	var required []string
 	closed := true
 	for _, p := range op.Parameters {
-		if p.In != "path" && p.In != "query" {
+		if p.In != inPath && p.In != inQuery {
 			return Tool{}, route{}, fmt.Errorf("%s: parameter %s is in %s, not path or query", op.Name, p.Name, p.In)
 		}
 		r.params[p.Name] = p
 		props = append(props, prop{p.Name, described(p.Schema, p.Description)})
-		if p.Required || p.In == "path" {
+		if p.Required || p.In == inPath {
 			required = append(required, p.Name)
 		}
 	}
@@ -139,8 +140,8 @@ func toTool(op Operation) (Tool, route, error) {
 		var extra struct {
 			AdditionalProperties *bool `json:"additionalProperties"`
 		}
-		json.Unmarshal(op.Body, &extra)
-		if body.typ == "object" && len(body.props) > 0 {
+		_ = json.Unmarshal(op.Body, &extra) // a body that is not an object has no additionalProperties
+		if body.typ == typeObject && len(body.props) > 0 {
 			r.merged = true
 			for _, bp := range body.props {
 				if _, taken := r.params[bp.name]; taken {
@@ -243,7 +244,7 @@ func (o *HTTP) Call(ctx context.Context, tool string, input json.RawMessage) (Re
 		if err != nil {
 			return Result{}, fmt.Errorf("%s: %w", name, err)
 		}
-		if p.In == "path" {
+		if p.In == inPath {
 			if len(values) != 1 {
 				return Result{}, fmt.Errorf("%s: a path parameter takes one value", name)
 			}
@@ -266,6 +267,8 @@ func (o *HTTP) Call(ctx context.Context, tool string, input json.RawMessage) (Re
 		body, _ = json.Marshal(fields)
 	case len(bytes.TrimSpace(r.op.Body)) > 0:
 		body = fields["body"]
+	default:
+		// No body.
 	}
 	data, status, err := o.do(ctx, r.op.Method, path, body)
 	return Result{JSON: data, Pending: status == http.StatusAccepted}, err
@@ -311,7 +314,7 @@ func scalar(v json.RawMessage) (string, error) {
 const maxAnswer = 32 << 20
 
 // do sends a request and returns the response body and status.
-func (o *HTTP) do(ctx context.Context, method, path string, body []byte) (json.RawMessage, int, error) {
+func (o *HTTP) do(ctx context.Context, method, path string, body []byte) (answer json.RawMessage, status int, err error) {
 	// path is already escaped: parameters went through url.PathEscape and
 	// the query through url.Values.
 	u := strings.TrimSuffix(o.Base.String(), "/") + path
@@ -337,7 +340,7 @@ func (o *HTTP) do(ctx context.Context, method, path string, body []byte) (json.R
 	if err != nil {
 		return nil, 0, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
 		return nil, 0, err

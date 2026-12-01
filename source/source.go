@@ -24,6 +24,14 @@ import (
 	"strings"
 )
 
+// The JSON Schema types and the OpenAPI parameter locations den reads.
+const (
+	typeObject = "object"
+	typeArray  = "array"
+	inPath     = "path"
+	inQuery    = "query"
+)
+
 // Tool is one tool from a source, in the same shape as an MCP tool.
 type Tool struct {
 	Name        string `json:"name"`
@@ -117,9 +125,9 @@ func hint(schema json.RawMessage) string {
 	}
 	typ := parse(schema).typ
 	switch typ {
-	case "array":
+	case typeArray:
 		return "[]" + hint(v.Items)
-	case "object":
+	case typeObject:
 		return "{}"
 	}
 	if v.Const != nil {
@@ -172,8 +180,8 @@ type Field struct {
 
 // FieldsOf returns the top-level properties of an object schema, in order.
 func FieldsOf(schema json.RawMessage) []Field {
-	var out []Field
 	o := parse(schema)
+	out := make([]Field, 0, len(o.props))
 	for _, p := range o.props {
 		out = append(out, Field{Name: p.name, Type: parse(p.schema).typ, Required: slices.Contains(o.required, p.name)})
 	}
@@ -204,7 +212,7 @@ func Shape(schema json.RawMessage) string {
 	}
 	o := parse(schema)
 	switch {
-	case o.typ == "array":
+	case o.typ == typeArray:
 		return "[]"
 	case len(o.props) == 0:
 		return cmp.Or(o.typ, "any")
@@ -213,10 +221,11 @@ func Shape(schema json.RawMessage) string {
 	for _, p := range o.props {
 		part := p.name
 		switch parse(p.schema).typ {
-		case "array":
+		case typeArray:
 			part += "[]"
-		case "object":
+		case typeObject:
 			part += "{}"
+		default:
 		}
 		if !slices.Contains(o.required, p.name) {
 			part += "?"
@@ -264,7 +273,7 @@ func parse(schema json.RawMessage) object {
 	if len(raw.Properties) > 0 {
 		o.props = ordered(raw.Properties)
 		if o.typ == "" {
-			o.typ = "object"
+			o.typ = typeObject
 		}
 	}
 	return o

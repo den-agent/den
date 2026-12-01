@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -38,9 +39,7 @@ func (m *Model) Stream(ctx context.Context, req agent.Request, delta func(agent.
 	if len(req.Tools) > 0 {
 		body["tools"] = wireTools(req.Tools)
 	}
-	for k, v := range m.Extra {
-		body[k] = v
-	}
+	maps.Copy(body, m.Extra)
 	data, err := json.Marshal(body)
 	if err != nil {
 		return agent.Response{}, err
@@ -49,7 +48,7 @@ func (m *Model) Stream(ctx context.Context, req agent.Request, delta func(agent.
 	if err != nil {
 		return agent.Response{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	return readStream(resp.Body, delta)
 }
 
@@ -91,7 +90,7 @@ func (m *Model) post(ctx context.Context, data []byte) (*http.Response, error) {
 			return resp, nil
 		}
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		lastErr = fmt.Errorf("openai: %s: %s", resp.Status, bytes.TrimSpace(msg))
 		if contextFull(resp.StatusCode, msg) {
 			return nil, fmt.Errorf("%w: %w", agent.ErrContextFull, lastErr)
@@ -109,6 +108,9 @@ func (m *Model) post(ctx context.Context, data []byte) (*http.Response, error) {
 // contextFull reports whether an error response means the request is too
 // long for the model's context window. Providers word this differently.
 // The phrases below cover OpenAI, DeepSeek, Anthropic's compatible API,
+// typeFunction is the type of a tool and of a tool call.
+const typeFunction = "function"
+
 // Gemini's compatible API and vLLM; Bifrost passes them through as is.
 func contextFull(status int, body []byte) bool {
 	if status != http.StatusBadRequest && status != http.StatusRequestEntityTooLarge {
@@ -142,7 +144,8 @@ type wireCall struct {
 }
 
 func wireMessages(req agent.Request) []wireMessage {
-	out := []wireMessage{{Role: "system", Content: &req.System}}
+	out := make([]wireMessage, 0, 1+len(req.Messages))
+	out = append(out, wireMessage{Role: "system", Content: &req.System})
 	for _, m := range req.Messages {
 		w := wireMessage{Role: string(m.Role), ToolCallID: m.ToolCallID, ReasoningContent: m.Reasoning}
 		content := m.Content
@@ -154,7 +157,7 @@ func wireMessages(req agent.Request) []wireMessage {
 		}
 		for _, c := range m.ToolCalls {
 			var wc wireCall
-			wc.ID, wc.Type = c.ID, "function"
+			wc.ID, wc.Type = c.ID, typeFunction
 			wc.Function.Name = c.Name
 			wc.Function.Arguments = c.Input
 			if strings.TrimSpace(wc.Function.Arguments) == "" {
@@ -174,7 +177,7 @@ func wireTools(specs []agent.ToolSpec) []any {
 		if len(params) == 0 {
 			params = json.RawMessage(`{"type":"object","properties":{}}`)
 		}
-		out[i] = map[string]any{"type": "function", "function": map[string]any{
+		out[i] = map[string]any{"type": typeFunction, "function": map[string]any{
 			"name": s.Name, "description": s.Description, "parameters": params,
 		}}
 	}

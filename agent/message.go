@@ -83,8 +83,8 @@ type ToolSpec struct {
 
 // Response is the result of one model call.
 type Response struct {
-	Message   Message
-	Usage     Usage
+	Message Message
+	Usage   Usage
 	// Truncated means the output token limit cut the response short: its
 	// text, or the input of its last tool call, which is then incomplete.
 	Truncated bool

@@ -68,7 +68,8 @@ type table struct {
 
 func tabulate(records []record) table {
 	t := table{cells: map[string]*cell{}}
-	for _, r := range records {
+	for i := range records {
+		r := &records[i]
 		if !slices.Contains(t.models, r.Model) {
 			t.models = append(t.models, r.Model)
 		}
@@ -141,7 +142,8 @@ func report(records []record) string {
 		tab(func(w *tabwriter.Writer) {
 			fmt.Fprintf(w, "scenario\t%s\n", strings.Join(t.models, "\t"))
 			for _, name := range names {
-				row := []string{name}
+				row := make([]string, 0, 1+len(t.models))
+				row = append(row, name)
 				for _, m := range t.models {
 					c := t.cells[name+"/"+m]
 					s := fmt.Sprintf("%d/%d", c.pass, c.trials)
@@ -166,7 +168,8 @@ func report(records []record) string {
 		}
 		fmt.Fprintf(w, "model\t%s\n", strings.Join(head, "\t"))
 		for _, m := range t.models {
-			row := []string{m}
+			row := make([]string, 0, 1+len(head))
+			row = append(row, m)
 			for _, tier := range head {
 				pass, trials, every, cells := 0, 0, 0, 0
 				for _, name := range t.inTier(tier) {
@@ -196,7 +199,8 @@ func report(records []record) string {
 	tab(func(w *tabwriter.Writer) {
 		fmt.Fprintf(w, "scenario\t%s\n", strings.Join(t.models, "\t"))
 		for _, name := range t.scenarios {
-			row := []string{name}
+			row := make([]string, 0, 1+len(t.models))
+			row = append(row, name)
 			for _, m := range t.models {
 				row = append(row, t.cells[name+"/"+m].costs())
 			}
@@ -241,9 +245,10 @@ func (t table) notes() []string {
 		case tier == tierRegression && pass < trials:
 			out = append(out, fmt.Sprintf("%s (regression) failed on %s: %s", name, strings.Join(failing, ", "), cut(reason, 200)))
 		case tier == tierCapability && pass == trials && len(t.models) > 1:
-			out = append(out, fmt.Sprintf("%s (capability) passed every trial on every model: a candidate for regression", name))
+			out = append(out, name+" (capability) passed every trial on every model: a candidate for regression")
 		case pass == 0:
 			out = append(out, fmt.Sprintf("%s never passed: check the scenario before the harness (%s)", name, cut(reason, 200)))
+		default:
 		}
 	}
 	return out
@@ -336,8 +341,8 @@ func writeRecords(dir string, records []record) error {
 		return err
 	}
 	var b strings.Builder
-	for _, r := range records {
-		data, _ := json.Marshal(r)
+	for i := range records {
+		data, _ := json.Marshal(records[i])
 		b.Write(data)
 		b.WriteByte('\n')
 	}

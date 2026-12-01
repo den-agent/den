@@ -263,6 +263,7 @@ func TestEval(t *testing.T) {
 // wrong solution fails. A check that fails a right answer is caught here
 // rather than in a paid run.
 func TestReference(t *testing.T) {
+	t.Parallel()
 	if *models != "" || *against != "" {
 		t.Skip("runs without -models")
 	}
@@ -301,6 +302,7 @@ func TestReference(t *testing.T) {
 // compareRuns compares two runs, each given as its output directory
 // (out/E0009-r3) or its records (../docs/experiments/.../E0009-r3.jsonl).
 func compareRuns(t *testing.T) {
+	t.Helper()
 	a, b, ok := strings.Cut(*against, ",")
 	if !ok {
 		t.Fatal("-compare takes two runs: out/A,out/B")
@@ -392,7 +394,8 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 	}
 
 	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files}
-	for _, e := range events {
+	for i := range events {
+		e := &events[i]
 		switch e.Type {
 		case agent.EventToolCall:
 			var in map[string]any
@@ -401,6 +404,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		case agent.EventToolResult:
 			c := &o.calls[len(o.calls)-1]
 			c.output, c.isError = e.Output, e.IsError
+		default:
 		}
 	}
 	for _, m := range res.Messages {
@@ -433,15 +437,15 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	for name, content := range sc.files {
 		p := filepath.Join(root, "conv", name)
 		os.MkdirAll(filepath.Dir(p), 0o755)
-		if err := os.WriteFile(p, []byte(content), 0o755); err != nil {
+		if err = os.WriteFile(p, []byte(content), 0o755); err != nil {
 			return agent.Result{}, nil, nil, err
 		}
 	}
 	cfg := server.Config{Model: model, Store: localStore(root), Sources: sc.sources, Tools: sc.sandboxTools}
 	if len(sc.sources) > 0 {
-		cmd, err := agentTool()
-		if err != nil {
-			return agent.Result{}, nil, nil, err
+		cmd, terr := agentTool()
+		if terr != nil {
+			return agent.Result{}, nil, nil, terr
 		}
 		cfg.ToolCommand = cmd
 		cfg.Sandbox.ReadOnly = []string{filepath.Dir(cmd)}
@@ -451,9 +455,9 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		bundles := filepath.Join(root, "bundles")
 		os.MkdirAll(bundles, 0o755)
 		for _, name := range slices.Sorted(maps.Keys(sc.skills)) {
-			ref, err := makeSkill(filepath.Join(root, "skill-"+name), bundles, name, sc.skills[name])
-			if err != nil {
-				return agent.Result{}, nil, nil, err
+			ref, serr := makeSkill(filepath.Join(root, "skill-"+name), bundles, name, sc.skills[name])
+			if serr != nil {
+				return agent.Result{}, nil, nil, serr
 			}
 			refs = append(refs, ref)
 		}
@@ -471,7 +475,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		return agent.Result{}, nil, nil, fmt.Errorf("status %d: %s", w.Code, w.Body)
 	}
 	var result server.TurnResult
-	for _, block := range strings.Split(w.Body.String(), "\n\n") {
+	for block := range strings.SplitSeq(w.Body.String(), "\n\n") {
 		name, data, _ := strings.Cut(block, "\ndata: ")
 		switch strings.TrimPrefix(name, "event: ") {
 		case "":
@@ -496,7 +500,7 @@ func readFiles(dir string) map[string]string {
 	out := map[string]string{}
 	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return nil //nolint:nilerr // what can't be read is left out
 		}
 		rel, _ := filepath.Rel(dir, p)
 		if d.IsDir() && rel == ".agent" {
@@ -522,7 +526,7 @@ var agentTool = sync.OnceValues(func() (string, error) {
 	build := exec.Command("go", "build", "-o", path, "../cmd/agent-tool")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("build agent-tool: %v: %s", err, out)
+		return "", fmt.Errorf("build agent-tool: %w: %s", err, out)
 	}
 	return path, nil
 })

@@ -144,7 +144,7 @@ func Start(cfg Config) (*Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(ws, 0o755); err != nil {
+	if err = os.MkdirAll(ws, 0o755); err != nil {
 		return nil, err
 	}
 	setupJSON, _ := json.Marshal(setup{MaxInline: cfg.MaxInline, Forwards: cfg.Forwards})
@@ -152,9 +152,10 @@ func Start(cfg Config) (*Sandbox, error) {
 	args := []string{
 		"--unshare-all", "--die-with-parent", "--new-session", "--info-fd", "3",
 		"--ro-bind", "/usr", "/usr",
-		"--symlink", "usr/bin", "/bin", "--symlink", "usr/sbin", "/sbin",
-		"--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
 		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run",
+	}
+	for _, dir := range []string{"bin", "sbin", "lib", "lib64"} {
+		args = append(args, "--symlink", "usr/"+dir, "/"+dir)
 	}
 	for _, p := range append(etc, cfg.ReadOnly...) {
 		args = append(args, "--ro-bind-try", p, p)
@@ -183,12 +184,8 @@ func Start(cfg Config) (*Sandbox, error) {
 	}
 	args = append(args, "--chdir", Workspace, "--clearenv")
 	env := map[string]string{}
-	for k, v := range defaultEnv {
-		env[k] = v
-	}
-	for k, v := range cfg.Env {
-		env[k] = v
-	}
+	maps.Copy(env, defaultEnv)
+	maps.Copy(env, cfg.Env)
 	if len(cfg.Commands) > 0 {
 		env["PATH"] += ":" + CommandDir
 	}
@@ -198,8 +195,8 @@ func Start(cfg Config) (*Sandbox, error) {
 	args = append(args, supervisorPath, superviseArg, string(setupJSON))
 
 	s := &Sandbox{child: make(chan int, 1), replies: make(chan reply), closing: make(chan struct{}), exited: make(chan struct{}), stderr: &tail{max: 4 << 10}}
-	s.cmd = exec.Command(cfg.Bwrap, args...)
-	s.cmd.Env = []string{} // none of the runtime's environment reaches bwrap
+	s.cmd = exec.Command(cfg.Bwrap, args...) //nolint:gosec,noctx // the runtime's own bwrap; Close ends it, not a context
+	s.cmd.Env = []string{}                   // none of the runtime's environment reaches bwrap
 	s.cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	var logw io.Writer = s.stderr
 	if cfg.Log != nil {
@@ -207,11 +204,11 @@ func Start(cfg Config) (*Sandbox, error) {
 	}
 	s.cmd.Stderr = logw
 	if cfg.Cgroup != "" {
-		fd, dir, err := newCgroup(cfg.Cgroup, cfg.Limits)
-		if err != nil {
-			return nil, fmt.Errorf("sandbox: cgroup: %w", err)
+		fd, dir, cerr := newCgroup(cfg.Cgroup, cfg.Limits)
+		if cerr != nil {
+			return nil, fmt.Errorf("sandbox: cgroup: %w", cerr)
 		}
-		defer syscall.Close(fd)
+		defer func() { _ = syscall.Close(fd) }()
 		s.cgroup = dir
 		s.cmd.SysProcAttr.UseCgroupFD, s.cmd.SysProcAttr.CgroupFD = true, fd
 	}
@@ -228,16 +225,16 @@ func Start(cfg Config) (*Sandbox, error) {
 	}
 	s.cmd.ExtraFiles = []*os.File{infoW}
 	err = s.cmd.Start()
-	infoW.Close()
+	_ = infoW.Close()
 	if err != nil {
-		info.Close()
+		_ = info.Close()
 		s.removeCgroup()
 		return nil, fmt.Errorf("sandbox: %w", err)
 	}
 	go func() {
-		defer info.Close()
+		defer func() { _ = info.Close() }()
 		var v struct {
-			ChildPID int `json:"child-pid"`
+			ChildPID int `json:"child-pid"` //nolint:tagliatelle // bwrap's --info-fd names it
 		}
 		if json.NewDecoder(info).Decode(&v) == nil && v.ChildPID > 0 {
 			s.child <- v.ChildPID
@@ -255,7 +252,7 @@ func Start(cfg Config) (*Sandbox, error) {
 			case <-s.closing:
 			}
 		}
-		s.cmd.Wait()
+		_ = s.cmd.Wait() // its stderr is kept for the errors
 		close(s.exited)
 	}()
 
@@ -267,7 +264,7 @@ func Start(cfg Config) (*Sandbox, error) {
 	case <-s.exited:
 	case <-time.After(10 * time.Second):
 	}
-	s.Close()
+	_ = s.Close()
 	return nil, fmt.Errorf("sandbox: did not start: %s", bytes.TrimSpace(s.stderr.bytes()))
 }
 
@@ -294,7 +291,7 @@ func (s *Sandbox) do(ctx context.Context, req request) (reply, error) {
 		return reply{}, fmt.Errorf("sandbox: exited: %s", bytes.TrimSpace(s.stderr.bytes()))
 	case <-ctx.Done():
 		// The turn is over, so nothing else will run in this sandbox.
-		s.Close()
+		_ = s.Close()
 		return reply{}, ctx.Err()
 	}
 }
@@ -314,7 +311,7 @@ func (s *Sandbox) Close() error {
 			select {
 			case <-s.exited: // gone already, and pid may be another process's now
 			default:
-				syscall.Kill(pid, syscall.SIGKILL)
+				_ = syscall.Kill(pid, syscall.SIGKILL)
 				select {
 				case <-s.exited:
 				case <-time.After(5 * time.Second): // then bwrap itself is killed
@@ -323,9 +320,9 @@ func (s *Sandbox) Close() error {
 		case <-time.After(100 * time.Millisecond):
 		}
 		if s.cmd.Process != nil {
-			s.cmd.Process.Kill() // bwrap itself, if it is still there
+			_ = s.cmd.Process.Kill() // bwrap itself, if it is still there
 		}
-		s.stdin.Close()
+		_ = s.stdin.Close()
 		<-s.exited
 		s.removeCgroup()
 	})
@@ -353,7 +350,7 @@ func newCgroup(parent string, l Limits) (fd int, dir string, err error) {
 		fd, err = syscall.Open(dir, syscall.O_DIRECTORY|syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
 	}
 	if err != nil {
-		os.Remove(dir)
+		_ = os.Remove(dir)
 		return -1, "", err
 	}
 	return fd, dir, nil
@@ -365,7 +362,7 @@ func (s *Sandbox) removeCgroup() {
 	}
 	// Processes take a moment to leave the cgroup after being killed.
 	for i := 0; i < 50 && os.Remove(s.cgroup) != nil; i++ {
-		os.WriteFile(filepath.Join(s.cgroup, "cgroup.kill"), []byte("1"), 0)
+		_ = os.WriteFile(filepath.Join(s.cgroup, "cgroup.kill"), []byte("1"), 0)
 		time.Sleep(20 * time.Millisecond)
 	}
 }
@@ -401,17 +398,17 @@ func (t *tail) bytes() []byte {
 // Call it once, at startup.
 func PrepareCgroup(dir string) error {
 	leaf := filepath.Join(dir, "runtime")
-	if err := os.MkdirAll(leaf, 0o755); err != nil {
+	if err := os.MkdirAll(leaf, 0o755); err != nil { //nolint:gosec // dir is the operator's config, not input
 		return err
 	}
-	procs, err := os.ReadFile(filepath.Join(dir, "cgroup.procs"))
+	procs, err := os.ReadFile(filepath.Join(dir, "cgroup.procs")) //nolint:gosec // as above
 	if err != nil {
 		return err
 	}
-	for _, pid := range strings.Fields(string(procs)) {
-		if err := os.WriteFile(filepath.Join(leaf, "cgroup.procs"), []byte(pid), 0); err != nil && !errors.Is(err, syscall.ESRCH) {
+	for pid := range strings.FieldsSeq(string(procs)) {
+		if err := os.WriteFile(filepath.Join(leaf, "cgroup.procs"), []byte(pid), 0); err != nil && !errors.Is(err, syscall.ESRCH) { //nolint:gosec // as above
 			return err
 		}
 	}
-	return os.WriteFile(filepath.Join(dir, "cgroup.subtree_control"), []byte("+memory +pids +cpu"), 0)
+	return os.WriteFile(filepath.Join(dir, "cgroup.subtree_control"), []byte("+memory +pids +cpu"), 0) //nolint:gosec // as above
 }

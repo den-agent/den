@@ -184,18 +184,14 @@ func New(cfg Config) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, slots: make(chan struct{}, cfg.MaxTurns), busy: map[string]*running{}}
 	env := map[string]string{}
-	for k, v := range cfg.Sandbox.Env {
-		env[k] = v
-	}
+	maps.Copy(env, cfg.Sandbox.Env)
 	var forwards []sandbox.Forward
 	if cfg.PackageProxy != "" {
 		forwards = append(forwards, sandbox.Forward{Port: packageProxyPort, Socket: packageSocket})
 		maps.Copy(env, packageEnv)
 	}
 	commands := map[string]string{}
-	for k, v := range cfg.Sandbox.Commands {
-		commands[k] = v
-	}
+	maps.Copy(commands, cfg.Sandbox.Commands)
 	if len(cfg.Sources) > 0 {
 		env[toolSocketEnv] = sandbox.SocketDir + "/" + toolSocket
 		for _, src := range cfg.Sources {
@@ -250,7 +246,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.Serve
 
 func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("POST /v1/turns", s.authorized(s.turn))
 	mux.HandleFunc("POST /v1/turns/{conversation}/{action}", s.authorized(func(w http.ResponseWriter, r *http.Request) {
 		s.control(w, r, r.PathValue("conversation"), r.PathValue("action"))
@@ -272,6 +268,13 @@ func (s *Server) authorized(h http.HandlerFunc) http.HandlerFunc {
 // workspace's directory and object.
 var ConversationID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
+// The turn controls, the last part of their path.
+const (
+	actionPause = "pause"
+	actionStop  = "stop"
+	actionSteer = "steer"
+)
+
 // control pauses, stops or steers the turn running in a conversation.
 // A pause takes effect once the running tool calls finish. A stop takes
 // effect at once and kills running commands. A steer is added to the
@@ -282,11 +285,11 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request, conversation, a
 		httpError(w, http.StatusBadRequest, "body: "+err.Error())
 		return
 	}
-	if action == "steer" && strings.TrimSpace(req.Content) == "" {
+	if action == actionSteer && strings.TrimSpace(req.Content) == "" {
 		httpError(w, http.StatusBadRequest, "content is empty")
 		return
 	}
-	if action != "pause" && action != "stop" && action != "steer" {
+	if action != actionPause && action != actionStop && action != actionSteer {
 		http.NotFound(w, r)
 		return
 	}
@@ -301,17 +304,18 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request, conversation, a
 	closed := t.closed
 	switch {
 	case closed:
-	case action == "pause":
+	case action == actionPause:
 		t.pause = true
-	case action == "steer":
+	case action == actionSteer:
 		t.steers = append(t.steers, agent.Message{Role: agent.RoleUser, Content: req.Content, Context: req.Context})
+	default: // a stop is sent once t.mu is free
 	}
 	t.mu.Unlock()
 	if closed {
 		httpError(w, http.StatusNotFound, "the turn is ending")
 		return
 	}
-	if action == "stop" {
+	if action == actionStop {
 		t.stop(agent.ErrStopped)
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -320,7 +324,7 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request, conversation, a
 func httpError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
 
 // keepalive is how often a turn's stream gets a comment line.
@@ -394,7 +398,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 		if ended {
 			return
 		}
-		fmt.Fprintf(w, format, args...)
+		_, _ = fmt.Fprintf(w, format, args...) // a client that left ends the turn through ctx
 		if flusher != nil {
 			flusher.Flush()
 		}
@@ -432,7 +436,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	if res.Messages == nil {
 		res.Messages = []agent.Message{}
 	}
-	log.Info("turn", "stop", res.Stop, "error", res.Error, "workspace_error", res.WorkspaceError,
+	log.InfoContext(r.Context(), "turn", "stop", res.Stop, "error", res.Error, "workspace_error", res.WorkspaceError,
 		"messages", len(res.Messages), "input_tokens", res.Usage.InputTokens, "cached_tokens", res.Usage.CachedTokens,
 		"output_tokens", res.Usage.OutputTokens, "took", time.Since(start).Round(time.Millisecond).String())
 	send("result", res)
@@ -440,7 +444,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 
 // lock makes t the running turn of a conversation, or returns the status
 // and error of why it can't be.
-func (s *Server) lock(id string, t *running) (int, string) {
+func (s *Server) lock(id string, t *running) (status int, why string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
@@ -448,6 +452,7 @@ func (s *Server) lock(id string, t *running) (int, string) {
 		return http.StatusServiceUnavailable, "the runtime is shutting down"
 	case s.busy[id] != nil:
 		return http.StatusConflict, "a turn is already running in this conversation"
+	default:
 	}
 	s.busy[id] = t
 	s.turns.Add(1)
@@ -466,7 +471,7 @@ func (s *Server) unlock(id string) {
 // tool calls finish, saves its workspace and sends its result with stop
 // "paused", which the caller can resume on another runtime. Drain returns
 // when every turn has ended, so its handler has sent the result; then
-// http.Server.Shutdown can close the connections.
+// [http.Server.Shutdown] can close the connections.
 func (s *Server) Drain(ctx context.Context) {
 	s.mu.Lock()
 	s.draining = true
@@ -498,8 +503,8 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 	defer func() {
 		saveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		if err := s.cfg.Store.Save(saveCtx, req.ConversationID); err != nil {
-			res.WorkspaceError = err.Error()
+		if serr := s.cfg.Store.Save(saveCtx, req.ConversationID); serr != nil {
+			res.WorkspaceError = serr.Error()
 		}
 	}()
 
@@ -507,7 +512,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 	if err != nil {
 		return TurnResult{Error: err.Error()}
 	}
-	defer os.RemoveAll(sockets)
+	defer func() { _ = os.RemoveAll(sockets) }()
 	var closers []func()
 	defer func() {
 		for _, c := range closers {
@@ -520,28 +525,28 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 		return TurnResult{Error: err.Error()}
 	}
 	if len(sources) > 0 {
-		c, err := toolBroker(filepath.Join(sockets, toolSocket), sources, log)
-		if err != nil {
-			return TurnResult{Error: "tool broker: " + err.Error()}
+		c, berr := toolBroker(filepath.Join(sockets, toolSocket), sources, log)
+		if berr != nil {
+			return TurnResult{Error: "tool broker: " + berr.Error()}
 		}
 		closers = append(closers, c)
 	}
 	if s.cfg.PackageProxy != "" {
-		c, err := egress(filepath.Join(sockets, packageSocket), s.cfg.PackageProxy, log.With("egress", "packages"))
-		if err != nil {
-			return TurnResult{Error: "package proxy: " + err.Error()}
+		c, eerr := egress(filepath.Join(sockets, packageSocket), s.cfg.PackageProxy, log.With("egress", "packages"))
+		if eerr != nil {
+			return TurnResult{Error: "package proxy: " + eerr.Error()}
 		}
 		closers = append(closers, c)
 	}
 
 	cfg := s.cfg.Sandbox
 	cfg.Workspace, cfg.Sockets = dir, sockets
-	cfg.Mounts = append(cfg.Mounts[:len(cfg.Mounts):len(cfg.Mounts)], skillMounts(skillList)...)
+	cfg.Mounts = append(slices.Clip(cfg.Mounts), skillMounts(skillList)...)
 	sb, err := sandbox.Start(cfg)
 	if err != nil {
 		return TurnResult{Error: err.Error()}
 	}
-	defer sb.Close() // runs before the deferred save above
+	defer func() { _ = sb.Close() }() // runs before the deferred save above
 
 	model := s.cfg.Model
 	if req.Model != "" || req.ModelKey != "" {
@@ -591,7 +596,7 @@ func section(text string) string {
 // egress passes each connection on a unix socket on to upstream. This is
 // how the sandbox reaches one registry mirror.
 func egress(path, upstream string, log *slog.Logger) (func(), error) {
-	ln, err := net.Listen("unix", path)
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", path)
 	if err != nil {
 		return nil, err
 	}
@@ -614,13 +619,14 @@ func egress(path, upstream string, log *slog.Logger) (func(), error) {
 				return
 			}
 			wg.Go(func() {
-				defer c.Close()
-				u, err := net.DialTimeout("tcp", upstream, 10*time.Second)
+				defer func() { _ = c.Close() }()
+				d := net.Dialer{Timeout: 10 * time.Second}
+				u, err := d.DialContext(context.Background(), "tcp", upstream)
 				if err != nil {
 					log.Warn("egress", "error", err)
 					return
 				}
-				defer u.Close()
+				defer func() { _ = u.Close() }()
 				track(c, true)
 				track(u, true)
 				defer track(c, false)
@@ -630,10 +636,10 @@ func egress(path, upstream string, log *slog.Logger) (func(), error) {
 		}
 	}()
 	return func() {
-		ln.Close()
+		_ = ln.Close()
 		mu.Lock()
 		for c := range conns {
-			c.Close()
+			_ = c.Close()
 		}
 		mu.Unlock()
 		wg.Wait()
@@ -656,7 +662,7 @@ func pipe(a, b net.Conn) {
 			}
 		}
 		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
-			cw.CloseWrite()
+			_ = cw.CloseWrite()
 		}
 		done <- struct{}{}
 	}

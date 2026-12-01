@@ -170,9 +170,7 @@ func resultsCites(readme string) []string {
 
 // table reads the rows of the run table: the one whose header starts with
 // Run, Date, What.
-func table(folder, text string) ([]run, []string) {
-	var rows []run
-	var problems []string
+func table(folder, text string) (rows []run, problems []string) {
 	in := false
 	for line := range strings.SplitSeq(text, "\n") {
 		if !strings.HasPrefix(line, "|") {
@@ -224,6 +222,7 @@ func index(exps []experiment, runs []run) string {
 }
 
 func glob(t *testing.T, pattern string) []string {
+	t.Helper()
 	files, err := filepath.Glob(pattern)
 	if err != nil {
 		t.Fatal(err)

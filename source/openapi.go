@@ -138,7 +138,7 @@ func (r resolver) operation(path, method string, item, op map[string]any) (Opera
 			pm, _ := r.deref(p).(map[string]any)
 			in, _ := pm["in"].(string)
 			pname, _ := pm["name"].(string)
-			if in != "path" && in != "query" {
+			if in != inPath && in != inQuery {
 				continue
 			}
 			if _, seen := params[pname]; !seen {
@@ -253,7 +253,7 @@ func (r resolver) lookup(ref string) (any, error) {
 		return nil, fmt.Errorf("reference %q is not in this document", ref)
 	}
 	var cur any = r.doc
-	for _, part := range strings.Split(ptr, "/") {
+	for part := range strings.SplitSeq(ptr, "/") {
 		part = strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
 		m, ok := cur.(map[string]any)
 		if !ok {
@@ -354,6 +354,8 @@ func stringKeys(v any) any {
 		for i, item := range x {
 			x[i] = stringKeys(item)
 		}
+	default:
+		// A scalar.
 	}
 	return v
 }

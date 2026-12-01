@@ -20,24 +20,24 @@ import (
 var orderAPI = sync.OnceValue(func() string {
 	mux := http.NewServeMux()
 	for _, variant := range []string{"done", "queued", "shipped"} {
-		mux.HandleFunc("GET /"+variant+"/catalog", func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc("GET /"+variant+"/catalog", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte(`{"operations":[{"name":"cancelOrder","method":"POST","path":"/orders/{id}/cancel","summary":"Cancel a pending order.",` +
 				`"parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}]}]}`))
 		})
 	}
-	mux.HandleFunc("POST /done/orders/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /done/orders/{id}/cancel", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("POST /queued/orders/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /queued/orders/{id}/cancel", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 	})
-	mux.HandleFunc("POST /shipped/orders/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /shipped/orders/{id}/cancel", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusConflict)
 		w.Write([]byte(`{"code":"ORDER_STATE","message":"order is in state shipped"}`))
 	})
-	mux.HandleFunc("GET /crm/catalog", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /crm/catalog", func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "crm is restarting", http.StatusServiceUnavailable)
 	})
 	return httptest.NewServer(mux).URL

@@ -3,6 +3,7 @@ package sandbox
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,13 +32,13 @@ func MaybeSupervise() {
 	var s setup
 	if err := json.Unmarshal([]byte(os.Args[2]), &s); err != nil {
 		fmt.Fprintln(os.Stderr, "supervisor:", err)
-		os.Exit(2)
+		os.Exit(2) //nolint:revive // MaybeSupervise is the process's main when the sandbox runs it
 	}
 	if err := supervise(s, os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "supervisor:", err)
-		os.Exit(1)
+		os.Exit(1) //nolint:revive // as above
 	}
-	os.Exit(0)
+	os.Exit(0) //nolint:revive // as above
 }
 
 func supervise(s setup, in io.Reader, out io.Writer) error {
@@ -105,54 +106,54 @@ func run(req request, maxInline int) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	// The command's stdout and stderr go to one pipe, in order, which is
 	// read here. A pipe given as an *os.File lets Wait return as soon as
 	// bash exits, even if a background process still holds it.
 	pr, pw, err := os.Pipe()
 	if err != nil {
-		os.Remove(path)
+		_ = os.Remove(path)
 		return reply{}, err
 	}
-	cmd := exec.Command("bash", "--noprofile", "--norc", "-c", prelude)
+	cmd := exec.CommandContext(context.Background(), "bash", "--noprofile", "--norc", "-c", prelude)
 	cmd.Dir = Workspace
 	cmd.Stdout, cmd.Stderr = pw, pw
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // own process group, so a timeout also kills its children
 	err = cmd.Start()
-	pw.Close()
+	_ = pw.Close()
 	if err != nil {
-		pr.Close()
-		os.Remove(path)
+		_ = pr.Close()
+		_ = os.Remove(path)
 		return reply{}, err
 	}
 	var timedOut atomic.Bool
 	timer := time.AfterFunc(time.Duration(req.Timeout)*time.Millisecond, func() {
 		timedOut.Store(true)
-		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	})
 	exited := make(chan error, 1)
 	go func() {
-		err := cmd.Wait()
+		werr := cmd.Wait()
 		timer.Stop()
 		// Once bash is gone, what it wrote is in the pipe, at most the
 		// pipe's capacity. Reading stops after that, or 200ms later.
-		pr.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
-		exited <- err
+		_ = pr.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+		exited <- werr
 	}()
 	out := capture{file: f, max: maxSaved}
 	readErr := out.read(pr, exited)
 	err = <-exited
 	if readErr != nil {
-		pr.Close()
-		os.Remove(path)
+		_ = pr.Close()
+		_ = os.Remove(path)
 		return reply{}, readErr
 	}
 	// A background process may go on writing: what it writes is dropped,
 	// as the harness section says, until it exits or the sandbox closes.
 	go func() {
-		pr.SetReadDeadline(time.Time{})
-		io.Copy(io.Discard, pr)
-		pr.Close()
+		_ = pr.SetReadDeadline(time.Time{})
+		_, _ = io.Copy(io.Discard, pr)
+		_ = pr.Close()
 	}()
 
 	rep := reply{TimedOut: timedOut.Load()}
@@ -162,8 +163,11 @@ func run(req request, maxInline int) (reply, error) {
 		rep.Exit = exitErr.ExitCode()
 	case err != nil:
 		return reply{}, err
+	default:
 	}
-	return rep, out.describe(path, maxInline, &rep)
+	// describe fills in rep, so it runs before rep is returned.
+	err = out.describe(path, maxInline, &rep)
+	return rep, err
 }
 
 // maxSaved is the most of a command's output its file keeps. The rest is
@@ -308,7 +312,7 @@ func write(path, content string) (string, error) {
 // sandbox has no network of its own, so this is how it reaches the
 // outside.
 func forward(f Forward) error {
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", f.Port))
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", fmt.Sprintf("127.0.0.1:%d", f.Port))
 	if err != nil {
 		return err
 	}
@@ -320,12 +324,12 @@ func forward(f Forward) error {
 				return
 			}
 			go func() {
-				defer c.Close()
-				u, err := net.Dial("unix", target)
+				defer func() { _ = c.Close() }()
+				u, err := (&net.Dialer{}).DialContext(context.Background(), "unix", target)
 				if err != nil {
 					return
 				}
-				defer u.Close()
+				defer func() { _ = u.Close() }()
 				pipe(c, u)
 			}()
 		}
@@ -337,9 +341,9 @@ func forward(f Forward) error {
 func pipe(a, b net.Conn) {
 	done := make(chan struct{}, 2)
 	cp := func(dst, src net.Conn) {
-		io.Copy(dst, src)
+		_, _ = io.Copy(dst, src)
 		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
-			cw.CloseWrite()
+			_ = cw.CloseWrite()
 		}
 		done <- struct{}{}
 	}

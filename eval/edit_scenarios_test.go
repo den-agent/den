@@ -228,8 +228,9 @@ func editScenarios() []scenario {
 			},
 		},
 	}
-	var out []scenario
-	for _, sc := range base {
+	out := make([]scenario, 0, 2*len(base))
+	for i := range base {
+		sc := base[i]
 		sc.sandbox = true
 		withEdit := sc
 		withEdit.name += ":edit"

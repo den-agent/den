@@ -17,8 +17,10 @@ var update = flag.Bool("update", false, "rewrite testdata/*.golden")
 // a change to what the model reads: see CONTRIBUTING.md.
 func TestSystemPromptGolden(t *testing.T) {
 	mk := func(name, summary, input string, approval bool) source.Tool {
-		return source.Tool{Name: name, Summary: summary, InputSchema: json.RawMessage(input), Approval: approval,
-			OutputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`)}
+		return source.Tool{
+			Name: name, Summary: summary, InputSchema: json.RawMessage(input), Approval: approval,
+			OutputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`),
+		}
 	}
 	shop := func(tools ...source.Tool) *opened {
 		o := &opened{name: "shop", list: tools, tools: map[string]tool{}}

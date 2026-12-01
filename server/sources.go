@@ -89,6 +89,7 @@ type opened struct {
 // tool is a source's tool with its schemas compiled. nil means none.
 type tool struct {
 	source.Tool
+
 	input, output *agent.Schema
 }
 
@@ -107,13 +108,13 @@ func (s *Server) openSources(ctx context.Context, log *slog.Logger, req TurnRequ
 		cancel()
 		if err != nil {
 			o.down = agent.Redact(err.Error())
-			log.Warn("source down", "source", src.Name, "error", o.down)
+			log.WarnContext(ctx, "source down", "source", src.Name, "error", o.down)
 			continue
 		}
 		for _, t := range list {
 			tl, err := compileTool(t)
 			if err != nil {
-				log.Warn("tool left out", "source", src.Name, "tool", t.Name, "error", err)
+				log.WarnContext(ctx, "tool left out", "source", src.Name, "tool", t.Name, "error", err)
 				continue
 			}
 			o.tools[t.Name] = tl
@@ -149,7 +150,7 @@ func compileTool(t source.Tool) (tool, error) {
 // error is returned as text/plain, which agent-tool prints for the model.
 // A pending result has the header Agent-Pending: true.
 func toolBroker(path string, sources []*opened, log *slog.Logger) (func(), error) {
-	ln, err := net.Listen("unix", path)
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", path)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +179,7 @@ func toolBroker(path string, sources []*opened, log *slog.Logger) (func(), error
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"tools": o.list})
+		_ = json.NewEncoder(w).Encode(map[string]any{"tools": o.list})
 	})
 	mux.HandleFunc("POST /v1/sources/{source}/tools/{tool}", func(w http.ResponseWriter, r *http.Request) {
 		o := find(w, r)
@@ -213,24 +214,24 @@ func toolBroker(path string, sources []*opened, log *slog.Logger) (func(), error
 			if se := (*source.StatusError)(nil); errors.As(err, &se) {
 				attrs = append(attrs, "status", se.Code)
 			}
-			log.Info("tool", attrs...)
+			log.InfoContext(r.Context(), "tool", attrs...)
 			http.Error(w, msg, http.StatusBadGateway)
 			return
 		}
 		// A pending result, or an empty one (a 204), has no body to check.
 		if sch := t.output; sch != nil && !result.Pending && strings.TrimSpace(string(result.JSON)) != "" {
 			if problem := sch.CheckValue(string(result.JSON)); problem != "" {
-				log.Warn("tool", "source", o.name, "tool", name, "output_schema", problem, "took", took)
+				log.WarnContext(r.Context(), "tool", "source", o.name, "tool", name, "output_schema", problem, "took", took)
 				http.Error(w, msgBadOutput(o.name, name, problem), http.StatusBadGateway)
 				return
 			}
 		}
-		log.Info("tool", "source", o.name, "tool", name, "pending", result.Pending, "took", took)
+		log.InfoContext(r.Context(), "tool", "source", o.name, "tool", name, "pending", result.Pending, "took", took)
 		w.Header().Set("Content-Type", "application/json")
 		if result.Pending {
 			w.Header().Set("Agent-Pending", "true")
 		}
-		w.Write(result.JSON)
+		_, _ = w.Write(result.JSON)
 	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
@@ -238,7 +239,7 @@ func toolBroker(path string, sources []*opened, log *slog.Logger) (func(), error
 			log.Warn("tool broker", "error", err)
 		}
 	}()
-	return func() { srv.Close() }, nil
+	return func() { _ = srv.Close() }, nil
 }
 
 // toolsSection returns the system prompt's section about the turn's tools,
@@ -312,12 +313,12 @@ func msgNoSource(name string) string {
 	return fmt.Sprintf("no tool source %q in this conversation", name)
 }
 
-func msgNoTool(source, tool string) string {
-	return fmt.Sprintf("%s has no tool %q; run %s to list its tools", source, tool, source)
+func msgNoTool(src, tool string) string {
+	return fmt.Sprintf("%s has no tool %q; run %s to list its tools", src, tool, src)
 }
 
-func msgBadOutput(source, tool, problem string) string {
-	return fmt.Sprintf("%s %s answered with a result that breaks its output schema, a fault in the tool rather than in your call: %s", source, tool, problem)
+func msgBadOutput(src, tool, problem string) string {
+	return fmt.Sprintf("%s %s answered with a result that breaks its output schema, a fault in the tool rather than in your call: %s", src, tool, problem)
 }
 
 // msgDown says that a source is down for the turn, in the tools section
@@ -328,5 +329,5 @@ func msgDown(o *opened) string {
 	if len(why) > 300 {
 		why = strings.ToValidUTF8(why[:300], "") + "..."
 	}
-	return fmt.Sprintf("`%s` is unavailable in this turn: listing its tools failed (%s), so every call to it fails. Tell the user what you could not do without it.", o.name, why)
+	return fmt.Sprintf("`%s` is unavailable in this turn: listing its tools failed (%s), so every call to it fails. Tell the user what you could not do without it.", o.name, why) //nolint:gocritic // %#q would quote a name with a backquote differently
 }

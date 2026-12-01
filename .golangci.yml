@@ -1,0 +1,219 @@
+# Taken from ShopNexus's server/.golangci.yml, without its project rules,
+# and without two linters that do not fit den:
+# - wrapcheck: an error a tool returns is what the model reads, word for
+#   word (ARCHITECTURE.md, "Errors"), so wrapping one changes the model's
+#   view, which takes an experiment, not a lint fix.
+# - paralleltest: the tests that start sandboxes run bwrap and share the
+#   host's limits, and some set package variables (keepalive); the eval
+#   runs its trials in parallel itself.
+# Linter choices and settings partly taken from
+# https://github.com/maratori/golangci-lint-config (MIT, Marat Reimers).
+version: "2"
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+linters:
+  default: standard
+  enable:
+    - asasalint
+    - asciicheck
+    - bidichk
+    - bodyclose
+    - canonicalheader
+    - containedctx
+    - copyloopvar
+    - decorder
+    - depguard
+    - dupl
+    - dupword
+    - durationcheck
+    - embeddedstructfieldcheck
+    - errname
+    - errorlint
+    - exhaustive
+    - exptostd
+    - fatcontext
+    - funcorder
+    - gocheckcompilerdirectives
+    - gochecknoinits
+    - gochecksumtype
+    - goconst
+    - gocritic
+    - godoclint
+    - godot
+    - godox
+    - gomoddirectives
+    - goprintffuncname
+    - gosec
+    - iface
+    - inamedparam
+    - interfacebloat
+    - intrange
+    - iotamixing
+    - makezero
+    - mirror
+    - misspell
+    - modernize
+    - musttag
+    - nakedret
+    - nilerr
+    - nilnesserr
+    - nilnil
+    - noctx
+    - nolintlint
+    - nosprintfhostport
+    - perfsprint
+    - prealloc
+    - predeclared
+    - reassign
+    - recvcheck
+    - revive
+    - rowserrcheck
+    - sloglint
+    - sqlclosecheck
+    - tagalign
+    - tagliatelle
+    - thelper
+    - tparallel
+    - unconvert
+    - unparam
+    - unqueryvet
+    - usestdlibvars
+    - usetesting
+    - wastedassign
+    - whitespace
+  settings:
+    depguard:
+      rules:
+        non-test files:
+          files:
+            - "!$test"
+          deny:
+            - pkg: math/rand$
+              desc: Use math/rand/v2.
+        non-main files:
+          files:
+            - "!**/main.go"
+          deny:
+            - pkg: log$
+              desc: Use log/slog.
+    errcheck:
+      check-type-assertions: true
+    funcorder:
+      struct-method: false
+    gosec:
+      excludes:
+        # den writes the files of a workspace, a skill and the sandbox's
+        # own directories, which the sandboxed user and its tools (git,
+        # tar, a server it starts) read: they keep the modes a shell gives.
+        - G301
+        - G302
+        - G306
+    gocritic:
+      enable-all: true
+      disabled-checks:
+        # Config, Message and the other values are passed by value.
+        - hugeParam
+        # Asks for err := where govet's shadow check asks for err =.
+        - sloppyReassign
+      settings:
+        captLocal:
+          paramsOnly: false
+        underef:
+          skipRecvDeref: false
+    godoclint:
+      enable:
+        - no-unused-link
+        - require-stdlib-doclink
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+    nakedret:
+      max-func-lines: 0
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    reassign:
+      patterns:
+        - ".*"
+    recvcheck:
+      # json.Marshal skips a pointer-receiver MarshalJSON when given a value.
+      exclusions:
+        - "*.MarshalJSON"
+    revive:
+      enable-default-rules: true
+      rules:
+        # Exported names carry a doc comment only when the name alone does
+        # not say enough.
+        - name: exported
+          disabled: true
+        - name: bool-literal-in-expr
+        - name: confusing-naming
+        - name: enforce-switch-style
+        # v, _ := x.(T) is how den reads untyped JSON (OpenAPI documents):
+        # a missing or wrong field reads as the zero value.
+        - name: unchecked-type-assertion
+          arguments:
+            - acceptIgnoredAssertionResult: true
+        - name: unnecessary-format
+        - name: confusing-results
+        - name: constant-logical-expr
+        - name: datarace
+        - name: deep-exit
+        - name: defer
+        - name: early-return
+        - name: identical-branches
+        - name: modifies-value-receiver
+        - name: redundant-import-alias
+        - name: string-of-int
+        - name: unconditional-recursion
+        - name: unnecessary-stmt
+        - name: unused-receiver
+        - name: use-any
+        - name: use-errors-new
+        - name: useless-break
+        - name: waitgroup-by-value
+    tagliatelle:
+      case:
+        rules:
+          json: snake
+          # SOURCES_FILE and SKILL.md front matter.
+          yaml: snake
+    sloglint:
+      no-global: all
+      context: scope
+    staticcheck:
+      checks:
+        - all
+        - -ST1000
+        - -ST1016
+        - -QF1008
+    usetesting:
+      os-temp-dir: true
+  exclusions:
+    warn-unused: true
+    presets:
+      - common-false-positives
+    rules:
+      # Tests may ignore Close errors, repeat literals, build fixtures with
+      # only the fields a case needs, and return errors unwrapped.
+      # JSON Schema and MCP's tool shape name their fields in camelCase.
+      - path: ^source/
+        linters:
+          - tagliatelle
+      # Tests drain the bodies they read, and a context there adds nothing.
+      - path: _test\.go
+        linters:
+          - bodyclose
+          - dupl
+          - errcheck
+          - goconst
+          - gosec
+          - noctx
+
+formatters:
+  enable:
+    - gofumpt

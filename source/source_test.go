@@ -59,7 +59,7 @@ func TestCatalogTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var lines []string
+	lines := make([]string, 0, len(list))
 	for _, tool := range list {
 		lines = append(lines, Line(tool))
 	}
@@ -98,7 +98,7 @@ func TestHTTPCall(t *testing.T) {
 		t.Fatalf("request %+v", got)
 	}
 
-	if _, err := o.Call(ctx, "replyTicket", json.RawMessage(`{"id": "T 1/2", "text": "hi", "notify": true}`)); err != nil {
+	if _, err = o.Call(ctx, "replyTicket", json.RawMessage(`{"id": "T 1/2", "text": "hi", "notify": true}`)); err != nil {
 		t.Fatal(err)
 	}
 	if got.method != "POST" || got.uri != "/api/v1/tickets/T%201%2F2/replies" || got.body != `{"notify":true,"text":"hi"}` || got.header.Get("Content-Type") != "application/json" {
@@ -108,7 +108,7 @@ func TestHTTPCall(t *testing.T) {
 	// A path parameter of ".." would reach another operation.
 	for _, id := range []string{"..", "."} {
 		got.uri = ""
-		if _, err := o.Call(ctx, "replyTicket", json.RawMessage(`{"id": "`+id+`", "text": "hi"}`)); err == nil || got.uri != "" {
+		if _, err = o.Call(ctx, "replyTicket", json.RawMessage(`{"id": "`+id+`", "text": "hi"}`)); err == nil || got.uri != "" {
 			t.Fatalf("id %q: sent %q, %v", id, got.uri, err)
 		}
 	}
@@ -157,9 +157,11 @@ func TestHTTPStatus(t *testing.T) {
 }
 
 func TestCollision(t *testing.T) {
-	_, _, err := toTool(Operation{Name: "x", Method: "POST", Path: "/x/{id}",
+	_, _, err := toTool(Operation{
+		Name: "x", Method: "POST", Path: "/x/{id}",
 		Parameters: []Parameter{{Name: "id", In: "path", Required: true}},
-		Body:       json.RawMessage(`{"type": "object", "properties": {"id": {"type": "string"}}}`)})
+		Body:       json.RawMessage(`{"type": "object", "properties": {"id": {"type": "string"}}}`),
+	})
 	if err == nil || !strings.Contains(err.Error(), "id is both a parameter and a body field") {
 		t.Fatalf("error %v", err)
 	}

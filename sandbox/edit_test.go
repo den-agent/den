@@ -27,7 +27,7 @@ func TestEditMatching(t *testing.T) {
 		{name: "trailing space at the line end", file: "count = 1\nx\n", edits: []Replace{{"count = 1 ", "count = 2"}}, want: "count = 2\nx\n", loose: true},
 		{name: "last line runs on", file: "a  \nfoobar\n", edits: []Replace{{"a\nfoo ", "b\nbaz "}}, problems: []string{"old_text not found in"}},
 		{name: "last line with spaces at its end", file: "a  \nfoo\nz\n", edits: []Replace{{"a\nfoo ", "b\nbaz"}}, want: "b\nbaz\nz\n", loose: true},
-		{name: "exact wins", file: "a \na\n", edits: []Replace{{"a\n", "b\n"}}, want: "a \nb\n"},
+		{name: "exact wins", file: "a \na\n", edits: []Replace{{"a\n", "b\n"}}, want: "a \nb\n"}, //nolint:dupword // the repeat is the case
 		{name: "loose not unique", file: "x \ny\nx \ny\n", edits: []Replace{{"x\ny", "z"}}, problems: []string{"old_text occurs 2 times in"}},
 		{name: "two edits against the original", file: "a b\n", edits: []Replace{{"a", "b"}, {"b\n", "c\n"}}, want: "b c\n"},
 		{name: "same text", file: "a\n", edits: []Replace{{"a", "a"}}, problems: []string{"old_text and new_text are the same"}},

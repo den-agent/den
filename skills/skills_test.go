@@ -36,8 +36,8 @@ func write(t *testing.T, root string, files map[string]string) string {
 	return root
 }
 
-// bundle packs dir into the bundle directory bundles and returns its ref.
-func bundle(t *testing.T, bundles, name, dir string) Ref {
+// makeBundle packs dir into the bundle directory bundles and returns its ref.
+func makeBundle(t *testing.T, bundles, name, dir string) Ref {
 	t.Helper()
 	var buf bytes.Buffer
 	digest, err := Bundle(dir, &buf)
@@ -65,7 +65,7 @@ Run scripts/make.py.
 
 func TestOpen(t *testing.T) {
 	bundles := t.TempDir()
-	ref := bundle(t, bundles, "docx", write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "scripts/make.py": "print(1)\n"}))
+	ref := makeBundle(t, bundles, "docx", write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "scripts/make.py": "print(1)\n"}))
 	s := &Store{Fetch: Dir(bundles), Cache: t.TempDir()}
 	var wg sync.WaitGroup
 	for range 4 {
@@ -78,14 +78,14 @@ func TestOpen(t *testing.T) {
 			if sk.Description != "Create and edit Word documents. Use when the user mentions .docx." || strings.Join(sk.Requires(), ",") != "python3,shopnexus" || sk.Metadata["version"] != "1.0" {
 				t.Errorf("skill %+v", sk)
 			}
-			if data, err := os.ReadFile(filepath.Join(sk.Dir, "scripts/make.py")); err != nil || string(data) != "print(1)\n" {
+			if data, err := os.ReadFile(filepath.Join(sk.Dir, "scripts", "make.py")); err != nil || string(data) != "print(1)\n" {
 				t.Errorf("script %q %v", data, err)
 			}
 		})
 	}
 	wg.Wait()
 	// Once cached, the bundle is not fetched again.
-	s.Fetch = func(context.Context, string) (r io.ReadCloser, err error) { t.Fatal("fetched again"); return }
+	s.Fetch = func(context.Context, string) (r io.ReadCloser, err error) { t.Fatal("fetched again"); return r, err }
 	if _, err := s.Open(context.Background(), ref); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestTopLevelDir(t *testing.T) {
 
 func TestBadBundles(t *testing.T) {
 	bundles := t.TempDir()
-	ref := bundle(t, bundles, "docx", write(t, t.TempDir(), map[string]string{"SKILL.md": docx}))
+	ref := makeBundle(t, bundles, "docx", write(t, t.TempDir(), map[string]string{"SKILL.md": docx}))
 	// A bundle whose bytes do not match its digest.
 	sum := strings.TrimPrefix(ref.Digest, "sha256:")
 	data, _ := os.ReadFile(filepath.Join(bundles, sum+".tar.zst"))
@@ -178,7 +178,7 @@ func TestRead(t *testing.T) {
 // cached.
 func TestLimits(t *testing.T) {
 	bundles := t.TempDir()
-	ref := bundle(t, bundles, "docx", write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "zeros": strings.Repeat("\x00", 2<<20), "a": "1", "b": "2"}))
+	ref := makeBundle(t, bundles, "docx", write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "zeros": strings.Repeat("\x00", 2<<20), "a": "1", "b": "2"}))
 	if info, _ := os.Stat(filepath.Join(bundles, strings.TrimPrefix(ref.Digest, "sha256:")+".tar.zst")); info.Size() > 4<<10 {
 		t.Fatalf("bundle is %d bytes; want a small one that unpacks large", info.Size())
 	}

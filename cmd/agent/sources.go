@@ -53,7 +53,7 @@ var turnValues = map[string]func(server.TurnRequest) string{
 
 // loadSources reads a sources file.
 func loadSources(path string) ([]server.Source, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // the operator's sources file
 	if err != nil {
 		return nil, err
 	}

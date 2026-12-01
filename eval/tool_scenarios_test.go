@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/den-agent/harness/server"
@@ -26,7 +27,7 @@ type ticket struct {
 }
 
 var tickets = func() []ticket {
-	var out []ticket
+	out := make([]ticket, 0, 60)
 	for i := range 60 {
 		kind := []string{"carrier", "refund", "account", "other"}[i%4]
 		status := "resolved"
@@ -51,22 +52,30 @@ var openCarrier = func() int {
 
 func (shop) Tools(context.Context) ([]source.Tool, error) {
 	return []source.Tool{
-		{Name: "listTickets", Summary: "The ticket queue, newest first.",
+		{
+			Name: "listTickets", Summary: "The ticket queue, newest first.",
 			InputSchema:  json.RawMessage(`{"type":"object","properties":{"status":{"type":"string","enum":["open","resolved"]},"kind":{"type":"string","enum":["carrier","refund","account","other"]},"limit":{"type":"integer","minimum":1,"maximum":50}},"required":["status"],"additionalProperties":false}`),
-			OutputSchema: json.RawMessage(`{"type":"object","required":["items"],"properties":{"items":{"type":"array","items":{"type":"object"}},"total":{"type":"integer"}}}`)},
-		{Name: "getTicket", Summary: "One ticket, with the customer's message.",
+			OutputSchema: json.RawMessage(`{"type":"object","required":["items"],"properties":{"items":{"type":"array","items":{"type":"object"}},"total":{"type":"integer"}}}`),
+		},
+		{
+			Name: "getTicket", Summary: "One ticket, with the customer's message.",
 			InputSchema:  json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
-			OutputSchema: json.RawMessage(`{"type":"object","required":["id","subject","message"],"properties":{"id":{"type":"string"},"subject":{"type":"string"},"message":{"type":"string"}}}`)},
-		{Name: "replyTicket", Summary: "Reply in a ticket's chat as the shop.", Approval: true,
+			OutputSchema: json.RawMessage(`{"type":"object","required":["id","subject","message"],"properties":{"id":{"type":"string"},"subject":{"type":"string"},"message":{"type":"string"}}}`),
+		},
+		{
+			Name: "replyTicket", Summary: "Reply in a ticket's chat as the shop.", Approval: true,
 			InputSchema:  json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"},"body":{"type":"string","minLength":1}},"required":["id","body"],"additionalProperties":false}`),
-			OutputSchema: json.RawMessage(`{"type":"object","required":["approval_id","status"],"properties":{"approval_id":{"type":"string"},"status":{"type":"string"}}}`)},
+			OutputSchema: json.RawMessage(`{"type":"object","required":["approval_id","status"],"properties":{"approval_id":{"type":"string"},"status":{"type":"string"}}}`),
+		},
 	}, nil
 }
 
 func (shop) Call(_ context.Context, tool string, input json.RawMessage) (source.Result, error) {
 	var in struct {
-		Status, Kind, ID string
-		Limit            int
+		Status string `json:"status"`
+		Kind   string `json:"kind"`
+		ID     string `json:"id"`
+		Limit  int    `json:"limit"`
 	}
 	json.Unmarshal(input, &in)
 	switch tool {
@@ -152,7 +161,7 @@ func toolScenarios() []scenario {
 					expect(o.callsTo("bash", "", nil) > 0, "ran nothing"),
 					expect(failed == 0, "%d shop calls failed", failed),
 					expect(flags == 0, "gave a tool %d --flags", flags),
-					o.says(fmt.Sprint(openCarrier)),
+					o.says(strconv.Itoa(openCarrier)),
 				)
 			},
 		},

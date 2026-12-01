@@ -81,7 +81,7 @@ func TestParseOpenAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
+	names := make([]string, 0, len(ops))
 	for _, op := range ops {
 		names = append(names, op.Name)
 	}
@@ -96,7 +96,7 @@ func TestParseOpenAPI(t *testing.T) {
 		t.Fatalf("getPet output %s", got)
 	}
 	// Two success responses with different bodies: the result may be either.
-	if !patch.Approval || patch.Method != "PATCH" || string(patch.Output) != `{"anyOf":[`+string(get.Output)+`,{"properties":{"approval_id":{"type":"string"}},"type":"object"}]}` {
+	if !patch.Approval || patch.Method != http.MethodPatch || string(patch.Output) != `{"anyOf":[`+string(get.Output)+`,{"properties":{"approval_id":{"type":"string"}},"type":"object"}]}` {
 		t.Fatalf("updatePet %+v", patch)
 	}
 	if got := string(patch.Body); got != `{"additionalProperties":false,"properties":{"age":{"exclusiveMinimum":0,"type":"integer"},"name":{"type":"string"}},"type":"object"}` {

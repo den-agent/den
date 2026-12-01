@@ -33,14 +33,14 @@ type inputSchema struct {
 	order  map[string]int
 }
 
-func compileSchema(name string, schema []byte) (*inputSchema, error) {
+func compileInput(name string, schema []byte) (*inputSchema, error) {
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schema))
 	if err != nil {
 		return nil, err
 	}
 	c := jsonschema.NewCompiler()
 	url := "tool:" + name
-	if err := c.AddResource(url, doc); err != nil {
+	if err = c.AddResource(url, doc); err != nil {
 		return nil, err
 	}
 	compiled, err := c.Compile(url)
@@ -60,7 +60,9 @@ func propertyOrder(schema []byte) map[string]int {
 		return order
 	}
 	dec := json.NewDecoder(bytes.NewReader(top.Properties))
-	dec.Token() // {
+	if _, err := dec.Token(); err != nil { // {
+		return order
+	}
 	for dec.More() {
 		key, err := dec.Token()
 		if err != nil {
@@ -83,7 +85,7 @@ type Schema struct{ s *inputSchema }
 
 // CompileSchema compiles schema. name is only used to label it in errors.
 func CompileSchema(name string, schema []byte) (*Schema, error) {
-	s, err := compileSchema(name, schema)
+	s, err := compileInput(name, schema)
 	if err != nil {
 		return nil, err
 	}

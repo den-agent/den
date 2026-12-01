@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -51,7 +52,7 @@ func skipped(rel string, d fs.DirEntry) bool {
 	return rel == ".cache" || d.Name() == "__pycache__" || d.Name() == ".cache" && path.Base(path.Dir(rel)) == "node_modules"
 }
 
-func (s *Store) key(id string) string  { return id + ".tar.zst" }
+func (*Store) key(id string) string    { return id + ".tar.zst" }
 func (s *Store) dir(id string) string  { return filepath.Join(s.Cache, id) }
 func (s *Store) etag(id string) string { return filepath.Join(s.Cache, id+".etag") }
 
@@ -72,7 +73,7 @@ func (s *Store) Open(ctx context.Context, id string) (string, error) {
 	dir := s.dir(id)
 	info, err := s.Client.StatObject(ctx, s.Bucket, s.key(id), minio.StatObjectOptions{})
 	if minio.ToErrorResponse(err).Code == minio.NoSuchKey {
-		if err := s.drop(id); err != nil {
+		if err = s.drop(id); err != nil {
 			return "", err
 		}
 		return dir, errors.Join(os.MkdirAll(dir, 0o755), touch(dir))
@@ -88,7 +89,7 @@ func (s *Store) Open(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer obj.Close()
+	defer func() { _ = obj.Close() }()
 	tmp, err := os.MkdirTemp(s.Cache, id+".restore-")
 	if err != nil {
 		return "", err
@@ -97,11 +98,11 @@ func (s *Store) Open(ctx context.Context, id string) (string, error) {
 	// the decoder's window. Lowering MaxSize must not lock a conversation
 	// out of what it saved earlier.
 	if err := Extract(obj, tmp, Limits{}); err != nil {
-		removeAll(tmp)
+		_ = removeAll(tmp)
 		return "", fmt.Errorf("workspace: restore %s: %w", id, err)
 	}
 	if err := s.drop(id); err != nil {
-		removeAll(tmp)
+		_ = removeAll(tmp)
 		return "", err
 	}
 	if err := os.Rename(tmp, dir); err != nil {
@@ -136,13 +137,13 @@ func (s *Store) Save(ctx context.Context, id string) error {
 	if !validID.MatchString(id) {
 		return fmt.Errorf("workspace: bad conversation id %q", id)
 	}
-	max := s.maxSize()
+	limit := s.maxSize()
 	pr, pw := io.Pipe()
-	go func() { pw.CloseWithError(Pack(s.dir(id), pw, max)) }()
+	go func() { _ = pw.CloseWithError(Pack(s.dir(id), pw, limit)) }()
 	// Of unknown size, the upload is in parts of PartSize, each held in
 	// memory; without it minio-go plans for 5TB and holds 528MB a part.
 	info, err := s.Client.PutObject(ctx, s.Bucket, s.key(id), pr, -1, minio.PutObjectOptions{ContentType: "application/zstd", PartSize: 16 << 20})
-	pr.CloseWithError(err) // stop Pack if the upload failed first
+	_ = pr.CloseWithError(err) // stop Pack if the upload failed first
 	if err != nil {
 		return err
 	}
@@ -179,7 +180,7 @@ func (s *Store) Prune(maxAge time.Duration) error {
 		if !e.IsDir() {
 			if id, ok := strings.CutSuffix(name, ".etag"); ok {
 				if _, err := os.Stat(s.dir(id)); err != nil {
-					os.Remove(s.etag(id)) // its copy is gone
+					_ = os.Remove(s.etag(id)) // its copy is gone
 				}
 			}
 			continue
@@ -193,9 +194,9 @@ func (s *Store) Prune(maxAge time.Duration) error {
 		}
 		if time.Since(last.ModTime()) > maxAge {
 			if validID.MatchString(name) {
-				s.drop(name)
+				_ = s.drop(name) // the next prune tries again
 			} else {
-				removeAll(filepath.Join(s.Cache, name)) // a restore that did not finish
+				_ = removeAll(filepath.Join(s.Cache, name)) // a restore that did not finish
 			}
 		}
 	}
@@ -203,36 +204,42 @@ func (s *Store) Prune(maxAge time.Duration) error {
 }
 
 func (s *Store) drop(id string) error {
-	os.Remove(s.etag(id))
+	_ = os.Remove(s.etag(id)) // there is none unless the copy was saved
 	return removeAll(s.dir(id))
 }
 
-// removeAll is like os.RemoveAll, but also removes directories that a
+// removeAll is like [os.RemoveAll], but also removes directories that a
 // command made read-only, such as a Go module cache.
 func removeAll(dir string) error {
 	if os.RemoveAll(dir) == nil {
 		return nil
 	}
-	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && d.IsDir() {
-			os.Chmod(p, 0o755)
-		}
-		return nil
-	})
+	// Through an os.Root, so that a symlink put in place of a directory
+	// does not lead the chmod outside dir. The second RemoveAll reports
+	// what is still in the way.
+	if root, err := os.OpenRoot(dir); err == nil {
+		_ = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				_ = root.Chmod(p, 0o755)
+			}
+			return nil
+		})
+		_ = root.Close()
+	}
 	return os.RemoveAll(dir)
 }
 
 // Pack writes dir to w as tar.zst, the format of both a saved workspace
 // and a skill bundle. It leaves out caches (see skipped) and stops with
-// ErrTooLarge once file content exceeds max bytes. It does not follow
+// ErrTooLarge once file content exceeds limit bytes. It does not follow
 // symlinks: they are stored as links, and files are opened through an
-// os.Root, so nothing outside dir is read.
-func Pack(dir string, w io.Writer, max int64) error {
+// [os.Root], so nothing outside dir is read.
+func Pack(dir string, w io.Writer, limit int64) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	zw, err := zstd.NewWriter(w, zstd.WithEncoderLevel(zstd.SpeedDefault))
 	if err != nil {
 		return err
@@ -273,20 +280,20 @@ func Pack(dir string, w io.Writer, max int64) error {
 		if info.IsDir() {
 			h.Name += "/"
 		}
-		if err := tw.WriteHeader(h); err != nil {
+		if err = tw.WriteHeader(h); err != nil {
 			return err
 		}
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		if total += info.Size(); total > max {
+		if total += info.Size(); total > limit {
 			return ErrTooLarge
 		}
 		f, err := root.Open(rel)
 		if err != nil {
 			return err
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		_, err = io.CopyN(tw, f, info.Size())
 		return err
 	})
@@ -312,14 +319,14 @@ type Limits struct {
 const maxWindow = 128 << 20
 
 // Extract unpacks a tar.zst stream into dir, which must be empty, within
-// limits. Every write goes through an os.Root, so no entry, and no symlink
+// limits. Every write goes through an [os.Root], so no entry, and no symlink
 // created by an entry, can reach outside dir.
 func Extract(r io.Reader, dir string, limits Limits) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	zr, err := zstd.NewReader(r, zstd.WithDecoderMaxWindow(maxWindow), zstd.WithDecoderConcurrency(1))
 	if err != nil {
 		return err
@@ -342,7 +349,8 @@ func Extract(r io.Reader, dir string, limits Limits) error {
 		if err != nil {
 			return err
 		}
-		if entries++; limits.Entries > 0 && entries > limits.Entries {
+		entries++
+		if limits.Entries > 0 && entries > limits.Entries {
 			return fmt.Errorf("%w: more than %d entries", ErrTooLarge, limits.Entries)
 		}
 		if h.Typeflag == tar.TypeReg {
@@ -359,7 +367,7 @@ func Extract(r io.Reader, dir string, limits Limits) error {
 				return err
 			}
 		}
-		mode := fs.FileMode(h.Mode).Perm()
+		mode := fs.FileMode(h.Mode & 0o777)
 		switch h.Typeflag {
 		case tar.TypeDir:
 			if err := root.MkdirAll(name, 0o755); err != nil {
@@ -375,22 +383,24 @@ func Extract(r io.Reader, dir string, limits Limits) error {
 			if err != nil {
 				return err
 			}
-			_, err = io.Copy(f, tr)
+			_, err = io.CopyN(f, tr, h.Size) // counted in total above
 			if cerr := f.Close(); err == nil {
 				err = cerr
 			}
 			if err != nil {
 				return err
 			}
-			root.Chmod(name, mode)
-			root.Chtimes(name, h.ModTime, h.ModTime)
+			_ = root.Chmod(name, mode) // the content is what matters
+			_ = root.Chtimes(name, h.ModTime, h.ModTime)
+		default:
+			// Other entries (hard links, devices) are left out, as Pack does.
 		}
 	}
 	// Set directory modes and times last, since writing into them changed
 	// their times.
-	for i := len(dirs) - 1; i >= 0; i-- {
-		root.Chmod(dirs[i].name, dirs[i].mode|0o700)
-		root.Chtimes(dirs[i].name, dirs[i].t, dirs[i].t)
+	for _, dir := range slices.Backward(dirs) {
+		_ = root.Chmod(dir.name, dir.mode|0o700)
+		_ = root.Chtimes(dir.name, dir.t, dir.t)
 	}
 	return nil
 }

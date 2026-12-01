@@ -61,7 +61,7 @@ const operations = `{"operations": [
 // fakeServer stands in for the API. It lists operations and answers any
 // other call with the URI that was called. It keeps the headers of the last
 // call.
-func fakeServer(t *testing.T) (*httptest.Server, func() http.Header) {
+func fakeServer(t *testing.T) (hs *httptest.Server, lastHeader func() http.Header) {
 	t.Helper()
 	var mu sync.Mutex
 	var last http.Header
@@ -158,17 +158,16 @@ type event struct {
 	data string
 }
 
-func post(t *testing.T, url, key string, body any) (*http.Response, []event) {
+func post(t *testing.T, base, key string, body any) (resp *http.Response, events []event) {
 	t.Helper()
 	data, _ := json.Marshal(body)
-	req, _ := http.NewRequest(http.MethodPost, url+"/v1/turns", strings.NewReader(string(data)))
+	req, _ := http.NewRequest(http.MethodPost, base+"/v1/turns", strings.NewReader(string(data)))
 	req.Header.Set("Authorization", "Bearer "+key)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	var events []event
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(nil, 1<<20)
 	var e event
@@ -182,6 +181,7 @@ func post(t *testing.T, url, key string, body any) (*http.Response, []event) {
 		case line == "" && e != (event{}):
 			events = append(events, e)
 			e = event{}
+		default:
 		}
 	}
 	return resp, events
@@ -228,7 +228,7 @@ func TestTurn(t *testing.T) {
 		History:        []agent.Message{{Role: agent.RoleUser, Context: "staff: Lan", Content: "go"}},
 		Token:          "turn-token",
 	})
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
 	last := events[len(events)-1]
@@ -257,7 +257,7 @@ func TestTurn(t *testing.T) {
 	if strings.Join(outputs, "|") != strings.Join(want, "|") {
 		t.Fatalf("outputs\n%q\nwant\n%q", outputs, want)
 	}
-	if data, _ := os.ReadFile(filepath.Join(ws.root, "conv-1/note.txt")); string(data) != "hello\n" {
+	if data, _ := os.ReadFile(filepath.Join(ws.root, "conv-1", "note.txt")); string(data) != "hello\n" {
 		t.Fatalf("workspace file %q", data)
 	}
 	if len(ws.saved) != 1 {
@@ -270,7 +270,7 @@ func TestTurn(t *testing.T) {
 	if first := m.reqs[0].Messages[0].Content; first != "<context>\nstaff: Lan\n</context>\n\ngo" {
 		t.Fatalf("first message %q", first)
 	}
-	var types []string
+	types := make([]string, 0, len(events))
 	for _, e := range events {
 		types = append(types, e.name)
 	}
@@ -311,7 +311,7 @@ func TestSourceDown(t *testing.T) {
 		t.Skip("no bwrap")
 	}
 	server, _ := fakeServer(t)
-	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "upstream down\n<html>...</html>", http.StatusBadGateway)
 	}))
 	defer broken.Close()
@@ -382,8 +382,10 @@ func TestRequests(t *testing.T) {
 		"no instructions": {"k", TurnRequest{ConversationID: "c", History: good.History, Token: "t"}, 400},
 		"no history":      {"k", TurnRequest{ConversationID: "c", Instructions: "x", Token: "t"}, 400},
 		"no token":        {"k", TurnRequest{ConversationID: "c", Instructions: "x", History: good.History}, 400},
-		"ends with assistant": {"k", TurnRequest{ConversationID: "c", Instructions: "x", Token: "t",
-			History: []agent.Message{agent.User("q"), {Role: agent.RoleAssistant, Content: "a"}}}, 400},
+		"ends with assistant": {"k", TurnRequest{
+			ConversationID: "c", Instructions: "x", Token: "t",
+			History: []agent.Message{agent.User("q"), {Role: agent.RoleAssistant, Content: "a"}},
+		}, 400},
 		"no conversation":  {"k", TurnRequest{Instructions: "x", History: good.History, Token: "t"}, 400},
 		"bad conversation": {"k", TurnRequest{ConversationID: "a/b", Instructions: "x", History: good.History, Token: "t"}, 400},
 	} {
@@ -405,7 +407,7 @@ func TestRequests(t *testing.T) {
 	done := make(chan []event)
 	go func() { _, ev := post(t, hs.URL, "k", good); done <- ev }()
 	time.Sleep(300 * time.Millisecond)
-	if resp, _ := post(t, hs.URL, "k", good); resp.StatusCode != 409 {
+	if resp, _ := post(t, hs.URL, "k", good); resp.StatusCode != http.StatusConflict {
 		t.Errorf("concurrent turn: %d", resp.StatusCode)
 	}
 	close(m.wait)
@@ -469,7 +471,7 @@ func TestModelPerTurn(t *testing.T) {
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
 	turn := TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}}
-	if resp, _ := post(t, hs.URL, "", turn); resp.StatusCode != 400 {
+	if resp, _ := post(t, hs.URL, "", turn); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("no model, no default: %d", resp.StatusCode)
 	}
 	turn.Model, turn.ModelKey = "console-agent", "sk-bf-staff"
@@ -478,10 +480,11 @@ func TestModelPerTurn(t *testing.T) {
 	}
 }
 
-func control(t *testing.T, url, conversation, action string, body ControlRequest) int {
+// control sends a control to the turn in conversation "c".
+func control(t *testing.T, base, action string, body ControlRequest) int {
 	t.Helper()
 	data, _ := json.Marshal(body)
-	req, _ := http.NewRequest(http.MethodPost, url+"/v1/turns/"+conversation+"/"+action, strings.NewReader(string(data)))
+	req, _ := http.NewRequest(http.MethodPost, base+"/v1/turns/c/"+action, strings.NewReader(string(data)))
 	req.Header.Set("Authorization", "Bearer k")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -496,6 +499,7 @@ func control(t *testing.T, url, conversation, action string, body ControlRequest
 // turn gets a 404.
 func TestControls(t *testing.T) {
 	turn := func(t *testing.T, hs *httptest.Server, steps func(), conv string) TurnResult {
+		t.Helper()
 		done := make(chan []event)
 		go func() {
 			_, events := post(t, hs.URL, "k", TurnRequest{ConversationID: conv, TurnID: "t1", Instructions: "x", History: []agent.Message{agent.User("go")}, Token: "t"})
@@ -513,13 +517,13 @@ func TestControls(t *testing.T) {
 		m := &script{steps: []string{"$ sleep 1.5; echo slept", "$ echo two", "never"}}
 		hs, _ := setup(t, m)
 		res := turn(t, hs, func() {
-			if code := control(t, hs.URL, "c", "pause", ControlRequest{TurnID: "other"}); code != http.StatusNotFound {
+			if code := control(t, hs.URL, "pause", ControlRequest{TurnID: "other"}); code != http.StatusNotFound {
 				t.Errorf("pause of another turn: %d", code)
 			}
-			if code := control(t, hs.URL, "c", "steer", ControlRequest{TurnID: "t1", Content: "only shipped"}); code != http.StatusNoContent {
+			if code := control(t, hs.URL, "steer", ControlRequest{TurnID: "t1", Content: "only shipped"}); code != http.StatusNoContent {
 				t.Errorf("steer: %d", code)
 			}
-			if code := control(t, hs.URL, "c", "pause", ControlRequest{TurnID: "t1"}); code != http.StatusNoContent {
+			if code := control(t, hs.URL, "pause", ControlRequest{TurnID: "t1"}); code != http.StatusNoContent {
 				t.Errorf("pause: %d", code)
 			}
 		}, "c")
@@ -537,7 +541,7 @@ func TestControls(t *testing.T) {
 		hs, _ := setup(t, m)
 		start := time.Now()
 		res := turn(t, hs, func() {
-			if code := control(t, hs.URL, "c", "stop", ControlRequest{TurnID: "t1"}); code != http.StatusNoContent {
+			if code := control(t, hs.URL, "stop", ControlRequest{TurnID: "t1"}); code != http.StatusNoContent {
 				t.Errorf("stop: %d", code)
 			}
 		}, "c")
@@ -545,7 +549,7 @@ func TestControls(t *testing.T) {
 			time.Since(start) > 10*time.Second {
 			t.Fatalf("result %+v after %s", res, time.Since(start))
 		}
-		if code := control(t, hs.URL, "c", "stop", ControlRequest{TurnID: "t1"}); code != http.StatusNotFound {
+		if code := control(t, hs.URL, "stop", ControlRequest{TurnID: "t1"}); code != http.StatusNotFound {
 			t.Fatalf("stop after the turn ended: %d", code)
 		}
 	})
