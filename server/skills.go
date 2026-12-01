@@ -104,8 +104,6 @@ func (s *Server) addSkill(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, skills.ErrTooLarge), errors.As(err, new(*http.MaxBytesError)):
 		refuse(w, api.CodeTooLarge, err.Error())
-	case errors.Is(err, skills.ErrFull):
-		refuse(w, api.CodeCacheFull, err.Error())
 	case err != nil:
 		refuse(w, api.CodeBadRequest, err.Error())
 	default:

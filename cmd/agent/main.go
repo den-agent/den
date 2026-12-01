@@ -141,10 +141,13 @@ func run(log *slog.Logger) error {
 		MaxUnpacked: skillUnpacked,
 		MaxEntries:  skillEntries,
 		MaxTotal:    skillCache,
-		InUse:       deadline, // the longest a turn may have a skill mounted
+		Log:         log,
 	}
 	if err = skillStore.CheckLimits(); err != nil {
 		return fmt.Errorf("SKILLS_MAX_UNPACKED_BYTES, SKILLS_CACHE_MAX_BYTES: %w", err)
+	}
+	if err = skillStore.Sweep(); err != nil {
+		return fmt.Errorf("SKILLS_CACHE: %w", err)
 	}
 
 	// A turn can name its model and gateway key. MODEL and MODEL_API_KEY
@@ -181,9 +184,6 @@ func run(log *slog.Logger) error {
 		for range time.Tick(time.Hour) {
 			if perr := store.Prune(24 * time.Hour); perr != nil {
 				log.WarnContext(ctx, "agent", "prune", perr)
-			}
-			if perr := skillStore.Prune(24 * time.Hour); perr != nil {
-				log.WarnContext(ctx, "agent", "prune_skills", perr)
 			}
 		}
 	}()

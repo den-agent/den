@@ -307,10 +307,12 @@ the instructions.
   missing hashes and why; the caller uploads each bundle (a tar.zst, as
   the body of `POST /invocations`, in the conversation's session) and
   sends the turn again, and the client does both. Either way den checks
-  the hash and the `SKILL.md`, and keeps the bundle until no turn has used
-  it for a day, or until the cache is full and it is the one used longest
-  ago. A skill a turn may still have mounted is never removed; a bundle
-  that finds the cache full of those is refused instead. den holds no key to the caller's storage: a URL reads one
+  the hash and the `SKILL.md`, and keeps the bundle until the cache is
+  full and it is the one used longest ago. Nothing else removes it: the
+  cap alone bounds the disk. A running turn can lose a skill it has
+  mounted only when the skills in use at once take more than the cap,
+  which no deployment comes near, so den does not track which are in
+  use. den holds no key to the caller's storage: a URL reads one
   bundle, for as long as its signature lasts.
 - **Which to use depends on how long a runtime lives.** A runtime that
   lives for days, such as a pod, rarely lacks a skill, so its caller can

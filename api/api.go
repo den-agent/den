@@ -128,7 +128,6 @@ const (
 	CodeNoTurn        = "no_turn"        // the turn a control or call result names is not running, or is ending
 	CodeNoCall        = "no_call"        // the call is not waiting: it timed out, or already has a result
 	CodeTooLarge      = "too_large"      // a bundle over the runtime's limit
-	CodeCacheFull     = "cache_full"     // no room for a bundle: the skills in the cache are in use
 )
 
 // TurnResult is the data of a turn's last event, "result".

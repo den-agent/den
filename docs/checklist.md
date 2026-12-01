@@ -75,8 +75,8 @@ installed npm and PyPI packages through package-proxy. By part:
 - skills (2026-11-30, uploads and URLs 2026-12-01): the store (bundles
   fetched from the turn's URL at an allowed origin with no redirects, or
   uploaded by the caller to `/invocations`, hash and
-  `SKILL.md` checked, kept per digest, pruned, and capped in total with
-  the least recently used removed and skills in use spared, size and
+  `SKILL.md` checked, kept per digest, leftovers swept at startup, and capped in total with
+  the least recently used removed, size and
   unpacking capped), a turn naming one the runtime lacks and could not fetch refused
   as `missing_skills` with why, and the client's upload and retry, a
   skill whose `SKILL.md` names another left out and reported, the frontmatter checks, the mount at `/skills`, the

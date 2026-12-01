@@ -253,29 +253,19 @@ func TestFetch(t *testing.T) {
 }
 
 // A bundle that takes the cache over MaxTotal removes the ones used
-// longest ago, but not one used within InUse; if that is not enough, the
-// new one is not kept.
+// longest ago, never itself.
 func TestCacheLimit(t *testing.T) {
-	s := &Store{Cache: t.TempDir(), MaxTotal: 10 << 10, InUse: time.Hour}
+	s := &Store{Cache: t.TempDir(), MaxTotal: 10 << 10}
 	bundle := func(n string) api.Skill {
 		return put(t, s, write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "data": strings.Repeat(n, 4000)}))
 	}
-	dir := func(r api.Skill) string { return filepath.Join(s.Cache, strings.TrimPrefix(r.Digest, "sha256:")) }
 	a, b := bundle("a"), bundle("b")
-	long := time.Now().Add(-2 * time.Hour)
-	os.Chtimes(dir(a), long, long)
-	os.Chtimes(dir(b), long, long.Add(time.Minute))
+	if _, err := s.Open(a); err != nil { // a is now used after b
+		t.Fatal(err)
+	}
 	c := bundle("c")
-	if s.Has(a.Digest) || !s.Has(b.Digest) || !s.Has(c.Digest) {
+	if !s.Has(a.Digest) || s.Has(b.Digest) || !s.Has(c.Digest) {
 		t.Fatalf("after c: a %v, b %v, c %v", s.Has(a.Digest), s.Has(b.Digest), s.Has(c.Digest))
-	}
-	// b and c were just used, so d has no room.
-	ref, data := pack(t, write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "data": strings.Repeat("d", 4000)}))
-	if err := s.Put(ref.Digest, bytes.NewReader(data)); !errors.Is(err, ErrFull) || s.Has(ref.Digest) {
-		t.Fatalf("d: %v", err)
-	}
-	if !s.Has(b.Digest) || !s.Has(c.Digest) {
-		t.Fatal("a skill in use was removed")
 	}
 	if err := (&Store{MaxTotal: 1 << 30}).CheckLimits(); err == nil {
 		t.Fatal("a 1GB bundle passed in a 1GB cache")
@@ -285,29 +275,24 @@ func TestCacheLimit(t *testing.T) {
 	}
 }
 
-// Prune removes what no turn opened for maxAge, and what an upload left.
-func TestPrune(t *testing.T) {
+// Sweep removes what unfinished uploads and removals left, and keeps the
+// bundles.
+func TestSweep(t *testing.T) {
 	s := &Store{Cache: t.TempDir()}
-	old := put(t, s, write(t, t.TempDir(), map[string]string{"SKILL.md": docx}))
-	used := put(t, s, write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "v2": "x"}))
-	long := time.Now().Add(-48 * time.Hour)
-	leftover := filepath.Join(s.Cache, strings.Repeat("c", 64)+".unpack-1")
-	os.Mkdir(leftover, 0o555) // read-only, as a bundle's directory may be
-	for _, p := range []string{filepath.Join(s.Cache, strings.TrimPrefix(old.Digest, "sha256:")), filepath.Join(s.Cache, strings.TrimPrefix(used.Digest, "sha256:")), leftover} {
-		os.Chtimes(p, long, long)
-	}
-	if _, err := s.Open(used); err != nil { // touches it
-		t.Fatal(err)
-	}
-	if err := s.Prune(24 * time.Hour); err != nil {
+	kept := put(t, s, write(t, t.TempDir(), map[string]string{"SKILL.md": docx}))
+	unpack := filepath.Join(s.Cache, strings.Repeat("c", 64)+".unpack-1")
+	os.Mkdir(unpack, 0o555) // read-only, as a bundle's directory may be
+	os.WriteFile(filepath.Join(s.Cache, "bundle.put-1"), []byte("x"), 0o644)
+	os.Mkdir(filepath.Join(s.Cache, strings.Repeat("d", 64)+".prune-1"), 0o755)
+	if err := s.Sweep(); err != nil {
 		t.Fatal(err)
 	}
 	entries, _ := os.ReadDir(s.Cache)
-	if len(entries) != 1 || entries[0].Name() != strings.TrimPrefix(used.Digest, "sha256:") {
+	if len(entries) != 1 || entries[0].Name() != strings.TrimPrefix(kept.Digest, "sha256:") {
 		t.Fatalf("left %v", entries)
 	}
-	if _, err := s.Open(old); !errors.Is(err, ErrMissing) {
-		t.Fatalf("pruned: %v", err)
+	if _, err := s.Open(kept); err != nil {
+		t.Fatal(err)
 	}
 }
 

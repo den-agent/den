@@ -9,6 +9,7 @@ package skills
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -83,14 +85,15 @@ type Store struct {
 	MaxUnpacked int64
 	MaxEntries  int
 	// MaxTotal is how much the unpacked bundles may take together (0
-	// means 2GB). When a new one takes them over it, the ones no turn has
-	// used for longest are removed, but never one used within InUse (0
-	// means 30 minutes, which should be the longest turn), since a turn may
-	// have it mounted. If that is not enough, the new one is not kept, and
-	// Put and Fetch fail with ErrFull. The disk under Cache needs room
+	// means 2GB). When a new one takes them over it, the ones used longest
+	// ago are removed, never the new one. A running turn that has one of
+	// those mounted loses it, which can happen only when the skills in use
+	// at once take more than MaxTotal. The disk under Cache needs room
 	// beyond MaxTotal for one bundle as sent and one as it is unpacked.
 	MaxTotal int64
-	InUse    time.Duration
+	// Log receives a line for each bundle removed to make room, the sign
+	// that the skills in use outgrow MaxTotal. nil means slog.Default().
+	Log *slog.Logger
 
 	mu    sync.Mutex       // between the use of a cached skill (Has, Open) and its removal
 	sizes map[string]int64 // the unpacked size of each cached bundle, once measured; under mu
@@ -102,10 +105,6 @@ var ErrMissing = errors.New("the bundle is not on this runtime")
 
 // ErrTooLarge means a bundle is over the store's MaxSize.
 var ErrTooLarge = errors.New("the bundle is too large")
-
-// ErrFull means the cache has no room for a bundle, because the skills
-// that fill it are in use.
-var ErrFull = errors.New("the skill cache is full of skills in use")
 
 // CheckLimits reports limits that cannot work together: the largest
 // bundle must fit in the cache beside another one.
@@ -123,6 +122,7 @@ var client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) er
 
 var (
 	digestForm = regexp.MustCompile(`^sha256:([0-9a-f]{64})$`)
+	digestHex  = regexp.MustCompile(`^[0-9a-f]{64}$`) // a cached bundle's directory
 	nameForm   = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 )
 
@@ -164,8 +164,9 @@ func checkRef(r api.Skill) string {
 // MaxBundle is the largest bundle Put takes.
 func (s *Store) MaxBundle() int64 { return or(s.MaxSize, 256<<20) }
 
-// Has reports whether the store has the bundle of a digest. It marks the
-// bundle as in use, so it is not removed while the turn that asked runs.
+// Has reports whether the store has the bundle of a digest. It counts as a
+// use, so the bundle is not the next one removed before the turn that
+// asked opens it.
 func (s *Store) Has(digest string) bool {
 	m := digestForm.FindStringSubmatch(digest)
 	if len(m) != 2 {
@@ -323,11 +324,9 @@ func (s *Store) keep(want string, body io.Reader) (string, error) {
 	return sum, s.fit(sum, size)
 }
 
-// fit removes the bundles no turn has used for longest until the cache is
-// within MaxTotal, sparing those used within InUse. If that is not
-// enough, it removes the bundle just kept, sum, of the given size, and
-// returns ErrFull. A bundle never changes, so each one's size is measured
-// once.
+// fit removes the bundles used longest ago until the cache is within
+// MaxTotal, sparing the one just kept, sum, of the given size. A bundle
+// never changes, so each one's size is measured once.
 func (s *Store) fit(sum string, size int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -347,7 +346,7 @@ func (s *Store) fit(sum string, size int64) error {
 	var copies []copyInfo
 	var total int64
 	for _, e := range entries {
-		if len(e.Name()) != 64 || !e.IsDir() {
+		if !digestHex.MatchString(e.Name()) || !e.IsDir() {
 			continue
 		}
 		p := filepath.Join(s.Cache, e.Name())
@@ -365,14 +364,14 @@ func (s *Store) fit(sum string, size int64) error {
 		copies = append(copies, copyInfo{e.Name(), size, info.ModTime()})
 		total += size
 	}
-	limit, inUse := or(s.MaxTotal, 2<<30), or(s.InUse, 30*time.Minute)
+	limit := or(s.MaxTotal, 2<<30)
 	slices.SortFunc(copies, func(a, b copyInfo) int { return a.used.Compare(b.used) })
 	var errs []error
 	for _, c := range copies {
 		if total <= limit {
 			break
 		}
-		if c.name == sum || time.Since(c.used) <= inUse {
+		if c.name == sum {
 			continue
 		}
 		if err := s.remove(c.name); err != nil {
@@ -380,9 +379,7 @@ func (s *Store) fit(sum string, size int64) error {
 			continue
 		}
 		total -= c.size
-	}
-	if total > limit {
-		errs = append(errs, s.remove(sum), fmt.Errorf("%w: %dMB of %dMB were used in the last %s", ErrFull, total>>20, limit>>20, inUse))
+		cmp.Or(s.Log, slog.Default()).Info("skill evicted", "digest", "sha256:"+c.name, "bytes", c.size, "cache_bytes", total, "max_bytes", limit, "for", "sha256:"+sum)
 	}
 	return errors.Join(errs...)
 }
@@ -427,13 +424,10 @@ func touch(dir string) error {
 	return os.Chtimes(dir, now, now)
 }
 
-// Prune removes the skills that no turn has opened for maxAge, and what
-// fetches and uploads that did not finish left behind. maxAge must be
-// longer than a turn. A turn that names a removed skill gets it again from
-// its URL, or is refused until the caller uploads it again.
-func (s *Store) Prune(maxAge time.Duration) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// Sweep removes what fetches, uploads and removals that did not finish
+// left behind, such as when the runtime was killed. It is for startup,
+// before any runs.
+func (s *Store) Sweep() error {
 	entries, err := os.ReadDir(s.Cache)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -443,15 +437,8 @@ func (s *Store) Prune(maxAge time.Duration) error {
 	}
 	var errs []error
 	for _, e := range entries {
-		p := filepath.Join(s.Cache, e.Name())
-		info, err := os.Lstat(p)
-		if err != nil || time.Since(info.ModTime()) <= maxAge {
-			continue
-		}
-		if len(e.Name()) == 64 {
-			errs = append(errs, s.remove(e.Name()))
-		} else {
-			errs = append(errs, workspace.RemoveAll(p))
+		if !digestHex.MatchString(e.Name()) {
+			errs = append(errs, workspace.RemoveAll(filepath.Join(s.Cache, e.Name())))
 		}
 	}
 	return errors.Join(errs...)
