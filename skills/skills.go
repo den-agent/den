@@ -56,6 +56,19 @@ func (s Skill) Requires() []string {
 	return strings.Fields(s.Metadata["den-requires"])
 }
 
+// When returns what the catalog in the system prompt shows for the skill:
+// metadata.when, a short sentence on when to use it, or, for a skill
+// without one, its description, on one line.
+func (s Skill) When() string {
+	if w := strings.TrimSpace(s.Metadata["when"]); w != "" {
+		return strings.Join(strings.Fields(w), " ")
+	}
+	return strings.Join(strings.Fields(s.Description), " ")
+}
+
+// MaxWhen is the most characters metadata.when may have.
+const MaxWhen = 200
+
 // Store fetches bundles from the URLs that refs give and keeps them
 // unpacked in Cache, one directory per digest. It is safe for two turns to
 // open the same skill at the same time.
@@ -349,6 +362,8 @@ func Read(dir string) (Skill, error) {
 		return Skill{}, errors.New("SKILL.md: description is over 1024 characters")
 	case utf8.RuneCountInString(v.Compatibility) > 500:
 		return Skill{}, errors.New("SKILL.md: compatibility is over 500 characters")
+	case utf8.RuneCountInString(strings.TrimSpace(v.Metadata["when"])) > MaxWhen:
+		return Skill{}, fmt.Errorf("SKILL.md: metadata.when is over %d characters", MaxWhen)
 	}
 	return Skill{Name: v.Name, Description: v.Description, Metadata: v.Metadata, Dir: dir}, nil
 }

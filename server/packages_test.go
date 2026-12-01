@@ -30,7 +30,7 @@ func TestPackages(t *testing.T) {
 		t.Fatal(err)
 	}
 	var outs []string
-	res := srv.run(t.Context(), srv.cfg.Log, TurnRequest{ConversationID: "p", Instructions: "x", History: []agent.Message{agent.User("go")}}, nil, func(e agent.Event) {
+	res := srv.run(t.Context(), srv.cfg.Log, TurnRequest{ConversationID: "p", Instructions: "x", History: []agent.Message{agent.User("go")}}, nil, nil, func(e agent.Event) {
 		if e.Type == agent.EventToolResult {
 			outs = append(outs, e.Output)
 			t.Log(e.Output)

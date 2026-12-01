@@ -88,67 +88,45 @@ func (s *Server) missing(cmds []string) string {
 	return ""
 }
 
-// skillMounts mounts each skill at SkillDir/<name>, and index, if it is
-// not "", at SkillDir/INDEX.md. INDEX is upper case, so no skill's name
-// can take its place.
-func skillMounts(list []skills.Skill, index string) []sandbox.Mount {
-	out := make([]sandbox.Mount, 0, len(list)+1)
+// skillMounts mounts each skill at SkillDir/<name>.
+func skillMounts(list []skills.Skill) []sandbox.Mount {
+	out := make([]sandbox.Mount, 0, len(list))
 	for _, sk := range list {
 		out = append(out, sandbox.Mount{Host: sk.Dir, Path: SkillDir + "/" + sk.Name})
-	}
-	if index != "" {
-		out = append(out, sandbox.Mount{Host: index, Path: SkillDir + "/" + skillIndex})
 	}
 	return out
 }
 
-// skillIndex is the file that describes the skills past the catalog's
-// budget.
-const skillIndex = "INDEX.md"
-
-// catalog returns the catalog's line of each skill, "name: description",
-// split into the lines that fit in budget bytes, in the turn's order, and
-// the lines of the skills after that. A description is never cut, since
-// it is all the model has to choose a skill by.
-func catalog(list []skills.Skill, budget int) (lines, rest []string) {
-	used := 0
+// catalog returns the catalog's line of each skill, "name: when", in the
+// turn's order, and how many bytes they take in the system prompt.
+func catalog(list []skills.Skill) (lines []string, size int) {
 	for _, sk := range list {
-		line := fmt.Sprintf("%s: %s", sk.Name, strings.Join(strings.Fields(sk.Description), " "))
-		if len(rest) > 0 || used+len(line)+2 > budget {
-			rest = append(rest, line)
-			continue
-		}
-		used += len(line) + 3
+		line := sk.Name + ": " + sk.When()
 		lines = append(lines, line)
+		size += len("- " + line + "\n")
 	}
-	return lines, rest
+	return lines, size
 }
 
-// indexFile returns the content of SkillDir/INDEX.md: the lines of the
-// skills past the catalog's budget, or "" if there are none.
-func indexFile(list []skills.Skill, budget int) string {
-	_, rest := catalog(list, budget)
-	if len(rest) == 0 {
-		return ""
+// overBudget returns why the turn's skills do not fit in the catalog's
+// budget, or "" if they do. Every skill a turn names is described in the
+// system prompt or the turn is refused: a skill listed without its line is
+// one a model does not look for (experiment 0012).
+func overBudget(list []skills.Skill, budget int) string {
+	if _, size := catalog(list); size > budget {
+		return fmt.Sprintf("the skills' catalog is %.1fKB, over this runtime's %.1fKB: send fewer skills, or give them a shorter metadata.when", float64(size)/1024, float64(budget)/1024)
 	}
-	return "- " + strings.Join(rest, "\n- ") + "\n"
+	return ""
 }
 
 // skillsSection returns the system prompt's section about the turn's
-// skills, which comes after the tools. It depends only on the skills, so it
-// is the same on every turn that sends the same list.
-//
-// The descriptions fill at most budget bytes, in the turn's order; the
-// skills after that are listed by name, with their descriptions in
-// SkillDir/INDEX.md (see indexFile).
-func skillsSection(list []skills.Skill, budget int) string {
+// skills, which comes after the tools: one line per skill, its name and
+// when to use it. It depends only on the skills, so it is the same on
+// every turn that sends the same list.
+func skillsSection(list []skills.Skill) string {
 	if len(list) == 0 {
 		return ""
 	}
-	lines, rest := catalog(list, budget)
-	names := make([]string, len(rest))
-	for i, line := range rest {
-		names[i], _, _ = strings.Cut(line, ":")
-	}
-	return render("skills.tmpl", map[string]any{"Dir": SkillDir, "Index": SkillDir + "/" + skillIndex, "Lines": lines, "Rest": strings.Join(names, ", ")})
+	lines, _ := catalog(list)
+	return render("skills.tmpl", map[string]any{"Dir": SkillDir, "Lines": lines})
 }

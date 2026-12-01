@@ -637,50 +637,43 @@ func TestSkills(t *testing.T) {
 	}
 }
 
-// The skills past the catalog's budget are described in /skills/INDEX.md,
-// which the sandbox can read.
-func TestSkillIndex(t *testing.T) {
-	if _, err := exec.LookPath("bwrap"); err != nil {
-		t.Skip("no bwrap")
+// The catalog shows a skill's metadata.when, or its description. A
+// turn whose catalog does not fit in the budget is refused before the
+// stream starts.
+func TestSkillCatalogBudget(t *testing.T) {
+	list := []skills.Skill{
+		{Name: "a", Description: "Does a.", Metadata: map[string]string{"when": "Use when\n  asked for a."}},
+		{Name: "b", Description: "B is\n  long."},
 	}
+	got := skillsSection(list)
+	if !strings.HasSuffix(got, "follow the instructions.\n\n- a: Use when asked for a.\n- b: B is long.\n</skills>") {
+		t.Fatalf("section:\n%s", got)
+	}
+	_, size := catalog(list)
+	if size != len("- a: Use when asked for a.\n- b: B is long.\n") || overBudget(list, size) != "" {
+		t.Fatalf("size %d", size)
+	}
+	if p := overBudget(list, size-1); !strings.Contains(p, "over this runtime's") {
+		t.Fatalf("over budget: %q", p)
+	}
+}
+
+// A turn whose skills' catalog is over the budget gets a 400, with no
+// stream.
+func TestSkillsOverBudget(t *testing.T) {
 	bundles := t.TempDir()
 	bucket := httptest.NewServer(http.FileServer(http.Dir(bundles)))
 	defer bucket.Close()
-	report := skillRef(t, bundles, bucket.URL, "report", "---\nname: report\ndescription: >\n  Monthly reports.\n  Use for reports.\n---\n", map[string]string{})
-	m := &script{steps: []string{"$ cat /skills/INDEX.md && ls /skills", "ok"}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Origins: []string{bucket.URL}, Cache: t.TempDir()}, MaxCatalogBytes: 10})
+	report := skillRef(t, bundles, bucket.URL, "report", "---\nname: report\ndescription: Monthly reports, for whenever someone asks for one.\n---\n", map[string]string{})
+	srv, err := New(Config{Model: &script{}, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Origins: []string{bucket.URL}, Cache: t.TempDir()}, MaxCatalogBytes: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
-	_, events := post(t, hs.URL, "", TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Skills: []skills.Ref{report}})
-	var res TurnResult
-	json.Unmarshal([]byte(events[len(events)-1].data), &res)
-	if len(res.Messages) < 2 || res.Messages[1].Content != "- report: Monthly reports. Use for reports.\nINDEX.md\nreport\n[exit code 0]" {
-		t.Fatalf("result %+v", res)
-	}
-}
-
-// Past the byte budget, skills are listed by name, in the turn's order,
-// with their descriptions in INDEX.md, and no description is cut.
-func TestSkillCatalogBudget(t *testing.T) {
-	list := []skills.Skill{{Name: "a", Description: "A."}, {Name: "b", Description: "B is\n  long."}, {Name: "c", Description: "C."}}
-	got := skillsSection(list, len("- a: A.")+5)
-	if !strings.Contains(got, "\n- a: A.\n- described in /skills/INDEX.md: b, c\n</skills>") {
-		t.Fatalf("section:\n%s", got)
-	}
-	if !strings.Contains(got, "follow the instructions. Not every skill is described here: the last line lists the others by name, and /skills/INDEX.md describes them. Before a task that no description here fits, even one you could do without a skill, read /skills/INDEX.md: one of them may fit it.\n") {
-		t.Fatalf("section:\n%s", got)
-	}
-	if strings.Contains(skillsSection(list[:1], 8<<10), "INDEX") {
-		t.Fatal("INDEX.md named with every skill described")
-	}
-	if got := indexFile(list, len("- a: A.")+5); got != "- b: B is long.\n- c: C.\n" {
-		t.Fatalf("index %q", got)
-	}
-	if got := indexFile(list, 8<<10); got != "" {
-		t.Fatalf("index with every skill described: %q", got)
+	resp, events := post(t, hs.URL, "", TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Skills: []skills.Ref{report}})
+	if resp.StatusCode != http.StatusBadRequest || len(events) != 0 {
+		t.Fatalf("status %d, %d events", resp.StatusCode, len(events))
 	}
 }
 

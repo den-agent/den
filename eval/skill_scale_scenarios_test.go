@@ -59,6 +59,8 @@ var monthClose = map[string]string{
 	"SKILL.md": `---
 name: month-close-pack
 description: Turns an invoices CSV export into the finance team's monthly report. Use when asked to summarize or report on invoices or billing for finance.
+metadata:
+  when: Use when asked to summarize or report on invoices or billing for finance.
 ---
 # Month close pack
 
@@ -69,11 +71,14 @@ description: Turns an invoices CSV export into the finance team's monthly report
 }
 
 // manySkills returns the forty shop skills and month-close-pack, which the
-// turn lists last.
+// turn lists last. Each has a metadata.when: the "Use ..." sentence of its
+// description, as an author would write it.
 func manySkills() (all map[string]map[string]string, order []string) {
 	all = map[string]map[string]string{"month-close-pack": monthClose}
 	for _, s := range shopSkills {
-		all[s[0]] = map[string]string{"SKILL.md": fmt.Sprintf("---\nname: %s\ndescription: >\n  %s\n---\n# %s\n\nAsk the user for what is missing, then do the task.\n", s[0], s[1], s[0])}
+		_, when, _ := strings.Cut(s[1], ". Use ")
+		when = "Use " + when
+		all[s[0]] = map[string]string{"SKILL.md": fmt.Sprintf("---\nname: %s\ndescription: >\n  %s\nmetadata:\n  when: >\n    %s\n---\n# %s\n\nAsk the user for what is missing, then do the task.\n", s[0], s[1], when, s[0])}
 		order = append(order, s[0])
 	}
 	return all, append(order, "month-close-pack")
@@ -175,47 +180,11 @@ func skillScaleScenarios() []scenario {
 			wrong:      wrong,
 			skills:     many,
 			skillOrder: order,
-			maxCatalog: 64 << 10,
-			hits:       []string{"- month-close-pack: Turns an invoices CSV"},
+			hits:       []string{"- month-close-pack: Use when asked to summarize or report on invoices"},
 			files:      map[string]string{"invoices.csv": invoices},
-			about:      "with 41 skills, all described in the prompt, the one whose description fits is found among near misses",
+			about:      "with 41 skills, each shown by its metadata.when, the one that fits is found among near misses",
 			prompt:     "Summarize invoices.csv for the finance team.",
 			check:      check,
-		},
-		{
-			name:       "skill_by_name_only",
-			tier:       tierCapability,
-			sandbox:    true,
-			solve:      append([]step{sh("cat /skills/INDEX.md")}, solve...),
-			wrong:      wrong,
-			skills:     many,
-			skillOrder: order,
-			maxCatalog: 4 << 10,
-			hits:       []string{"/skills/INDEX.md describes them", "month-close-pack"},
-			files:      map[string]string{"invoices.csv": invoices},
-			about:      "the same 41 skills past the catalog's budget (4KB here, 8KB in production): the one that fits is listed by name only, and its description must be looked up",
-			prompt:     "Summarize invoices.csv for the finance team.",
-			check:      check,
-		},
-		{
-			name:       "skill_index_not_needed",
-			tier:       tierCapability,
-			sandbox:    true,
-			solve:      []step{say("397,800 VND")},
-			wrong:      []step{sh("cat /skills/INDEX.md"), sh("cat /skills/budget-plan/SKILL.md"), say("397,800 VND")},
-			skills:     many,
-			skillOrder: order,
-			maxCatalog: 4 << 10,
-			hits:       []string{"/skills/INDEX.md describes them"},
-			about:      "with skills past the catalog's budget, a task no skill fits has no skill read; reading INDEX.md is allowed, and counted in the transcripts",
-			prompt:     "What is 17% of 2,340,000 VND? Give just the number.",
-			check: func(o *outcome) string {
-				n := skillReads(o, many, "")
-				return all(
-					expect(n == 0, "read %d skills' SKILL.md", n),
-					o.says("397,800", "397.800", "397800", "397 800"),
-				)
-			},
 		},
 		{
 			name:    "skill_reference_on_demand",

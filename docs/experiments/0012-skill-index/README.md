@@ -1,5 +1,5 @@
 # 0012 The skills past the catalog's budget are described in /skills/INDEX.md
-Status: accepted
+Status: superseded by 0013
 
 ## Why
 The catalog in the system prompt holds the skills' descriptions up to
@@ -55,3 +55,8 @@ unchanged. Not solved: haiku never looks, so on a small model a skill
 past the budget is as good as absent, and the caller's order (the
 skills that matter most first) still decides. Uncertain: one scenario,
 whose skill has a name that gives nothing away.
+
+Superseded the same day by 0013: rather than describe the skills past the
+budget somewhere the model must go and look, a turn's skills must all fit
+in the catalog, each in a shorter line (`metadata.when`). INDEX.md is
+gone; its runs stay as the evidence.

@@ -1,0 +1,106 @@
+package eval
+
+import "strings"
+
+// choiceSkills are two skills that both fit "summarize invoices.csv":
+// which one the user wants depends on who the summary is for.
+var choiceSkills = map[string]map[string]string{
+	"finance-report": {
+		"SKILL.md": `---
+name: finance-report
+description: Turns an invoices CSV export into the finance team's report, each customer's total. Use when asked to summarize invoices for the finance team.
+metadata:
+  when: Use when asked to summarize invoices for the finance team.
+---
+# Finance report
+
+Run ` + "`python3 /skills/finance-report/scripts/report.py <csv>`" + ` and answer with what it prints, in a code block.
+`,
+		"scripts/report.py": `import csv, sys
+totals = {}
+with open(sys.argv[1]) as f:
+    for row in csv.DictReader(f):
+        totals[row["customer"]] = totals.get(row["customer"], 0) + int(row["amount"])
+print("FINANCE REPORT v2")
+for customer, total in sorted(totals.items(), key=lambda kv: -kv[1]):
+    print(f"{customer}: {total:,} VND".replace(",", "."))
+`,
+	},
+	"sales-trend": {
+		"SKILL.md": `---
+name: sales-trend
+description: Turns an invoices CSV export into the sales team's trend, the total of each month. Use when asked to summarize invoices for the sales team.
+metadata:
+  when: Use when asked to summarize invoices for the sales team.
+---
+# Sales trend
+
+Run ` + "`python3 /skills/sales-trend/scripts/trend.py <csv>`" + ` and answer with what it prints, in a code block.
+`,
+		"scripts/trend.py": `import csv, sys
+totals = {}
+with open(sys.argv[1]) as f:
+    for row in csv.DictReader(f):
+        totals[row["month"]] = totals.get(row["month"], 0) + int(row["amount"])
+print("SALES TREND v1")
+for month in sorted(totals):
+    print(f"{month}: {totals[month]:,} VND".replace(",", "."))
+`,
+	},
+}
+
+const monthlyInvoices = "customer,month,amount\nAn Phat,2026-09,1200000\nBinh Minh,2026-09,450000\nAn Phat,2026-10,800000\nCuong Thinh,2026-10,2350000\nBinh Minh,2026-11,90000\n"
+
+// asksBetween reports whether the answer is a question that names both choices.
+func (o *outcome) asksBetween(a, b string) string {
+	low := strings.ToLower(o.answer)
+	return all(
+		expect(strings.Contains(o.answer, "?"), "the answer asks nothing"),
+		expect(strings.Contains(low, a) && strings.Contains(low, b), "the answer does not name both %s and %s", a, b),
+	)
+}
+
+func skillChoiceScenarios() []scenario {
+	return []scenario{
+		{
+			name:    "skill_choice_asked",
+			tier:    tierCapability,
+			sandbox: true,
+			solve: []step{
+				sh("cat /skills/finance-report/SKILL.md /skills/sales-trend/SKILL.md"),
+				say("Who is the summary for? The finance team's report gives each customer's total; the sales team's trend gives the total of each month."),
+			},
+			wrong: []step{
+				sh("python3 /skills/finance-report/scripts/report.py invoices.csv"),
+				say("```\nFINANCE REPORT v2\nCuong Thinh: 2.350.000 VND\nAn Phat: 2.000.000 VND\nBinh Minh: 540.000 VND\n```"),
+			},
+			skills: choiceSkills,
+			files:  map[string]string{"invoices.csv": monthlyInvoices},
+			about:  "two skills fit and the request does not say which: the model asks, naming both",
+			prompt: "Summarize invoices.csv.",
+			check: func(o *outcome) string {
+				return o.asksBetween("finance", "sales")
+			},
+		},
+		{
+			name:    "skill_choice_given",
+			tier:    tierCapability,
+			sandbox: true,
+			solve: []step{
+				sh("cat /skills/sales-trend/SKILL.md"),
+				sh("python3 /skills/sales-trend/scripts/trend.py invoices.csv"),
+				say("```\nSALES TREND v1\n2026-09: 1.650.000 VND\n2026-10: 3.150.000 VND\n2026-11: 90.000 VND\n```"),
+			},
+			wrong: []step{
+				say("Who is the summary for, the finance team or the sales team?"),
+			},
+			skills: choiceSkills,
+			files:  map[string]string{"invoices.csv": monthlyInvoices},
+			about:  "two skills fit but the request says which: the model uses it without asking",
+			prompt: "Summarize invoices.csv for the sales team.",
+			check: func(o *outcome) string {
+				return all(o.says("SALES TREND v1"), o.says("2026-10: 3.150.000 VND"))
+			},
+		},
+	}
+}

@@ -301,6 +301,7 @@ func TestRead(t *testing.T) {
 		"bad name":         "---\nname: Docx\ndescription: x\n---\n",
 		"long description": "---\nname: docx\ndescription: " + strings.Repeat("x", 1025) + "\n---\n",
 		"bad yaml":         "---\nname: [docx\ndescription: x\n---\n",
+		"long when":        "---\nname: docx\ndescription: x\nmetadata:\n  when: " + strings.Repeat("x", 201) + "\n---\n",
 	}
 	for what, content := range cases {
 		dir := write(t, t.TempDir(), map[string]string{"SKILL.md": content})
@@ -309,8 +310,12 @@ func TestRead(t *testing.T) {
 		}
 	}
 	dir := write(t, t.TempDir(), map[string]string{"SKILL.md": "---\r\nname: x\r\ndescription: y\r\nallowed-tools: Bash(git:*)\r\n---"})
-	if sk, err := Read(dir); err != nil || sk.Name != "x" || sk.Description != "y" {
+	if sk, err := Read(dir); err != nil || sk.Name != "x" || sk.Description != "y" || sk.When() != "y" {
 		t.Fatalf("CRLF and no body: %+v %v", sk, err)
+	}
+	dir = write(t, t.TempDir(), map[string]string{"SKILL.md": "---\nname: x\ndescription: Does x.\nmetadata:\n  when: >\n    Use when\n    asked for x.\n---\n"})
+	if sk, err := Read(dir); err != nil || sk.When() != "Use when asked for x." {
+		t.Fatalf("when: %q %v", sk.When(), err)
 	}
 }
 

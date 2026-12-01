@@ -71,7 +71,7 @@ direction, not a significant difference; say so where it matters.
 
 ```md
 # NNNN Title
-Status: proposed | accepted | rejected
+Status: proposed | accepted | rejected | superseded by NNNN
 
 ## Why
 The problem, with the run ids that show it.

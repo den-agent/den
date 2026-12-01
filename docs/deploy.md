@@ -20,7 +20,7 @@ runtime reads its settings from the environment:
 | `WORKSPACE_BUCKET`, `WORKSPACE_CACHE`, `WORKSPACE_MAX_BYTES`, `WORKSPACE_EXPIRE_DAYS` | `agent-workspaces`, `/var/lib/agent/workspaces`, 1GB, 7 (the harness section names it) |
 | `SOURCES_FILE` | the tool sources, a YAML file (see "Tool sources and secrets"); unset means none |
 | `SKILLS_ORIGINS`, `SKILLS_CACHE` | where skill bundles may be fetched from, the origins (`scheme://host[:port]`, comma- or space-separated) of the URLs turns give, such as `http://garage:3900`; unset means no skills. The cache is `/var/lib/agent/skills`; a digest unused for a day is pruned |
-| `SKILLS_MAX_BYTES`, `SKILLS_MAX_UNPACKED_BYTES`, `SKILLS_MAX_ENTRIES`, `SKILLS_MAX_CATALOG_BYTES` | a bundle's limits, 256MB, 1GB and 10000, and the bytes of skill descriptions in the system prompt, 8KB |
+| `SKILLS_MAX_BYTES`, `SKILLS_MAX_UNPACKED_BYTES`, `SKILLS_MAX_ENTRIES`, `SKILLS_MAX_CATALOG_BYTES` | a bundle's limits, 256MB, 1GB and 10000, and the bytes the skills' catalog may take in the system prompt, 8KB (a turn over it gets a 400) |
 | `PACKAGE_PROXY` | `host:port` of package-proxy; unset means no package installs |
 | `SANDBOX_CGROUP`, `SANDBOX_MEMORY_BYTES`, `SANDBOX_PIDS`, `SANDBOX_CPUS` | per-sandbox limits; 2GB, 512, 2 |
 | `SANDBOX_READ_ONLY` | more host paths for the sandbox, `:`-separated |

@@ -35,7 +35,7 @@ var (
 	runID   = regexp.MustCompile(`^E(\d{4}|-suite)-r(\d+)$`)
 	cited   = regexp.MustCompile(`\bE(?:\d{4}|-suite)-r\d+\b`)
 	heading = regexp.MustCompile(`^# (\d{4}) (.+)$`)
-	status  = regexp.MustCompile(`^Status: (proposed|accepted|rejected)\b`)
+	status  = regexp.MustCompile(`^Status: (proposed|accepted|rejected|superseded)\b`)
 	span    = regexp.MustCompile(`\bE(\d{4}|-suite)-r(\d+)(?: to E(?:\d{4}|-suite)-r(\d+))?\b`)
 )
 

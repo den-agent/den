@@ -78,7 +78,7 @@ func trials(sc scenario) int {
 
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), editScenarios(), outcomeScenarios(), limitScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), editScenarios(), outcomeScenarios(), limitScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -104,11 +104,9 @@ type scenario struct {
 	sources []server.Source
 	// skills are the turn's skills. Each maps a name to the files in its
 	// directory, including SKILL.md. The turn lists them in skillOrder,
-	// or by name if it is nil. maxCatalog, if set, is the runtime's
-	// MaxCatalogBytes.
+	// or by name if it is nil.
 	skills     map[string]map[string]string
 	skillOrder []string
-	maxCatalog int
 	// instructions, if set, are the turn's instructions instead of the
 	// suite's.
 	instructions string
@@ -484,7 +482,6 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 			refs = append(refs, ref)
 		}
 		cfg.Skills = &skills.Store{Origins: []string{bucket.URL}, Cache: filepath.Join(root, "skills")}
-		cfg.MaxCatalogBytes = sc.maxCatalog
 	}
 	srv, err := server.New(cfg)
 	if err != nil {

@@ -480,23 +480,26 @@ a skill from the web (Anthropic's `docx`, `pdf`, ...) works as it is.
   The model reads it with the shell and runs its scripts with bash; there is
   no `load_skill` tool, since the sandbox is already a computer.
 - **The catalog is in the system prompt**, after `<tools>`: a `<skills>`
-  section that says how to use a skill, then one line per skill, its name
-  and its description, in the turn's order. It depends on the turn's
-  skills alone, so it stays in the prompt cache while the caller sends the
-  same list; a change misses the cache once. The descriptions fill at most
-  `MaxCatalogBytes` (8KB), in the turn's order. The skills past it are
-  listed by name, with their descriptions in `/skills/INDEX.md`, which the
-  section's first paragraph says to read before a task no description
-  fits (experiment 0012: a bare list of names was ignored; small models
-  still ignore the file). A description is never cut, since it is all the
-  model chooses by; so the
-  caller sends the skills it expects to matter first. A count would not
-  do: the spec allows 1024 characters a description, and 50 descriptions
-  of 300 characters are already 15KB on every turn. The model is the
-  router: a ranking (BM25, embeddings) put in front of it would be a
-  weaker router choosing for a stronger one, and suggestions pushed into
-  each turn's context would steer it toward skills that do not fit and
-  stay in the history for good.
+  section that says how to use a skill, then one line per skill, in the
+  turn's order: its name and `metadata.when`, a short sentence on when to
+  use it (at most 200 characters), or, for a skill without one (most
+  skills from the web), its description. It depends on the turn's skills
+  alone, so it stays in the prompt cache while the caller sends the same
+  list; a change misses the cache once.
+- **Every skill is in the catalog, or the turn is refused** (decided
+  2026-12-01, experiment 0013). The lines may take at most
+  `MaxCatalogBytes` (8KB, about 90 skills with a `when` each); a turn
+  whose skills take more gets a 400 that gives both sizes, before the
+  stream starts. A skill listed without its line is one a model does not
+  look for: in experiment 0012 a list of names, and then a file
+  (`/skills/INDEX.md`) of their descriptions, left small models finding
+  nothing, so an agent's skills fit or it is split. The caller checks the
+  same limit when skills are given to an agent, so the 400 is a backstop.
+  A count would not do instead of bytes: the spec allows 1024 characters a
+  description. The model is the router: a ranking (BM25, embeddings) put
+  in front of it would be a weaker router choosing for a stronger one,
+  and suggestions pushed into each turn's context would steer it toward
+  skills that do not fit and stay in the history for good.
 - **`metadata.den-requires`** (space-separated commands, such as a tool
   source's name) hides a skill from a turn whose sandbox lacks one of
   them. The spec's `compatibility` field is prose, for people and the

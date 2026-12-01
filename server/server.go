@@ -68,9 +68,10 @@ type Config struct {
 	// download URLs it returns. "" means no package installs.
 	PackageProxy string
 	// Skills fetches and caches the skills a turn names, from the URLs the
-	// turn gives. If it is nil, turns cannot use skills. MaxCatalogBytes is how many bytes of
-	// skill descriptions the system prompt holds; 0 means 8KB. The skills
-	// past it, in the turn's order, are listed by name only.
+	// turn gives. If it is nil, turns cannot use skills. MaxCatalogBytes
+	// is how many bytes the skills' catalog may take in the system prompt,
+	// one line per skill; 0 means 8KB. A turn whose skills take more gets
+	// a 400.
 	Skills          *skills.Store
 	MaxCatalogBytes int
 	// Tools are the sandbox's tools a turn offers, by name: bash, and
@@ -388,6 +389,18 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.unlock(req.ConversationID)
+	log := s.cfg.Log.With("conversation", req.ConversationID)
+	// The skills are opened before the stream starts, so a turn whose
+	// catalog does not fit gets a 400.
+	skillList, skillErrors, err := s.openSkills(ctx, log, req.Skills)
+	if err != nil {
+		httpError(w, http.StatusGatewayTimeout, "skills: "+err.Error())
+		return
+	}
+	if problem := overBudget(skillList, s.cfg.MaxCatalogBytes); problem != "" {
+		httpError(w, http.StatusBadRequest, problem)
+		return
+	}
 
 	flusher, _ := w.(http.Flusher)
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -432,9 +445,9 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 		ended = true
 		wmu.Unlock()
 	}()
-	log := s.cfg.Log.With("conversation", req.ConversationID)
 	start := time.Now()
-	res := s.run(ctx, log, req, t.between, func(e agent.Event) { send(e.Type, e) })
+	res := s.run(ctx, log, req, skillList, t.between, func(e agent.Event) { send(e.Type, e) })
+	res.SkillErrors = skillErrors
 	t.close()
 	if res.Messages == nil {
 		res.Messages = []agent.Message{}
@@ -496,7 +509,7 @@ func (s *Server) Drain(ctx context.Context) {
 	<-done
 }
 
-func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, between func(bool) ([]agent.Message, bool), emit func(agent.Event)) (res TurnResult) {
+func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, skillList []skills.Skill, between func(bool) ([]agent.Message, bool), emit func(agent.Event)) (res TurnResult) {
 	dir, err := s.cfg.Store.Open(ctx, req.ConversationID)
 	if err != nil {
 		return TurnResult{Error: "workspace: " + err.Error()}
@@ -523,11 +536,6 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 		}
 	}()
 	sources := s.openSources(ctx, log, req)
-	skillList, skillErrors, err := s.openSkills(ctx, log, req.Skills)
-	if err != nil {
-		return TurnResult{Error: err.Error()}
-	}
-	defer func() { res.SkillErrors = skillErrors }()
 	if len(sources) > 0 {
 		c, berr := toolBroker(filepath.Join(sockets, toolSocket), sources, log)
 		if berr != nil {
@@ -545,14 +553,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 
 	cfg := s.cfg.Sandbox
 	cfg.Workspace, cfg.Sockets = dir, sockets
-	var index string
-	if text := indexFile(skillList, s.cfg.MaxCatalogBytes); text != "" {
-		index = filepath.Join(sockets, skillIndex)
-		if err = os.WriteFile(index, []byte(text), 0o644); err != nil {
-			return TurnResult{Error: err.Error()}
-		}
-	}
-	cfg.Mounts = append(slices.Clip(cfg.Mounts), skillMounts(skillList, index)...)
+	cfg.Mounts = append(slices.Clip(cfg.Mounts), skillMounts(skillList)...)
 	sb, err := sandbox.Start(cfg)
 	if err != nil {
 		return TurnResult{Error: err.Error()}
@@ -592,7 +593,7 @@ func (s *Server) needsToken() bool {
 // systemPrompt is a turn's whole system prompt: the caller's instructions,
 // then the harness, tools and skills sections.
 func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []skills.Skill) string {
-	return strings.TrimSpace(instructions) + "\n\n" + s.system + section(toolsSection(sources)) + section(skillsSection(skillList, s.cfg.MaxCatalogBytes))
+	return strings.TrimSpace(instructions) + "\n\n" + s.system + section(toolsSection(sources)) + section(skillsSection(skillList))
 }
 
 // section formats text as a system prompt section that follows another

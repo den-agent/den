@@ -37,7 +37,7 @@ func TestSystemPromptGolden(t *testing.T) {
 	down := &opened{name: "crm", down: "list the tools: 503 Service Unavailable: crm is restarting", tools: map[string]tool{}}
 	skillList := []skills.Skill{
 		{Name: "refunds", Description: "How to refund an order:\n  check, then ask."},
-		{Name: "reports", Description: "Build the weekly sales report."},
+		{Name: "reports", Description: "Build the weekly sales report.", Metadata: map[string]string{"when": "Use when asked for the weekly sales report."}},
 		{Name: "returns", Description: "Handle a return."},
 	}
 	for _, c := range []struct {
@@ -48,7 +48,7 @@ func TestSystemPromptGolden(t *testing.T) {
 	}{
 		{"prompt-bare", Config{}, nil, nil},
 		{"prompt-bash-only", Config{Tools: []string{"bash"}}, []*opened{list}, nil},
-		{"prompt-full", Config{PackageProxy: "http://proxy:4873", MaxCatalogBytes: 90}, []*opened{full, down}, skillList},
+		{"prompt-full", Config{PackageProxy: "http://proxy:4873"}, []*opened{full, down}, skillList},
 		{"prompt-all-down", Config{}, []*opened{down, {name: "docs", down: "Get \"http://docs/catalog\": dial tcp: connection refused\nmore", tools: map[string]tool{}}}, nil},
 	} {
 		c.cfg.Model, c.cfg.Store = &script{}, &dirs{}
