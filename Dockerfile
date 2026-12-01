@@ -7,7 +7,9 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /agent ./cmd/agent \
     && CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /agent-tool ./cmd/agent-tool
 
 # The runtime image is also the sandbox's system: bwrap mounts its /usr
-# read-only into every sandbox, so the toolchain here is the model's.
+# read-only into every sandbox, so the toolchain here is the model's. It is
+# a base: a product builds its own image FROM this one and adds what its
+# tasks need (ARCHITECTURE.md, "Images"). Keep what is here.
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
       bubblewrap bash coreutils findutils procps ripgrep jq fzf git curl ca-certificates \

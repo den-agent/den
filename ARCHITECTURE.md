@@ -17,7 +17,7 @@ first deployment, is in [examples/shopnexus.md](examples/shopnexus.md).
 | Server tools | Tool sources: each is a command in the sandbox (`shopnexus` today) whose subcommands are tools in MCP's shape, which the broker calls outside it. Bash is the main tool, so the model can pipe (`shopnexus listTickets status=open \| jq \| rg`) |
 | Model tools | `bash`, `write` (a whole file) and `edit` (exact replacements in one file, all or none, forgiving CRLF, trailing spaces and typographic quotes). With bash alone, models write wrong files and report them as done; the measurements are in experiments [0003](docs/experiments/0003-file-tools/), [0004](docs/experiments/0004-multi-edit/) and [0005](docs/experiments/0005-forgiving-edit/) |
 | Sandbox | bubblewrap, one sandbox for the whole turn, so background processes live until the turn ends |
-| Toolchain | bash, coreutils, rg, jq, fzf, git, curl, python3, node, npm, go |
+| Toolchain | den's image has bash, coreutils, rg, jq, fzf, git, curl, python3, node, npm, go. A product builds its own image from a den release and adds what its tasks need (decided 2026-12-01, see "Images") |
 | Workspace | Stored in S3 as `tar.zst`, expired by the bucket's lifecycle rule (7 days in ShopNexus), 1GB cap |
 | Network | The sandbox has no network. Its only ways out are unix sockets the runtime serves: the broker, and one to the package proxy |
 | Secrets | The sandbox holds none. A tool's command talks to the broker socket, and the broker makes the call with the turn's token. A key a user gives becomes a placeholder variable that only the egress proxy replaces (decided, not built: see "Tool sources and secrets") |
@@ -198,6 +198,59 @@ in each package's `messages.go`.
   `GOTOOLCHAIN=local`, and `GOPROXY=off` unless the package proxy is set.
 
 Running it in a container or in Kubernetes needs a seccomp profile and an unmasked `/proc`: see [docs/deploy.md](docs/deploy.md).
+
+## Images
+
+Decided 2026-12-01. den's image (`ghcr.io/den-agent/harness`) is both the
+runtime and the sandbox's system: bubblewrap mounts the image's `/usr`
+and a short list of `/etc` files (`sandbox/sandbox.go`) read-only into
+every sandbox, so the tools in the image are the model's tools.
+
+- **den ships a base, not every tool.** Its image carries what den itself
+  relies on, and nothing a single product needs:
+
+  | Part | What | Why den needs it |
+  |---|---|---|
+  | Toolchain | bash, coreutils, findutils, procps, rg, jq, fzf, git, curl, ca-certificates, python3 with pip and venv, node with npm, go | the harness section lists it, the tools and the eval assume it |
+  | Sandbox | bubblewrap | runs every turn's sandbox |
+  | Binaries | `/usr/local/bin/agent`, `/usr/local/bin/agent-tool` | the runtime, and the command of every tool source |
+  | Layout | user `agent` (uid 10001), `/var/lib/agent/workspaces`, `ENTRYPOINT ["agent"]` | the deployment and the workspace cache |
+
+- **A product builds its own image** from a den release, adds what its
+  tasks and skills need (LibreOffice, pandoc, poppler, fonts, Python or
+  Node packages), and deploys that image instead of den's:
+
+  ```dockerfile
+  FROM ghcr.io/den-agent/harness:0.1.0@sha256:...
+  USER root
+  RUN apt-get update && apt-get install -y --no-install-recommends \
+        libreoffice-writer-nogui pandoc poppler-utils fonts-noto-core \
+      && rm -rf /var/lib/apt/lists/* \
+      && pip install --break-system-packages --no-cache-dir openpyxl pypdf
+  USER agent
+  ```
+
+  It may also build an image of its own from scratch, as long as it
+  keeps the base above.
+- **Only `/usr` reaches the sandbox.** apt, `pip install` into the system
+  (`/usr/local`) and `npm install -g` land there. A file in `/opt`, a home
+  directory or another part of `/etc` is not in the sandbox unless
+  `SANDBOX_READ_ONLY` names it.
+- **Keep the base.** Removing a tool den relies on breaks the harness in
+  ways no error shows (the harness section still names it). Switch back
+  to `USER agent`, and keep the entrypoint.
+- **The model learns of the extra tools** from the skills that use them
+  (a skill's SKILL.md says to run `soffice`) and from the caller's
+  instructions. The harness section lists den's toolchain only. A skill
+  whose `metadata.den-requires` names a command the image lacks is left
+  out of the turn.
+- **Releases.** A product's image pins a den release by digest, and each
+  den release it takes is a rebuild (Renovate or an image updater on the
+  base). Until a product has an image of its own it runs den's: ShopNexus
+  follows `:main` today.
+- **Later, if the rebuilds hurt:** the sandbox's `/usr` could come from a
+  separate toolchain image, mounted as a Kubernetes image volume, so the
+  runtime and the toolchain are released apart. Not built.
 
 
 ## Workspace
@@ -518,9 +571,9 @@ Anthropic's skills name theirs in prose and expect them installed):
 
 | Layer | Example | Where it comes from |
 |---|---|---|
-| System packages | LibreOffice, pandoc, poppler | the image, which carries what the common published skills expect |
+| System packages | LibreOffice, pandoc, poppler | the product's image, built from den's (see "Images"); den's own image has none of them |
 | Language packages, when the bundle has a standard manifest | `requirements.txt`, `pyproject.toml` with `uv.lock`, `package.json` with a lockfile, PEP 723 headers | built once per digest through the package proxy, in a sandbox (installs run code), cached and mounted read-only. Node finds `/skills/<name>/node_modules` by itself; Python gets `/skills/<name>/.venv`, which the catalog names. **Not built yet** |
-| No manifest | most skills on the web | what the image has, as with Claude |
+| No manifest | most skills on the web | what the product's image has, as with Claude |
 
 Later: skills the agent writes itself (a procedure it learned), live only
 once a person approves them, since a skill outlives the conversation and
