@@ -131,16 +131,8 @@ func run(log *slog.Logger) error {
 		sb.ReadOnly = strings.Split(ro, ":")
 	}
 	var skillStore *skills.Store
-	if b, d := os.Getenv("SKILLS_BUCKET"), os.Getenv("SKILLS_DIR"); b != "" || d != "" {
-		skillStore = &skills.Store{Cache: env("SKILLS_CACHE", "/var/lib/agent/skills"), MaxSize: skillBytes, MaxUnpacked: skillUnpacked, MaxEntries: skillEntries}
-		if d != "" {
-			skillStore.Fetch = skills.Dir(d)
-		} else {
-			if ok, berr := client.BucketExists(ctx, b); berr != nil || !ok {
-				return fmt.Errorf("bucket %s: missing or unreadable: %w", b, berr)
-			}
-			skillStore.Fetch = skills.S3(client, b)
-		}
+	if origins := strings.Fields(strings.ReplaceAll(os.Getenv("SKILLS_ORIGINS"), ",", " ")); len(origins) > 0 {
+		skillStore = &skills.Store{Cache: env("SKILLS_CACHE", "/var/lib/agent/skills"), Origins: origins, MaxSize: skillBytes, MaxUnpacked: skillUnpacked, MaxEntries: skillEntries}
 	}
 	var sources []server.Source
 	if f := os.Getenv("SOURCES_FILE"); f != "" {
@@ -183,6 +175,11 @@ func run(log *slog.Logger) error {
 		for range time.Tick(time.Hour) {
 			if perr := store.Prune(24 * time.Hour); perr != nil {
 				log.WarnContext(ctx, "agent", "prune", perr)
+			}
+			if skillStore != nil {
+				if perr := skillStore.Prune(24 * time.Hour); perr != nil {
+					log.WarnContext(ctx, "agent", "prune_skills", perr)
+				}
 			}
 		}
 	}()

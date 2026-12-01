@@ -454,14 +454,17 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	if len(sc.skills) > 0 {
 		bundles := filepath.Join(root, "bundles")
 		os.MkdirAll(bundles, 0o755)
+		bucket := httptest.NewServer(http.FileServer(http.Dir(bundles)))
+		defer bucket.Close()
 		for _, name := range slices.Sorted(maps.Keys(sc.skills)) {
 			ref, serr := makeSkill(filepath.Join(root, "skill-"+name), bundles, name, sc.skills[name])
 			if serr != nil {
 				return agent.Result{}, nil, nil, serr
 			}
+			ref.URL = bucket.URL + "/" + strings.TrimPrefix(ref.Digest, "sha256:") + ".tar.zst"
 			refs = append(refs, ref)
 		}
-		cfg.Skills = &skills.Store{Fetch: skills.Dir(bundles), Cache: filepath.Join(root, "skills")}
+		cfg.Skills = &skills.Store{Origins: []string{bucket.URL}, Cache: filepath.Join(root, "skills")}
 	}
 	srv, err := server.New(cfg)
 	if err != nil {

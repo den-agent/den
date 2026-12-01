@@ -24,7 +24,7 @@ func (s *Server) checkSkills(refs []skills.Ref) string {
 	}
 	seen := map[string]bool{}
 	for _, r := range refs {
-		if problem := skills.CheckRef(r); problem != "" {
+		if problem := s.cfg.Skills.Check(r); problem != "" {
 			return problem
 		}
 		if seen[r.Name] {
@@ -36,13 +36,24 @@ func (s *Server) checkSkills(refs []skills.Ref) string {
 }
 
 // openSkills opens the turn's skills in the order the turn lists them. A
-// skill that needs a command this sandbox does not have is left out.
-func (s *Server) openSkills(ctx context.Context, log *slog.Logger, refs []skills.Ref) ([]skills.Skill, error) {
-	var out []skills.Skill
+// skill that needs a command this sandbox does not have is left out. So is
+// one that cannot be opened (its fetch failed, or its bundle is bad): the
+// turn goes on without it, as it does without a source that is down, and
+// failed holds why, by name, for the caller. The model is not told, since
+// a skill it never saw is not one it can miss.
+func (s *Server) openSkills(ctx context.Context, log *slog.Logger, refs []skills.Ref) (out []skills.Skill, failed map[string]string, err error) {
 	for _, r := range refs {
-		sk, err := s.cfg.Skills.Open(ctx, r)
-		if err != nil {
-			return nil, err
+		sk, oerr := s.cfg.Skills.Open(ctx, r)
+		if oerr != nil {
+			if ctx.Err() != nil {
+				return nil, nil, ctx.Err()
+			}
+			log.WarnContext(ctx, "skill left out", "skill", r.Name, "error", oerr)
+			if failed == nil {
+				failed = map[string]string{}
+			}
+			failed[r.Name] = oerr.Error()
+			continue
 		}
 		if missing := s.missing(sk.Requires()); missing != "" {
 			log.InfoContext(ctx, "skill left out", "skill", sk.Name, "missing", missing)
@@ -50,7 +61,7 @@ func (s *Server) openSkills(ctx context.Context, log *slog.Logger, refs []skills
 		}
 		out = append(out, sk)
 	}
-	return out, nil
+	return out, failed, nil
 }
 
 // missing returns the first command in cmds that the sandbox does not

@@ -565,8 +565,8 @@ func TestControls(t *testing.T) {
 }
 
 // skillRef creates a skill with this SKILL.md and files, bundles it into
-// the bundle directory bundles, and returns its ref.
-func skillRef(t *testing.T, bundles, name, skillMD string, files map[string]string) skills.Ref {
+// the bundle directory bundles, which base serves, and returns its ref.
+func skillRef(t *testing.T, bundles, base, name, skillMD string, files map[string]string) skills.Ref {
 	t.Helper()
 	dir := t.TempDir()
 	files["SKILL.md"] = skillMD
@@ -579,41 +579,51 @@ func skillRef(t *testing.T, bundles, name, skillMD string, files map[string]stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(filepath.Join(bundles, strings.TrimPrefix(digest, "sha256:")+".tar.zst"), []byte(buf.String()), 0o644)
-	return skills.Ref{Name: name, Digest: digest}
+	file := strings.TrimPrefix(digest, "sha256:") + ".tar.zst"
+	os.WriteFile(filepath.Join(bundles, file), []byte(buf.String()), 0o644)
+	return skills.Ref{Name: name, Digest: digest, URL: base + "/" + file}
 }
 
 // A turn's skills are mounted read-only at /skills and listed in the
-// system prompt. A skill that needs a missing command is left out.
+// system prompt. A skill that needs a missing command is left out, and so
+// is one whose bundle cannot be fetched, which the result reports.
 func TestSkills(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
 	}
 	bundles := t.TempDir()
-	report := skillRef(t, bundles, "report", "---\nname: report\ndescription: >\n  Monthly reports.\n  Use for reports.\n---\nRun scripts/run.sh.\n", map[string]string{"scripts/run.sh": "#!/bin/sh\necho report-ok\n"})
-	gone := skillRef(t, bundles, "gone", "---\nname: gone\ndescription: Needs a command.\nmetadata:\n  den-requires: no-such-command\n---\n", map[string]string{})
+	bucket := httptest.NewServer(http.FileServer(http.Dir(bundles)))
+	defer bucket.Close()
+	report := skillRef(t, bundles, bucket.URL, "report", "---\nname: report\ndescription: >\n  Monthly reports.\n  Use for reports.\n---\nRun scripts/run.sh.\n", map[string]string{"scripts/run.sh": "#!/bin/sh\necho report-ok\n"})
+	gone := skillRef(t, bundles, bucket.URL, "gone", "---\nname: gone\ndescription: Needs a command.\nmetadata:\n  den-requires: no-such-command\n---\n", map[string]string{})
 	m := &script{steps: []string{"$ ls /skills && /skills/report/scripts/run.sh && touch /skills/report/x", "ok"}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Fetch: skills.Dir(bundles), Cache: t.TempDir()}})
+	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Origins: []string{bucket.URL}, Cache: t.TempDir()}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
-	_, events := post(t, hs.URL, "", TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Skills: []skills.Ref{report, gone}})
+	missing := skills.Ref{Name: "missing", Digest: "sha256:" + strings.Repeat("a", 64), URL: bucket.URL + "/missing.tar.zst"}
+	_, events := post(t, hs.URL, "", TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Skills: []skills.Ref{report, gone, missing}})
 	var res TurnResult
 	json.Unmarshal([]byte(events[len(events)-1].data), &res)
 	if res.Error != "" || len(res.Messages) < 2 {
 		t.Fatalf("result %+v", res)
 	}
+	if len(res.SkillErrors) != 1 || !strings.Contains(res.SkillErrors["missing"], "404") {
+		t.Fatalf("skill errors %v", res.SkillErrors)
+	}
 	if got := res.Messages[1].Content; got != "report\nreport-ok\ntouch: cannot touch '/skills/report/x': Read-only file system\n[exit code 1]" {
 		t.Fatalf("output %q", got)
 	}
 	sys := m.reqs[0].System
-	if !strings.HasSuffix(sys, "\n\n- report: Monthly reports. Use for reports.\n</skills>") || strings.Contains(sys, "- gone") {
+	if !strings.HasSuffix(sys, "\n\n- report: Monthly reports. Use for reports.\n</skills>") || strings.Contains(sys, "- gone") || strings.Contains(sys, "missing") {
 		t.Fatalf("system prompt:\n%s", sys)
 	}
 
-	for _, refs := range [][]skills.Ref{{report, report}, {{Name: "report", Digest: "sha256:1"}}} {
+	elsewhere := report
+	elsewhere.URL = "http://169.254.169.254/latest/meta-data"
+	for _, refs := range [][]skills.Ref{{report, report}, {{Name: "report", Digest: "sha256:1", URL: report.URL}}, {elsewhere}} {
 		resp, _ := post(t, hs.URL, "", TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Skills: refs})
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("skills %v: status %d", refs, resp.StatusCode)

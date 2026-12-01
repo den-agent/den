@@ -21,7 +21,7 @@ first deployment, is in [examples/shopnexus.md](examples/shopnexus.md).
 | Workspace | Stored in S3 as `tar.zst`, expired by the bucket's lifecycle rule (7 days in ShopNexus), 1GB cap |
 | Network | The sandbox has no network. Its only ways out are unix sockets the runtime serves: the broker, and one to the package proxy |
 | Secrets | The sandbox holds none. A tool's command talks to the broker socket, and the broker makes the call with the turn's token. A key a user gives becomes a placeholder variable that only the egress proxy replaces (decided, not built: see "Tool sources and secrets") |
-| Skills | Agent Skills (`SKILL.md`), unchanged. The turn names them by digest, den mounts them read-only at `/skills/<name>` and lists them in the system prompt; the model reads them with `cat` (see "Skills") |
+| Skills | Agent Skills (`SKILL.md`), unchanged. The turn names them by digest and URL, den mounts them read-only at `/skills/<name>` and lists them in the system prompt; the model reads them with `cat` (see "Skills") |
 | Library | den is open source, in Go, and ShopNexus is its first user. The AI portal builds its own TypeScript harness on the same design rather than running den (decided 2026-11-30). Tools come from tool sources in MCP's shape, called through one generic command, `agent-tool` (built; an MCP source is not) |
 | Writes | den holds no call itself: an `[approval]` tool tells the model that the API holds the change for a person (ShopNexus holds every write) |
 | Context | The history is never trimmed, to keep the prompt cache. A full context window ends the turn with `context_full` |
@@ -93,7 +93,7 @@ first deployment, is in [examples/shopnexus.md](examples/shopnexus.md).
    last saved (the ETag matches), and otherwise downloads and unpacks
    `agent-workspaces/<id>.tar.zst`.
 4. It **lists each source's tools** (for `shopnexus`, from the server with
-   the turn's token), **opens the turn's skills** (fetched once per digest)
+   the turn's token), **opens the turn's skills** (fetched from their URLs once per digest)
    and **starts the broker and the egress sockets** in a new directory for the
    turn, then **the sandbox**, with `/workspace` read-write, `/usr`
    read-only and that directory at `/run/agent/sock`.
@@ -266,7 +266,7 @@ Running it in a container or in Kubernetes needs a seccomp profile and an unmask
   "instructions": "You are ShopNexus's console assistant. ...",
   "history": [{"role": "user", "context": "now: 2026-11-27 10:00 ICT\nstaff: Lan", "content": "..."}],
   "token": "<turn token>",
-  "skills": [{"name": "docx", "digest": "sha256:9f2c..."}],
+  "skills": [{"name": "docx", "digest": "sha256:9f2c...", "url": "https://s3.example.com/skills/9f2c....tar.zst?X-Amz-Signature=..."}],
   "model": "console-agent",
   "model_key": "<the turn's Bifrost virtual key>",
   "deadline": "2026-11-27T10:30:00+07:00"
@@ -274,7 +274,8 @@ Running it in a container or in Kubernetes needs a seccomp profile and an unmask
 ```
 
 `skills` are the turn's skills (see "Skills"); a runtime with no skill
-store refuses a turn that names any.
+origins refuses a turn that names any, and so does one whose origins do
+not include a skill's URL.
 
 `model` and `model_key` name the model and the gateway key for the turn,
 as the server does for the console agent; a runtime with `MODEL` set uses
@@ -289,8 +290,11 @@ response is SSE: one event per `agent.Event` (`text`, `reasoning`,
 model call is quiet; SSE clients skip comments:
 
 ```json
-{"messages": [...], "usage": {...}, "stop": "done", "error": "", "workspace_error": ""}
+{"messages": [...], "usage": {...}, "stop": "done", "error": "", "workspace_error": "", "skill_errors": {"pdf": "fetch https://...: 404 Not Found"}}
 ```
+
+`skill_errors` names the skills the turn left out because their bundle
+could not be fetched or is bad (see "Skills").
 
 The server stores `messages` (the same as the `step` events'), even when
 `error` is set.
@@ -438,19 +442,37 @@ a skill from the web (Anthropic's `docx`, `pdf`, ...) works as it is.
 - **The caller owns them; den only runs them.** Writing, importing,
   versions, who sees which skill, and which skills an agent has are the
   caller's (for ShopNexus, the server). A turn names its skills as
-  `{"name", "digest"}`; the digest is `sha256:<hex>` of the bundle, a
+  `{"name", "digest", "url"}`; the digest is `sha256:<hex>` of the bundle, a
   `tar.zst` of the skill's directory (`SKILL.md` at its root or in its one
-  top-level directory). den fetches a digest it has not seen from its
-  skill store (`skills.Store`: S3 at `<bucket>/<hex>.tar.zst`, or a local
-  directory), checks the hash, unpacks it once into its cache, and checks
-  the frontmatter against the spec (the name's form and that it matches
-  the turn's name, the lengths of `description` and `compatibility`).
-  A bundle may come from the web, so its size as fetched, the bytes of its
-  files, its number of entries and the zstd window are capped (256MB, 1GB,
-  10000, 128MB), and a bundle past one is not cached. A bundle that fails
-  fails the turn: the caller is meant to check it when
-  it is imported. Being content-addressed, a version never changes under
-  a conversation, and a cached one never needs to be fetched again.
+  top-level directory), and the URL is where to fetch it, such as a
+  presigned GET on the caller's own bucket. The caller packs and checks a
+  bundle when it is imported (`skills.Bundle` and `skills.Read` are the
+  same code den uses), stores it where it likes and presigns a URL per
+  turn; den shares no bucket and no credentials with it.
+- **The digest is the skill; the URL is only where to find it**
+  (decided 2026-12-01, replacing a skill bucket den read directly). den
+  fetches a digest it has not cached, checks the hash, unpacks it once into
+  its cache, and checks the frontmatter against the spec (the name's form
+  and that it matches the turn's name, the lengths of `description` and
+  `compatibility`). A cached digest ignores the URL, so a presigned URL
+  only has to outlive the start of the turn, and a URL that serves other
+  bytes fails the hash. A bundle may come from the web, so its size as
+  fetched, the bytes of its files, its number of entries and the zstd
+  window are capped (256MB, 1GB, 10000, 128MB), and a bundle past one is
+  not cached. Being content-addressed, a version never changes under a
+  conversation.
+- **Only allowed origins.** The runtime fetches from inside the cluster
+  whatever URL a turn gives, so a URL must be at one of `SKILLS_ORIGINS`
+  (scheme, host and port, such as `http://garage:3900`), checked before the
+  turn starts (400). Blocking private addresses would not do: the caller's
+  bucket is often one. Redirects are not followed, and errors and logs show
+  a URL without its query, which holds a presigned URL's signature.
+- **A skill that cannot be opened is left out**, and the turn goes on
+  without it, as it does without a source that is down; `result.skill_errors`
+  tells the caller which and why. The model is not told: a skill it never
+  saw is not one it can miss, and a broken import is the caller's to fix.
+- **The cache is pruned** with the workspaces: a digest no turn opened for
+  a day is removed, and fetched again when a turn names it.
 - **In the sandbox** each skill is mounted read-only at `/skills/<name>`.
   The model reads it with the shell and runs its scripts with bash; there is
   no `load_skill` tool, since the sandbox is already a computer.

@@ -67,8 +67,8 @@ type Config struct {
 	// must be its base_url, since the proxy writes that address into the
 	// download URLs it returns. "" means no package installs.
 	PackageProxy string
-	// Skills is where the skills a turn names are loaded from. If it is
-	// nil, turns cannot use skills. MaxCatalogBytes is how many bytes of
+	// Skills fetches and caches the skills a turn names, from the URLs the
+	// turn gives. If it is nil, turns cannot use skills. MaxCatalogBytes is how many bytes of
 	// skill descriptions the system prompt holds; 0 means 8KB. The skills
 	// past it, in the turn's order, are listed by name only.
 	Skills          *skills.Store
@@ -229,6 +229,9 @@ type TurnResult struct {
 	// WorkspaceError is set when the workspace could not be saved. The
 	// previously saved workspace is kept.
 	WorkspaceError string `json:"workspace_error,omitempty"`
+	// SkillErrors says, by skill name, why a skill the turn named was left
+	// out: its fetch failed or its bundle is bad. The turn ran without it.
+	SkillErrors map[string]string `json:"skill_errors,omitempty"`
 }
 
 // ControlRequest is the body of POST /v1/turns/{conversation_id}/pause,
@@ -520,10 +523,11 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req TurnRequest, bet
 		}
 	}()
 	sources := s.openSources(ctx, log, req)
-	skillList, err := s.openSkills(ctx, log, req.Skills)
+	skillList, skillErrors, err := s.openSkills(ctx, log, req.Skills)
 	if err != nil {
 		return TurnResult{Error: err.Error()}
 	}
+	defer func() { res.SkillErrors = skillErrors }()
 	if len(sources) > 0 {
 		c, berr := toolBroker(filepath.Join(sockets, toolSocket), sources, log)
 		if berr != nil {

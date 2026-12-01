@@ -210,7 +210,7 @@ func TestStore(t *testing.T) {
 	}
 }
 
-// removeAll removes a tree with read-only directories in it, as a Go
+// RemoveAll removes a tree with read-only directories in it, as a Go
 // module cache has.
 func TestRemoveAll(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ws")
@@ -226,7 +226,7 @@ func TestRemoveAll(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := removeAll(dir); err != nil {
+	if err := RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {

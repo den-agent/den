@@ -98,11 +98,11 @@ func (s *Store) Open(ctx context.Context, id string) (string, error) {
 	// the decoder's window. Lowering MaxSize must not lock a conversation
 	// out of what it saved earlier.
 	if err := Extract(obj, tmp, Limits{}); err != nil {
-		_ = removeAll(tmp)
+		_ = RemoveAll(tmp)
 		return "", fmt.Errorf("workspace: restore %s: %w", id, err)
 	}
 	if err := s.drop(id); err != nil {
-		_ = removeAll(tmp)
+		_ = RemoveAll(tmp)
 		return "", err
 	}
 	if err := os.Rename(tmp, dir); err != nil {
@@ -196,7 +196,7 @@ func (s *Store) Prune(maxAge time.Duration) error {
 			if validID.MatchString(name) {
 				_ = s.drop(name) // the next prune tries again
 			} else {
-				_ = removeAll(filepath.Join(s.Cache, name)) // a restore that did not finish
+				_ = RemoveAll(filepath.Join(s.Cache, name)) // a restore that did not finish
 			}
 		}
 	}
@@ -205,12 +205,12 @@ func (s *Store) Prune(maxAge time.Duration) error {
 
 func (s *Store) drop(id string) error {
 	_ = os.Remove(s.etag(id)) // there is none unless the copy was saved
-	return removeAll(s.dir(id))
+	return RemoveAll(s.dir(id))
 }
 
-// removeAll is like [os.RemoveAll], but also removes directories that a
+// RemoveAll is like [os.RemoveAll], but also removes directories that a
 // command made read-only, such as a Go module cache.
-func removeAll(dir string) error {
+func RemoveAll(dir string) error {
 	if os.RemoveAll(dir) == nil {
 		return nil
 	}

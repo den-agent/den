@@ -1,8 +1,9 @@
 // Package skills provides the skills a turn names. These are Agent Skills
 // (https://agentskills.io/specification): each one is a directory with a
-// SKILL.md, sent as a tar.zst bundle named by its sha256. A Store fetches
-// each bundle once, checks its hash and its frontmatter, and keeps it
-// unpacked on local disk for the sandbox to mount read-only.
+// SKILL.md, sent as a tar.zst bundle named by its sha256. A turn gives
+// each bundle's URL; a Store fetches it once, checks its hash and its
+// frontmatter, and keeps it unpacked on local disk for the sandbox to
+// mount read-only.
 package skills
 
 import (
@@ -14,13 +15,17 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
-	"github.com/minio/minio-go/v7"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/den-agent/harness/workspace"
@@ -30,6 +35,11 @@ import (
 type Ref struct {
 	Name   string `json:"name"`
 	Digest string `json:"digest"` // sha256:<hex> of the bundle
+	// URL is where the bundle can be fetched, such as a presigned GET on
+	// the caller's bucket. It is used only when the digest is not cached,
+	// and its origin must be one of the store's Origins. The digest, not
+	// the URL, says which bundle it is: one whose sha256 differs fails.
+	URL string `json:"url"`
 }
 
 // Skill is a skill that has been unpacked and checked.
@@ -46,15 +56,17 @@ func (s Skill) Requires() []string {
 	return strings.Fields(s.Metadata["den-requires"])
 }
 
-// Fetch opens the bundle whose sha256, in hex, is sum.
-type Fetch func(ctx context.Context, sum string) (io.ReadCloser, error)
-
-// Store fetches bundles and keeps them unpacked in Cache, one directory per
-// digest. It is safe for two turns to open the same skill at the same
-// time.
+// Store fetches bundles from the URLs that refs give and keeps them
+// unpacked in Cache, one directory per digest. It is safe for two turns to
+// open the same skill at the same time.
 type Store struct {
-	Fetch Fetch
 	Cache string
+	// Origins are where bundles may be fetched from, each a scheme and
+	// host with an optional port (https://s3.example.com,
+	// http://minio.storage.svc:9000). The runtime fetches what a turn
+	// names, from inside the cluster, so a URL elsewhere is refused before
+	// the turn starts. With none, every ref is refused.
+	Origins []string
 	// Limits on a bundle, which may come from the web. MaxSize is its size
 	// as fetched (0 means 256MB). MaxUnpacked is the total size of its
 	// files (0 means 1GB). MaxEntries is the number of files, directories
@@ -63,59 +75,57 @@ type Store struct {
 	MaxSize     int64
 	MaxUnpacked int64
 	MaxEntries  int
+
+	mu sync.Mutex // between Open's use of a cached skill and Prune
 }
 
-// S3 fetches <hex>.tar.zst from a bucket.
-func S3(client *minio.Client, bucket string) Fetch {
-	return func(ctx context.Context, sum string) (io.ReadCloser, error) {
-		obj, err := client.GetObject(ctx, bucket, sum+".tar.zst", minio.GetObjectOptions{})
-		if err != nil {
-			return nil, err
-		}
-		// GetObject is lazy, so call Stat to report a missing object
-		// here.
-		if _, err := obj.Stat(); err != nil {
-			_ = obj.Close()
-			return nil, err
-		}
-		return obj, nil
-	}
-}
-
-// Dir fetches <hex>.tar.zst from a local directory.
-func Dir(dir string) Fetch {
-	return func(_ context.Context, sum string) (io.ReadCloser, error) {
-		return os.Open(filepath.Join(dir, sum+".tar.zst"))
-	}
-}
+// client fetches bundles. It follows no redirects, so a URL cannot lead
+// it to an origin that is not allowed; how long a fetch may take is the
+// turn's.
+var client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 var (
 	digestForm = regexp.MustCompile(`^sha256:([0-9a-f]{64})$`)
 	nameForm   = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 )
 
-// CheckRef checks the form of a ref before anything is fetched. It
-// returns what is wrong, or "" if nothing is.
-func CheckRef(r Ref) string {
+// Check checks a ref before anything is fetched: its name, its digest,
+// and that its URL is at one of the store's origins. It returns what is
+// wrong, or "" if nothing is.
+func (s *Store) Check(r Ref) string {
 	switch {
 	case !nameForm.MatchString(r.Name) || len(r.Name) > 64:
 		return fmt.Sprintf("skill name %q: want at most 64 lowercase letters, digits and single hyphens, as the spec says", r.Name)
 	case !digestForm.MatchString(r.Digest):
 		return fmt.Sprintf("skill %s: digest %q: want sha256:<64 hex digits>", r.Name, r.Digest)
 	}
-	return ""
+	u, err := url.Parse(r.URL)
+	if err != nil || r.URL == "" || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return fmt.Sprintf("skill %s: url: want an http or https URL with a host and no user", r.Name)
+	}
+	origin := strings.ToLower(u.Scheme + "://" + u.Host)
+	for _, o := range s.Origins {
+		if strings.ToLower(strings.TrimSuffix(o, "/")) == origin {
+			return ""
+		}
+	}
+	return fmt.Sprintf("skill %s: url: %s is not an origin this runtime fetches skills from", r.Name, origin)
 }
 
 // Open returns the skill a ref names. It fetches the bundle the first time
 // the skill is opened.
 func (s *Store) Open(ctx context.Context, r Ref) (Skill, error) {
-	if problem := CheckRef(r); problem != "" {
+	if problem := s.Check(r); problem != "" {
 		return Skill{}, errors.New(problem)
 	}
 	sum := digestForm.FindStringSubmatch(r.Digest)[1]
 	dir := filepath.Join(s.Cache, sum)
-	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		if err = s.fetch(ctx, sum, dir); err != nil {
+	// The touch tells Prune the copy is in use.
+	s.mu.Lock()
+	err := touch(dir)
+	s.mu.Unlock()
+	if errors.Is(err, fs.ErrNotExist) {
+		if err = s.fetch(ctx, sum, r.URL, dir); err != nil {
 			return Skill{}, fmt.Errorf("skill %s: %w", r.Name, err)
 		}
 	} else if err != nil {
@@ -132,16 +142,11 @@ func (s *Store) Open(ctx context.Context, r Ref) (Skill, error) {
 }
 
 // fetch downloads the bundle, checks its hash, and unpacks it into dir.
-func (s *Store) fetch(ctx context.Context, sum, dir string) error {
+func (s *Store) fetch(ctx context.Context, sum, rawURL, dir string) error {
 	limit := or(s.MaxSize, 256<<20)
 	if err := os.MkdirAll(s.Cache, 0o755); err != nil {
 		return err
 	}
-	rc, err := s.Fetch(ctx, sum)
-	if err != nil {
-		return fmt.Errorf("fetch: %w", err)
-	}
-	defer func() { _ = rc.Close() }()
 	tmp, err := os.CreateTemp(s.Cache, sum+".fetch-")
 	if err != nil {
 		return err
@@ -149,9 +154,9 @@ func (s *Store) fetch(ctx context.Context, sum, dir string) error {
 	defer func() { _ = os.Remove(tmp.Name()) }()
 	defer func() { _ = tmp.Close() }()
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(rc, limit+1))
+	n, err := download(ctx, rawURL, io.MultiWriter(tmp, h), limit+1)
 	if err != nil {
-		return fmt.Errorf("fetch: %w", err)
+		return err
 	}
 	if n > limit {
 		return fmt.Errorf("bundle is over %dMB", limit>>20)
@@ -166,7 +171,7 @@ func (s *Store) fetch(ctx context.Context, sum, dir string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.RemoveAll(unpacked) }()
+	defer func() { _ = workspace.RemoveAll(unpacked) }()
 	if err = workspace.Extract(tmp, unpacked, workspace.Limits{Bytes: or(s.MaxUnpacked, 1<<30), Entries: or(s.MaxEntries, 10000)}); err != nil {
 		return fmt.Errorf("unpack: %w", err)
 	}
@@ -174,18 +179,95 @@ func (s *Store) fetch(ctx context.Context, sum, dir string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := Read(root); err != nil {
+	if _, err = Read(root); err != nil {
+		return err
+	}
+	// Touched before it is in place, so Prune never sees it old.
+	if err = touch(root); err != nil {
 		return err
 	}
 	// Another turn may have unpacked the same digest in the meantime. Its
 	// copy is identical, so that is fine.
-	if err := os.Rename(root, dir); err != nil {
+	if err = os.Rename(root, dir); err != nil {
 		if _, serr := os.Stat(dir); serr == nil {
 			return nil
 		}
 		return err
 	}
 	return nil
+}
+
+// download writes at most limit bytes of the body at rawURL to w. Its
+// errors name the URL without its query, which holds a presigned URL's
+// signature.
+func download(ctx context.Context, rawURL string, w io.Writer, limit int64) (int64, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return 0, err
+	}
+	shown := u.Scheme + "://" + u.Host + u.EscapedPath()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody)
+	if err != nil {
+		return 0, fmt.Errorf("fetch %s: %w", shown, err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if ue, ok := errors.AsType[*url.Error](err); ok {
+			err = ue.Err
+		}
+		return 0, fmt.Errorf("fetch %s: %w", shown, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("fetch %s: %s", shown, resp.Status)
+	}
+	n, err := io.Copy(w, io.LimitReader(resp.Body, limit))
+	if err != nil {
+		return n, fmt.Errorf("fetch %s: %w", shown, err)
+	}
+	return n, nil
+}
+
+// touch marks a directory as in use, for Prune.
+func touch(dir string) error {
+	now := time.Now()
+	return os.Chtimes(dir, now, now)
+}
+
+// Prune removes the cached skills that no turn has opened for maxAge, and
+// what fetches that did not finish left behind. maxAge must be longer
+// than a turn. A skill that is removed is fetched again when a turn names
+// it.
+func (s *Store) Prune(maxAge time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries, err := os.ReadDir(s.Cache)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, e := range entries {
+		p := filepath.Join(s.Cache, e.Name())
+		info, err := os.Lstat(p)
+		if err != nil || time.Since(info.ModTime()) <= maxAge {
+			continue
+		}
+		// A copy is moved aside first, so a removal that fails half way
+		// never leaves a broken copy that Open would use.
+		if len(e.Name()) == 64 {
+			aside := p + ".prune-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+			if err = os.Rename(p, aside); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			p = aside
+		}
+		errs = append(errs, workspace.RemoveAll(p))
+	}
+	return errors.Join(errs...)
 }
 
 // or returns v, or def if v is not greater than 0.

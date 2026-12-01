@@ -72,8 +72,9 @@ installed npm and PyPI packages through package-proxy. By part:
   `source.HTTP` with a catalog against the server's real one (every schema
   compiles) or an OpenAPI 3 document, the sources file, the `<tools>`
   section
-- skills (2026-11-30): the store (S3 and a directory, hash checked, cached
-  per digest, unpacking capped), the frontmatter checks, the mount at `/skills`, the
+- skills (2026-11-30, URLs 2026-12-01): the store (fetched from the turn's
+  URL at an allowed origin, no redirects, hash checked, cached per digest
+  and pruned, unpacking capped), a bundle that fails left out and reported, the frontmatter checks, the mount at `/skills`, the
   `<skills>` catalog with its cap, `den-requires`; the eval scenarios
   `skill_read_when_fits` and `skill_left_when_not`
 - the runtime: the API, SSE, the lock, slots, the deadline, egress to the package proxy
