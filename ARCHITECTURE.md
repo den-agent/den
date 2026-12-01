@@ -61,8 +61,10 @@ flowchart LR
 1. The caller sends the conversation's history, its instructions (its part
    of the system prompt), the tools this turn may use, the skills, and a
    deadline.
-2. den locks the conversation (one turn at a time), restores its
-   workspace, opens the skills, and starts the sandbox.
+2. den locks the conversation (one turn at a time) and opens the skills.
+   It restores the workspace and starts the sandbox while the first model
+   call runs, since the model needs neither until it calls a tool; a tool
+   call waits for them, and if they fail the turn ends with why.
 3. The loop runs: call the model, run the tools it asks for, stream every
    event back. A call to one of the caller's tools goes to the caller on
    the stream, and its result comes back in a request of its own.

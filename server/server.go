@@ -486,21 +486,11 @@ func (s *Server) Drain(ctx context.Context) {
 
 // run runs a turn and sends its events with send. t is nil in tests that
 // need no controls.
+//
+// The workspace is restored and the sandbox started while the first model
+// call runs, since the model needs neither until it calls a tool; a tool
+// call waits for them. If either fails, the turn ends with its error.
 func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest, sources []*opened, skillList []skills.Skill, t *running, send func(event string, v any)) (res api.TurnResult) {
-	dir, err := s.cfg.Store.Open(ctx, req.ConversationID)
-	if err != nil {
-		return api.TurnResult{Error: "workspace: " + err.Error()}
-	}
-	// Saving uses its own context, so a turn that ran out of time still
-	// keeps its work.
-	defer func() {
-		saveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
-		if serr := s.cfg.Store.Save(saveCtx, req.ConversationID); serr != nil {
-			res.WorkspaceError = serr.Error()
-		}
-	}()
-
 	sockets, err := os.MkdirTemp("", "agent-turn-")
 	if err != nil {
 		return api.TurnResult{Error: err.Error()}
@@ -536,13 +526,27 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		closers = append(closers, c)
 	}
 
-	cfg.Workspace, cfg.Sockets = dir, sockets
+	cfg.Sockets = sockets
 	cfg.Mounts = append(slices.Clip(cfg.Mounts), skillMounts(skillList)...)
-	sb, err := sandbox.Start(cfg)
-	if err != nil {
-		return api.TurnResult{Error: err.Error()}
-	}
-	defer func() { _ = sb.Close() }() // runs before the deferred save above
+	ctx, fail := context.WithCancelCause(ctx)
+	defer fail(nil)
+	env := s.startSandbox(ctx, log, req.ConversationID, cfg, fail)
+	defer func() {
+		<-env.done
+		if env.sb != nil {
+			_ = env.sb.Close()
+		}
+		if !env.restored {
+			return
+		}
+		// Saving uses its own context, so a turn that ran out of time
+		// still keeps its work.
+		saveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		if serr := s.cfg.Store.Save(saveCtx, req.ConversationID); serr != nil {
+			res.WorkspaceError = serr.Error()
+		}
+	}()
 
 	model := s.cfg.Model
 	if req.Model != "" || req.ModelKey != "" {
@@ -551,7 +555,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	a, err := agent.New(agent.Config{
 		Model:        model,
 		Instructions: s.systemPrompt(req.Instructions, sources, skillList),
-		Tools:        slices.DeleteFunc(sb.Tools(), func(t agent.Tool) bool { return !slices.Contains(s.cfg.Tools, t.Name) }),
+		Tools:        slices.DeleteFunc(sandbox.ToolsOf(env.get), func(t agent.Tool) bool { return !slices.Contains(s.cfg.Tools, t.Name) }),
 	})
 	if err != nil {
 		return api.TurnResult{Error: err.Error()}
@@ -562,10 +566,63 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	}
 	out, err := a.Run(ctx, turn, func(e agent.Event) { send(e.Type, e) })
 	res = api.TurnResult{Messages: out.Messages, Usage: out.Usage, Stop: out.Stop}
-	if err != nil {
+	if errors.Is(context.Cause(ctx), errStart) {
+		<-env.done
+		res.Error = env.err.Error()
+	} else if err != nil {
 		res.Error = err.Error()
 	}
 	return res
+}
+
+// errStart is the cause a turn ends with when its workspace or sandbox
+// did not start; the turnSandbox holds why.
+var errStart = errors.New("the workspace or the sandbox did not start")
+
+// turnSandbox is a turn's workspace and sandbox, which start in the
+// background.
+type turnSandbox struct {
+	done     chan struct{} // closed once both have started, or one failed
+	restored bool          // the workspace was restored, so it is saved at the end
+	sb       *sandbox.Sandbox
+	err      error
+}
+
+// startSandbox restores the conversation's workspace and starts the
+// sandbox on it, in the background. If either fails, it ends the turn
+// through fail.
+func (s *Server) startSandbox(ctx context.Context, log *slog.Logger, conversation string, cfg sandbox.Config, fail context.CancelCauseFunc) *turnSandbox {
+	env := &turnSandbox{done: make(chan struct{})}
+	go func() {
+		defer close(env.done)
+		start := time.Now()
+		dir, err := s.cfg.Store.Open(ctx, conversation)
+		restored := time.Since(start)
+		if err != nil {
+			env.err = fmt.Errorf("workspace: %w", err)
+			fail(errStart)
+			return
+		}
+		env.restored = true
+		cfg.Workspace = dir
+		if env.sb, err = sandbox.Start(cfg); err != nil {
+			env.err = err
+			fail(errStart)
+			return
+		}
+		log.InfoContext(ctx, "sandbox", "workspace_took", restored.Round(time.Millisecond).String(), "took", time.Since(start).Round(time.Millisecond).String())
+	}()
+	return env
+}
+
+// get waits for the sandbox.
+func (e *turnSandbox) get(ctx context.Context) (*sandbox.Sandbox, error) {
+	select {
+	case <-e.done:
+		return e.sb, e.err
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	}
 }
 
 // systemPrompt is a turn's whole system prompt: the caller's instructions,

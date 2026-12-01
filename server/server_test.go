@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -273,6 +274,71 @@ func TestTurn(t *testing.T) {
 	}
 	if got := strings.Join(types, " "); !strings.HasPrefix(got, "tool_call tool_result step tool_call") || !strings.HasSuffix(got, "text step") {
 		t.Fatalf("events %s", got)
+	}
+}
+
+// modelFunc is a model that is a function.
+type modelFunc func(ctx context.Context, req agent.Request, delta func(agent.Delta)) (agent.Response, error)
+
+func (f modelFunc) Stream(ctx context.Context, req agent.Request, delta func(agent.Delta)) (agent.Response, error) {
+	return f(ctx, req, delta)
+}
+
+// gated is a workspace store whose Open waits for gate, or fails.
+type gated struct {
+	dirs
+
+	gate chan struct{}
+	fail error
+}
+
+func (g *gated) Open(ctx context.Context, id string) (string, error) {
+	select {
+	case <-g.gate:
+	case <-time.After(5 * time.Second):
+		return "", errors.New("the gate never opened")
+	}
+	if g.fail != nil {
+		return "", g.fail
+	}
+	return g.dirs.Open(ctx, id)
+}
+
+// The first model call runs while the workspace is restored: a store that
+// lets Open finish only once the model has been called still gives a turn
+// whose tools run. A workspace that fails ends the turn with its error,
+// and is not saved.
+func TestSandboxStartsAlongside(t *testing.T) {
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("no bwrap")
+	}
+	for _, fail := range []error{nil, errors.New("garage is down")} {
+		store := &gated{gate: make(chan struct{}), fail: fail}
+		store.root = t.TempDir()
+		m := &script{steps: []string{"$ echo hi", "Done."}}
+		var once sync.Once
+		model := modelFunc(func(ctx context.Context, req agent.Request, delta func(agent.Delta)) (agent.Response, error) {
+			once.Do(func() { close(store.gate) })
+			return m.Stream(ctx, req, delta)
+		})
+		srv, err := New(Config{Model: model, Store: store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hs := httptest.NewServer(srv)
+		_, events := post(t, hs.URL, "", api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}})
+		hs.Close()
+		var res api.TurnResult
+		json.Unmarshal([]byte(events[len(events)-1].data), &res)
+		if fail == nil {
+			if res.Error != "" || res.Stop != agent.StopDone || len(res.Messages) != 3 || res.Messages[1].Content != "hi\n[exit code 0]" || len(store.saved) != 1 {
+				t.Fatalf("result %+v, saved %v", res, store.saved)
+			}
+			continue
+		}
+		if res.Error != "workspace: garage is down" || len(store.saved) != 0 {
+			t.Fatalf("failed workspace: result %+v, saved %v", res, store.saved)
+		}
 	}
 }
 

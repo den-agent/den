@@ -48,6 +48,20 @@ var editSchema = func() *jsonschema.ForOptions {
 
 // Tools returns the bash, write and edit tools, which run in this sandbox.
 func (s *Sandbox) Tools() []agent.Tool {
+	return ToolsOf(func(context.Context) (*Sandbox, error) { return s, nil })
+}
+
+// ToolsOf returns the bash, write and edit tools of the sandbox that get
+// returns, so a model can be offered them while the sandbox starts. Each
+// call waits for get, and fails with its error.
+func ToolsOf(get func(ctx context.Context) (*Sandbox, error)) []agent.Tool {
+	do := func(ctx context.Context, req request) (reply, error) {
+		s, err := get(ctx)
+		if err != nil {
+			return reply{}, err
+		}
+		return s.do(ctx, req)
+	}
 	bash := agent.NewTool("bash",
 		"Run a bash script in the sandbox. It starts in the directory the last script ended in, with the variables it exported. "+
 			"The result is the output (stdout and stderr, in order) and the exit code.",
@@ -56,7 +70,7 @@ func (s *Sandbox) Tools() []agent.Tool {
 			if in.Timeout > 0 {
 				timeout = min(time.Duration(in.Timeout)*time.Second, maxTimeout)
 			}
-			r, err := s.do(ctx, request{Op: "run", Name: agent.CallID(ctx), Command: in.Command, Timeout: timeout.Milliseconds()})
+			r, err := do(ctx, request{Op: "run", Name: agent.CallID(ctx), Command: in.Command, Timeout: timeout.Milliseconds()})
 			if ctx.Err() != nil {
 				if errors.Is(context.Cause(ctx), agent.ErrStopped) {
 					return msgStopped, nil
@@ -86,7 +100,7 @@ func (s *Sandbox) Tools() []agent.Tool {
 	write := agent.NewTool("write",
 		"Create a file, or replace all of a file. Parent directories are created. Use edit to change part of a file.",
 		func(ctx context.Context, in writeInput) (string, error) {
-			r, err := s.do(ctx, request{Op: "write", Path: in.Path, Content: in.Content})
+			r, err := do(ctx, request{Op: "write", Path: in.Path, Content: in.Content})
 			if err != nil {
 				return "", err
 			}
@@ -106,7 +120,7 @@ func (s *Sandbox) Tools() []agent.Tool {
 			case len(in.Edits) == 0 && (in.OldText != "" || in.NewText != ""):
 				return "", errors.New(msgEditHalf)
 			}
-			r, err := s.do(ctx, request{Op: "edit", Path: in.Path, Edits: in.Edits})
+			r, err := do(ctx, request{Op: "edit", Path: in.Path, Edits: in.Edits})
 			if err != nil {
 				return "", err
 			}
