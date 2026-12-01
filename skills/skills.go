@@ -373,13 +373,15 @@ func frontmatter(data []byte) ([]byte, error) {
 }
 
 // Bundle packs a skill's directory into a bundle, writes it to w, and
-// returns its digest. Callers use it to create bundles.
+// returns its digest. Callers use it to create bundles. The same files
+// give the same digest, whatever their times, owners and umask, so a
+// caller can tell an import that changed nothing by it.
 func Bundle(dir string, w io.Writer) (string, error) {
 	if _, err := Read(dir); err != nil {
 		return "", err
 	}
 	h := sha256.New()
-	if err := workspace.Pack(dir, io.MultiWriter(w, h), 256<<20); err != nil {
+	if err := workspace.PackStable(dir, io.MultiWriter(w, h), 256<<20); err != nil {
 		return "", err
 	}
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil

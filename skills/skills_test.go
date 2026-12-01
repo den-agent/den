@@ -264,6 +264,35 @@ func TestPrune(t *testing.T) {
 	}
 }
 
+// The same files give the same digest, whatever their times and modes
+// apart from the executable bit.
+func TestBundleIsStable(t *testing.T) {
+	files := map[string]string{"SKILL.md": docx, "scripts/make.py": "print(1)\n"}
+	digest := func(dir string) string {
+		var buf bytes.Buffer
+		d, err := Bundle(dir, &buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	a := write(t, t.TempDir(), files)
+	b := write(t, t.TempDir(), files)
+	long := time.Now().Add(-time.Hour)
+	os.Chtimes(filepath.Join(b, "SKILL.md"), long, long)
+	os.Chmod(filepath.Join(b, "SKILL.md"), 0o664)
+	os.Chmod(filepath.Join(a, "scripts", "make.py"), 0o755)
+	os.Chmod(filepath.Join(b, "scripts", "make.py"), 0o775)
+	os.Chmod(filepath.Join(a, "SKILL.md"), 0o644)
+	if digest(a) != digest(b) {
+		t.Fatal("the same files gave two digests")
+	}
+	os.Chmod(filepath.Join(b, "scripts", "make.py"), 0o644)
+	if digest(a) == digest(b) {
+		t.Fatal("a script that is no longer executable gave the same digest")
+	}
+}
+
 func TestRead(t *testing.T) {
 	cases := map[string]string{
 		"no frontmatter":   "# docx\n",

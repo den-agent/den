@@ -235,6 +235,18 @@ func RemoveAll(dir string) error {
 // symlinks: they are stored as links, and files are opened through an
 // [os.Root], so nothing outside dir is read.
 func Pack(dir string, w io.Writer, limit int64) error {
+	return pack(dir, w, limit, false)
+}
+
+// PackStable is Pack for content that is named by its hash, such as a
+// skill bundle: the same files give the same bytes. It stores no times
+// and no owners, and only whether a file is executable of its mode, so a
+// checkout, a touch or another umask does not change the hash.
+func PackStable(dir string, w io.Writer, limit int64) error {
+	return pack(dir, w, limit, true)
+}
+
+func pack(dir string, w io.Writer, limit int64, stable bool) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
@@ -279,6 +291,17 @@ func Pack(dir string, w io.Writer, limit int64) error {
 		h.Name, h.Uname, h.Gname = rel, "", ""
 		if info.IsDir() {
 			h.Name += "/"
+		}
+		if stable {
+			h.ModTime, h.AccessTime, h.ChangeTime = time.Unix(0, 0), time.Time{}, time.Time{}
+			h.Uid, h.Gid = 0, 0
+			switch {
+			case info.IsDir(), info.Mode().IsRegular() && info.Mode()&0o111 != 0:
+				h.Mode = 0o755
+			case info.Mode().IsRegular():
+				h.Mode = 0o644
+			default: // a link's mode is not used
+			}
 		}
 		if err = tw.WriteHeader(h); err != nil {
 			return err

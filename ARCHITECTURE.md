@@ -448,7 +448,10 @@ a skill from the web (Anthropic's `docx`, `pdf`, ...) works as it is.
   presigned GET on the caller's own bucket. The caller packs and checks a
   bundle when it is imported (`skills.Bundle` and `skills.Read` are the
   same code den uses), stores it where it likes and presigns a URL per
-  turn; den shares no bucket and no credentials with it.
+  turn; den shares no bucket and no credentials with it. A bundle stores
+  no times, owners or umask, only whether a file is executable, so the
+  same files always give the same digest and an import that changed
+  nothing is one the caller can tell.
 - **The digest is the skill; the URL is only where to find it**
   (decided 2026-12-01, replacing a skill bucket den read directly). den
   fetches a digest it has not cached, checks the hash, unpacks it once into
