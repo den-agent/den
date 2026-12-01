@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -201,27 +202,24 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// ServeHTTP serves den's API (see package api) and /healthz.
+// ServeHTTP serves den's API (see package api), and /healthz for a
+// cluster's probes.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
 
 func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
-	mux.HandleFunc("POST /v1/turns", s.authorized(s.turn))
-	mux.HandleFunc("POST /v1/turns/{conversation}/{action}", s.authorized(func(w http.ResponseWriter, r *http.Request) {
-		s.control(w, r, r.PathValue("conversation"), r.PathValue("action"))
-	}))
-	mux.HandleFunc("POST /v1/turns/{conversation}/calls/{call}", s.authorized(func(w http.ResponseWriter, r *http.Request) {
-		s.callResult(w, r, r.PathValue("conversation"), r.PathValue("call"))
-	}))
-	mux.HandleFunc("PUT /v1/skills/{digest}", s.authorized(s.putSkill))
+	mux.HandleFunc("GET /ping", s.ping)
+	mux.HandleFunc("POST /invocations", s.authorized(s.invoke))
 	return mux
 }
 
 func (s *Server) authorized(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.cfg.Key != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.cfg.Key)) != 1 {
-			httpError(w, http.StatusUnauthorized, "bad key")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(api.Error{Error: "bad key", Code: api.CodeUnauthorized})
 			return
 		}
 		h(w, r)
@@ -232,63 +230,96 @@ func (s *Server) authorized(h http.HandlerFunc) http.HandlerFunc {
 // workspace's directory and object.
 var ConversationID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-// The turn controls, the last part of their path.
-const (
-	actionPause = "pause"
-	actionStop  = "stop"
-	actionSteer = "steer"
-)
+// invoke serves POST /invocations: a skill's bundle, or an Invocation.
+func (s *Server) invoke(w http.ResponseWriter, r *http.Request) {
+	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt == "application/zstd" {
+		s.addSkill(w, r)
+		return
+	}
+	var inv api.Invocation
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&inv); err != nil {
+		refuse(w, api.CodeBadRequest, "body: "+err.Error())
+		return
+	}
+	set := 0
+	for _, ok := range []bool{inv.Turn != nil, inv.Control != nil, inv.CallResult != nil} {
+		if ok {
+			set++
+		}
+	}
+	switch {
+	case set != 1:
+		refuse(w, api.CodeBadRequest, "set exactly one of turn, control and call_result")
+	case inv.Turn != nil:
+		s.turn(w, r, *inv.Turn)
+	case inv.Control != nil:
+		s.control(w, *inv.Control)
+	default:
+		s.callResult(w, *inv.CallResult)
+	}
+}
+
+// ping serves GET /ping. A runtime with a turn running is busy, which
+// keeps an AgentCore session alive between its requests.
+func (s *Server) ping(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	busy := len(s.busy) > 0
+	s.mu.Unlock()
+	status := "Healthy"
+	if busy {
+		status = "HealthyBusy"
+	}
+	answer(w, api.Ping{Status: status})
+}
 
 // control pauses, stops or steers the turn running in a conversation.
-// A pause takes effect once the running tool calls finish. A stop takes
-// effect at once and kills running commands. A steer is added to the
-// history before the next model call. A 404 means no such turn is running.
-func (s *Server) control(w http.ResponseWriter, r *http.Request, conversation, action string) {
-	var req api.ControlRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		httpError(w, http.StatusBadRequest, "body: "+err.Error())
+func (s *Server) control(w http.ResponseWriter, req api.ControlRequest) {
+	switch {
+	case req.Action != api.ActionPause && req.Action != api.ActionStop && req.Action != api.ActionSteer:
+		refuse(w, api.CodeBadRequest, fmt.Sprintf("action %q: want pause, stop or steer", req.Action))
 		return
-	}
-	if action == actionSteer && strings.TrimSpace(req.Content) == "" {
-		httpError(w, http.StatusBadRequest, "content is empty")
-		return
-	}
-	if action != actionPause && action != actionStop && action != actionSteer {
-		http.NotFound(w, r)
+	case req.Action == api.ActionSteer && strings.TrimSpace(req.Content) == "":
+		refuse(w, api.CodeBadRequest, "content is empty")
 		return
 	}
 	s.mu.Lock()
-	t := s.busy[conversation]
+	t := s.busy[req.ConversationID]
 	s.mu.Unlock()
 	if t == nil || t.turnID != req.TurnID {
-		httpError(w, http.StatusNotFound, "no such turn is running")
+		refuse(w, api.CodeNoTurn, "no such turn is running")
 		return
 	}
 	t.mu.Lock()
 	closed := t.closed
 	switch {
 	case closed:
-	case action == actionPause:
+	case req.Action == api.ActionPause:
 		t.pause = true
-	case action == actionSteer:
+	case req.Action == api.ActionSteer:
 		t.steers = append(t.steers, agent.Message{Role: agent.RoleUser, Content: req.Content, Context: req.Context})
 	default: // a stop is sent once t.mu is free
 	}
 	t.mu.Unlock()
 	if closed {
-		httpError(w, http.StatusNotFound, "the turn is ending")
+		refuse(w, api.CodeNoTurn, "the turn is ending")
 		return
 	}
-	if action == actionStop {
+	if req.Action == api.ActionStop {
 		t.stop(agent.ErrStopped)
 	}
-	w.WriteHeader(http.StatusNoContent)
+	answer(w, struct{}{})
 }
 
-func httpError(w http.ResponseWriter, status int, msg string) {
+// refuse answers with a refusal. Its status is 200, since AgentCore
+// replaces a 4xx or 5xx with an error of its own.
+func refuse(w http.ResponseWriter, code, msg string) {
+	answer(w, api.Error{Error: msg, Code: code})
+}
+
+// answer answers with v as JSON.
+func answer(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(api.Error{Error: msg})
+	_ = json.NewEncoder(w).Encode(v)
 }
 
 // keepalive is how often a turn's stream gets a comment line.
@@ -304,39 +335,34 @@ func (s *Server) deadline(req api.TurnRequest) time.Time {
 	return deadline
 }
 
-func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
-	var req api.TurnRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&req); err != nil {
-		httpError(w, http.StatusBadRequest, "body: "+err.Error())
-		return
-	}
+func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnRequest) {
 	skillProblem := s.checkSkills(req.Skills)
 	sources, sourceProblem := openSources(req.Sources)
 	switch {
 	case !ConversationID.MatchString(req.ConversationID):
-		httpError(w, http.StatusBadRequest, "conversation_id must be 1 to 128 letters, digits, _ or -")
+		refuse(w, api.CodeBadRequest, "conversation_id must be 1 to 128 letters, digits, _ or -")
 		return
 	case strings.TrimSpace(req.Instructions) == "":
-		httpError(w, http.StatusBadRequest, "instructions are empty")
+		refuse(w, api.CodeBadRequest, "instructions are empty")
 		return
 	case len(req.History) == 0:
-		httpError(w, http.StatusBadRequest, "history is empty")
+		refuse(w, api.CodeBadRequest, "history is empty")
 		return
 	case sourceProblem != "":
-		httpError(w, http.StatusBadRequest, sourceProblem)
+		refuse(w, api.CodeBadRequest, sourceProblem)
 		return
 	case skillProblem != "":
-		httpError(w, http.StatusBadRequest, skillProblem)
+		refuse(w, api.CodeBadRequest, skillProblem)
 		return
 	case s.cfg.Model == nil && req.Model == "":
-		httpError(w, http.StatusBadRequest, "model is empty, and the runtime has no default")
+		refuse(w, api.CodeBadRequest, "model is empty, and the runtime has no default")
 		return
 	case s.cfg.NewModel == nil && (req.Model != "" || req.ModelKey != ""):
-		httpError(w, http.StatusBadRequest, "this runtime takes no model or model_key from the turn")
+		refuse(w, api.CodeBadRequest, "this runtime takes no model or model_key from the turn")
 		return
 	}
 	if last := req.History[len(req.History)-1].Role; last != agent.RoleUser && last != agent.RoleTool {
-		httpError(w, http.StatusBadRequest, fmt.Sprintf("history ends with a %s message; want user or tool", last))
+		refuse(w, api.CodeBadRequest, fmt.Sprintf("history ends with a %s message; want user or tool", last))
 		return
 	}
 	// The skills the runtime lacks are fetched from their URLs before the
@@ -346,16 +372,14 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	missing, why := s.fetchSkills(fctx, s.cfg.Log.With("conversation", req.ConversationID), req.Skills)
 	fcancel()
 	if len(missing) > 0 {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusFailedDependency)
-		_ = json.NewEncoder(w).Encode(api.Error{Error: "upload these skills, then send the turn again" + why, MissingSkills: missing})
+		answer(w, api.Error{Error: "upload these skills, then send the turn again" + why, Code: api.CodeMissingSkills, MissingSkills: missing})
 		return
 	}
 	select {
 	case s.slots <- struct{}{}:
 		defer func() { <-s.slots }()
 	default:
-		httpError(w, http.StatusServiceUnavailable, "too many turns running")
+		refuse(w, api.CodeUnavailable, "too many turns running")
 		return
 	}
 	dctx, cancel := context.WithDeadline(r.Context(), s.deadline(req))
@@ -363,8 +387,8 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	ctx, stop := context.WithCancelCause(dctx)
 	defer stop(nil)
 	t := &running{turnID: req.TurnID, stop: stop, calls: map[string]chan api.CallResult{}}
-	if status, msg := s.lock(req.ConversationID, t); status != 0 {
-		httpError(w, status, msg)
+	if code, msg := s.lock(req.ConversationID, t); code != "" {
+		refuse(w, code, msg)
 		return
 	}
 	defer s.unlock(req.ConversationID)
@@ -373,7 +397,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	// catalog does not fit gets a 400.
 	skillList, skillErrors := s.openSkills(ctx, log, req.Skills)
 	if problem := overBudget(skillList, s.cfg.MaxCatalogBytes); problem != "" {
-		httpError(w, http.StatusBadRequest, problem)
+		refuse(w, api.CodeBadRequest, problem)
 		return
 	}
 
@@ -433,21 +457,21 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
 	send(api.EventResult, res)
 }
 
-// lock makes t the running turn of a conversation, or returns the status
+// lock makes t the running turn of a conversation, or returns the code
 // and error of why it can't be.
-func (s *Server) lock(id string, t *running) (status int, why string) {
+func (s *Server) lock(id string, t *running) (code, why string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
 	case s.draining:
-		return http.StatusServiceUnavailable, "the runtime is shutting down"
+		return api.CodeUnavailable, "the runtime is shutting down"
 	case s.busy[id] != nil:
-		return http.StatusConflict, "a turn is already running in this conversation"
+		return api.CodeBusy, "a turn is already running in this conversation"
 	default:
 	}
 	s.busy[id] = t
 	s.turns.Add(1)
-	return 0, ""
+	return "", ""
 }
 
 func (s *Server) unlock(id string) {

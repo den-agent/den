@@ -2,17 +2,33 @@
 // events of a turn's stream. The server serves it, and the client package
 // calls it.
 //
-//	POST /v1/turns                                 TurnRequest; 200 then an SSE stream
-//	POST /v1/turns/{conversation}/pause|stop|steer ControlRequest; 204
-//	POST /v1/turns/{conversation}/calls/{call}     CallResult; 204
-//	PUT  /v1/skills/{digest}                       a skill's bundle (tar.zst); 204
+// The API follows the HTTP contract of Amazon Bedrock AgentCore Runtime,
+// so the same runtime serves a cluster, where callers reach it directly,
+// and AgentCore, where each session is a microVM of its own:
 //
-// A refusal is an Error. A turn names each skill by digest, and may give a
-// URL the runtime fetches the bundle from if it lacks it. A skill the
-// runtime lacks and does not get from its URL gets the turn a 424 with
-// the digests it lacks: the caller uploads them and sends the turn again.
-// Each runtime keeps its own bundles, and drops one no turn used for a
-// day.
+//	POST /invocations  application/json: an Invocation
+//	                     turn         200, then an SSE stream
+//	                     control      200, {}
+//	                     call_result  200, {}
+//	                   application/zstd: a skill's bundle (tar.zst)
+//	                                  200, Added
+//	GET  /ping         200, Ping
+//
+// A refusal is an Error with a Code, sent with status 200: AgentCore
+// replaces a 4xx or 5xx from the runtime with an error of its own, which
+// would lose the code. Only a bad key (401) has another status.
+//
+// Every request names its conversation, in SessionHeader too. AgentCore
+// sends the requests with the same session ID to the same microVM, so a
+// running turn's controls and call results, and the bundles it lacks,
+// reach the runtime that runs it. A runtime in a cluster ignores the
+// header.
+//
+// A turn names each skill by digest, and may give a URL the runtime
+// fetches the bundle from if it lacks it. A skill the runtime lacks and
+// does not get from its URL gets the turn an Error with CodeMissingSkills:
+// the caller uploads those bundles and sends the turn again. Each runtime
+// keeps its own bundles, and drops one no turn used for a day.
 //
 // The stream's events are named by their type: the agent's events
 // (agent.Event), a Call whenever the model calls one of the turn's tools,
@@ -33,7 +49,31 @@ const (
 	EventResult = "result" // the TurnResult, last
 )
 
-// TurnRequest is the body of POST /v1/turns.
+// SessionHeader is AgentCore's session header. The client sets it to the
+// conversation's ID, which on AgentCore must be 33 to 256 characters.
+const SessionHeader = "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id"
+
+// Invocation is the body of a JSON POST /invocations. Exactly one of its
+// fields is set.
+type Invocation struct {
+	Turn       *TurnRequest    `json:"turn,omitempty"`
+	Control    *ControlRequest `json:"control,omitempty"`
+	CallResult *CallResult     `json:"call_result,omitempty"`
+}
+
+// Added is the answer to a skill's bundle: its digest, which the caller
+// checks is the one it meant to send.
+type Added struct {
+	Digest string `json:"digest"` // sha256:<hex>
+}
+
+// Ping is the answer to GET /ping. Status is "Healthy", or "HealthyBusy"
+// while a turn runs, which keeps an AgentCore session alive.
+type Ping struct {
+	Status string `json:"status"`
+}
+
+// TurnRequest is a turn: Invocation.Turn.
 type TurnRequest struct {
 	ConversationID string          `json:"conversation_id"`
 	TurnID         string          `json:"turn_id,omitempty"` // the caller's ID for the turn, which controls and call results must name
@@ -71,11 +111,25 @@ type Skill struct {
 // Error is the body of a refusal.
 type Error struct {
 	Error string `json:"error"`
+	Code  string `json:"code"` // one of the Code constants
 	// MissingSkills are the digests a turn names that the runtime does not
-	// have and did not get from their URLs (424). Upload them, then send
-	// the turn again.
+	// have and did not get from their URLs (CodeMissingSkills). Upload
+	// them, then send the turn again.
 	MissingSkills []string `json:"missing_skills,omitempty"`
 }
+
+// The codes of a refusal.
+const (
+	CodeBadRequest    = "bad_request"    // the request is wrong; Error says how
+	CodeUnauthorized  = "unauthorized"   // a bad key, with status 401
+	CodeBusy          = "busy"           // the conversation already has a turn running
+	CodeUnavailable   = "unavailable"    // the runtime is full or shutting down; try again, or elsewhere
+	CodeMissingSkills = "missing_skills" // upload MissingSkills, then send the turn again
+	CodeNoTurn        = "no_turn"        // the turn a control or call result names is not running, or is ending
+	CodeNoCall        = "no_call"        // the call is not waiting: it timed out, or already has a result
+	CodeTooLarge      = "too_large"      // a bundle over the runtime's limit
+	CodeCacheFull     = "cache_full"     // no room for a bundle: the skills in the cache are in use
+)
 
 // TurnResult is the data of a turn's last event, "result".
 type TurnResult struct {
@@ -95,19 +149,31 @@ type TurnResult struct {
 	SkillErrors map[string]string `json:"skill_errors,omitempty"`
 }
 
-// ControlRequest is the body of a turn's pause, stop and steer. TurnID
-// must name the turn that is running, so a control meant for a turn that
-// has already ended never affects the next one.
+// ControlRequest pauses, stops or steers a running turn:
+// Invocation.Control. TurnID must name the turn that is running, so a
+// control meant for a turn that has already ended never affects the next
+// one.
 type ControlRequest struct {
-	TurnID  string `json:"turn_id"`
-	Content string `json:"content,omitempty"` // steer: what the user wrote
-	Context string `json:"context,omitempty"` // steer: used as the user message's Context
+	ConversationID string `json:"conversation_id"`
+	TurnID         string `json:"turn_id"`
+	Action         string `json:"action"`            // one of the Action constants
+	Content        string `json:"content,omitempty"` // steer: what the user wrote
+	Context        string `json:"context,omitempty"` // steer: used as the user message's Context
 }
+
+// The actions of a control. A pause takes effect once the running tool
+// calls finish, and the turn ends with stop "paused". A stop takes effect
+// at once and kills running commands. A steer adds a user message before
+// the next model call.
+const (
+	ActionPause = "pause"
+	ActionStop  = "stop"
+	ActionSteer = "steer"
+)
 
 // Call is the data of a "call" event: the model called one of the turn's
 // tools. Its input has been checked against the tool's input schema. The
-// caller runs it and posts a CallResult to
-// /v1/turns/{conversation}/calls/{id}; until then, the command in the
+// caller runs it and sends its CallResult; until then, the command in the
 // sandbox waits.
 type Call struct {
 	ID     string          `json:"id"`
@@ -116,9 +182,11 @@ type Call struct {
 	Input  json.RawMessage `json:"input"`
 }
 
-// CallResult is the body of a call's result.
+// CallResult is a call's result: Invocation.CallResult.
 type CallResult struct {
-	TurnID string `json:"turn_id"`
+	ConversationID string `json:"conversation_id"`
+	TurnID         string `json:"turn_id"`
+	CallID         string `json:"call_id"` // Call.ID
 	// Output is the result, checked against the tool's output schema.
 	// Empty means the tool returns nothing, which the model reads as "ok".
 	Output json.RawMessage `json:"output,omitempty"`

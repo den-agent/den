@@ -490,7 +490,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	defer hs.Close()
 	// The runtime starts without the skills: the client uploads them when
 	// the turn is refused for them.
-	c := &client.Client{URL: hs.URL, Bundle: func(_ context.Context, s api.Skill) (io.ReadCloser, error) {
+	c := &client.Client{URL: hs.URL + "/invocations", Bundle: func(_ context.Context, s api.Skill) (io.ReadCloser, error) {
 		return io.NopCloser(bytes.NewReader(bundles[s.Digest])), nil
 	}}
 	stream, err := c.Start(ctx, api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs}, sc.sources...)

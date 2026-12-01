@@ -1,5 +1,5 @@
-// Command agent serves POST /v1/turns. It is configured through
-// environment variables; see README.md.
+// Command agent serves den's API, POST /invocations and GET /ping. It is
+// configured through environment variables; see README.md.
 package main
 
 import (

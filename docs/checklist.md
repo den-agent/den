@@ -74,18 +74,22 @@ installed npm and PyPI packages through package-proxy. By part:
   section
 - skills (2026-11-30, uploads and URLs 2026-12-01): the store (bundles
   fetched from the turn's URL at an allowed origin with no redirects, or
-  uploaded by the caller with `PUT /v1/skills/{digest}`, hash and
+  uploaded by the caller to `/invocations`, hash and
   `SKILL.md` checked, kept per digest, pruned, and capped in total with
   the least recently used removed and skills in use spared, size and
   unpacking capped), a turn naming one the runtime lacks and could not fetch refused
-  with 424 and why, and the client's upload and retry, a
+  as `missing_skills` with why, and the client's upload and retry, a
   skill whose `SKILL.md` names another left out and reported, the frontmatter checks, the mount at `/skills`, the
-  `<skills>` catalog of `metadata.when` lines with a 400 past its cap,
+  `<skills>` catalog of `metadata.when` lines, refused past its cap,
   `den-requires`, stable bundle digests; the eval scenarios
   `skill_read_when_fits`, `skill_left_when_not`, `skill_among_many`,
   `skill_reference_on_demand`, `skill_instructions_win`,
   `skill_choice_asked` and `skill_choice_given`
-- the runtime: the API, SSE, the lock, slots, the deadline, egress to the package proxy
+- the runtime: the API (AgentCore's HTTP contract: `/invocations` with
+  200 refusals and codes, `/ping` busy while a turn runs, the session
+  header from the client; 2026-12-01), SSE, the lock, slots, the deadline,
+  the workspace and sandbox started alongside the first model call
+  (2026-12-01), egress to the package proxy
   (npm, PyPI and Go installs tested), the model and key per turn, the
   harness section
 - the compose services, the chart templates (helm unittest), the

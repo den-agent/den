@@ -183,10 +183,19 @@ the image's `/usr`, so the tools in the image are the model's tools.
 
 ## The API
 
-`POST /v1/turns`, with the deployment's key:
+den speaks the HTTP contract of Amazon Bedrock AgentCore Runtime: one
+`POST /invocations` for everything, and `GET /ping`. The same runtime then
+serves a cluster, where the caller reaches it directly with the
+deployment's key, and AgentCore, where every session is a microVM of its
+own and AgentCore checks the caller. Each request also carries the
+conversation's ID as AgentCore's session header, so on AgentCore every
+request of a conversation reaches the microVM that runs it; in a cluster
+the header is ignored.
+
+A turn is `{"turn": {...}}`:
 
 ```json
-{
+{"turn": {
   "conversation_id": "c-123",
   "turn_id": "t-9",
   "instructions": "You are the store's support assistant. ...",
@@ -198,14 +207,16 @@ the image's `/usr`, so the tools in the image are the model's tools.
   "skills": [{"name": "docx", "digest": "sha256:9f2c...", "url": "https://skills.s3.example.com/9f2c...?X-Amz-Signature=..."}],
   "model": "console-agent",
   "deadline": "2026-11-27T10:30:00+07:00"
-}
+}}
 ```
 
-A bad request gets 400, a skill the runtime lacks and could not fetch 424 (see Skills), a
-conversation that already has a turn running 409, and a full runtime 503,
-before the stream starts. Then the response is
-a stream of events (text, tool calls and results, finished steps, calls for
-the caller to run) and a last `result`:
+A refusal comes before the stream, as JSON with a code: `bad_request`,
+`missing_skills` with the hashes the runtime lacks (see Skills), `busy` for
+a conversation that already has a turn running, and `unavailable` for a
+full runtime. Its status is 200, because AgentCore replaces any 4xx or 5xx
+from the runtime with an error of its own, and the code would be lost.
+Otherwise the response is a stream of events (text, tool calls and
+results, finished steps, calls for the caller to run) and a last `result`:
 
 ```json
 {"messages": [...], "usage": {...}, "stop": "done", "error": "", "workspace_error": "", "skill_errors": {}}
@@ -216,15 +227,17 @@ The caller stores `messages`, even when `error` is set.
 **Running a call.** When the model calls one of the turn's tools, the
 stream carries a `call` event: `{"id": "call-3", "source": "shop", "tool":
 "listOrders", "input": {...}}`, its input already checked. The caller runs
-it and posts the result to `/v1/turns/{conversation}/calls/{id}`:
-`{"turn_id": "t-9", "output": {...}}`, or `"error"` with what the model
-should read, or `"pending": true` for a change that waits for approval.
-Results go in a request of their own, like the controls below, because
-plain SSE plus a POST passes through every proxy and load balancer, and a
-stop from any of the caller's replicas reaches the turn directly.
+it and sends the result in an invocation of its own: `{"call_result":
+{"conversation_id": "c-123", "turn_id": "t-9", "call_id": "call-3",
+"output": {...}}}`, or `"error"` with what the model should read, or
+`"pending": true` for a change that waits for approval. Results go in a
+request of their own, like the controls below, because plain SSE plus a
+POST passes through every proxy and load balancer, AgentCore included,
+and a stop from any of the caller's replicas reaches the turn directly.
 
-**Controlling a running turn**, by conversation and `turn_id`, so a control
-never reaches the next turn:
+**Controlling a running turn**, `{"control": {"conversation_id": ...,
+"turn_id": ..., "action": ...}}`, by conversation and `turn_id`, so a
+control never reaches the next turn:
 
 | Control | Effect |
 |---|---|
@@ -246,7 +259,7 @@ never reaches the next turn:
 | The model gateway says the budget is spent | `stop: budget` |
 | The caller disconnects | `stop: cancelled` |
 | The caller does not answer a call in time (2 minutes by default) | the call fails, and the model reads that it may still have run, so it checks before calling again |
-| The runtime is shutting down | new turns get 503; running ones get time to finish, then are paused for the caller to resume elsewhere |
+| The runtime is shutting down | new turns are refused as `unavailable`; running ones get time to finish, then are paused for the caller to resume elsewhere |
 
 ## Tool sources
 
@@ -290,8 +303,9 @@ the instructions.
   URL, such as a presigned GET on the caller's bucket, and den fetches a
   bundle it lacks from there: only at origins the deployment allows, and
   following no redirect. A skill den still lacks, with no URL or one whose
-  fetch failed, gets the turn a 424 with the missing hashes and why; the
-  caller uploads each bundle (`PUT /v1/skills/{digest}`, a tar.zst) and
+  fetch failed, gets the turn refused as `missing_skills`, with the
+  missing hashes and why; the caller uploads each bundle (a tar.zst, as
+  the body of `POST /invocations`, in the conversation's session) and
   sends the turn again, and the client does both. Either way den checks
   the hash and the `SKILL.md`, and keeps the bundle until no turn has used
   it for a day, or until the cache is full and it is the one used longest
@@ -300,7 +314,7 @@ the instructions.
   bundle, for as long as its signature lasts.
 - **Which to use depends on how long a runtime lives.** A runtime that
   lives for days, such as a pod, rarely lacks a skill, so its caller can
-  send no URL and upload on the rare 424. One that starts empty for each
+  send no URL and upload on the rare refusal. One that starts empty for each
   conversation, such as a microVM per session, lacks every skill on a
   conversation's first turn; a URL saves that turn a round trip and the
   bundle a hop through the caller. Signing a URL is a local computation,

@@ -93,22 +93,22 @@ func (s *Server) openSkills(ctx context.Context, log *slog.Logger, refs []api.Sk
 	return out, failed
 }
 
-// putSkill takes a skill's bundle: PUT /v1/skills/{digest}.
-func (s *Server) putSkill(w http.ResponseWriter, r *http.Request) {
+// addSkill takes a skill's bundle: POST /invocations, application/zstd.
+func (s *Server) addSkill(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Skills == nil {
-		httpError(w, http.StatusNotFound, "this runtime has no skill store, so it takes no skills")
+		refuse(w, api.CodeBadRequest, "this runtime has no skill store, so it takes no skills")
 		return
 	}
-	err := s.cfg.Skills.Put(r.PathValue("digest"), http.MaxBytesReader(w, r.Body, s.cfg.Skills.MaxBundle()+1))
+	digest, err := s.cfg.Skills.Add(http.MaxBytesReader(w, r.Body, s.cfg.Skills.MaxBundle()+1))
 	switch {
 	case errors.Is(err, skills.ErrTooLarge), errors.As(err, new(*http.MaxBytesError)):
-		httpError(w, http.StatusRequestEntityTooLarge, err.Error())
+		refuse(w, api.CodeTooLarge, err.Error())
 	case errors.Is(err, skills.ErrFull):
-		httpError(w, http.StatusInsufficientStorage, err.Error())
+		refuse(w, api.CodeCacheFull, err.Error())
 	case err != nil:
-		httpError(w, http.StatusBadRequest, err.Error())
+		refuse(w, api.CodeBadRequest, err.Error())
 	default:
-		w.WriteHeader(http.StatusNoContent)
+		answer(w, api.Added{Digest: digest})
 	}
 }
 

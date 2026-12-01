@@ -9,8 +9,8 @@ with den's Go client (`client`).
 
 | Where | What |
 |---|---|
-| `POST /v1/turns` and its SSE stream | the server sends a turn, with the tools it may use, and stores what comes back |
-| `call` events and `POST /v1/turns/{conversation}/calls/{call}` | den hands each tool call to the server, which runs it and posts the result |
+| `POST /invocations` with a turn, and its SSE stream | the server sends a turn, with the tools it may use, and stores what comes back |
+| `call` events and `POST /invocations` with a call result | den hands each tool call to the server, which runs it and sends the result |
 
 Who does what:
 

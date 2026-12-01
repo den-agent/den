@@ -46,14 +46,28 @@ func runtime(t *testing.T, calls ...api.Call) (*httptest.Server, map[string]api.
 	var req api.TurnRequest
 	done := make(chan struct{}, len(calls))
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/turns", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /invocations", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer k" {
-			http.Error(w, `{"error":"bad key"}`, http.StatusUnauthorized)
+			http.Error(w, `{"error":"bad key","code":"unauthorized"}`, http.StatusUnauthorized)
 			return
 		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
+		var inv api.Invocation
+		_ = json.NewDecoder(r.Body).Decode(&inv)
+		switch {
+		case inv.CallResult != nil:
+			mu.Lock()
+			got[r.Header.Get(api.SessionHeader)+"/"+inv.CallResult.CallID] = *inv.CallResult
+			mu.Unlock()
+			fmt.Fprint(w, "{}")
+			done <- struct{}{}
+			return
+		case inv.Control != nil:
+			fmt.Fprint(w, `{"error":"no such turn is running","code":"no_turn"}`)
+			return
+		}
+		req = *inv.Turn
 		if req.ConversationID == "busy" {
-			w.WriteHeader(http.StatusConflict)
+			fmt.Fprint(w, `{"error":"a turn is running","code":"busy"}`)
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -72,18 +86,6 @@ func runtime(t *testing.T, calls ...api.Call) (*httptest.Server, map[string]api.
 		}
 		send(api.EventResult, api.TurnResult{Stop: "done"})
 	})
-	mux.HandleFunc("POST /v1/turns/{conversation}/calls/{call}", func(w http.ResponseWriter, r *http.Request) {
-		var res api.CallResult
-		_ = json.NewDecoder(r.Body).Decode(&res)
-		mu.Lock()
-		got[r.PathValue("conversation")+"/"+r.PathValue("call")] = res
-		mu.Unlock()
-		w.WriteHeader(http.StatusNoContent)
-		done <- struct{}{}
-	})
-	mux.HandleFunc("POST /v1/turns/{conversation}/{action}", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-	})
 	hs := httptest.NewServer(mux)
 	t.Cleanup(hs.Close)
 	return hs, got, &req
@@ -97,7 +99,7 @@ func TestStream(t *testing.T) {
 		api.Call{ID: "call-3", Source: "shop", Tool: "boom", Input: json.RawMessage(`{}`)},
 		api.Call{ID: "call-4", Source: "shop", Tool: "nope", Input: json.RawMessage(`{}`)},
 	)
-	c := &Client{URL: hs.URL, Key: "k"}
+	c := &Client{URL: hs.URL + "/invocations", Key: "k"}
 	stream, err := c.Start(t.Context(), api.TurnRequest{ConversationID: "c", TurnID: "t"}, shop(calls), NewSource("empty"))
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +124,7 @@ func TestStream(t *testing.T) {
 		"c/call-3": {TurnID: "t", Error: "panic: oops"},
 		"c/call-4": {TurnID: "t", Error: "shop has no tool nope"},
 	} {
-		if g := got[id]; g.TurnID != want.TurnID || string(g.Output) != string(want.Output) || g.Error != want.Error || g.Pending != want.Pending {
+		if g := got[id]; g.TurnID != want.TurnID || g.ConversationID != "c" || "c/"+g.CallID != id || string(g.Output) != string(want.Output) || g.Error != want.Error || g.Pending != want.Pending {
 			t.Errorf("%s: %+v, want %+v", id, g, want)
 		}
 	}
@@ -130,14 +132,14 @@ func TestStream(t *testing.T) {
 
 func TestRefusals(t *testing.T) {
 	hs, _, _ := runtime(t)
-	if _, err := (&Client{URL: hs.URL, Key: "k"}).Start(t.Context(), api.TurnRequest{ConversationID: "busy"}); !errors.Is(err, ErrBusy) {
+	if _, err := (&Client{URL: hs.URL + "/invocations", Key: "k"}).Start(t.Context(), api.TurnRequest{ConversationID: "busy"}); !errors.Is(err, ErrBusy) {
 		t.Fatalf("busy: %v", err)
 	}
-	_, err := (&Client{URL: hs.URL, Key: "nope"}).Start(t.Context(), api.TurnRequest{ConversationID: "c"})
+	_, err := (&Client{URL: hs.URL + "/invocations", Key: "nope"}).Start(t.Context(), api.TurnRequest{ConversationID: "c"})
 	if se, ok := errors.AsType[*StatusError](err); !ok || se.Code != http.StatusUnauthorized || se.Message != "bad key" {
 		t.Fatalf("bad key: %v", err)
 	}
-	if err := (&Client{URL: hs.URL, Key: "k"}).Stop(t.Context(), "c", "t"); !errors.Is(err, ErrNoTurn) {
+	if err := (&Client{URL: hs.URL + "/invocations", Key: "k"}).Stop(t.Context(), "c", "t"); !errors.Is(err, ErrNoTurn) {
 		t.Fatalf("stop: %v", err)
 	}
 }
@@ -164,25 +166,31 @@ func TestNewTool(t *testing.T) {
 	}
 }
 
-// A turn naming a skill the runtime lacks gets a 424; Start uploads the
-// bundle and sends the turn again.
+// A turn naming a skill the runtime lacks is refused with its digest;
+// Start uploads the bundle, in the same session, and sends the turn
+// again.
 func TestSkillUpload(t *testing.T) {
 	var mu sync.Mutex
 	have := map[string]string{}
+	digests := map[string]string{"pdf bundle": "sha256:aa", "csv bundle": "sha256:bb"}
 	turns := 0
 	mux := http.NewServeMux()
-	mux.HandleFunc("PUT /v1/skills/{digest}", func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		mu.Lock()
-		have[r.PathValue("digest")] = string(body)
-		mu.Unlock()
-		w.WriteHeader(http.StatusNoContent)
-	})
-	mux.HandleFunc("POST /v1/turns", func(w http.ResponseWriter, r *http.Request) {
-		var req api.TurnRequest
-		_ = json.NewDecoder(r.Body).Decode(&req)
+	mux.HandleFunc("POST /invocations", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		if r.Header.Get("Content-Type") == "application/zstd" {
+			body, _ := io.ReadAll(r.Body)
+			if r.Header.Get(api.SessionHeader) != "c" {
+				fmt.Fprint(w, `{"error":"another session","code":"bad_request"}`)
+				return
+			}
+			have[digests[string(body)]] = string(body)
+			_ = json.NewEncoder(w).Encode(api.Added{Digest: digests[string(body)]})
+			return
+		}
+		var inv api.Invocation
+		_ = json.NewDecoder(r.Body).Decode(&inv)
+		req := inv.Turn
 		turns++
 		var missing []string
 		for _, s := range req.Skills {
@@ -191,8 +199,7 @@ func TestSkillUpload(t *testing.T) {
 			}
 		}
 		if len(missing) > 0 {
-			w.WriteHeader(http.StatusFailedDependency)
-			_ = json.NewEncoder(w).Encode(api.Error{Error: "upload", MissingSkills: missing})
+			_ = json.NewEncoder(w).Encode(api.Error{Error: "upload", Code: api.CodeMissingSkills, MissingSkills: missing})
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -203,12 +210,12 @@ func TestSkillUpload(t *testing.T) {
 	t.Cleanup(hs.Close)
 	req := api.TurnRequest{ConversationID: "c", Skills: []api.Skill{{Name: "pdf", Digest: "sha256:aa"}, {Name: "csv", Digest: "sha256:bb"}}}
 
-	_, err := (&Client{URL: hs.URL}).Start(t.Context(), req)
-	if se, ok := errors.AsType[*StatusError](err); !ok || se.Code != http.StatusFailedDependency || len(se.MissingSkills) != 2 {
+	_, err := (&Client{URL: hs.URL + "/invocations"}).Start(t.Context(), req)
+	if r, ok := errors.AsType[*RefusalError](err); !ok || r.Code != api.CodeMissingSkills || len(r.MissingSkills) != 2 {
 		t.Fatalf("no Bundle: %v", err)
 	}
 	have["sha256:aa"] = "pdf"
-	c := &Client{URL: hs.URL, Bundle: func(_ context.Context, s api.Skill) (io.ReadCloser, error) {
+	c := &Client{URL: hs.URL + "/invocations", Bundle: func(_ context.Context, s api.Skill) (io.ReadCloser, error) {
 		return io.NopCloser(strings.NewReader(s.Name + " bundle")), nil
 	}}
 	turns = 0
@@ -220,5 +227,9 @@ func TestSkillUpload(t *testing.T) {
 	}
 	if res, err := stream.Result(); err != nil || res.Stop != "done" || turns != 2 || have["sha256:bb"] != "csv bundle" || have["sha256:aa"] != "pdf" {
 		t.Fatalf("result %+v %v; turns %d; have %v", res, err, turns, have)
+	}
+	// A bundle whose digest is not the one asked for fails.
+	if err := c.PutSkill(t.Context(), "c", "sha256:cc", strings.NewReader("csv bundle")); err == nil || !strings.Contains(err.Error(), "not sha256:cc") {
+		t.Fatalf("wrong bundle: %v", err)
 	}
 }

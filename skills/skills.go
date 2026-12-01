@@ -242,60 +242,80 @@ func (s *Store) Put(digest string, body io.Reader) error {
 	if m == nil {
 		return fmt.Errorf("digest %q: want sha256:<64 hex digits>", digest)
 	}
-	sum := m[1]
-	dir := filepath.Join(s.Cache, sum)
-	if isDir(dir) {
+	if isDir(filepath.Join(s.Cache, m[1])) {
 		return nil
 	}
+	_, err := s.keep(m[1], body)
+	return err
+}
+
+// Add is Put for a bundle whose digest the caller did not give: it
+// returns the digest, for the caller to check.
+func (s *Store) Add(body io.Reader) (digest string, err error) {
+	sum, err := s.keep("", body)
+	if err != nil {
+		return "", err
+	}
+	return "sha256:" + sum, nil
+}
+
+// keep keeps a bundle and returns its sha256 in hex, which must be want
+// unless want is "".
+func (s *Store) keep(want string, body io.Reader) (string, error) {
 	limit := s.MaxBundle()
 	if err := os.MkdirAll(s.Cache, 0o755); err != nil {
-		return err
+		return "", err
 	}
-	tmp, err := os.CreateTemp(s.Cache, sum+".put-")
+	tmp, err := os.CreateTemp(s.Cache, "bundle.put-")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
 	defer func() { _ = tmp.Close() }()
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(body, limit+1))
 	if err != nil {
-		return fmt.Errorf("read the bundle: %w", err)
+		return "", fmt.Errorf("read the bundle: %w", err)
 	}
 	if n > limit {
-		return fmt.Errorf("%w: over %dMB", ErrTooLarge, limit>>20)
+		return "", fmt.Errorf("%w: over %dMB", ErrTooLarge, limit>>20)
 	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
-		return fmt.Errorf("the bundle's sha256 is %s, not the digest", got)
+	sum := hex.EncodeToString(h.Sum(nil))
+	if want != "" && sum != want {
+		return "", fmt.Errorf("the bundle's sha256 is %s, not the digest", sum)
+	}
+	dir := filepath.Join(s.Cache, sum)
+	if isDir(dir) {
+		return sum, nil
 	}
 	if _, err = tmp.Seek(0, io.SeekStart); err != nil {
-		return err
+		return "", err
 	}
 	unpacked, err := os.MkdirTemp(s.Cache, sum+".unpack-")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = workspace.RemoveAll(unpacked) }()
 	if err = workspace.Extract(tmp, unpacked, workspace.Limits{Bytes: or(s.MaxUnpacked, 1<<30), Entries: or(s.MaxEntries, 10000)}); err != nil {
-		return fmt.Errorf("unpack: %w", err)
+		return "", fmt.Errorf("unpack: %w", err)
 	}
 	root, err := skillRoot(unpacked)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if _, err = Read(root); err != nil {
-		return err
+		return "", err
 	}
 	// Touched before it is in place, so Prune never sees it old.
 	if err = touch(root); err != nil {
-		return err
+		return "", err
 	}
 	// Another upload of the same digest may have finished first. Its copy
 	// is identical, so that is fine.
 	if err = os.Rename(root, dir); err != nil && !isDir(dir) {
-		return err
+		return "", err
 	}
-	return s.fit(sum)
+	return sum, s.fit(sum)
 }
 
 // fit removes the bundles no turn has used for longest until the cache is

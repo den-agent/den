@@ -28,8 +28,8 @@ import (
 	"io"
 	"iter"
 	"log/slog"
+	"mime"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -41,8 +41,14 @@ import (
 
 // Client is a den runtime's API.
 type Client struct {
-	URL  string       // the runtime's base URL
-	Key  string       // the deployment's key
+	// URL is the runtime's invocation URL: http://agent:8080/invocations
+	// in a cluster, or an AgentCore runtime's
+	// https://bedrock-agentcore.<region>.amazonaws.com/runtimes/<escaped ARN>/invocations,
+	// with an HTTP client that signs its requests. On AgentCore a
+	// conversation's ID is its session's, so it must be 33 to 256
+	// characters.
+	URL  string
+	Key  string       // the deployment's key; "" on AgentCore, which checks the caller itself
 	HTTP *http.Client // nil means a client without a timeout, since a turn streams for minutes
 	Log  *slog.Logger // receives what cannot be returned, such as a call result that failed to post; nil means slog.Default()
 	// Bundle opens a skill's bundle (tar.zst), for a runtime that does not
@@ -57,13 +63,22 @@ var ErrBusy = errors.New("den: a turn is already running in this conversation")
 // ErrNoTurn means the turn a control names is not running, or is ending.
 var ErrNoTurn = errors.New("den: no such turn is running")
 
-// StatusError is a refusal from the runtime, before a turn's stream
-// starts: a bad request (400), skills it does not have (424) or a full
-// runtime (503).
-type StatusError struct {
-	Code          int
+// RefusalError is a request the runtime refused, such as a turn with a bad
+// request (api.CodeBadRequest), skills it does not have
+// (api.CodeMissingSkills) or no room (api.CodeUnavailable).
+type RefusalError struct {
+	Code          string // one of the api.Code constants
 	Message       string
-	MissingSkills []string // 424: the digests of the skills to upload
+	MissingSkills []string // api.CodeMissingSkills: the digests of the skills to upload
+}
+
+func (e *RefusalError) Error() string { return fmt.Sprintf("den: %s: %s", e.Code, e.Message) }
+
+// StatusError is an answer that is not 200: a bad key (401), or an error
+// of AgentCore's own, such as throttling (429).
+type StatusError struct {
+	Code    int
+	Message string
 }
 
 func (e *StatusError) Error() string {
@@ -84,37 +99,86 @@ func (c *Client) log() *slog.Logger {
 	return slog.Default()
 }
 
-func (c *Client) post(ctx context.Context, path string, body any) (*http.Response, error) {
-	data, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	return c.do(ctx, http.MethodPost, path, "application/json", bytes.NewReader(data))
-}
-
-func (c *Client) do(ctx context.Context, method, path, contentType string, body io.Reader) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimSuffix(c.URL, "/")+path, body)
+// invoke posts body to the runtime for a conversation. Its answer is 200,
+// or a *StatusError.
+func (c *Client) invoke(ctx context.Context, conversation, contentType string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL, body)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", contentType)
+	req.Header.Set(api.SessionHeader, conversation)
 	if c.Key != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Key)
 	}
-	return c.http().Do(req)
+	resp, err := c.http().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer func() { _ = resp.Body.Close() }()
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		msg := strings.TrimSpace(string(data))
+		var e api.Error
+		if json.Unmarshal(data, &e) == nil && e.Error != "" {
+			msg = e.Error
+		}
+		return nil, &StatusError{Code: resp.StatusCode, Message: msg}
+	}
+	return resp, nil
 }
 
-// PutSkill uploads a skill's bundle, a tar.zst whose sha256 is digest
-// ("sha256:<hex>"). The runtime checks the hash and the skill's SKILL.md.
-// Start uploads the skills a runtime lacks by itself, given Bundle.
-func (c *Client) PutSkill(ctx context.Context, digest string, bundle io.Reader) error {
-	resp, err := c.do(ctx, http.MethodPut, "/v1/skills/"+url.PathEscape(digest), "application/zstd", bundle)
+// call sends an invocation whose answer is JSON, and decodes the answer
+// into out unless it is a refusal or out is nil.
+func (c *Client) call(ctx context.Context, conversation string, inv api.Invocation, out any) error {
+	data, err := json.Marshal(inv)
+	if err != nil {
+		return err
+	}
+	resp, err := c.invoke(ctx, conversation, "application/json", bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusNoContent {
-		return refusal(resp)
+	return answer(resp.Body, out)
+}
+
+// answer reads a JSON answer: a refusal, or what is decoded into out.
+func answer(body io.Reader, out any) error {
+	data, err := io.ReadAll(io.LimitReader(body, 1<<20))
+	if err != nil {
+		return err
+	}
+	var e api.Error
+	if err = json.Unmarshal(data, &e); err != nil {
+		return fmt.Errorf("den: an answer that is not JSON: %w", err)
+	}
+	if e.Code != "" {
+		return &RefusalError{Code: e.Code, Message: e.Error, MissingSkills: e.MissingSkills}
+	}
+	if out == nil {
+		return nil
+	}
+	return json.Unmarshal(data, out)
+}
+
+// PutSkill uploads a skill's bundle, a tar.zst whose sha256 is digest
+// ("sha256:<hex>"), for a conversation, whose runtime is the one that
+// keeps it on AgentCore. The runtime checks the hash and the skill's
+// SKILL.md. Start uploads the skills a runtime lacks by itself, given
+// Bundle.
+func (c *Client) PutSkill(ctx context.Context, conversation, digest string, bundle io.Reader) error {
+	resp, err := c.invoke(ctx, conversation, "application/zstd", bundle)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var added api.Added
+	if err = answer(resp.Body, &added); err != nil {
+		return err
+	}
+	if added.Digest != digest {
+		return fmt.Errorf("den: the bundle sent is %s, not %s", added.Digest, digest)
 	}
 	return nil
 }
@@ -126,31 +190,20 @@ func (c *Client) upload(ctx context.Context, req api.TurnRequest, missing []stri
 		if i < 0 {
 			return fmt.Errorf("den: the runtime lacks %s, which the turn does not name", digest)
 		}
-		if err := c.uploadOne(ctx, req.Skills[i]); err != nil {
+		if err := c.uploadOne(ctx, req.ConversationID, req.Skills[i]); err != nil {
 			return fmt.Errorf("den: upload skill %s: %w", req.Skills[i].Name, err)
 		}
 	}
 	return nil
 }
 
-func (c *Client) uploadOne(ctx context.Context, skill api.Skill) error {
+func (c *Client) uploadOne(ctx context.Context, conversation string, skill api.Skill) error {
 	bundle, err := c.Bundle(ctx, skill)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = bundle.Close() }()
-	return c.PutSkill(ctx, skill.Digest, bundle)
-}
-
-// refusal reads a response that is not a success.
-func refusal(resp *http.Response) error {
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-	var body api.Error
-	msg := strings.TrimSpace(string(data))
-	if json.Unmarshal(data, &body) == nil && body.Error != "" {
-		msg = body.Error
-	}
-	return &StatusError{Code: resp.StatusCode, Message: msg, MissingSkills: body.MissingSkills}
+	return c.PutSkill(ctx, conversation, skill.Digest, bundle)
 }
 
 // Start starts a turn with sources as its tools, and returns its stream.
@@ -175,8 +228,8 @@ func (c *Client) Start(ctx context.Context, req api.TurnRequest, sources ...*Sou
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	body, err := c.send(ctx, req)
-	if se, ok := errors.AsType[*StatusError](err); ok && se.Code == http.StatusFailedDependency && c.Bundle != nil {
-		if err = c.upload(ctx, req, se.MissingSkills); err == nil {
+	if r, ok := errors.AsType[*RefusalError](err); ok && r.Code == api.CodeMissingSkills && c.Bundle != nil {
+		if err = c.upload(ctx, req, r.MissingSkills); err == nil {
 			body, err = c.send(ctx, req)
 		}
 	}
@@ -189,18 +242,26 @@ func (c *Client) Start(ctx context.Context, req api.TurnRequest, sources ...*Sou
 
 // send sends the turn and returns its stream.
 func (c *Client) send(ctx context.Context, req api.TurnRequest) (io.ReadCloser, error) {
-	resp, err := c.post(ctx, "/v1/turns", req)
+	data, err := json.Marshal(api.Invocation{Turn: &req})
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode != http.StatusOK {
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode == http.StatusConflict {
-			return nil, ErrBusy
-		}
-		return nil, refusal(resp)
+	resp, err := c.invoke(ctx, req.ConversationID, "application/json", bytes.NewReader(data))
+	if err != nil {
+		return nil, err
 	}
-	return resp.Body, nil
+	if mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); mt == "text/event-stream" {
+		return resp.Body, nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+	err = answer(resp.Body, nil)
+	if r, ok := errors.AsType[*RefusalError](err); ok && r.Code == api.CodeBusy {
+		return nil, ErrBusy
+	}
+	if err == nil {
+		err = errors.New("den: the turn was answered without a stream")
+	}
+	return nil, err
 }
 
 // Stream is a running turn.
@@ -275,26 +336,20 @@ func (s *Stream) handle(name string, data []byte, yield func(agent.Event) bool) 
 	}
 }
 
-// runCall runs a call and posts its result. The runtime gives up on a
-// call after its own timeout; a result that comes later gets a 404.
+// runCall runs a call and sends its result. The runtime gives up on a
+// call after its own timeout; a result that comes later is refused.
 func (s *Stream) runCall(c api.Call) {
 	ctx := context.WithValue(s.ctx, callKey{}, Call{
 		ConversationID: s.req.ConversationID, TurnID: s.req.TurnID, ID: c.ID, Source: c.Source, Tool: c.Tool,
 	})
 	res, err := run(ctx, s.sources, c)
-	out := api.CallResult{TurnID: s.req.TurnID, Output: res.JSON, Pending: res.Pending}
+	out := api.CallResult{ConversationID: s.req.ConversationID, TurnID: s.req.TurnID, CallID: c.ID, Output: res.JSON, Pending: res.Pending}
 	if err != nil {
-		out = api.CallResult{TurnID: s.req.TurnID, Error: err.Error()}
+		out = api.CallResult{ConversationID: s.req.ConversationID, TurnID: s.req.TurnID, CallID: c.ID, Error: err.Error()}
 	}
 	pctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 	defer cancel()
-	resp, err := s.c.post(pctx, "/v1/turns/"+url.PathEscape(s.req.ConversationID)+"/calls/"+url.PathEscape(c.ID), out)
-	if err == nil {
-		if resp.StatusCode != http.StatusNoContent {
-			err = refusal(resp)
-		}
-		_ = resp.Body.Close()
-	}
+	err = s.c.call(pctx, s.req.ConversationID, api.Invocation{CallResult: &out}, nil)
 	if err != nil && s.ctx.Err() == nil {
 		s.c.log().Warn("den: post a call's result", "conversation", s.req.ConversationID, "call", c.ID, "tool", c.Source+" "+c.Tool, "error", err)
 	}
@@ -321,31 +376,23 @@ func (s *Stream) Close() {
 // Pause pauses a running turn: its running tool calls finish, then it ends
 // with stop "paused".
 func (c *Client) Pause(ctx context.Context, conversation, turn string) error {
-	return c.control(ctx, conversation, "pause", api.ControlRequest{TurnID: turn})
+	return c.control(ctx, api.ControlRequest{ConversationID: conversation, TurnID: turn, Action: api.ActionPause})
 }
 
 // Stop stops a running turn at once: its running commands are killed.
 func (c *Client) Stop(ctx context.Context, conversation, turn string) error {
-	return c.control(ctx, conversation, "stop", api.ControlRequest{TurnID: turn})
+	return c.control(ctx, api.ControlRequest{ConversationID: conversation, TurnID: turn, Action: api.ActionStop})
 }
 
 // Steer adds a user message to a running turn before its next model call.
 func (c *Client) Steer(ctx context.Context, conversation, turn, content, turnContext string) error {
-	return c.control(ctx, conversation, "steer", api.ControlRequest{TurnID: turn, Content: content, Context: turnContext})
+	return c.control(ctx, api.ControlRequest{ConversationID: conversation, TurnID: turn, Action: api.ActionSteer, Content: content, Context: turnContext})
 }
 
-func (c *Client) control(ctx context.Context, conversation, action string, req api.ControlRequest) error {
-	resp, err := c.post(ctx, "/v1/turns/"+url.PathEscape(conversation)+"/"+action, req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	switch resp.StatusCode {
-	case http.StatusNoContent:
-		return nil
-	case http.StatusNotFound:
+func (c *Client) control(ctx context.Context, req api.ControlRequest) error {
+	err := c.call(ctx, req.ConversationID, api.Invocation{Control: &req}, nil)
+	if r, ok := errors.AsType[*RefusalError](err); ok && r.Code == api.CodeNoTurn {
 		return ErrNoTurn
-	default:
-		return refusal(resp)
 	}
+	return err
 }

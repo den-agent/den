@@ -12,7 +12,7 @@ against its own API), which is held to the same rules.
   what den shows it the way den means it. Its fixtures are neutral (a
   shop API with fake data); nothing in it belongs to a product.
 - **A product's suite** lives in the product's repository and runs turns
-  through den's turn API (`POST /v1/turns`), with the product's real
+  through den's turn API (`POST /invocations`), with the product's real
   tools against a test deployment. It measures the product, and it is
   the held-out check for den: a harness change tuned on den's suite
   should not get worse there.

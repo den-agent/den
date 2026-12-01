@@ -253,33 +253,28 @@ func (b *broker) call(ctx context.Context, src, tool string, input json.RawMessa
 	}
 }
 
-// callResult takes a call's result from the caller. A 404 means no such
-// call is waiting: the turn ended, or the call timed out.
-func (s *Server) callResult(w http.ResponseWriter, r *http.Request, conversation, id string) {
-	var req api.CallResult
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<20)).Decode(&req); err != nil {
-		httpError(w, http.StatusBadRequest, "body: "+err.Error())
-		return
-	}
+// callResult takes a call's result from the caller. It is refused if no
+// such call is waiting: the turn ended, or the call timed out.
+func (s *Server) callResult(w http.ResponseWriter, req api.CallResult) {
 	s.mu.Lock()
-	t := s.busy[conversation]
+	t := s.busy[req.ConversationID]
 	s.mu.Unlock()
 	if t == nil || t.turnID != req.TurnID {
-		httpError(w, http.StatusNotFound, "no such turn is running")
+		refuse(w, api.CodeNoTurn, "no such turn is running")
 		return
 	}
 	t.mu.Lock()
-	wait := t.calls[id]
+	wait := t.calls[req.CallID]
 	t.mu.Unlock()
 	if wait == nil {
-		httpError(w, http.StatusNotFound, "no such call is waiting")
+		refuse(w, api.CodeNoCall, "no such call is waiting")
 		return
 	}
 	select {
 	case wait <- req:
-		w.WriteHeader(http.StatusNoContent)
+		answer(w, struct{}{})
 	default:
-		httpError(w, http.StatusConflict, "the call already has a result")
+		refuse(w, api.CodeNoCall, "the call already has a result")
 	}
 }
 

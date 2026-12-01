@@ -96,7 +96,7 @@ func withTools(cfg Config) Config {
 // returns its events and result.
 func start(t *testing.T, base, key string, req api.TurnRequest, sources ...*client.Source) ([]agent.Event, api.TurnResult) {
 	t.Helper()
-	c := &client.Client{URL: base, Key: key}
+	c := &client.Client{URL: base + "/invocations", Key: key}
 	stream, err := c.Start(t.Context(), req, sources...)
 	if err != nil {
 		t.Fatal(err)
@@ -166,16 +166,41 @@ type event struct {
 	data string
 }
 
-func post(t *testing.T, base, key string, body any) (resp *http.Response, events []event) {
+// invoke posts body to /invocations and returns the answer: its status,
+// and the refusal it holds, if any, or the bytes it holds.
+func invoke(t *testing.T, base, key, contentType string, body []byte) (status int, refusal api.Error, data []byte) {
 	t.Helper()
-	data, _ := json.Marshal(body)
-	req, _ := http.NewRequest(http.MethodPost, base+"/v1/turns", strings.NewReader(string(data)))
+	req, _ := http.NewRequest(http.MethodPost, base+"/invocations", bytes.NewReader(body))
+	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Authorization", "Bearer "+key)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
+	data, _ = io.ReadAll(resp.Body)
+	json.Unmarshal(data, &refusal)
+	return resp.StatusCode, refusal, data
+}
+
+// post sends a turn and returns the code of its refusal, or "" and the
+// events of its stream.
+func post(t *testing.T, base, key string, turn api.TurnRequest) (code string, events []event) {
+	t.Helper()
+	data, _ := json.Marshal(api.Invocation{Turn: &turn})
+	req, _ := http.NewRequest(http.MethodPost, base+"/invocations", bytes.NewReader(data))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.Header.Get("Content-Type") != "text/event-stream" {
+		var refusal api.Error
+		json.NewDecoder(resp.Body).Decode(&refusal)
+		return refusal.Code, nil
+	}
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(nil, 1<<20)
 	var e event
@@ -192,7 +217,7 @@ func post(t *testing.T, base, key string, body any) (resp *http.Response, events
 		default:
 		}
 	}
-	return resp, events
+	return "", events
 }
 
 func setup(t *testing.T, m *script) (*httptest.Server, *dirs) {
@@ -450,38 +475,69 @@ func TestRequests(t *testing.T) {
 	for name, c := range map[string]struct {
 		key  string
 		req  api.TurnRequest
-		code int
+		code string
 	}{
-		"bad key":         {"nope", good, 401},
-		"no instructions": {"k", api.TurnRequest{ConversationID: "c", History: good.History}, 400},
-		"no history":      {"k", api.TurnRequest{ConversationID: "c", Instructions: "x"}, 400},
+		"bad key":         {"nope", good, api.CodeUnauthorized},
+		"no instructions": {"k", api.TurnRequest{ConversationID: "c", History: good.History}, api.CodeBadRequest},
+		"no history":      {"k", api.TurnRequest{ConversationID: "c", Instructions: "x"}, api.CodeBadRequest},
 		"ends with assistant": {"k", api.TurnRequest{
 			ConversationID: "c", Instructions: "x",
 			History: []agent.Message{agent.User("q"), {Role: agent.RoleAssistant, Content: "a"}},
-		}, 400},
-		"no conversation":  {"k", api.TurnRequest{Instructions: "x", History: good.History}, 400},
-		"bad conversation": {"k", api.TurnRequest{ConversationID: "a/b", Instructions: "x", History: good.History}, 400},
+		}, api.CodeBadRequest},
+		"no conversation":  {"k", api.TurnRequest{Instructions: "x", History: good.History}, api.CodeBadRequest},
+		"bad conversation": {"k", api.TurnRequest{ConversationID: "a/b", Instructions: "x", History: good.History}, api.CodeBadRequest},
 	} {
-		if resp, _ := post(t, hs.URL, c.key, c.req); resp.StatusCode != c.code {
-			t.Errorf("%s: status %d", name, resp.StatusCode)
+		if code, _ := post(t, hs.URL, c.key, c.req); code != c.code {
+			t.Errorf("%s: code %q", name, code)
 		}
 	}
-	// Controls only under /v1/turns.
-	for path, code := range map[string]int{"/foo/stop": 404, "/v1/turns/c/stop": 404, "/v1/turns/c/nope": 404, "/healthz": 200} {
-		req, _ := http.NewRequest(http.MethodPost, hs.URL+path, strings.NewReader(`{"turn_id":"x"}`))
-		req.Header.Set("Authorization", "Bearer k")
-		if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != code {
-			t.Errorf("POST %s: %v %v, want %d", path, resp.StatusCode, err, code)
+	// A refusal is a 200, but for a bad key; an invocation names one
+	// thing; a control names an action.
+	for body, want := range map[string]struct {
+		status int
+		code   string
+	}{
+		`{}`:                       {200, api.CodeBadRequest},
+		`{"turn":{},"control":{}}`: {200, api.CodeBadRequest},
+		`{"control":{"conversation_id":"c","turn_id":"x","action":"nope"}}`:   {200, api.CodeBadRequest},
+		`{"control":{"conversation_id":"c","turn_id":"x","action":"stop"}}`:   {200, api.CodeNoTurn},
+		`{"call_result":{"conversation_id":"c","turn_id":"x","call_id":"y"}}`: {200, api.CodeNoTurn},
+		`not json`: {200, api.CodeBadRequest},
+	} {
+		if status, refusal, _ := invoke(t, hs.URL, "k", "application/json", []byte(body)); status != want.status || refusal.Code != want.code {
+			t.Errorf("%s: %d %+v", body, status, refusal)
+		}
+	}
+	if status, refusal, _ := invoke(t, hs.URL, "nope", "application/json", []byte(`{}`)); status != http.StatusUnauthorized || refusal.Code != api.CodeUnauthorized {
+		t.Errorf("bad key: %d %+v", status, refusal)
+	}
+	for path, want := range map[string]string{"/healthz": "ok", "/ping": `{"status":"Healthy"}` + "\n"} {
+		resp, err := http.Get(hs.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || string(body) != want {
+			t.Errorf("GET %s: %d %q", path, resp.StatusCode, body)
 		}
 	}
 
-	// A second turn in the same conversation while one is running gets a
-	// 409.
+	// A second turn in the same conversation while one is running is
+	// refused, and the runtime is busy meanwhile.
 	done := make(chan []event)
 	go func() { _, ev := post(t, hs.URL, "k", good); done <- ev }()
 	time.Sleep(300 * time.Millisecond)
-	if resp, _ := post(t, hs.URL, "k", good); resp.StatusCode != http.StatusConflict {
-		t.Errorf("concurrent turn: %d", resp.StatusCode)
+	if code, _ := post(t, hs.URL, "k", good); code != api.CodeBusy {
+		t.Errorf("concurrent turn: %q", code)
+	}
+	if resp, err := http.Get(hs.URL + "/ping"); err == nil {
+		var ping api.Ping
+		json.NewDecoder(resp.Body).Decode(&ping)
+		resp.Body.Close()
+		if ping.Status != "HealthyBusy" {
+			t.Errorf("ping during a turn: %+v", ping)
+		}
 	}
 	close(m.wait)
 	if ev := <-done; ev[len(ev)-1].name != "result" {
@@ -496,8 +552,8 @@ func TestKeepalive(t *testing.T) {
 	keepalive = 50 * time.Millisecond
 	m := &script{steps: []string{"$ sleep 0.3", "done"}}
 	hs, _ := setup(t, m)
-	data, _ := json.Marshal(api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}})
-	req, _ := http.NewRequest(http.MethodPost, hs.URL+"/v1/turns", strings.NewReader(string(data)))
+	data, _ := json.Marshal(api.Invocation{Turn: &api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}}})
+	req, _ := http.NewRequest(http.MethodPost, hs.URL+"/invocations", strings.NewReader(string(data)))
 	req.Header.Set("Authorization", "Bearer k")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -544,8 +600,8 @@ func TestModelPerTurn(t *testing.T) {
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
 	turn := api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}}
-	if resp, _ := post(t, hs.URL, "", turn); resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("no model, no default: %d", resp.StatusCode)
+	if code, _ := post(t, hs.URL, "", turn); code != api.CodeBadRequest {
+		t.Fatalf("no model, no default: %q", code)
 	}
 	turn.Model, turn.ModelKey = "console-agent", "sk-bf-staff"
 	if _, ev := post(t, hs.URL, "", turn); ev[len(ev)-1].name != "result" || strings.Join(got, ",") != "console-agent/sk-bf-staff" {
@@ -553,18 +609,14 @@ func TestModelPerTurn(t *testing.T) {
 	}
 }
 
-// control sends a control to the turn in conversation "c".
-func control(t *testing.T, base, action string, body api.ControlRequest) int {
+// control sends a control to the turn in conversation "c", and returns
+// the code of its refusal, or "".
+func control(t *testing.T, base, action string, body api.ControlRequest) string {
 	t.Helper()
-	data, _ := json.Marshal(body)
-	req, _ := http.NewRequest(http.MethodPost, base+"/v1/turns/c/"+action, strings.NewReader(string(data)))
-	req.Header.Set("Authorization", "Bearer k")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	return resp.StatusCode
+	body.ConversationID, body.Action = "c", action
+	data, _ := json.Marshal(api.Invocation{Control: &body})
+	_, refusal, _ := invoke(t, base, "k", "application/json", data)
+	return refusal.Code
 }
 
 // Pause lets the running command finish. A steer is added before the next
@@ -590,14 +642,14 @@ func TestControls(t *testing.T) {
 		m := &script{steps: []string{"$ sleep 1.5; echo slept", "$ echo two", "never"}}
 		hs, _ := setup(t, m)
 		res := turn(t, hs, func() {
-			if code := control(t, hs.URL, "pause", api.ControlRequest{TurnID: "other"}); code != http.StatusNotFound {
-				t.Errorf("pause of another turn: %d", code)
+			if code := control(t, hs.URL, "pause", api.ControlRequest{TurnID: "other"}); code != api.CodeNoTurn {
+				t.Errorf("pause of another turn: %q", code)
 			}
-			if code := control(t, hs.URL, "steer", api.ControlRequest{TurnID: "t1", Content: "only shipped"}); code != http.StatusNoContent {
-				t.Errorf("steer: %d", code)
+			if code := control(t, hs.URL, "steer", api.ControlRequest{TurnID: "t1", Content: "only shipped"}); code != "" {
+				t.Errorf("steer: %q", code)
 			}
-			if code := control(t, hs.URL, "pause", api.ControlRequest{TurnID: "t1"}); code != http.StatusNoContent {
-				t.Errorf("pause: %d", code)
+			if code := control(t, hs.URL, "pause", api.ControlRequest{TurnID: "t1"}); code != "" {
+				t.Errorf("pause: %q", code)
 			}
 		}, "c")
 		if res.Stop != agent.StopPaused || len(res.Messages) != 3 || res.Messages[1].Content != "slept\n[exit code 0]" ||
@@ -614,16 +666,16 @@ func TestControls(t *testing.T) {
 		hs, _ := setup(t, m)
 		start := time.Now()
 		res := turn(t, hs, func() {
-			if code := control(t, hs.URL, "stop", api.ControlRequest{TurnID: "t1"}); code != http.StatusNoContent {
-				t.Errorf("stop: %d", code)
+			if code := control(t, hs.URL, "stop", api.ControlRequest{TurnID: "t1"}); code != "" {
+				t.Errorf("stop: %q", code)
 			}
 		}, "c")
 		if res.Stop != agent.StopStopped || len(res.Messages) != 2 || res.Messages[1].Content != "[killed: the user stopped the turn]" ||
 			time.Since(start) > 10*time.Second {
 			t.Fatalf("result %+v after %s", res, time.Since(start))
 		}
-		if code := control(t, hs.URL, "stop", api.ControlRequest{TurnID: "t1"}); code != http.StatusNotFound {
-			t.Fatalf("stop after the turn ended: %d", code)
+		if code := control(t, hs.URL, "stop", api.ControlRequest{TurnID: "t1"}); code != api.CodeNoTurn {
+			t.Fatalf("stop after the turn ended: %q", code)
 		}
 	})
 
@@ -655,16 +707,14 @@ func skillBundle(t *testing.T, name, skillMD string, files map[string]string) (r
 	return api.Skill{Name: name, Digest: digest}, buf.Bytes()
 }
 
-// putSkill uploads a bundle and returns the status.
-func putSkill(t *testing.T, base, digest string, bundle []byte) int {
+// putSkill uploads a bundle and returns its digest, or the code of its
+// refusal.
+func putSkill(t *testing.T, base string, bundle []byte) (digest, code string) {
 	t.Helper()
-	req, _ := http.NewRequest(http.MethodPut, base+"/v1/skills/"+digest, bytes.NewReader(bundle))
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	return resp.StatusCode
+	_, refusal, data := invoke(t, base, "", "application/zstd", bundle)
+	var added api.Added
+	json.Unmarshal(data, &added)
+	return added.Digest, refusal.Code
 }
 
 // A turn's skills are mounted read-only at /skills and listed in the
@@ -689,33 +739,23 @@ func TestSkills(t *testing.T) {
 	}
 	renamed := api.Skill{Name: "renamed", Digest: report.Digest}
 
-	data, _ := json.Marshal(turn(report, gone))
-	resp, err := http.Post(hs.URL+"/v1/turns", "application/json", bytes.NewReader(data))
-	if err != nil {
-		t.Fatal(err)
+	data, _ := json.Marshal(api.Invocation{Turn: new(turn(report, gone))})
+	_, refusal, _ := invoke(t, hs.URL, "", "application/json", data)
+	if refusal.Code != api.CodeMissingSkills || strings.Join(refusal.MissingSkills, ",") != report.Digest+","+gone.Digest {
+		t.Fatalf("missing: %+v", refusal)
 	}
-	var refusal api.Error
-	json.NewDecoder(resp.Body).Decode(&refusal)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusFailedDependency || strings.Join(refusal.MissingSkills, ",") != report.Digest+","+gone.Digest {
-		t.Fatalf("missing: %d %+v", resp.StatusCode, refusal)
-	}
-	for digest, want := range map[string]int{
-		report.Digest:                       http.StatusNoContent,
-		gone.Digest:                         http.StatusNoContent,
-		"sha256:" + strings.Repeat("a", 64): http.StatusBadRequest, // another hash
-		"md5:x":                             http.StatusBadRequest,
+	for _, c := range []struct {
+		bundle       []byte
+		digest, code string
+	}{
+		{reportBundle, report.Digest, ""},
+		{goneBundle, gone.Digest, ""},
+		{[]byte("not a bundle"), "", api.CodeBadRequest},
+		{make([]byte, 65<<10), "", api.CodeTooLarge},
 	} {
-		bundle := reportBundle
-		if digest == gone.Digest {
-			bundle = goneBundle
+		if digest, code := putSkill(t, hs.URL, c.bundle); digest != c.digest || code != c.code {
+			t.Errorf("put %.12q: %q %q, want %q %q", c.bundle, digest, code, c.digest, c.code)
 		}
-		if got := putSkill(t, hs.URL, digest, bundle); got != want {
-			t.Errorf("put %s: %d, want %d", digest, got, want)
-		}
-	}
-	if got := putSkill(t, hs.URL, "sha256:"+strings.Repeat("b", 64), make([]byte, 65<<10)); got != http.StatusRequestEntityTooLarge {
-		t.Errorf("too large: %d", got)
 	}
 
 	_, events := post(t, hs.URL, "", turn(report, gone, renamed))
@@ -736,19 +776,18 @@ func TestSkills(t *testing.T) {
 	}
 
 	for _, refs := range [][]api.Skill{{report, report}, {{Name: "report", Digest: "sha256:1"}}} {
-		resp, _ := post(t, hs.URL, "", turn(refs...))
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("skills %v: status %d", refs, resp.StatusCode)
+		if code, _ := post(t, hs.URL, "", turn(refs...)); code != api.CodeBadRequest {
+			t.Errorf("skills %v: code %q", refs, code)
 		}
 	}
 	none, _ := New(Config{Model: m, Store: &dirs{root: t.TempDir()}})
 	hs2 := httptest.NewServer(none)
 	defer hs2.Close()
-	if resp, _ := post(t, hs2.URL, "", turn(report)); resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("no store: status %d", resp.StatusCode)
+	if code, _ := post(t, hs2.URL, "", turn(report)); code != api.CodeBadRequest {
+		t.Errorf("no store: code %q", code)
 	}
-	if got := putSkill(t, hs2.URL, report.Digest, reportBundle); got != http.StatusNotFound {
-		t.Errorf("no store: put %d", got)
+	if _, code := putSkill(t, hs2.URL, reportBundle); code != api.CodeBadRequest {
+		t.Errorf("no store: put %q", code)
 	}
 }
 
@@ -786,24 +825,18 @@ func TestSkillURLs(t *testing.T) {
 	report.URL = bucket.URL + "/report?X-Amz-Signature=secret"
 	csv.URL = bucket.URL + "/csv?X-Amz-Signature=secret"
 
-	if resp, _ := post(t, hs.URL, "", turn(api.Skill{Name: "report", Digest: report.Digest, URL: "https://elsewhere.example.com/report"})); resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("other origin: %d", resp.StatusCode)
+	if code, _ := post(t, hs.URL, "", turn(api.Skill{Name: "report", Digest: report.Digest, URL: "https://elsewhere.example.com/report"})); code != api.CodeBadRequest {
+		t.Errorf("other origin: %q", code)
 	}
 
-	data, _ := json.Marshal(turn(report, csv))
-	resp, err := http.Post(hs.URL+"/v1/turns", "application/json", bytes.NewReader(data))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var refusal api.Error
-	json.NewDecoder(resp.Body).Decode(&refusal)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusFailedDependency || strings.Join(refusal.MissingSkills, ",") != csv.Digest ||
+	data, _ := json.Marshal(api.Invocation{Turn: new(turn(report, csv))})
+	_, refusal, _ := invoke(t, hs.URL, "", "application/json", data)
+	if refusal.Code != api.CodeMissingSkills || strings.Join(refusal.MissingSkills, ",") != csv.Digest ||
 		!strings.Contains(refusal.Error, "skill csv: fetch "+bucket.URL+"/csv: 403 Forbidden") || strings.Contains(refusal.Error, "secret") {
-		t.Fatalf("csv not fetched: %d %+v", resp.StatusCode, refusal)
+		t.Fatalf("csv not fetched: %+v", refusal)
 	}
 
-	c := &client.Client{URL: hs.URL, Bundle: func(context.Context, api.Skill) (io.ReadCloser, error) {
+	c := &client.Client{URL: hs.URL + "/invocations", Bundle: func(context.Context, api.Skill) (io.ReadCloser, error) {
 		return io.NopCloser(bytes.NewReader(csvBundle)), nil
 	}}
 	stream, err := c.Start(t.Context(), turn(report, csv))
@@ -859,9 +892,9 @@ func TestSkillsOverBudget(t *testing.T) {
 	}
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
-	resp, events := post(t, hs.URL, "", api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Skills: []api.Skill{report}})
-	if resp.StatusCode != http.StatusBadRequest || len(events) != 0 {
-		t.Fatalf("status %d, %d events", resp.StatusCode, len(events))
+	code, events := post(t, hs.URL, "", api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Skills: []api.Skill{report}})
+	if code != api.CodeBadRequest || len(events) != 0 {
+		t.Fatalf("code %q, %d events", code, len(events))
 	}
 }
 
@@ -897,8 +930,8 @@ func TestDrain(t *testing.T) {
 	drained := make(chan struct{})
 	go func() { srv.Drain(ctx); close(drained) }()
 	time.Sleep(20 * time.Millisecond)
-	if resp, _ := post(t, hs.URL, "k", api.TurnRequest{ConversationID: "d", Instructions: "x", History: []agent.Message{agent.User("go")}}); resp.StatusCode != http.StatusServiceUnavailable {
-		t.Errorf("a turn during drain got %d, want 503", resp.StatusCode)
+	if code, _ := post(t, hs.URL, "k", api.TurnRequest{ConversationID: "d", Instructions: "x", History: []agent.Message{agent.User("go")}}); code != api.CodeUnavailable {
+		t.Errorf("a turn during drain got %q, want unavailable", code)
 	}
 	res := <-result
 	if res.Stop != agent.StopPaused || len(m.requestsSoFar()) != 1 {

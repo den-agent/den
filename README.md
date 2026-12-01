@@ -38,14 +38,19 @@ streams back what happened. It keeps no state between turns except each
 conversation's files, which it saves to S3.
 
 ```sh
-curl -N http://localhost:8080/v1/turns \
+curl -N http://localhost:8080/invocations \
   -H "Authorization: Bearer $AGENT_KEY" \
-  -d '{
+  -H "Content-Type: application/json" \
+  -d '{"turn": {
     "conversation_id": "c-1",
     "instructions": "You help the support team.",
     "history": [{"role": "user", "content": "How many orders are still open?"}]
-  }'
+  }}'
 ```
+
+The API is the HTTP contract of Amazon Bedrock AgentCore Runtime
+(`POST /invocations`, `GET /ping` on port 8080), so the same image runs
+in a cluster or as an AgentCore runtime.
 
 A turn can carry tools. With the Go client, each tool is registered with
 its handler, and your server runs every call the model makes:
