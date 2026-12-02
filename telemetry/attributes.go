@@ -12,6 +12,7 @@ const (
 	Stop    = attribute.Key("den.turn.stop")
 	Skills  = attribute.Key("den.turn.skills")  // how many skills the turn names
 	Sources = attribute.Key("den.turn.sources") // how many tool sources the turn sends
+	Memory  = attribute.Key("den.turn.memory")  // how many memory notes the newest user message has
 
 	ToolFailed = attribute.Key("den.tool.failed") // the model read the call's result as an error
 	Source     = attribute.Key("den.tool.source") // a caller's tool's source

@@ -105,6 +105,8 @@ func run(log *slog.Logger) error {
 	errs = append(errs, err)
 	maxCatalog, err := number("SKILLS_MAX_CATALOG_BYTES", 0)
 	errs = append(errs, err)
+	maxMemory, err := number("MEMORY_MAX_BYTES", 0)
+	errs = append(errs, err)
 	if err = errors.Join(errs...); err != nil {
 		return err
 	}
@@ -197,6 +199,7 @@ func run(log *slog.Logger) error {
 		PackageProxy:    os.Getenv("PACKAGE_PROXY"),
 		Skills:          skillStore,
 		MaxCatalogBytes: maxCatalog,
+		MaxMemoryBytes:  maxMemory,
 		MaxTurns:        maxTurns,
 		MaxDeadline:     deadline,
 		ExpireDays:      expireDays,

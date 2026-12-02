@@ -75,6 +75,11 @@ type Config struct {
 	// refused with api.CodeBadRequest.
 	Skills          *skills.Store
 	MaxCatalogBytes int
+	// MaxMemoryBytes is how many bytes the newest user message's memory
+	// notes may take, one line each; 0 means 4KB. A turn whose notes take
+	// more is refused with api.CodeBadRequest: choosing which notes to send
+	// is the caller's.
+	MaxMemoryBytes int
 	// Tools are the sandbox's tools a turn offers, by name: bash, and
 	// optionally write and edit. nil means all three. Every model gets the
 	// same ones: with bash alone, models write wrong files and report them
@@ -238,6 +243,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.MaxCatalogBytes <= 0 {
 		cfg.MaxCatalogBytes = 8 << 10
 	}
+	if cfg.MaxMemoryBytes <= 0 {
+		cfg.MaxMemoryBytes = 4 << 10
+	}
 	if cfg.ToolCommand == "" {
 		cfg.ToolCommand = DefaultToolCommand
 	}
@@ -397,11 +405,14 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 		semconv.GenAIConversationID(req.ConversationID), telemetry.TurnID.String(req.TurnID),
 		telemetry.Skills.Int(len(req.Skills)), telemetry.Sources.Int(len(req.Sources)))
 	defer span.End()
+	notes := newestMemory(req.History)
+	span.SetAttributes(telemetry.Memory.Int(len(notes)))
 	if req.Model != "" {
 		span.SetAttributes(semconv.GenAIRequestModel(req.Model))
 	}
 	skillProblem := s.checkSkills(req.Skills)
 	sources, sourceProblem := openSources(req.Sources)
+	memProblem := memoryProblem(notes, s.cfg.MaxMemoryBytes)
 	switch {
 	case !ConversationID.MatchString(req.ConversationID):
 		refuse(ctx, w, api.CodeBadRequest, "conversation_id must be 1 to 128 letters, digits, _ or -")
@@ -417,6 +428,9 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 		return
 	case skillProblem != "":
 		refuse(ctx, w, api.CodeBadRequest, skillProblem)
+		return
+	case memProblem != "":
+		refuse(ctx, w, api.CodeBadRequest, memProblem)
 		return
 	case s.cfg.Model == nil && req.Model == "":
 		refuse(ctx, w, api.CodeBadRequest, "model is empty, and the runtime has no default")

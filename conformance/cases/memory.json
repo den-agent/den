@@ -1,0 +1,40 @@
+{
+  "description": "A user message's memory notes come before its context, in a <memory> block. The next turn sends the first message as it was stored and a later message with a new set, so the model reads both blocks, the first unchanged.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "memory": [
+          "Wants amounts in a table.",
+          "Calls the north warehouse \"HN\"."
+        ],
+        "context": "now: 2026-12-02 10:00",
+        "content": "How much did we refund this week?"
+      }
+    ]
+  },
+  "replies": [
+    {
+      "content": "| Day | Refunded |\n|---|---|\n| Mon | 120000 VND |"
+    }
+  ],
+  "next": [
+    {
+      "add": [
+        {
+          "role": "user",
+          "memory": [
+            "Wants amounts in a table, newest first."
+          ],
+          "content": "And last week?"
+        }
+      ],
+      "replies": [
+        {
+          "content": "| Day | Refunded |\n|---|---|\n| Fri | 80000 VND |"
+        }
+      ]
+    }
+  ]
+}

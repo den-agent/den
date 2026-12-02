@@ -31,7 +31,8 @@ func golden(t *testing.T, name, got string) {
 }
 
 // A three-turn history whose last turn is in the middle of a tool loop.
-// Every user message carries its context, and only the loop in progress
+// Every user message carries its context, the first and the third their
+// notes (a later set replaces an earlier one), and only the loop in progress
 // keeps its reasoning, a steer in it included. Nothing else changes, no matter how long or old the
 // history is.
 func TestViewGolden(t *testing.T) {
@@ -49,6 +50,8 @@ func TestViewGolden(t *testing.T) {
 	history = append(history, turn(1, big, false)...)
 	history = append(history, turn(2, "get order: pq: connection refused", true)...)
 	history = append(history, turn(3, "short result", false)...)
+	history[0].Memory = []string{"Wants amounts in a table.", "Calls the north warehouse \"HN\"."}
+	history[8].Memory = []string{"Wants amounts in a table, newest first."}
 	// Turn 3 is in the middle of a tool loop, with a steer in it.
 	history = append(history[:len(history)-1],
 		Message{Role: RoleUser, Content: "only shipped ones"},

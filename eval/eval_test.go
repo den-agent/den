@@ -81,7 +81,7 @@ func trials(sc scenario) int {
 
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), editScenarios(), outcomeScenarios(), limitScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -94,6 +94,7 @@ type scenario struct {
 	tools   []agent.Tool
 	history []agent.Message // earlier turns
 	context string          // the Context of the user message
+	memory  []string        // the Memory of the user message
 	prompt  string
 	// sandbox runs the scenario through the runtime, with bash, write and
 	// edit in a sandbox and files in its workspace. tools is then unused.
@@ -392,7 +393,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 	rec := &recorder{next: model}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	history := append(slices.Clone(sc.history), agent.Message{Role: agent.RoleUser, Context: sc.context, Content: sc.prompt})
+	history := append(slices.Clone(sc.history), agent.Message{Role: agent.RoleUser, Context: sc.context, Memory: sc.memory, Content: sc.prompt})
 
 	var res agent.Result
 	var events []agent.Event
