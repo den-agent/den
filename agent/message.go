@@ -30,6 +30,12 @@ type Message struct {
 	// with its id. Who a note belongs to and which notes are sent is the
 	// caller's.
 	Memory []Note `json:"memory,omitempty"`
+	// Skills are the skills the user chose for this message, by name, from
+	// the turn's skills, such as one typed as a command: the caller parses
+	// the command and sends the names. The model sees a <chosen-skills>
+	// block after the <context> block that tells it to read and follow
+	// each one. Content may be empty when a message chooses a skill.
+	Skills []string `json:"skills,omitempty"`
 	// Notice marks a user message the harness wrote, not the user, such
 	// as the end of a command that went on in the background. The model
 	// reads it as a user message; a caller shows it apart from what the

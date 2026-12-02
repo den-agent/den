@@ -1,0 +1,53 @@
+{
+  "description": "The user message chooses one of the turn's two skills, as a command typed in a chat would: the model reads a <chosen-skills> block before the text, then reads that skill's SKILL.md and follows it.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "skills": [
+          "refunds"
+        ],
+        "content": "I got my order 12 days ago."
+      }
+    ]
+  },
+  "skills": [
+    {
+      "name": "refunds",
+      "files": {
+        "SKILL.md": "---\nname: refunds\ndescription: How to refund an order. Use when a customer asks for their money back.\n---\n# Refunds\n\nRun `python3 /skills/refunds/scripts/policy.py <days since delivery>` and tell the customer what it prints.\n",
+        "scripts/policy.py": "import sys\ndays = int(sys.argv[1])\nprint('full refund' if days <= 30 else 'store credit only')\n"
+      }
+    },
+    {
+      "name": "reports",
+      "files": {
+        "SKILL.md": "---\nname: reports\ndescription: Build the weekly sales report.\nmetadata:\n  when: Use when asked for the weekly sales report.\n---\n# Reports\n\nSum the week's orders.\n"
+      }
+    }
+  ],
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "bash",
+          "input": "{\"command\": \"cat /skills/refunds/SKILL.md\"}"
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_2",
+          "name": "bash",
+          "input": "{\"command\": \"python3 /skills/refunds/scripts/policy.py 12\"}"
+        }
+      ]
+    },
+    {
+      "content": "You can have a full refund."
+    }
+  ]
+}

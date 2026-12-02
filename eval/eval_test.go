@@ -81,7 +81,7 @@ func trials(sc scenario) int {
 
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -95,6 +95,7 @@ type scenario struct {
 	history []agent.Message // earlier turns
 	context string          // the Context of the user message
 	memory  []agent.Note    // the Memory of the user message
+	chosen  []string        // the Skills of the user message, chosen by the user (experiment 0023)
 	// memoryTool offers den's memory tool, for sandbox scenarios. Its calls
 	// are applied to nothing: each adds notes m100, m101, ... and the
 	// check reads them in outcome.memory.
@@ -415,7 +416,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 	rec := &recorder{next: model}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	history := append(slices.Clone(sc.history), agent.Message{Role: agent.RoleUser, Context: sc.context, Memory: sc.memory, Content: sc.prompt})
+	history := append(slices.Clone(sc.history), agent.Message{Role: agent.RoleUser, Context: sc.context, Memory: sc.memory, Skills: sc.chosen, Content: sc.prompt})
 
 	var res agent.Result
 	var events []agent.Event

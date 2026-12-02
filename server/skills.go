@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/sandbox"
 	"github.com/den-agent/harness/skills"
@@ -21,7 +23,7 @@ import (
 
 // SkillDir is where the turn's skills are mounted in the sandbox, one
 // directory per skill.
-const SkillDir = "/skills"
+const SkillDir = agent.SkillDir
 
 // checkSkills checks a turn's skills. It returns what is wrong, or "" if
 // nothing is.
@@ -38,6 +40,47 @@ func (s *Server) checkSkills(refs []api.Skill) string {
 			return fmt.Sprintf("two skills named %q", r.Name)
 		}
 		seen[r.Name] = true
+	}
+	return ""
+}
+
+// newestChosen returns the skills the history's newest user message
+// chose (experiment 0023).
+func newestChosen(history []agent.Message) []string {
+	for _, m := range slices.Backward(history) {
+		if m.Role == agent.RoleUser && !m.Notice {
+			return m.Skills
+		}
+	}
+	return nil
+}
+
+// chosenProblem says why the skills the newest user message chose cannot
+// be used, or "": each must be one of the turn's skills, named once.
+// Only the newest message is checked, as its memory is: an earlier
+// message's skill may no longer be sent, and its conversation still runs.
+func chosenProblem(chosen []string, refs []api.Skill) string {
+	seen := map[string]bool{}
+	for _, name := range chosen {
+		switch {
+		case seen[name]:
+			return fmt.Sprintf("the newest user message chooses the skill %q twice", name)
+		case !slices.ContainsFunc(refs, func(r api.Skill) bool { return r.Name == name }):
+			return fmt.Sprintf("the newest user message chooses the skill %q, which the turn does not send", name)
+		}
+		seen[name] = true
+	}
+	return ""
+}
+
+// chosenLeftOut says which skill the newest user message chose could not
+// be opened, or "": the turn is refused rather than run without it, since
+// the user asked for it.
+func chosenLeftOut(chosen []string, failed map[string]string) string {
+	for _, name := range chosen {
+		if why, ok := failed[name]; ok {
+			return fmt.Sprintf("the skill %q, which the newest user message chooses, could not be opened: %s", name, why)
+		}
 	}
 	return ""
 }

@@ -6,6 +6,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -490,11 +491,12 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 		telemetry.Skills.Int(len(req.Skills)), telemetry.Sources.Int(len(req.Sources)))
 	defer span.End()
 	notes := newestMemory(req.History)
-	span.SetAttributes(telemetry.Memory.Int(len(notes)))
+	chosen := newestChosen(req.History)
+	span.SetAttributes(telemetry.Memory.Int(len(notes)), telemetry.ChosenSkills.Int(len(chosen)))
 	if req.Model != "" {
 		span.SetAttributes(semconv.GenAIRequestModel(req.Model))
 	}
-	skillProblem := s.checkSkills(req.Skills)
+	skillProblem := cmp.Or(s.checkSkills(req.Skills), chosenProblem(chosen, req.Skills))
 	withMemory, sourceProblem := withMemoryTool(req.Sources, req.MemoryTool)
 	var sources []*opened
 	if sourceProblem == "" {
@@ -569,7 +571,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	// The skills are opened before the stream starts, so a turn whose
 	// catalog does not fit is refused rather than streamed.
 	skillList, skillErrors := s.openSkills(ctx, log, req.Skills)
-	if problem := overBudget(skillList, s.cfg.MaxCatalogBytes); problem != "" {
+	if problem := cmp.Or(chosenLeftOut(chosen, skillErrors), overBudget(skillList, s.cfg.MaxCatalogBytes)); problem != "" {
 		refuse(ctx, w, api.CodeBadRequest, problem)
 		return
 	}

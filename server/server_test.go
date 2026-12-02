@@ -942,7 +942,7 @@ func TestSkillCatalogBudget(t *testing.T) {
 		{Name: "b", Description: "B is\n  long."},
 	}
 	got := skillsSection(list)
-	if !strings.HasSuffix(got, "follow the instructions.\n\n- a: Use when asked for a.\n- b: B is long.\n</skills>") {
+	if !strings.HasSuffix(got, "do not pick one silently.\n\n- a: Use when asked for a.\n- b: B is long.\n</skills>") {
 		t.Fatalf("section:\n%s", got)
 	}
 	_, size := catalog(list)
@@ -1024,4 +1024,55 @@ func (m *script) requestsSoFar() []agent.Request {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Clone(m.reqs)
+}
+
+// A user message's chosen skills reach the model as a block before its
+// text, and the turn is refused with no stream when the newest message
+// chooses a skill the turn does not send, one twice, or one that could not
+// be opened. An earlier message's are not checked.
+func TestChosenSkills(t *testing.T) {
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("no bwrap")
+	}
+	report, reportBundle := skillBundle(t, "report", "---\nname: report\ndescription: Monthly reports.\n---\nRun it.\n", map[string]string{})
+	gone, goneBundle := skillBundle(t, "gone", "---\nname: gone\ndescription: Needs a command.\nmetadata:\n  requires: no-such-command\n---\n", map[string]string{})
+	m := &script{steps: []string{"ok", "ok"}}
+	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), MaxSize: 64 << 10}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := httptest.NewServer(srv)
+	defer hs.Close()
+	for _, b := range [][]byte{reportBundle, goneBundle} {
+		if _, code := putSkill(t, hs.URL, b); code != "" {
+			t.Fatal(code)
+		}
+	}
+	chose := func(content string, names ...string) agent.Message {
+		return agent.Message{Role: agent.RoleUser, Content: content, Skills: names}
+	}
+	turn := func(history ...agent.Message) api.TurnRequest {
+		return api.TurnRequest{ConversationID: "c", Instructions: "x", History: history, Skills: []api.Skill{report, gone}}
+	}
+	for _, tc := range []struct {
+		name string
+		msg  agent.Message
+	}{
+		{"not sent", chose("go", "other")},
+		{"twice", chose("go", "report", "report")},
+		{"left out", chose("go", "gone")},
+	} {
+		if code, events := post(t, hs.URL, turn(tc.msg)); code != api.CodeBadRequest || len(events) != 0 {
+			t.Errorf("%s: code %q, %d events", tc.name, code, len(events))
+		}
+	}
+	earlier := []agent.Message{chose("hi", "other"), {Role: agent.RoleAssistant, Content: "hello"}, chose("", "report")}
+	if code, _ := post(t, hs.URL, turn(earlier...)); code != "" {
+		t.Fatalf("refused with %q", code)
+	}
+	msgs := m.reqs[0].Messages
+	want := "<chosen-skills>\nThe user chose these skills for this message. Read each SKILL.md before you start, and follow it:\n- /skills/report/SKILL.md\n</chosen-skills>"
+	if got := msgs[len(msgs)-1].Content; got != want {
+		t.Fatalf("the newest message: %q", got)
+	}
 }

@@ -83,6 +83,28 @@ func MemoryBytes(notes []Note) int {
 	return n
 }
 
+// SkillDir is where a turn's skills are, one directory per skill, as the
+// model reads them in a <chosen-skills> block.
+const SkillDir = "/skills"
+
+// chosenLead is what the model reads in front of the skills a user chose
+// for a message (experiment 0023). It names only the skills, so a stored
+// message reads the same when a skill's files change.
+const chosenLead = "The user chose these skills for this message. Read each SKILL.md before you start, and follow it:"
+
+func withSkills(names []string, content string) string {
+	var b strings.Builder
+	b.WriteString("<chosen-skills>\n" + chosenLead + "\n")
+	for _, n := range names {
+		b.WriteString("- " + SkillDir + "/" + n + "/SKILL.md\n")
+	}
+	b.WriteString("</chosen-skills>")
+	if content != "" {
+		b.WriteString("\n\n" + content)
+	}
+	return b.String()
+}
+
 func withContext(context, content string) string {
 	return "<context>\n" + strings.TrimSpace(context) + "\n</context>\n\n" + content
 }

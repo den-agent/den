@@ -148,6 +148,23 @@ createSkill := client.NewTool("createSkill", "Save a skill the user asked to kee
 See [Skills the model writes](/design/skills/#skills-the-model-writes)
 for the rest of it.
 
+## Skills a user chooses
+
+A user who types a skill as a command, such as
+`/finance-report summarize this month`, chooses it for the message.
+`client.ParseSlash` takes the names of the turn's skills and splits the
+text: each `/name` word at the start that names one is a choice, and the
+first that does not stays in the text, so a path or a date is never one.
+
+```go
+chosen, rest := client.ParseSlash(typed, names) // names: the turn's skills
+msg := agent.Message{Role: agent.RoleUser, Skills: chosen, Content: rest}
+```
+
+Commands of your own, such as one that starts a new conversation, are
+yours to handle before. See
+[Skills the user chooses](/design/skills/#skills-the-user-chooses).
+
 ## Only the tools a turn may use
 
 Register a source once, at startup, and give each turn the tools it may

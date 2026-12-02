@@ -151,6 +151,56 @@ skills fit and nothing says which.
 sandbox bounds what its scripts can do, changes still go through the
 caller's tools, and the caller's instructions win where a skill disagrees.
 
+A turn that names no skills reads nothing about them: no `<skills>`
+section, and no word of skills elsewhere in the system prompt.
+
+## Skills the user chooses
+
+A user who knows which skill they want, such as one who types
+`/finance-report` in a chat, or a job that always runs one procedure,
+chooses it for a message: the message's `skills`, names from the turn's
+skills. The model reads a block before the message's text:
+
+```text
+{"role": "user", "skills": ["finance-report"], "content": "summarize this month"}
+
+<chosen-skills>
+The user chose these skills for this message. Read each SKILL.md before you start, and follow it:
+- /skills/finance-report/SKILL.md
+</chosen-skills>
+
+summarize this month
+```
+
+- **The caller parses the command; den gets the names.** What `/x` means
+  is the caller's: a skill is one kind of command, and others, such as
+  starting a new conversation, act on the history the caller keeps. A `/`
+  in text is also a path, a date or a fraction, so den parsing the text
+  would need an escape every caller learns, and a job that chooses a
+  skill has no text to parse. The Go client's `ParseSlash` turns the
+  plain form, `/name` words at the start, into names and the rest.
+- **The words are den's**, so a choice reads the same from every caller,
+  in the words the eval measured, instead of each caller writing its own
+  "use the skill X" into what the user typed.
+  It says only what the user chose. When the choice and the text
+  disagree, the model goes by the general rule on requests that can be
+  done in different ways: leads that said more fixed one case and broke
+  another (E0023-r2, E0023-r4, E0023-r5).
+- **The block names the skills, not their content.** A stored message
+  reads the same on every turn, so the prompt cache holds when a skill
+  changes; the model reads `SKILL.md` itself, as it does for a skill it
+  picks.
+- **A message can choose several**, such as a procedure and the form of
+  its answer, and its text can be empty: the skill is the request.
+- **Only the newest user message is checked**, as its memory is: each
+  name must be one of the turn's skills, opened, named once, or the turn
+  is refused. A skill the user chose is not left out quietly, as one the
+  model only might have used is. An earlier message was checked on its
+  own turn, and reads as it did if its skill is no longer sent.
+- A chosen skill is in the catalog with the rest. Two skills that both
+  fit are two ways that give different results, which the model names or
+  asks about, unless a choice, the request or the conversation says which.
+
 ## Skills the model writes
 
 A user who teaches the model a way of doing a task can ask it to keep it

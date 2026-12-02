@@ -37,6 +37,9 @@ func renderMessage(m Message) string {
 	if m.Context != "" {
 		fmt.Fprintf(&b, "[context] %s\n", m.Context)
 	}
+	for _, sk := range m.Skills {
+		fmt.Fprintf(&b, "[skill] %s\n", sk)
+	}
 	if m.Reasoning != "" {
 		fmt.Fprintf(&b, "[reasoning] %s\n", m.Reasoning)
 	}

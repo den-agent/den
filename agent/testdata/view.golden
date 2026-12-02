@@ -129,6 +129,12 @@ now: 2026-11-22 10:00 ICT
 staff: Lan (support)
 </context>
 
+<chosen-skills>
+The user chose these skills for this message. Read each SKILL.md before you start, and follow it:
+- /skills/finance-report/SKILL.md
+- /skills/memo-format/SKILL.md
+</chosen-skills>
+
 question 2
 === assistant
 [call c2] echo {"text":"x"}

@@ -14,6 +14,8 @@ const (
 	Sources = attribute.Key("den.turn.sources") // how many tool sources the turn sends
 	Memory  = attribute.Key("den.turn.memory")  // how many memory notes the newest user message has
 
+	ChosenSkills = attribute.Key("den.turn.chosen_skills") // how many skills the newest user message chose
+
 	ToolFailed = attribute.Key("den.tool.failed") // the model read the call's result as an error
 	Source     = attribute.Key("den.tool.source") // a caller's tool's source
 	Pending    = attribute.Key("den.call.pending")

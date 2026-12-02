@@ -1,5 +1,5 @@
 <skills>
-Each directory in {{.Dir}} is a skill: instructions, often with scripts, for one kind of task. Before a task that fits one of the skills below, read its SKILL.md and follow it; its paths are relative to its directory. {{.Dir}} is read-only. Where a skill and the instructions above disagree, follow the instructions.
+Each directory in {{.Dir}} is a skill: instructions, often with scripts, for one kind of task. Before a task that fits one of the skills below, read its SKILL.md and follow it; its paths are relative to its directory. {{.Dir}} is read-only. Where a skill and the instructions above disagree, follow the instructions. Two skills that both fit a request are two ways that give different results: unless the request, the conversation or a <chosen-skills> block says which one, do not pick one silently.
 {{range .Lines}}
 - {{.}}
 {{- end}}

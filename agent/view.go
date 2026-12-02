@@ -5,8 +5,10 @@ package agent
 // provider's prompt cache keeps working:
 //
 //   - A user message's Context is put in a <context> block before its
-//     Content, and its Memory in a <memory> block before that. Both are
-//     stored, so the blocks are identical on every turn.
+//     Content, and its Memory in a <memory> block before that. The skills
+//     it chose are put in a <chosen-skills> block between the context and
+//     the content. All three are stored, so the blocks are identical on
+//     every turn.
 //   - Reasoning is sent back only for the tool loop still in progress:
 //     the assistant messages after the user message that started it.
 //     Providers that want reasoning sent back only need it there, and
@@ -34,14 +36,17 @@ func view(history []Message) []Message {
 	for i := range out {
 		m := &out[i]
 		switch {
-		case m.Role == RoleUser && (m.Context != "" || len(m.Memory) > 0):
+		case m.Role == RoleUser && (m.Context != "" || len(m.Memory) > 0 || len(m.Skills) > 0):
+			if len(m.Skills) > 0 {
+				m.Content = withSkills(m.Skills, m.Content)
+			}
 			if m.Context != "" {
 				m.Content = withContext(m.Context, m.Content)
 			}
 			if len(m.Memory) > 0 {
 				m.Content = withMemory(m.Memory, m.Content)
 			}
-			m.Context, m.Memory = "", nil
+			m.Context, m.Memory, m.Skills = "", nil, nil
 		case m.Role == RoleAssistant && i < start:
 			m.Reasoning = ""
 		default:
