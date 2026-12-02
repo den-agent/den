@@ -75,6 +75,9 @@ var memoryTool = source.Tool{
 	// The output's ids are checked as the next message's will be, so a
 	// caller that gives longer ones finds out on its first call.
 	OutputSchema: json.RawMessage(`{"type":"object","properties":{"added":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,16}$"}}},"required":["added"]}`),
+	// Keeping notes is beside the work: the model goes on, and a caller may
+	// take its time, or ask a person, without holding the turn (0020).
+	Background: true,
 }
 
 // withMemoryTool adds den's memory source to a turn's sources, for a turn

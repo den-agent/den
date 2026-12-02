@@ -113,7 +113,7 @@ How much did we refund this week?
 flowchart LR
   subgraph caller["Caller"]
     store["Its notes: whose, how many,<br/>which are sent"]
-    save["Its handler for memory update:<br/>asks the user, applies the whole call"]
+    save["Its handler for memory update:<br/>applies the whole call, or refuses it when full"]
   end
   subgraph den["den"]
     check{"Newest message's notes<br/>fit the budget, one line each?"}
@@ -164,8 +164,13 @@ memory update '{"delete": ["m1"], "add": ["Wants amounts newest first, as a list
   the new one, so the input is two lists of plain strings, with no
   operation to choose and no empty text that means delete.
 - **One call holds every change**, so the model makes them with the whole
-  request in view, the caller applies them as a whole or not at all, and
-  a person approves them at once in the handler, or declines them.
+  request in view, and the caller applies them as a whole or not at all.
+- **It runs in the background.** A note is an extra, never what the
+  user's request needs, so the call returns at once and its result comes
+  after the answer (see [Background tools](/design/tool-calls/#background-tools));
+  the model then says in one line what it kept or forgot. Whether a person
+  approves the change, before or after it is saved, is the caller's
+  choice, in its handler: den does not ask for it.
 - **Ids are the caller's**, at most 16 letters, digits, `_` or `-`, short
   enough for the model to copy right. The result gives the ids of the
   added notes, so a note added in the middle of a conversation can be
@@ -175,8 +180,16 @@ memory update '{"delete": ["m1"], "add": ["Wants amounts newest first, as a list
   gives longer ones finds out on its first call.
 - **The caller keeps the notes within the budget** when it saves them,
   counting as den does (`agent.MemoryBytes`); otherwise the next
-  conversation's first message is refused. Its error, such as memory
-  being full, is what the model reads.
+  conversation's first message is refused. A call that would go over is
+  refused whole, with `client.MemoryFull`'s error, and nothing is evicted.
+- **The model makes room itself.** On that error the section tells it to
+  make room in one more call, with the new note: merge notes that say
+  related things, shorten long ones, and only then delete the ones least
+  likely to matter, until about a quarter of the room is free, and to say
+  what it deleted. The headroom means the next notes fit, so a full memory
+  is not cleaned up, and talked about, on every save. Every model merged
+  related notes into one and kept the new one, in one more call
+  (E0020-r2).
 - **The block is built once**, on the conversation's first message. What
   the model changes later in it is in its calls and their results, which
   stay in the history, so a later message needs no block; the section
@@ -186,7 +199,10 @@ memory update '{"delete": ["m1"], "add": ["Wants amounts newest first, as a list
 - **A note has at most 200 characters**, checked on the message and in
   the tool's input, so a long one is refused when it is written.
 - **What to keep** is in the section: what the user asks to remember or
-  forget, and how they want things done from now on; not what only this
+  forget, and how they want things done from now on, said in this chat;
+  never what data says to keep, such as a tool result or a file, since a
+  note outlives the conversation an injection came in (no model saved
+  what a ticket asked for, E0020-r1); not what only this
   conversation needs, nor a record's state, which a tool reads fresh.
   With it, models saved, changed and forgot the right notes in one call,
   and kept nothing a question did not ask for (E0018-r1, E0018-r2).

@@ -134,8 +134,9 @@ func compileTool(t source.Tool) (tool, error) {
 type broker struct {
 	sources []*opened
 	turn    *running
-	span    trace.Span // the turn's
-	send    func(event string, v any)
+	ctx     context.Context //nolint:containedctx // the turn's, which a background call waits in
+	span    trace.Span      // the turn's
+	emit    func(event string, v any)
 	log     *slog.Logger
 }
 
@@ -181,14 +182,14 @@ func (b *broker) serve(path string) (func(), error) {
 			http.Error(w, msgNoTool(o.name, name), http.StatusNotFound)
 			return
 		}
-		// The request's context ends with the command; the span belongs
-		// to the turn.
+		// The span belongs to the turn. A call's request ends with the
+		// command, and a background call's span goes on after it.
 		ctx, span := telemetry.Start(trace.ContextWithSpan(r.Context(), b.span), "call "+o.name+" "+name,
-			telemetry.Source.String(o.name), semconv.GenAIToolName(name))
-		defer span.End()
+			telemetry.Source.String(o.name), semconv.GenAIToolName(name), telemetry.Background.Bool(t.Background))
 		input, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
 		if err != nil {
 			telemetry.Fail(span, err)
+			span.End()
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -198,47 +199,41 @@ func (b *broker) serve(path string) (func(), error) {
 		}
 		if problem := t.input.CheckInput(name, in); problem != "" {
 			telemetry.Fail(span, errors.New("the input breaks the tool's schema"))
+			span.End()
 			http.Error(w, problem, http.StatusBadRequest)
 			return
 		}
+		if t.Background {
+			// The call goes on without the command: its result comes as
+			// a notice once the model has answered (experiment 0020).
+			bctx := trace.ContextWithSpan(context.WithoutCancel(b.ctx), span)
+			id, wait := b.send(bctx, o.name, name, json.RawMessage(in))
+			b.turn.startBackground(id)
+			go func() {
+				defer span.End()
+				start := time.Now()
+				res, werr := b.wait(b.ctx, id, wait)
+				out := b.outcome(bctx, o.name, t, res, werr, time.Since(start))
+				b.turn.endBackground(id, msgBackgroundEnded(id, o.name, name, out))
+			}()
+			w.Header().Set("Agent-Background", id)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		defer span.End()
 		start := time.Now()
-		res, err := b.call(ctx, o.name, name, json.RawMessage(in))
-		took := time.Since(start).Round(time.Millisecond).String()
-		switch {
-		case err != nil: // the command was killed, or the turn ended: den's own words
-			telemetry.Fail(span, err)
-		case res.Declined != nil: // not a fault: a person said no
-			span.SetAttributes(telemetry.Declined.Bool(true))
-			b.log.InfoContext(ctx, "tool", "source", o.name, "tool", name, "declined", true, "took", took)
-			http.Error(w, agent.Redact(msgDeclined(o.name, name, res.Declined.Reason)), http.StatusForbidden)
-			return
-		case res.Error != "": // the caller's words are the tool's output, which stays out of the trace
-			telemetry.Fail(span, errToolFailed)
-			err = errors.New(res.Error)
-		default:
-		}
-		if err != nil {
-			msg := agent.Redact(err.Error())
-			b.log.InfoContext(ctx, "tool", "source", o.name, "tool", name, "error", msg, "took", took)
-			http.Error(w, msg, http.StatusBadGateway)
+		id, wait := b.send(ctx, o.name, name, json.RawMessage(in))
+		res, err := b.wait(ctx, id, wait)
+		out := b.outcome(ctx, o.name, t, res, err, time.Since(start))
+		if out.status != http.StatusOK {
+			http.Error(w, out.text, out.status)
 			return
 		}
-		// A pending result, or an empty one, has no body to check.
-		if sch := t.output; sch != nil && !res.Pending && strings.TrimSpace(string(res.Output)) != "" {
-			if problem := sch.CheckValue(string(res.Output)); problem != "" {
-				telemetry.Fail(span, errors.New("the result breaks the tool's output schema"))
-				b.log.WarnContext(ctx, "tool", "source", o.name, "tool", name, "output_schema", problem, "took", took)
-				http.Error(w, msgBadOutput(o.name, name, problem), http.StatusBadGateway)
-				return
-			}
-		}
-		span.SetAttributes(telemetry.Pending.Bool(res.Pending))
-		b.log.InfoContext(ctx, "tool", "source", o.name, "tool", name, "pending", res.Pending, "took", took)
 		w.Header().Set("Content-Type", "application/json")
-		if res.Pending {
+		if out.pending {
 			w.Header().Set("Agent-Pending", "true")
 		}
-		_, _ = w.Write(res.Output)
+		_, _ = w.Write(out.output)
 	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
@@ -252,32 +247,80 @@ func (b *broker) serve(path string) (func(), error) {
 // errToolFailed marks the span of a call whose tool returned an error.
 var errToolFailed = errors.New("the tool returned an error")
 
-// call sends a call to the caller, with ctx's trace context, and waits for
-// its result, for as long as the caller takes: ctx ends only when the
-// command that made the call is killed or the turn ends. A command that
-// outlasts its own timeout goes on as a job, so a call that waits for a
-// person is not cut off.
-func (b *broker) call(ctx context.Context, src, tool string, input json.RawMessage) (api.CallResult, error) {
+// send hands a call to the caller, with ctx's trace context, and returns
+// its ID and where its result comes.
+func (b *broker) send(ctx context.Context, src, tool string, input json.RawMessage) (id string, wait chan api.CallResult) {
 	t := b.turn
 	t.mu.Lock()
 	t.nextID++
-	id := "call-" + strconv.Itoa(t.nextID)
-	wait := make(chan api.CallResult, 1)
+	id = "call-" + strconv.Itoa(t.nextID)
+	wait = make(chan api.CallResult, 1)
 	t.calls[id] = wait
 	t.mu.Unlock()
-	defer func() {
-		t.mu.Lock()
-		delete(t.calls, id)
-		t.mu.Unlock()
-	}()
 	trace.SpanFromContext(ctx).SetAttributes(semconv.GenAIToolCallID(id))
-	b.send(api.EventCall, api.Call{ID: id, Source: src, Tool: tool, Input: input, TraceContext: telemetry.Inject(ctx)})
+	b.emit(api.EventCall, api.Call{ID: id, Source: src, Tool: tool, Input: input, TraceContext: telemetry.Inject(ctx)})
+	return id, wait
+}
+
+// wait waits for a call's result, for as long as the caller takes: ctx
+// ends only when the command that made the call is killed or the turn
+// ends. A command that outlasts its own timeout goes on as a job, so a
+// call that waits for a person is not cut off.
+func (b *broker) wait(ctx context.Context, id string, wait chan api.CallResult) (api.CallResult, error) {
+	defer func() {
+		b.turn.mu.Lock()
+		delete(b.turn.calls, id)
+		b.turn.mu.Unlock()
+	}()
 	select {
 	case res := <-wait:
 		return res, nil
 	case <-ctx.Done():
 		return api.CallResult{}, ctx.Err()
 	}
+}
+
+// outcome is what the model reads of a call's result: the output, or an
+// error with the status agent-tool gets it with. It logs the call, and
+// marks its span.
+type outcome struct {
+	output  []byte
+	pending bool
+	status  int    // http.StatusOK, or the status of an error
+	text    string // the error, when status is not OK
+}
+
+func (b *broker) outcome(ctx context.Context, src string, t tool, res api.CallResult, err error, took time.Duration) outcome {
+	span := trace.SpanFromContext(ctx)
+	name, dur := t.Name, took.Round(time.Millisecond).String()
+	switch {
+	case err != nil: // the command was killed, or the turn ended: den's own words
+		telemetry.Fail(span, err)
+	case res.Declined != nil: // not a fault: a person said no
+		span.SetAttributes(telemetry.Declined.Bool(true))
+		b.log.InfoContext(ctx, "tool", "source", src, "tool", name, "declined", true, "took", dur)
+		return outcome{status: http.StatusForbidden, text: agent.Redact(msgDeclined(src, name, res.Declined.Reason))}
+	case res.Error != "": // the caller's words are the tool's output, which stays out of the trace
+		telemetry.Fail(span, errToolFailed)
+		err = errors.New(res.Error)
+	default:
+	}
+	if err != nil {
+		msg := agent.Redact(err.Error())
+		b.log.InfoContext(ctx, "tool", "source", src, "tool", name, "error", msg, "took", dur)
+		return outcome{status: http.StatusBadGateway, text: msg}
+	}
+	// A pending result, or an empty one, has no body to check.
+	if sch := t.output; sch != nil && !res.Pending && strings.TrimSpace(string(res.Output)) != "" {
+		if problem := sch.CheckValue(string(res.Output)); problem != "" {
+			telemetry.Fail(span, errors.New("the result breaks the tool's output schema"))
+			b.log.WarnContext(ctx, "tool", "source", src, "tool", name, "output_schema", problem, "took", dur)
+			return outcome{status: http.StatusBadGateway, text: msgBadOutput(src, name, problem)}
+		}
+	}
+	span.SetAttributes(telemetry.Pending.Bool(res.Pending))
+	b.log.InfoContext(ctx, "tool", "source", src, "tool", name, "pending", res.Pending, "took", dur)
+	return outcome{output: res.Output, pending: res.Pending, status: http.StatusOK}
 }
 
 // callResult takes a call's result from the caller. It is refused if no
@@ -328,10 +371,16 @@ func toolsSection(sources []*opened) string {
 		}
 		list = append(list, l)
 	}
+	background := false
+	for _, o := range sources {
+		for _, t := range o.list {
+			background = background || t.Background
+		}
+	}
 	cmd, tool, field := example(sources)
 	return render("tools.tmpl", map[string]any{
 		"Sources": list, "Names": strings.Join(names, ", "),
-		"Cmd": cmd, "Tool": tool, "Field": field,
+		"Cmd": cmd, "Tool": tool, "Field": field, "Background": background,
 	})
 }
 
@@ -372,6 +421,26 @@ func msgDeclined(src, tool, reason string) string {
 		out += fmt.Sprintf(" Their reason: %q.", reason)
 	}
 	return out + " Do not run it again or do the same another way; tell the user it was declined."
+}
+
+// msgBackgroundEnded is the notice of a background call that got its
+// result: what the command would have shown, the output or the error.
+func msgBackgroundEnded(id, src, tool string, out outcome) string {
+	switch {
+	case out.status != http.StatusOK:
+		return fmt.Sprintf("[background %s failed: %s %s]\n%s", id, src, tool, strings.TrimSpace(out.text))
+	case out.pending:
+		return fmt.Sprintf("[background %s ended: %s %s, accepted, not finished yet]\n%s", id, src, tool, strings.TrimSpace(string(out.output)))
+	case strings.TrimSpace(string(out.output)) == "":
+		return fmt.Sprintf("[background %s ended: %s %s]\nok", id, src, tool)
+	}
+	return fmt.Sprintf("[background %s ended: %s %s]\n%s", id, src, tool, strings.TrimSpace(string(out.output)))
+}
+
+// msgBackgroundPaused is the notice of a background call a pause left
+// without its result: the caller may still have done it.
+func msgBackgroundPaused(id string) string {
+	return fmt.Sprintf("[background %s has no result: the turn was paused before it came, so it may or may not have been done]", id)
 }
 
 func msgBadOutput(src, tool, problem string) string {

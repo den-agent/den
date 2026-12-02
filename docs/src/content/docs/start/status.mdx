@@ -26,13 +26,14 @@ Checked means built and tested.
 - [x] Long output saved to a file, head and tail shown
 - [ ] Compaction (a summary) when the context is nearly full, instead of ending the turn
 - [x] Memory: notes from earlier conversations on a user message, in a `<memory>` block with a budget; whose they are and which are sent is the caller's
-- [x] A memory tool den defines and the caller runs: `memory update` deletes notes by id and adds new ones in one call
+- [x] A memory tool den defines and the caller runs: `memory update` deletes notes by id and adds new ones in one call, in the background; when memory is full the model merges and shortens notes to make room
 - [ ] Images: in user messages and in tool results, released once seen
 - [ ] Workspace per branch: a snapshot per turn, so the caller can fork a conversation
 
 ## Tools
 
 - [x] Tool sources as commands; input and output checked by the broker
+- [x] Background tools: a call returns at once, and its result comes in a notice after the answer, which the turn waits for
 - [x] The caller's tools sent with the turn and run by the caller; a Go client that registers each tool with its handler
 - [ ] Untrusted sources: descriptions and results marked as data
 - [ ] Large catalogues: a capped list in the prompt, the rest behind `help` or search
@@ -82,7 +83,9 @@ part:
   another pod, expiry, size cap, safe pack and unpack
 - **tool sources**: `agent-tool` under each source's name, the broker
   (input and output checked, each call handed to the caller as a `call`
-  event and answered by a POST, a timeout the model reads), the client
+  event and answered by a POST, a timeout the model reads, a background
+  call whose result comes in a notice after the answer, also across a
+  pause), the client
   (tools from Go types, calls run concurrently, panics and errors returned
   to the model), the `<tools>` section
 - **skills**: the store (bundles fetched from the turn's URL at an allowed

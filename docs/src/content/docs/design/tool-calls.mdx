@@ -52,6 +52,59 @@ loop is waiting on that bash call, so the turn does nothing else; several
 calls in one pipeline (`a | b`) or in the background run at the same time,
 and the caller's client runs each in its own goroutine.
 
+## Background tools
+
+Some tools do work the model does not need to go on, such as saving a
+note. A tool marked `background` returns at once, so a slow handler, or
+one that waits for a person, does not hold the turn up:
+
+```mermaid title="A background call"
+sequenceDiagram
+  participant M as Model
+  participant B as Broker
+  participant C as Caller
+  M->>B: memory update add=[…]
+  B->>C: call event, call-1
+  B-->>M: "went on in the background as call-1, not finished yet"
+  M->>M: does the rest of the work
+  M-->>B: answers: "I'm saving that note now."
+  Note over B: the model answered, but call-1 runs:<br/>the turn waits
+  C->>B: call_result call-1
+  B->>M: a notice: "[background call-1 ended: memory update]" and the result
+  M-->>B: "The note is saved."
+```
+
+- **The call goes out as any other**: the same `call` event, the same
+  schemas, the same `call_result`. Only the model's side changes: it reads
+  `went on in the background as call-1, not finished yet`, exit 0, and
+  not to wait for it; its tool list marks the tool `[background]`, with
+  one line in `<tools>` saying the same.
+- **The model says the work is under way, not done.** Both texts tell it
+  what to say while the call runs, and once the result comes to say in a
+  line what it did. This is the background tool's, not any one tool's:
+  a tool's own section says nothing of it. Told only that the result
+  comes later, models told the user a note was saved before it was in
+  16 of 60 trials; told not to say it is done, 7; told to leave it out of
+  the answer, 9, since they mention it anyway; told to say it is under
+  way, 1. An example of the words was copied in most answers, so there
+  is none (E0020-r1 to E0020-r7).
+- **The result comes after the answer**, as a notice: a user message with
+  `notice` set, with the output, `ok`, the error, or that a person
+  declined it. It is never added in the middle of the model's work, so the
+  answer is the same whatever the caller's handler takes, and the model
+  answers about the result in a line of its own.
+- **The turn waits for it**, as for a job that outlasted its timeout:
+  once the model answers, the turn stays open until every background call
+  has a result, then calls the model again with the notices. The turn's
+  deadline still holds, and a steer or a pause wakes it.
+- **A pause does not wait.** A call with no result yet reads as one that
+  may or may not have been done, in a notice the resumed turn begins with.
+
+Background suits a tool whose result changes nothing in the answer and
+which is safe to have run late or not at all. A tool whose result the
+model needs, or that a person must approve before the work goes on, stays
+in the foreground.
+
 ## The parts
 
 ```mermaid title="Where each part runs"
@@ -97,6 +150,7 @@ everything else on stderr, which a pipe never swallows.
 | A result | the JSON | | 0 |
 | An empty result | | `ok` | 0 |
 | Accepted, not finished (`pending`) | the JSON, if any | `accepted, not finished yet` | 0 |
+| A background tool | | `went on in the background as call-N, not finished yet`, not to wait, and to say it is under way | 0 |
 | Input breaks the schema | | every problem, in schema order | 1 |
 | The handler returned an error | | the error, word for word, secrets removed | 1 |
 | The result breaks the output schema | | that it is a fault in the tool, not in the call | 1 |

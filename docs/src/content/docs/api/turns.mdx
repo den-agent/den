@@ -56,7 +56,7 @@ curl -N http://localhost:8080/invocations \
 | `model` | no | The model's name at the gateway. Empty means the runtime's default. |
 | `model_key` | no | The gateway key for this turn, so a per-user budget applies. Empty means the runtime's own. |
 | `deadline` | no | When the turn must end. Capped at the runtime's longest, 30 minutes by default. |
-| `memory_tool` | no | Offer den's memory tool, `memory update`, whose calls come as calls of source `memory`, tool `update`, input `{delete?: [id], add?: [text]}`; answer with `{added: [id]}`. See [The memory tool](/design/context/#the-memory-tool). |
+| `memory_tool` | no | Offer den's memory tool, `memory update`, whose calls come as calls of source `memory`, tool `update`, input `{delete?: [id], add?: [text]}`, in the background; answer with `{added: [id]}`. See [The memory tool](/design/context/#the-memory-tool). |
 
 ### Messages
 
@@ -66,7 +66,7 @@ curl -N http://localhost:8080/invocations \
 | `content` | all | the text |
 | `context` | user | facts about this message (time, user, record), rendered in a `<context>` block before it |
 | `memory` | user | notes kept from earlier conversations, `[{id, text}]`: an id of at most 16 letters, digits, `_` or `-`, and one line of at most 200 characters, rendered in a `<memory>` block before the context. The whole set as of this message: a later message's set replaces it. The newest user message's notes must fit `MEMORY_MAX_BYTES`. See [Memory](/design/context/#memory) |
-| `notice` | user | den wrote this message, not the user: the end of a [background job](/design/sandbox/#jobs). Show it apart from what the user typed, or not at all |
+| `notice` | user | den wrote this message, not the user: the end of a [background job](/design/sandbox/#jobs) or the result of a [background call](/design/tool-calls/#background-tools). Show it apart from what the user typed, or not at all |
 | `reasoning` | assistant | the model's thinking, as the turn returned it |
 | `tool_calls` | assistant | `[{id, name, input}]`, `input` a JSON object as a string |
 | `tool_call_id`, `is_error` | tool | the call this answers, and whether it failed |
@@ -86,6 +86,7 @@ A tool has MCP's shape:
 | `description` | more text, shown by `<source> help <tool>` |
 | `inputSchema` | JSON Schema of the input, an object |
 | `outputSchema` | JSON Schema of the result; omit when it returns nothing |
+| `background` | the call returns at once and its result comes after the answer, in a notice; the turn waits for it. For a tool whose result the work does not need. See [Background tools](/design/tool-calls/#background-tools) |
 
 ## Refusals
 

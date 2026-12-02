@@ -17,7 +17,8 @@ const (
 	ToolFailed = attribute.Key("den.tool.failed") // the model read the call's result as an error
 	Source     = attribute.Key("den.tool.source") // a caller's tool's source
 	Pending    = attribute.Key("den.call.pending")
-	Declined   = attribute.Key("den.call.declined") // a person said no to the call
+	Background = attribute.Key("den.call.background") // the call's result comes after the answer
+	Declined   = attribute.Key("den.call.declined")   // a person said no to the call
 
 	JobNumber = attribute.Key("den.job.number") // a bash job's number in its turn
 	JobMoved  = attribute.Key("den.job.moved")  // the command outlasted its timeout, rather than being started in the background

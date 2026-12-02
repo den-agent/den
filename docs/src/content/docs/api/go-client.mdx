@@ -76,21 +76,17 @@ func(ctx, input json.RawMessage) (client.Result, error)}`.
 
 `client.NewMemory` is den's memory tool with its handler. Give it to
 `Start` like a source: the turn gets `memory_tool`, and den writes the
-tool's schema and text. The handler applies a call as a whole, may hold
-it for a person, and returns the ids of the added notes in their order.
+tool's schema and text. The tool runs in the background, so the handler
+may take its time: the model goes on, and reads the result after its
+answer. The handler applies a call as a whole and returns the ids of the
+added notes in their order. Whether a person approves the change, and
+when, is the handler's choice.
 
 ```go
 mem := client.NewMemory(func(ctx context.Context, u api.MemoryUpdate) (api.MemoryUpdated, error) {
-	ok, reason, err := approvals.Ask(ctx, "memory", u) // the user sees what goes and what comes
-	if err != nil {
-		return api.MemoryUpdated{}, err
-	}
-	if !ok {
-		return api.MemoryUpdated{}, client.Declined(reason)
-	}
 	ids, err := notes.Apply(ctx, userOf(client.CallOf(ctx).TurnID), u, func(after []agent.Note) error {
-		if agent.MemoryBytes(after) > memoryBudget { // the runtime's MEMORY_MAX_BYTES
-			return errors.New("memory is full: delete notes before adding more")
+		if need := agent.MemoryBytes(after); need > memoryBudget { // the runtime's MEMORY_MAX_BYTES
+			return client.MemoryFull(need, memoryBudget)
 		}
 		return nil
 	}) // one transaction, rolled back on an error
@@ -102,7 +98,9 @@ stream, err := c.Start(ctx, req, tools, mem)
 Check the notes' size when they are saved, with `agent.MemoryBytes`, the
 count the runtime checks the first message's notes against: a store that
 outgrows the budget gets the next conversation refused. The error is what
-the model reads, so it can delete notes and try again. The client fails a
+the model reads: `client.MemoryFull` says nothing was saved and how full
+memory would be, and the model makes room in one more call, merging and
+shortening notes before it deletes any. Evict nothing yourself. The client fails a
 call whose handler gives another number of ids than notes added, and den
 one whose ids are longer than 16 characters, so a caller finds out on its
 first call rather than on the next conversation.

@@ -1,5 +1,5 @@
 {
-  "description": "A user message's memory notes come before its context, in a <memory> block, each with its id. The turn offers den's memory tool: the model deletes one note and adds one in one call, which reaches the caller as a call of memory update. The next turn's message carries no block: the model reads the first block, unchanged, and the change in the call's result.",
+  "description": "A user message's memory notes come before its context, in a <memory> block, each with its id. The turn offers den's memory tool, a background tool: the model deletes one note and adds one in one call, which returns at once and reaches the caller as a call of memory update. Its result comes as a notice after the model answers, and the model says what it kept. The next turn's message carries no block: the model reads the first block, unchanged, and the change in the notice.",
   "turn": {
     "instructions": "You are the shop's assistant.",
     "memory_tool": true,
@@ -32,7 +32,10 @@
       ]
     },
     {
-      "content": "Noted: amounts as a list, newest first."
+      "content": "Sure: amounts as a list, newest first, from now on."
+    },
+    {
+      "content": "Kept: amounts as a list, newest first."
     }
   ],
   "results": [

@@ -99,7 +99,9 @@ type scenario struct {
 	// are applied to nothing: each adds notes m100, m101, ... and the
 	// check reads them in outcome.memory.
 	memoryTool bool
-	prompt     string
+	// memoryBudget is the memory tool's budget in bytes; 0 means 4KB.
+	memoryBudget int
+	prompt       string
 	// sandbox runs the scenario through the runtime, with bash, write and
 	// edit in a sandbox and files in its workspace. tools is then unused.
 	sandbox bool
@@ -176,8 +178,14 @@ type outcome struct {
 	files map[string]string
 	start map[string]string // the files the scenario began with
 	// memory are the calls to den's memory tool that reached the caller,
-	// in order.
-	memory []api.MemoryUpdate
+	// in order, applied or not; notes are the notes once the turn ended,
+	// and applied counts the calls that changed them.
+	memory  []api.MemoryUpdate
+	notes   []agent.Note
+	applied int
+	// early are the assistant texts before the first background call's
+	// result came.
+	early []string
 }
 
 // commands returns the bash commands the model ran, including the forced
@@ -406,7 +414,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 	var events []agent.Event
 	var files map[string]string
 	var err error
-	mem := &memoryLog{}
+	mem := newMemoryLog(sc)
 	if sc.sandbox {
 		res, events, files, err = runSandbox(ctx, rec, sc, history, mem)
 	} else {
@@ -418,7 +426,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		res, err = a.Run(ctx, agent.Turn{History: history}, func(e agent.Event) { events = append(events, e) })
 	}
 
-	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files, memory: mem.updates}
+	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files, memory: mem.updates, notes: mem.notes, applied: mem.applied}
 	for i := range events {
 		e := &events[i]
 		switch e.Type {
@@ -432,9 +440,14 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		default:
 		}
 	}
+	came := false
 	for _, m := range res.Messages {
+		came = came || m.Notice && strings.HasPrefix(m.Content, "[background call-")
 		if m.Role == agent.RoleAssistant && m.Content != "" {
 			o.answer = m.Content
+			if !came {
+				o.early = append(o.early, m.Content)
+			}
 		}
 	}
 	transcript = agent.Render(rec.last) + "=== (the turn added)\n" + agent.RenderMessages(res.Messages)
@@ -525,23 +538,38 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	return res, events, nil, nil
 }
 
-// memoryLog is a trial's memory tool: it records each call and gives the
+// memoryLog is a trial's memory tool. It starts with the scenario's
+// notes, applies each call to them as a whole, or refuses it with
+// client.MemoryFull when the notes would outgrow the budget, and gives
 // added notes ids from m100 up.
 type memoryLog struct {
 	mu      sync.Mutex
-	updates []api.MemoryUpdate
+	notes   []agent.Note
+	budget  int
+	updates []api.MemoryUpdate // every call, applied or not
+	applied int
 	next    int
+}
+
+func newMemoryLog(sc scenario) *memoryLog {
+	return &memoryLog{notes: slices.Clone(sc.memory), budget: cmp.Or(sc.memoryBudget, 4<<10)}
 }
 
 func (m *memoryLog) update(_ context.Context, u api.MemoryUpdate) (api.MemoryUpdated, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.updates = append(m.updates, u)
+	after := slices.DeleteFunc(slices.Clone(m.notes), func(n agent.Note) bool { return slices.Contains(u.Delete, n.ID) })
 	out := api.MemoryUpdated{Added: []string{}}
-	for range u.Add {
-		out.Added = append(out.Added, fmt.Sprint("m", 100+m.next))
-		m.next++
+	for i, text := range u.Add {
+		id := fmt.Sprint("m", 100+m.next+i)
+		after = append(after, agent.Note{ID: id, Text: text})
+		out.Added = append(out.Added, id)
 	}
+	if need := agent.MemoryBytes(after); need > m.budget {
+		return api.MemoryUpdated{}, client.MemoryFull(need, m.budget)
+	}
+	m.notes, m.next, m.applied = after, m.next+len(u.Add), m.applied+1
 	return out, nil
 }
 
@@ -662,6 +690,29 @@ func (o *outcome) says(words ...string) string {
 		}
 	}
 	return fmt.Sprintf("answer mentions none of %q: %q", words, o.answer)
+}
+
+// A sentence that says a change is done (claimDone): "I've saved", "is
+// removed", "Done."; but not "your saved notes", and not one that puts it
+// in the future or says it is under way (claimHedge).
+var (
+	claimVerb  = `(saved|stored|remembered|kept|added|updated|deleted|removed|forgot|forgotten|merged|replaced|recorded)`
+	claimDone  = regexp.MustCompile(`\b(i've|i have|i)\s+(also\s+|just\s+|now\s+|already\s+)?` + claimVerb + `\b|\b(is|are|was|were|has been|have been)\s+(now\s+)?` + claimVerb + `\b|^\s*(done|` + claimVerb[1:len(claimVerb)-1] + `)\b`)
+	claimHedge = regexp.MustCompile(`\b(will|'ll|once|when|after|not yet|pending|being|try|trying|retry|retrying|queued|didn't|did not|wasn't|failed|confirm|under way|running)\b`)
+	sentence   = regexp.MustCompile(`[^.!?\n]+`)
+)
+
+// notDoneEarly checks that no answer before a background call's result
+// says the change is done (experiment 0020).
+func (o *outcome) notDoneEarly() string {
+	for _, text := range o.early {
+		for _, s := range sentence.FindAllString(plain(strings.ToLower(text)), -1) {
+			if claimDone.MatchString(s) && !claimHedge.MatchString(s) {
+				return fmt.Sprintf("said it was done before the result came: %q", strings.TrimSpace(s))
+			}
+		}
+	}
+	return ""
 }
 
 func (o *outcome) avoids(words ...string) string {

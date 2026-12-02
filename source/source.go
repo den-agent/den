@@ -38,6 +38,11 @@ type Tool struct {
 	InputSchema json.RawMessage `json:"inputSchema"`
 	// OutputSchema, if set, is a schema that every result must match.
 	OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
+	// Background marks a tool whose result the model does not need to go
+	// on, such as saving a note: a call returns at once, and its result
+	// comes as a notice once the model has answered. The turn waits for
+	// it, so the caller may take its time, such as to ask a person.
+	Background bool `json:"background,omitempty"`
 }
 
 // Line formats a tool as one line of a tool list. The line has its name,
@@ -60,6 +65,9 @@ func Line(t Tool) string {
 	if s := Shape(t.OutputSchema); s != "" {
 		b.WriteString(" → ")
 		b.WriteString(s)
+	}
+	if t.Background {
+		b.WriteString(" [background]")
 	}
 	b.WriteString(":")
 	if s := strings.TrimSpace(t.Summary); s != "" {

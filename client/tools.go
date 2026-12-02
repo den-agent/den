@@ -32,6 +32,14 @@ func NewSource(name string, tools ...Tool) *Source {
 	return &Source{name: name, tools: tools}
 }
 
+// MemoryFull returns the error for a memory update that would take the
+// notes to need bytes, over the runtime's budget, counted with
+// agent.MemoryBytes: nothing was saved. The model reads it and makes room,
+// by merging, shortening or deleting notes, in another call.
+func MemoryFull(need, budget int) error {
+	return fmt.Errorf("memory is full: nothing was saved; the notes would take %d of %d bytes", need, budget)
+}
+
 // NewMemory returns den's memory tool, run by update: give it to Start
 // and the turn offers `memory update`, with the system prompt's section on
 // when to use it (api.TurnRequest.MemoryTool). den writes the tool's

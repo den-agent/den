@@ -131,10 +131,64 @@ type running struct {
 	closed bool                           // the turn is ending and accepts no more controls
 	calls  map[string]chan api.CallResult // the calls waiting for their result, by ID
 	nextID int
+	// background are the background calls still waiting for their result,
+	// by ID; ended are the notices of those that got it, which the model
+	// reads once it has answered.
+	background map[string]bool
+	ended      []string
 }
 
 func newRunning(turnID string, stop context.CancelCauseFunc) *running {
-	return &running{turnID: turnID, stop: stop, wake: make(chan struct{}, 1), calls: map[string]chan api.CallResult{}}
+	return &running{turnID: turnID, stop: stop, wake: make(chan struct{}, 1), calls: map[string]chan api.CallResult{}, background: map[string]bool{}}
+}
+
+// startBackground records a background call the turn waits for.
+func (t *running) startBackground(id string) {
+	t.mu.Lock()
+	t.background[id] = true
+	t.mu.Unlock()
+}
+
+// endBackground keeps a background call's notice for after the answer,
+// and wakes a turn that waits for it.
+func (t *running) endBackground(id, notice string) {
+	t.mu.Lock()
+	if t.background[id] {
+		delete(t.background, id)
+		t.ended = append(t.ended, notice)
+	}
+	t.mu.Unlock()
+	t.poke()
+}
+
+// backgroundWaiting says whether a background call has no result yet.
+func (t *running) backgroundWaiting() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.background) > 0
+}
+
+// takeEnded returns the notices of the background calls that ended.
+func (t *running) takeEnded() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := t.ended
+	t.ended = nil
+	return out
+}
+
+// pausedBackground returns a notice for each background call a pause
+// leaves without its result, and forgets them.
+func (t *running) pausedBackground() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	ids := slices.Sorted(maps.Keys(t.background))
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, msgBackgroundPaused(id))
+		delete(t.background, id)
+	}
+	return out
 }
 
 // take returns the steers that arrived since the last call and whether to
@@ -173,11 +227,19 @@ func between(t *running, env *turnSandbox) func(ctx context.Context, answered bo
 		for {
 			sb := env.started()
 			// Waiting is read before Ended: a job that ends in between
-			// leaves its notice for the next round, and Changed set.
+			// leaves its notice for the next round, and Changed set. A
+			// background call's notice comes once the model has answered,
+			// so it never comes in the middle of the work.
 			waiting := sb != nil && sb.Waiting()
+			if t != nil && t.backgroundWaiting() {
+				waiting = true
+			}
 			var notices []string
 			if sb != nil {
 				notices = sb.Ended()
+			}
+			if t != nil && answered {
+				notices = append(notices, t.takeEnded()...)
 			}
 			var steers []agent.Message
 			pause := false
@@ -187,6 +249,10 @@ func between(t *running, env *turnSandbox) func(ctx context.Context, answered bo
 			if pause && sb != nil {
 				notices = append(notices, sb.Paused()...)
 			}
+			if pause && t != nil {
+				notices = append(notices, t.takeEnded()...)
+				notices = append(notices, t.pausedBackground()...)
+			}
 			add := make([]agent.Message, 0, len(steers)+len(notices))
 			add = append(add, steers...)
 			for _, n := range notices {
@@ -195,8 +261,12 @@ func between(t *running, env *turnSandbox) func(ctx context.Context, answered bo
 			if !answered || len(add) > 0 || pause || !waiting {
 				return add, pause
 			}
+			var changed <-chan struct{} // nil, which never fires, without a sandbox
+			if sb != nil {
+				changed = sb.Changed()
+			}
 			select {
-			case <-sb.Changed():
+			case <-changed:
 			case <-wake:
 			case <-ctx.Done():
 				return nil, false
@@ -515,8 +585,9 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	// from closing a stream that is quiet while a command or a model call
 	// runs. SSE clients skip comments.
 	quiet := make(chan struct{})
+	every := keepalive // read here, where the handler's end orders it before a test that sets it
 	go func() {
-		tick := time.NewTicker(keepalive)
+		tick := time.NewTicker(every)
 		defer tick.Stop()
 		for {
 			select {
@@ -635,7 +706,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	}()
 	cfg := s.cfg.Sandbox
 	if len(sources) > 0 {
-		b := &broker{sources: sources, turn: t, span: trace.SpanFromContext(ctx), send: send, log: log}
+		b := &broker{sources: sources, turn: t, ctx: ctx, span: trace.SpanFromContext(ctx), emit: send, log: log}
 		c, berr := b.serve(filepath.Join(sockets, toolSocket))
 		if berr != nil {
 			return api.TurnResult{Error: "tool broker: " + berr.Error()}

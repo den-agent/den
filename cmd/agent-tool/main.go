@@ -14,7 +14,9 @@
 // stderr, with exit code 1. A call that returns nothing writes "ok" to
 // stderr, and one the source accepted but has not finished writes
 // "accepted, not finished yet", so that stdout stays JSON for jq and the
-// model still sees what happened (experiment 0009).
+// model still sees what happened (experiment 0009). A call to a
+// background tool writes only that it was accepted, on stderr: its
+// result comes later (experiment 0020).
 package main
 
 import (
@@ -97,8 +99,12 @@ func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *ht
 	if err != nil {
 		return err
 	}
-	result, pending, err := b.call(args[0], input)
+	result, pending, background, err := b.call(args[0], input)
 	if err != nil {
+		return err
+	}
+	if background != "" {
+		_, err = fmt.Fprintf(notes, msgBackground+"\n", background)
 		return err
 	}
 	if len(result) > 0 {
@@ -120,6 +126,9 @@ func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *ht
 const (
 	msgDone    = "ok"
 	msgPending = "accepted, not finished yet"
+	// msgBackground is what a call to a background tool says at once
+	// (experiment 0020).
+	msgBackground = "went on in the background as %s, not finished yet: its result comes after you answer. Do not wait for it, and in your answer, say it is under way, not done; once its result comes, say in a line what it did"
 	// msgEmptyStdin is the error for a call whose input was to come on
 	// stdin, which held nothing.
 	msgEmptyStdin = "%s %s got no input on stdin, so it was not called: the command before it in the pipe printed nothing"
@@ -279,9 +288,9 @@ func (b broker) tool(name string) (source.Tool, error) {
 	return source.Tool{}, fmt.Errorf("%s has no tool %q; run %s to list its tools", b.source, name, b.source)
 }
 
-func (b broker) call(tool string, input []byte) (result []byte, pending bool, err error) {
+func (b broker) call(tool string, input []byte) (result []byte, pending bool, background string, err error) {
 	data, h, err := b.send(http.MethodPost, b.url(tool), input)
-	return data, h.Get("Agent-Pending") == "true", err
+	return data, h.Get("Agent-Pending") == "true", h.Get("Agent-Background"), err
 }
 
 func (b broker) send(method, u string, body []byte) ([]byte, http.Header, error) {
