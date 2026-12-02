@@ -2,12 +2,15 @@ package sandbox
 
 // The runtime talks to the supervisor inside the sandbox in JSON lines over
 // the supervisor's stdin and stdout, one request and one reply at a time.
+// Between replies the supervisor also writes a line for each background
+// job that ends, with ended set; the runtime tells the two apart by it.
 
 // Paths inside the sandbox.
 const (
 	Workspace      = "/workspace"
 	OutDir         = "/workspace/.agent/out" // saved long outputs; kept with the workspace
 	stateDir       = "/run/agent/state"      // the shell's directory and environment, kept between commands
+	JobDir         = "/run/agent/jobs"       // N.pid holds the PID of job N's process group while it runs
 	SocketDir      = "/run/agent/sock"       // where Config.Sockets is mounted
 	CommandDir     = "/run/agent/bin"        // Config.Commands, as symlinks
 	supervisorPath = "/run/agent/supervisor"
@@ -20,13 +23,16 @@ type setup struct {
 }
 
 type request struct {
-	Op      string    `json:"op"` // run, write, edit
-	Name    string    `json:"name,omitempty"`
-	Command string    `json:"command,omitempty"`
-	Timeout int64     `json:"timeout_ms,omitempty"`
-	Path    string    `json:"path,omitempty"`
-	Content string    `json:"content,omitempty"`
-	Edits   []Replace `json:"edits,omitempty"`
+	Op      string `json:"op"` // run, write, edit
+	Name    string `json:"name,omitempty"`
+	Command string `json:"command,omitempty"`
+	// Timeout is how long run waits for the command before it moves the
+	// command to the background as a job.
+	Timeout    int64     `json:"timeout_ms,omitempty"`
+	Background bool      `json:"background,omitempty"` // run: start the command as a job and reply at once
+	Path       string    `json:"path,omitempty"`
+	Content    string    `json:"content,omitempty"`
+	Edits      []Replace `json:"edits,omitempty"`
 }
 
 // Replace is one of an edit's replacements.
@@ -36,20 +42,43 @@ type Replace struct {
 }
 
 type reply struct {
+	// run: the command's output, and its exit code (Exit) unless it became
+	// a job
+	shown
+
 	Ready bool   `json:"ready,omitempty"`
 	Err   string `json:"err,omitempty"` // the op failed; this is shown to the model
 	// edit: an old text matched only loosely (see locate)
 	Loose bool `json:"loose,omitempty"`
-	// run
-	Output   string `json:"output,omitempty"` // the whole output, if it fits in MaxInline
-	Saved    string `json:"saved,omitempty"`  // otherwise, where it was saved; see also size, lines, head and tail
-	Size     int    `json:"size,omitempty"`
-	Kept     int    `json:"kept,omitempty"` // how much of it the file holds`
-	Lines    int    `json:"lines,omitempty"`
-	Head     string `json:"head,omitempty"`
-	Tail     string `json:"tail,omitempty"`
-	Exit     int    `json:"exit"`
-	TimedOut bool   `json:"timed_out,omitempty"`
+	Exit  int  `json:"exit"`
+	// run, when the command is a job: its number and the file its output
+	// goes on to. Moved means the command outlasted its timeout; otherwise
+	// it was started as a job.
+	Job   int    `json:"job,omitempty"`
+	File  string `json:"file,omitempty"`
+	Moved bool   `json:"moved,omitempty"`
 	// write, edit
 	Path string `json:"path,omitempty"` // the absolute path written
+
+	Ended *ended `json:"ended,omitempty"` // not a reply: a job ended
+}
+
+// shown is a command's output as the model sees it: all of it, or where
+// it was saved and an excerpt.
+type shown struct {
+	Output string `json:"output,omitempty"` // the whole output, if it fits in MaxInline
+	Saved  string `json:"saved,omitempty"`  // otherwise, where it was saved; see also size, lines, head and tail
+	Size   int    `json:"size,omitempty"`
+	Kept   int    `json:"kept,omitempty"` // how much of it the file holds
+	Lines  int    `json:"lines,omitempty"`
+	Head   string `json:"head,omitempty"`
+	Tail   string `json:"tail,omitempty"`
+}
+
+// ended is a job that ended: its whole output and its exit code.
+type ended struct {
+	shown
+
+	Job  int `json:"job"`
+	Exit int `json:"exit"`
 }

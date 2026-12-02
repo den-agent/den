@@ -27,6 +27,9 @@ func renderMessage(m Message) string {
 	if m.IsError {
 		head += " (error)"
 	}
+	if m.Notice {
+		head += " (notice)"
+	}
 	fmt.Fprintf(&b, "=== %s\n", head)
 	if m.Context != "" {
 		fmt.Fprintf(&b, "[context] %s\n", m.Context)

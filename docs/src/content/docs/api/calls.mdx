@@ -79,8 +79,11 @@ that the call fails, and the model reads that it got no result in time and
 may still have run, so it checks before calling again. A result sent
 later is refused as `no_call`.
 
-If the command that made the call is killed (its timeout, a stop, the end
-of the turn), the call is dropped as well, and a late result is refused.
+If the command that made the call is killed (a stop, the end of the
+turn, or the model stopping its job), the call is dropped as well, and a
+late result is refused. A command that outlasts its own timeout is not
+killed: it goes on as a [job](/design/sandbox/#jobs), and its calls keep
+waiting.
 
 ## Output that breaks its schema
 

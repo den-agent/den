@@ -17,6 +17,10 @@ const (
 	Source     = attribute.Key("den.tool.source") // a caller's tool's source
 	Pending    = attribute.Key("den.call.pending")
 
+	JobNumber = attribute.Key("den.job.number") // a bash job's number in its turn
+	JobMoved  = attribute.Key("den.job.moved")  // the command outlasted its timeout, rather than being started in the background
+	JobKilled = attribute.Key("den.job.killed") // the turn ended before the job did
+
 	SkillName     = attribute.Key("den.skill.name")
 	SkillDigest   = attribute.Key("den.skill.digest")
 	BundleBytes   = attribute.Key("den.skill.bundle_bytes")

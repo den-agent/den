@@ -85,10 +85,12 @@ type Turn struct {
 	// It is also called with answered set to true when the model has just
 	// answered (or was cut short) instead of calling a tool. If it returns
 	// messages then, they are added and the model is called again, so a
-	// steer that arrived while the model was writing is not lost. If it
+	// steer that arrived while the model was writing is not lost. Then it
+	// may also wait, until ctx ends, for work that goes on after the
+	// answer, such as a command that went on in the background. If it
 	// returns none, the turn ends and the caller should accept no more
 	// messages for it.
-	Between func(answered bool) (add []Message, pause bool)
+	Between func(ctx context.Context, answered bool) (add []Message, pause bool)
 }
 
 // View returns the request that the turn's first model call would send.
@@ -190,7 +192,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			return res, nil
 		}
 		if t.Between != nil {
-			steers, pause := t.Between(false)
+			steers, pause := t.Between(ctx, false)
 			if len(steers) > 0 {
 				add(steers)
 			}
@@ -265,9 +267,17 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			cuts = 0 // a step with no cut call: the model is making progress
 		}
 		if answered && t.Between != nil {
-			if steers, _ := t.Between(true); len(steers) > 0 {
+			if steers, pause := t.Between(ctx, true); len(steers) > 0 {
 				add(steers)
+				if pause {
+					res.Stop = StopPaused
+					return res, nil
+				}
 				continue
+			}
+			if stop := ctxStop(ctx); stop != "" { // it waited, and the turn ended meanwhile
+				res.Stop = stop
+				return res, nil
 			}
 		}
 		switch {

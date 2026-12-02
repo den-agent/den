@@ -64,6 +64,7 @@ curl -N http://localhost:8080/invocations \
 | `role` | all | `user`, `assistant` or `tool` |
 | `content` | all | the text |
 | `context` | user | facts about this message (time, user, record), rendered in a `<context>` block before it |
+| `notice` | user | den wrote this message, not the user: the end of a [background job](/design/sandbox/#jobs). Show it apart from what the user typed, or not at all |
 | `reasoning` | assistant | the model's thinking, as the turn returned it |
 | `tool_calls` | assistant | `[{id, name, input}]`, `input` a JSON object as a string |
 | `tool_call_id`, `is_error` | tool | the call this answers, and whether it failed |

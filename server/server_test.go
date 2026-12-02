@@ -26,6 +26,7 @@ import (
 	"github.com/den-agent/harness/sandbox"
 	"github.com/den-agent/harness/skills"
 	"github.com/den-agent/harness/source"
+	"github.com/den-agent/harness/telemetry/telemetrytest"
 )
 
 // toolCommand is the path of agent-tool, built for the tests and mounted
@@ -134,6 +135,9 @@ func (m *script) Stream(ctx context.Context, req agent.Request, delta func(agent
 	m.reqs = append(m.reqs, req)
 	m.mu.Unlock()
 	step := m.steps[min(n, len(m.steps)-1)]
+	if input, ok := strings.CutPrefix(step, "bash "); ok { // bash's whole input, as JSON
+		return agent.Response{Message: agent.Message{ToolCalls: []agent.ToolCall{{ID: fmt.Sprint("call_", n), Name: "bash", Input: input}}}}, nil
+	}
 	if cmd, ok := strings.CutPrefix(step, "$ "); ok {
 		input, _ := json.Marshal(map[string]string{"command": cmd})
 		return agent.Response{Message: agent.Message{ToolCalls: []agent.ToolCall{{ID: fmt.Sprint("call_", n), Name: "bash", Input: string(input)}}}}, nil
@@ -617,6 +621,56 @@ func TestModelPerTurn(t *testing.T) {
 	}
 }
 
+// A command that outlasts its timeout goes on as a job. Once the model
+// has answered, the turn waits for it, and its end wakes the model with a
+// notice. A pause while it waits ends the turn with a notice that the job
+// was killed, so the turn that resumes it knows.
+func TestJobs(t *testing.T) {
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("no bwrap")
+	}
+	moved := `bash {"command":"sleep 1.5; echo built","timeout":1}`
+	t.Run("waited", func(t *testing.T) {
+		rec := telemetrytest.Record(t)
+		m := &script{steps: []string{moved, "The build is running.", "It is built."}}
+		hs, _ := setup(t, m)
+		_, events := post(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("build")}})
+		var res api.TurnResult
+		json.Unmarshal([]byte(events[len(events)-1].data), &res)
+		if res.Stop != agent.StopDone || len(res.Messages) != 5 || !strings.HasPrefix(res.Messages[1].Content, "[still running after 1s") ||
+			!res.Messages[3].Notice || res.Messages[3].Content != "[background job 1 ended: sleep 1.5; echo built]\nbuilt\n[exit code 0]" ||
+			res.Messages[4].Content != "It is built." {
+			t.Fatalf("result %+v", res)
+		}
+		// The job's span lasts until it ends, under the call that started it.
+		job := telemetrytest.Find(t, rec, "bash job")
+		telemetrytest.ChildOf(t, job, telemetrytest.Find(t, rec, "execute_tool bash").SpanContext())
+		if job.EndTime().Sub(job.StartTime()) < 400*time.Millisecond {
+			t.Errorf("the job's span lasted %s", job.EndTime().Sub(job.StartTime()))
+		}
+	})
+	t.Run("paused", func(t *testing.T) {
+		m := &script{steps: []string{moved, "The build is running.", "never"}}
+		hs, _ := setup(t, m)
+		done := make(chan []event)
+		go func() {
+			_, events := post(t, hs.URL, api.TurnRequest{ConversationID: "c", TurnID: "t1", Instructions: "x", History: []agent.Message{agent.User("build")}})
+			done <- events
+		}()
+		time.Sleep(1200 * time.Millisecond) // the command has moved, and the model answered
+		if code := control(t, hs.URL, "pause", api.ControlRequest{TurnID: "t1"}); code != "" {
+			t.Fatalf("pause: %q", code)
+		}
+		events := <-done
+		var res api.TurnResult
+		json.Unmarshal([]byte(events[len(events)-1].data), &res)
+		if res.Stop != agent.StopPaused || len(res.Messages) != 4 || !res.Messages[3].Notice ||
+			res.Messages[3].Content != "[background job 1 was killed before it ended, because the turn was paused: sleep 1.5; echo built]" || len(m.reqs) != 2 {
+			t.Fatalf("result %+v, %d model calls", res, len(m.reqs))
+		}
+	})
+}
+
 // control sends a control to the turn in conversation "c", and returns
 // the code of its refusal, or "".
 func control(t *testing.T, base, action string, body api.ControlRequest) string {
@@ -690,8 +744,9 @@ func TestControls(t *testing.T) {
 	// The turn is closed as soon as the model answers with no steer
 	// waiting, even though its stream has not ended yet.
 	t.Run("closed", func(t *testing.T) {
-		r := &running{turnID: "t1"}
-		if add, _ := r.between(true); len(add) != 0 || !r.closed {
+		r := newRunning("t1", nil)
+		env := &turnSandbox{done: make(chan struct{})}
+		if add, _ := between(r, env)(t.Context(), true); len(add) != 0 || !r.closed {
 			t.Fatalf("closed %v after an answer", r.closed)
 		}
 	})

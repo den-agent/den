@@ -13,8 +13,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"syscall"
 	"time"
 
@@ -42,7 +43,7 @@ func MaybeSupervise() {
 }
 
 func supervise(s setup, in io.Reader, out io.Writer) error {
-	for _, d := range []string{stateDir, OutDir} {
+	for _, d := range []string{stateDir, OutDir, JobDir} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err
 		}
@@ -52,8 +53,8 @@ func supervise(s setup, in io.Reader, out io.Writer) error {
 			return err
 		}
 	}
-	enc := json.NewEncoder(out)
-	if err := enc.Encode(reply{Ready: true}); err != nil {
+	sv := &supervisor{enc: json.NewEncoder(out), maxInline: s.MaxInline}
+	if err := sv.send(reply{Ready: true}); err != nil {
 		return err
 	}
 	dec := json.NewDecoder(bufio.NewReader(in))
@@ -66,10 +67,11 @@ func supervise(s setup, in io.Reader, out io.Writer) error {
 			return err
 		}
 		var rep reply
+		var after func()
 		var err error
 		switch req.Op {
 		case "run":
-			rep, err = run(req, s.MaxInline)
+			rep, after, err = sv.run(req)
 		case "write":
 			rep.Path, err = write(req.Path, req.Content)
 		case "edit":
@@ -80,94 +82,204 @@ func supervise(s setup, in io.Reader, out io.Writer) error {
 		if err != nil {
 			rep = reply{Err: err.Error()}
 		}
-		if err := enc.Encode(rep); err != nil {
+		if err := sv.send(rep); err != nil {
 			return err
+		}
+		if after != nil {
+			after() // a job's end is reported only after the reply that names it
 		}
 	}
 }
 
-// prelude runs before each command. It restores the directory and
-// environment the previous command ended with and turns on pipefail. It
-// also sets a trap so that however the command exits, its final directory
-// and environment are saved for the next one. The command runs through
-// eval, so bash reports errors as "bash: line N" using the command's own
-// line numbers.
-const prelude = `[ -f ` + stateDir + `/env ] && . ` + stateDir + `/env; ` +
-	`cd -- "$(cat ` + stateDir + `/cwd 2>/dev/null || echo ` + Workspace + `)" 2>/dev/null || cd ` + Workspace + `; ` +
-	`trap '__s=$?; pwd > ` + stateDir + `/cwd; export -p > ` + stateDir + `/env; exit $__s' EXIT; ` +
-	`set -o pipefail; __c=$(< ` + stateDir + `/cmd); eval "$__c"` // kept on one line so eval's line numbers match the command's
+// supervisor runs the requests, one at a time, and the jobs, which go on
+// while it serves the next requests.
+type supervisor struct {
+	maxInline int
+	mu        sync.Mutex // one line at a time on enc
+	enc       *json.Encoder
+	runs      int // commands run so far, which name their state files
+	jobs      int // commands that became jobs so far, which number them
+}
 
-func run(req request, maxInline int) (reply, error) {
-	if err := os.WriteFile(stateDir+"/cmd", []byte(req.Command), 0o600); err != nil {
-		return reply{}, err
+func (sv *supervisor) send(rep reply) error {
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	return sv.enc.Encode(rep)
+}
+
+// prelude runs before each command, with the number of the command's state
+// files as $1. It restores the directory and environment the last command
+// in the foreground ended with and turns on pipefail. It also sets a trap
+// so that however the command exits, its final directory and environment
+// are written to its own state files; they become the next command's only
+// if the command ends in the foreground (see keepState). The command runs
+// through eval, so bash reports errors as "bash: line N" using the
+// command's own line numbers.
+const prelude = `__n=$1; set --; [ -f ` + stateDir + `/env ] && . ` + stateDir + `/env; ` +
+	`cd -- "$(cat ` + stateDir + `/cwd 2>/dev/null || echo ` + Workspace + `)" 2>/dev/null || cd ` + Workspace + `; ` +
+	`trap '__s=$?; pwd > ` + stateDir + `/$__n.cwd; export -p > ` + stateDir + `/$__n.env; exit $__s' EXIT; ` +
+	`set -o pipefail; __c=$(< ` + stateDir + `/$__n.cmd); eval "$__c"` // kept on one line so eval's line numbers match the command's
+
+// finished is how a command's process and the reading of its output
+// ended.
+type finished struct{ read, wait error }
+
+// run starts a command. It waits for the command to end, up to its
+// timeout, and replies with its output and exit code. A command that
+// outlasts its timeout, or that asks to run in the background, goes on as
+// a job: the reply gives its number and its output so far, and after runs
+// once the reply is sent, to report the job's end when it comes.
+func (sv *supervisor) run(req request) (reply, func(), error) {
+	sv.runs++
+	n := strconv.Itoa(sv.runs)
+	if err := os.WriteFile(stateDir+"/"+n+".cmd", []byte(req.Command), 0o600); err != nil {
+		return reply{}, nil, err
 	}
 	path := outPath(req.Name)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_EXCL, 0o644)
 	if err != nil {
-		return reply{}, err
+		dropState(n)
+		return reply{}, nil, err
 	}
-	defer func() { _ = f.Close() }()
 	// The command's stdout and stderr go to one pipe, in order, which is
 	// read here. A pipe given as an *os.File lets Wait return as soon as
 	// bash exits, even if a background process still holds it.
 	pr, pw, err := os.Pipe()
 	if err != nil {
+		_ = f.Close()
 		_ = os.Remove(path)
-		return reply{}, err
+		dropState(n)
+		return reply{}, nil, err
 	}
-	cmd := exec.CommandContext(context.Background(), "bash", "--noprofile", "--norc", "-c", prelude)
+	cmd := exec.CommandContext(context.Background(), "bash", "--noprofile", "--norc", "-c", prelude, "bash", n)
 	cmd.Dir = Workspace
 	cmd.Stdout, cmd.Stderr = pw, pw
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // own process group, so a timeout also kills its children
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // own process group, so stopping a job stops its children too
 	err = cmd.Start()
 	_ = pw.Close()
 	if err != nil {
 		_ = pr.Close()
+		_ = f.Close()
 		_ = os.Remove(path)
-		return reply{}, err
+		dropState(n)
+		return reply{}, nil, err
 	}
-	var timedOut atomic.Bool
-	timer := time.AfterFunc(time.Duration(req.Timeout)*time.Millisecond, func() {
-		timedOut.Store(true)
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	})
-	exited := make(chan error, 1)
+	out := &capture{file: f, max: maxSaved}
+	done := make(chan finished, 1)
 	go func() {
-		werr := cmd.Wait()
-		timer.Stop()
-		// Once bash is gone, what it wrote is in the pipe, at most the
-		// pipe's capacity. Reading stops after that, or 200ms later.
-		_ = pr.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
-		exited <- werr
+		exited := make(chan error, 1)
+		go func() {
+			werr := cmd.Wait()
+			// Once bash is gone, what it wrote is in the pipe, at most the
+			// pipe's capacity. Reading stops after that, or 200ms later.
+			_ = pr.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+			exited <- werr
+		}()
+		readErr := out.read(pr, exited)
+		werr := <-exited
+		if readErr != nil {
+			_ = pr.Close()
+		} else {
+			// A background process may go on writing: what it writes is
+			// dropped, as the harness section says, until it exits or the
+			// sandbox closes.
+			go func() {
+				_ = pr.SetReadDeadline(time.Time{})
+				_, _ = io.Copy(io.Discard, pr)
+				_ = pr.Close()
+			}()
+		}
+		done <- finished{read: readErr, wait: werr}
 	}()
-	out := capture{file: f, max: maxSaved}
-	readErr := out.read(pr, exited)
-	err = <-exited
-	if readErr != nil {
-		_ = pr.Close()
-		_ = os.Remove(path)
-		return reply{}, readErr
+	// result is the command's whole output and its exit code, once it has
+	// ended.
+	result := func(fin finished) (shown, int, error) {
+		defer func() { _ = f.Close() }()
+		if fin.read != nil {
+			_ = os.Remove(path)
+			return shown{}, 0, fin.read
+		}
+		code, err := exitCode(fin.wait)
+		if err != nil {
+			_ = os.Remove(path)
+			return shown{}, 0, err
+		}
+		var sh shown
+		err = out.describe(path, sv.maxInline, &sh, true)
+		return sh, code, err
 	}
-	// A background process may go on writing: what it writes is dropped,
-	// as the harness section says, until it exits or the sandbox closes.
-	go func() {
-		_ = pr.SetReadDeadline(time.Time{})
-		_, _ = io.Copy(io.Discard, pr)
-		_ = pr.Close()
-	}()
 
-	rep := reply{TimedOut: timedOut.Load()}
+	if !req.Background {
+		timer := time.NewTimer(time.Duration(req.Timeout) * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case fin := <-done:
+			sh, code, err := result(fin)
+			keepState(n)
+			if err != nil {
+				return reply{}, nil, err
+			}
+			return reply{shown: sh, Exit: code}, nil, nil
+		case <-timer.C:
+		}
+	}
+	sv.jobs++
+	job := sv.jobs
+	// The PID is in a file rather than in what the model reads, which so
+	// stays the same from one run to the next.
+	pidFile := filepath.Join(JobDir, strconv.Itoa(job)+".pid")
+	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o644)
+	rep := reply{Job: job, File: path, Moved: !req.Background}
+	if rep.Moved {
+		_ = out.describe(path, sv.maxInline, &rep.shown, false) // so far
+	}
+	after := func() {
+		go func() {
+			sh, code, err := result(<-done)
+			dropState(n)
+			_ = os.Remove(pidFile)
+			if err != nil {
+				sh = shown{Output: err.Error() + "\n"}
+			}
+			_ = sv.send(reply{Ended: &ended{Job: job, shown: sh, Exit: code}})
+		}()
+	}
+	return rep, after, nil
+}
+
+// exitCode is a command's exit code from Wait's error. A command killed by
+// a signal gets 128 plus the signal's number, as in bash.
+func exitCode(err error) (int, error) {
 	var exitErr *exec.ExitError
 	switch {
 	case errors.As(err, &exitErr):
-		rep.Exit = exitErr.ExitCode()
+		if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			return 128 + int(ws.Signal()), nil
+		}
+		return exitErr.ExitCode(), nil
 	case err != nil:
-		return reply{}, err
+		return 0, err
 	default:
+		return 0, nil
 	}
-	// describe fills in rep, so it runs before rep is returned.
-	err = out.describe(path, maxInline, &rep)
-	return rep, err
+}
+
+// keepState makes the directory and environment that command n ended with
+// the ones the next command starts with. A command killed before its trap
+// ran wrote none, so the last ones stay.
+func keepState(n string) {
+	for _, name := range []string{"cwd", "env"} {
+		_ = os.Rename(stateDir+"/"+n+"."+name, stateDir+"/"+name)
+	}
+	_ = os.Remove(stateDir + "/" + n + ".cmd")
+}
+
+// dropState removes command n's state files: a job's directory and
+// environment do not carry over, since later commands have run since.
+func dropState(n string) {
+	for _, name := range []string{"cwd", "env", "cmd"} {
+		_ = os.Remove(stateDir + "/" + n + "." + name)
+	}
 }
 
 // maxSaved is the most of a command's output its file keeps. The rest is
@@ -182,6 +294,7 @@ const chunk = 8 << 10 // the most of each end of a long output that is shown
 // capture is a command's output as it is read: the first max bytes go to
 // file; all of it is counted; its last chunk is kept.
 type capture struct {
+	mu       sync.Mutex // the reading goroutine adds while a job's output so far is described
 	file     *os.File
 	max      int
 	size     int
@@ -226,6 +339,8 @@ func (c *capture) add(p []byte) {
 	if len(p) == 0 {
 		return
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if room := c.max - c.size; room > 0 && c.writeErr == nil {
 		_, c.writeErr = c.file.Write(p[:min(len(p), room)])
 	}
@@ -239,15 +354,22 @@ func (c *capture) add(p []byte) {
 }
 
 // describe fills in the command's output in rep. If the output fits in
-// maxInline, rep gets all of it and the file is removed. Otherwise the file
-// is kept and rep says where it is, with an excerpt.
-func (c *capture) describe(path string, maxInline int, rep *reply) error {
+// maxInline, rep gets all of it, and the file is removed if remove is set.
+// Otherwise the file is kept and rep says where it is, with an excerpt.
+// For a command still running, remove is false: its output goes on to the
+// file.
+func (c *capture) describe(path string, maxInline int, rep *shown, remove bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.size <= maxInline {
 		data := make([]byte, c.size)
 		if _, err := c.file.ReadAt(data, 0); err != nil && err != io.EOF {
 			return err
 		}
 		rep.Output = string(data)
+		if !remove {
+			return nil
+		}
 		return os.Remove(path)
 	}
 	lines := c.lines

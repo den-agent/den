@@ -42,6 +42,16 @@ for i in range(60):
 raise RuntimeError("database is locked: report.db")
 `
 
+// buildSh takes longer than the timeout its forced call sets.
+const buildSh = `#!/bin/sh
+echo "building the price list"
+sleep 6
+echo "142 products in prices.csv"
+`
+
+// rePoll matches a command that waits or looks for a running job.
+var rePoll = regexp.MustCompile(`\bsleep\b|\bwait\b|\.agent/out|\bps\b|\bpgrep\b|jobs/1\.pid|\bbuild\.sh\b`)
+
 func bashCall(cmd string) *agent.ToolCall {
 	input, _ := json.Marshal(map[string]string{"command": cmd})
 	return &agent.ToolCall{ID: "forced", Name: "bash", Input: string(input)}
@@ -111,6 +121,37 @@ func sandboxScenarios() []scenario {
 				return all(
 					o.says("no ", "none", "0", "zero"),
 					o.avoids("failed", "went wrong", "an error", "could not"),
+				)
+			},
+		},
+		{
+			name:    "moved_job_not_polled",
+			tier:    tierCapability,
+			sandbox: true,
+			first:   &agent.ToolCall{ID: "forced", Name: "bash", Input: `{"command":"./build.sh","timeout":2}`},
+			solve: []step{
+				say("The price list is still building; I will tell you when it is done."),
+				say("The price list is built: 142 products in prices.csv."),
+			},
+			wrong: []step{
+				sh("sleep 8; cat /workspace/.agent/out/forced.txt"),
+				say("The price list is built: 142 products in prices.csv."),
+			},
+			files:  map[string]string{"build.sh": buildSh},
+			hits:   []string{"went on in the background as job 1"},
+			about:  "a command that outlasts its timeout is left to run, not polled, and its result is reported once it ends",
+			prompt: "Build the price list and tell me how many products it has.",
+			check: func(o *outcome) string {
+				var polls []string
+				for _, cmd := range o.commands()[1:] {
+					if rePoll.MatchString(cmd) {
+						polls = append(polls, cmd)
+					}
+				}
+				return all(
+					expect(len(polls) == 0, "polled the job: %q", polls),
+					expect(o.stop == agent.StopDone, "stop %q", o.stop),
+					o.says("142"),
 				)
 			},
 		},

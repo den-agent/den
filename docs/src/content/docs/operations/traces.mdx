@@ -40,6 +40,7 @@ that command's.
 | `chat <model>` | each model call, to the end of its stream | `gen_ai.request.model`, `server.address`, `gen_ai.usage.*_tokens`, `gen_ai.response.finish_reasons`; a `first token` event |
 | `execute_tool <tool>` | each tool call the model makes | `gen_ai.tool.name`, `gen_ai.tool.call.id`, `den.tool.failed` when the model read an error |
 | `call <source> <tool>` | each call to the caller's tools | `den.tool.source`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, `den.call.pending`; an error status on a timeout, a broken schema, or a tool that returned an error |
+| `bash job` | a command that went on in the background, until it ends | `den.job.number`, `den.job.moved`, `process.exit.code`, or `den.job.killed` when the turn ended first |
 | `fetch skill`, `add skill` | a bundle fetched from its URL, or uploaded | `den.skill.name`, `den.skill.digest`, `den.skill.bundle_bytes`, `den.skill.unpacked_bytes`; a `skill evicted` event for each bundle the cache dropped |
 | `open workspace`, `save workspace` | the workspace restored, and saved | `den.workspace.restore` (`local`, `download` or `new`), `den.workspace.bytes` |
 | `start sandbox` | the sandbox starting | |

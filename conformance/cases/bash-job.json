@@ -1,0 +1,12 @@
+{
+  "description": "The model runs a command that outlasts its timeout, so it goes on in the background as a job, and answers. The turn waits for the job; its end comes as a notice, a user message the harness wrote, and the model is called again with it.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [{"role": "user", "content": "Build the price list."}]
+  },
+  "replies": [
+    {"tool_calls": [{"id": "call_1", "name": "bash", "input": "{\"command\": \"echo started; sleep 2; echo built\", \"timeout\": 1}"}]},
+    {"content": "The build is still running; I will tell you when it is done."},
+    {"content": "The price list is built."}
+  ]
+}

@@ -91,8 +91,14 @@ sequenceDiagram
   L->>M: step 4, the steer now in the history
 ```
 
-When the model answers and no steer is waiting, the turn closes to new
-controls at once. A steer that arrives after that is refused as `no_turn`
+`Between` also brings the notices of [jobs](/design/sandbox/#jobs) that
+ended, and after an answer it may wait: while a command that outlasted its
+timeout still runs, it holds the turn until the job ends (or a control
+comes, or the deadline passes), then returns the notice, and the model is
+called again.
+
+When the model answers, no steer is waiting and no job is waited for, the
+turn closes to new controls at once. A steer that arrives after that is refused as `no_turn`
 (the turn is ending) instead of being silently dropped; the caller sends it as the next
 turn.
 

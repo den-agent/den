@@ -22,7 +22,12 @@ type Message struct {
 	// is stored, each request stays the previous request plus whatever is
 	// new, which the prompt cache depends on. Keep Content for what the
 	// user typed.
-	Context    string     `json:"context,omitempty"`
+	Context string `json:"context,omitempty"`
+	// Notice marks a user message the harness wrote, not the user, such
+	// as the end of a command that went on in the background. The model
+	// reads it as a user message; a caller shows it apart from what the
+	// user typed, or not at all.
+	Notice     bool       `json:"notice,omitempty"`
 	Content    string     `json:"content,omitempty"`
 	Reasoning  string     `json:"reasoning,omitempty"`    // assistant: the model's thinking
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`   // assistant

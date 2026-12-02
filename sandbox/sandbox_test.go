@@ -125,13 +125,13 @@ func TestBackgroundWriter(t *testing.T) {
 	}
 }
 
-// A command that prints without end until its timeout fills its file only
-// up to maxSaved, and is still counted to the end.
+// A command that prints more than maxSaved fills its file only up to
+// maxSaved, and is still counted to the end.
 func TestOutputCap(t *testing.T) {
 	ws := t.TempDir()
 	_, tools := startSandbox(t, Config{Workspace: ws})
-	out, _ := call(t, tools["bash"], map[string]any{"command": "yes", "timeout": 2})
-	if !strings.Contains(out, "lines: its first 65536KB saved to /workspace/.agent/out/") || !strings.HasSuffix(out, "[killed after 2s: the command's timeout]") {
+	out := bash(t, tools, "yes | head -c 70000000 || true")
+	if !strings.Contains(out, "[output is 68360KB, 35000000 lines: its first 65536KB saved to /workspace/.agent/out/") || !strings.HasSuffix(out, "[exit code 0]") {
 		t.Fatalf("got %.300q", out)
 	}
 	names, _ := filepath.Glob(filepath.Join(ws, ".agent", "out", "*"))
@@ -140,9 +140,25 @@ func TestOutputCap(t *testing.T) {
 	}
 }
 
-func TestBackgroundAndTimeout(t *testing.T) {
-	_, tools := startSandbox(t, Config{})
-	// A background server keeps running between commands.
+// waitEnded waits for the notices of n jobs that end.
+func waitEnded(t *testing.T, s *Sandbox, n int) []string {
+	t.Helper()
+	var got []string
+	timeout := time.After(10 * time.Second)
+	for len(got) < n {
+		select {
+		case <-s.Changed():
+			got = append(got, s.Ended()...)
+		case <-timeout:
+			t.Fatalf("%d of %d jobs ended: %q", len(got), n, got)
+		}
+	}
+	return got
+}
+
+func TestJobs(t *testing.T) {
+	s, tools := startSandbox(t, Config{})
+	// A process started with & keeps running between commands.
 	got := bash(t, tools, "python3 -m http.server 8765 >/tmp/srv.log 2>&1 &\nsleep 0.5; echo started")
 	if got != "started\n[exit code 0]" {
 		t.Fatalf("start: %q", got)
@@ -150,13 +166,57 @@ func TestBackgroundAndTimeout(t *testing.T) {
 	if got := bash(t, tools, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/"); got != "200\n[exit code 0]" {
 		t.Fatalf("server: %q", got)
 	}
+
+	// A command that outlasts its timeout goes on as a job, which the turn
+	// waits for. Its output so far comes back at once.
 	start := time.Now()
-	out, _ := call(t, tools["bash"], map[string]any{"command": "echo before; sleep 30 & sleep 30", "timeout": 1})
-	if out != "before\n[killed after 1s: the command's timeout]" || time.Since(start) > 5*time.Second {
-		t.Fatalf("timeout: %q after %s", out, time.Since(start))
+	out, _ := call(t, tools["bash"], map[string]any{"command": "cd /tmp; echo before; sleep 2; echo after; exit 3", "timeout": 1})
+	if !strings.HasPrefix(out, "before\n[still running after 1s, so it went on in the background as job 1. Its output goes on to /workspace/.agent/out/output.txt. "+
+		"You are told when it ends, even after you answer, so do not wait or poll for it. To stop it: kill -- -$(cat /run/agent/jobs/1.pid)]") || time.Since(start) > 5*time.Second {
+		t.Fatalf("moved: %q after %s", out, time.Since(start))
 	}
-	if got := bash(t, tools, "echo alive"); got != "alive\n[exit code 0]" {
-		t.Fatalf("after timeout: %q", got)
+	if !s.Waiting() {
+		t.Fatal("not waiting for a moved command")
+	}
+	// The sandbox serves other commands meanwhile; the job's cd does not
+	// carry over.
+	if got := bash(t, tools, "pwd"); got != "/workspace\n[exit code 0]" {
+		t.Fatalf("while the job runs: %q", got)
+	}
+	if got := waitEnded(t, s, 1); len(got) != 1 || got[0] != "[background job 1 ended: cd /tmp; echo before; sleep 2; echo after; exit 3]\nbefore\nafter\n[exit code 3]" {
+		t.Fatalf("ended: %q", got)
+	}
+	if s.Waiting() {
+		t.Fatal("still waiting after the job ended")
+	}
+	if got := bash(t, tools, "pwd"); got != "/workspace\n[exit code 0]" {
+		t.Fatalf("after the job: %q", got)
+	}
+
+	// A command started in the background returns at once, and is not
+	// waited for. Stopping it ends it with the signal's exit code.
+	out, _ = call(t, tools["bash"], map[string]any{"command": "python3 -m http.server 8766\n# the second server", "run_in_background": true})
+	if out != "[started in the background as job 2. Its output goes to /workspace/.agent/out/output.txt. You are told if it ends during this turn; the end of the turn kills it. To stop it: kill -- -$(cat /run/agent/jobs/2.pid)]" {
+		t.Fatalf("started: %q", out)
+	}
+	if s.Waiting() {
+		t.Fatal("waiting for a command started in the background")
+	}
+	if got := bash(t, tools, "sleep 0.5; curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8766/"); got != "200\n[exit code 0]" {
+		t.Fatalf("second server: %q", got)
+	}
+	if got := s.Paused(); len(got) != 1 || got[0] != "[background job 2 was killed before it ended, because the turn was paused: python3 -m http.server 8766 …]" {
+		t.Fatalf("paused: %q", got)
+	}
+	bash(t, tools, "kill -- -$(cat /run/agent/jobs/2.pid)")
+	if got := waitEnded(t, s, 1); len(got) != 1 || !strings.HasPrefix(got[0], "[background job 2 ended: python3 -m http.server 8766 …]\n") || !strings.HasSuffix(got[0], "\n[exit code 143]") {
+		t.Fatalf("stopped: %q", got)
+	}
+	if got := s.Paused(); len(got) != 0 {
+		t.Fatalf("paused after every job ended: %q", got)
+	}
+	if got := bash(t, tools, "ls /run/agent/jobs | wc -l"); got != "0\n[exit code 0]" {
+		t.Fatalf("pid files left: %q", got)
 	}
 }
 

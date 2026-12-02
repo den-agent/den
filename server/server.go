@@ -121,6 +121,7 @@ type Server struct {
 type running struct {
 	turnID string
 	stop   context.CancelCauseFunc
+	wake   chan struct{} // receives when a control comes, for a turn that waits for a job
 
 	mu     sync.Mutex
 	steers []agent.Message
@@ -130,19 +131,76 @@ type running struct {
 	nextID int
 }
 
-// between is called before each model call. It returns the steers that
-// arrived since the last call and whether to pause. Once the model has
-// answered and no steer is waiting, the turn closes, so a late steer is
-// refused instead of silently lost.
-func (t *running) between(answered bool) ([]agent.Message, bool) {
+func newRunning(turnID string, stop context.CancelCauseFunc) *running {
+	return &running{turnID: turnID, stop: stop, wake: make(chan struct{}, 1), calls: map[string]chan api.CallResult{}}
+}
+
+// take returns the steers that arrived since the last call and whether to
+// pause. If closing is set and no steer is waiting, the turn closes in the
+// same step, so a late steer is refused instead of silently lost.
+func (t *running) take(closing bool) ([]agent.Message, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	add := t.steers
 	t.steers = nil
-	if answered && len(add) == 0 {
+	if closing && len(add) == 0 {
 		t.closed = true
 	}
 	return add, t.pause
+}
+
+// poke wakes a turn that waits for a job, to read a control.
+func (t *running) poke() {
+	select {
+	case t.wake <- struct{}{}:
+	default:
+	}
+}
+
+// between is a turn's agent.Turn.Between: the steers and pauses of its
+// controls (t, which is nil in tests that need none), and the notices of
+// the sandbox's jobs that ended. Once the model has answered, it waits
+// while a job the model waits for is still running, and closes the turn
+// when there is nothing left to add.
+func between(t *running, env *turnSandbox) func(ctx context.Context, answered bool) ([]agent.Message, bool) {
+	var wake chan struct{}
+	if t != nil {
+		wake = t.wake
+	}
+	return func(ctx context.Context, answered bool) ([]agent.Message, bool) {
+		for {
+			sb := env.started()
+			// Waiting is read before Ended: a job that ends in between
+			// leaves its notice for the next round, and Changed set.
+			waiting := sb != nil && sb.Waiting()
+			var notices []string
+			if sb != nil {
+				notices = sb.Ended()
+			}
+			var steers []agent.Message
+			pause := false
+			if t != nil {
+				steers, pause = t.take(answered && !waiting && len(notices) == 0)
+			}
+			if pause && sb != nil {
+				notices = append(notices, sb.Paused()...)
+			}
+			add := make([]agent.Message, 0, len(steers)+len(notices))
+			add = append(add, steers...)
+			for _, n := range notices {
+				add = append(add, agent.Message{Role: agent.RoleUser, Content: n, Notice: true})
+			}
+			if !answered || len(add) > 0 || pause || !waiting {
+				return add, pause
+			}
+			select {
+			case <-sb.Changed():
+			case <-wake:
+			case <-ctx.Done():
+				return nil, false
+			}
+		}
+	}
 }
 
 func (t *running) close() {
@@ -312,6 +370,7 @@ func (s *Server) control(ctx context.Context, w http.ResponseWriter, req api.Con
 	if req.Action == api.ActionStop {
 		t.stop(agent.ErrStopped)
 	}
+	t.poke()
 	answer(w, struct{}{})
 }
 
@@ -404,7 +463,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	defer cancel()
 	ctx, stop := context.WithCancelCause(dctx)
 	defer stop(nil)
-	t := &running{turnID: req.TurnID, stop: stop, calls: map[string]chan api.CallResult{}}
+	t := newRunning(req.TurnID, stop)
 	if code, msg := s.lock(req.ConversationID, t); code != "" {
 		refuse(ctx, w, code, msg)
 		return
@@ -538,6 +597,7 @@ func (s *Server) Drain(ctx context.Context) {
 		t.mu.Lock()
 		t.pause = true
 		t.mu.Unlock()
+		t.poke()
 	}
 	s.mu.Unlock()
 	<-done
@@ -619,10 +679,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	if err != nil {
 		return api.TurnResult{Error: err.Error()}
 	}
-	turn := agent.Turn{History: req.History}
-	if t != nil {
-		turn.Between = t.between
-	}
+	turn := agent.Turn{History: req.History, Between: between(t, env)}
 	out, err := a.Run(ctx, turn, func(e agent.Event) { send(e.Type, e) })
 	res = api.TurnResult{Messages: out.Messages, Usage: out.Usage, Stop: out.Stop}
 	if errors.Is(context.Cause(ctx), errStart) {
@@ -675,6 +732,16 @@ func (s *Server) startSandbox(ctx context.Context, log *slog.Logger, conversatio
 		log.InfoContext(ctx, "sandbox", "workspace_took", restored.Round(time.Millisecond).String(), "took", time.Since(start).Round(time.Millisecond).String())
 	}()
 	return env
+}
+
+// started returns the sandbox if it has started, without waiting.
+func (e *turnSandbox) started() *sandbox.Sandbox {
+	select {
+	case <-e.done:
+		return e.sb
+	default:
+		return nil
+	}
 }
 
 // get waits for the sandbox.

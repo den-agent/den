@@ -2,7 +2,9 @@
 // lasts for one turn. A supervisor process inside the sandbox (the
 // runtime's own binary; see MaybeSupervise) runs each command. It keeps the
 // shell's current directory and environment between commands, and keeps
-// background processes running until the sandbox is closed.
+// background processes running until the sandbox is closed. A command that
+// outlasts its timeout, or that asks for it, goes on as a job; the sandbox
+// reports each job's end (see Ended).
 //
 // Inside the sandbox the system is read-only, /workspace (Config.Workspace)
 // is writable, and /tmp starts empty. There is no network access and no
@@ -28,6 +30,11 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/den-agent/harness/telemetry"
 )
 
 // Config configures a sandbox.
@@ -120,8 +127,14 @@ type Sandbox struct {
 
 	mu        sync.Mutex // allows one request at a time
 	closeOnce sync.Once
-	closing   chan struct{} // closed when Close starts, since a late reply has no one to receive it
-	exited    chan struct{}
+
+	jmu     sync.Mutex
+	serving served       // the request being served, for the job its reply may start
+	jobs    map[int]*job // the jobs still running, by number
+	ended   []string     // notices of the jobs that ended, not yet taken
+	changed chan struct{}
+	closing chan struct{} // closed when Close starts, since a late reply has no one to receive it
+	exited  chan struct{}
 }
 
 // Start starts a sandbox. Close it when the turn ends, which kills every
@@ -194,7 +207,10 @@ func Start(cfg Config) (*Sandbox, error) {
 	}
 	args = append(args, supervisorPath, superviseArg, string(setupJSON))
 
-	s := &Sandbox{child: make(chan int, 1), replies: make(chan reply), closing: make(chan struct{}), exited: make(chan struct{}), stderr: &tail{max: 4 << 10}}
+	s := &Sandbox{
+		child: make(chan int, 1), replies: make(chan reply), closing: make(chan struct{}), exited: make(chan struct{}), stderr: &tail{max: 4 << 10},
+		jobs: map[int]*job{}, changed: make(chan struct{}, 1),
+	}
 	s.cmd = exec.Command(cfg.Bwrap, args...) //nolint:gosec,noctx // the runtime's own bwrap; Close ends it, not a context
 	s.cmd.Env = []string{}                   // none of the runtime's environment reaches bwrap
 	s.cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
@@ -247,6 +263,13 @@ func Start(cfg Config) (*Sandbox, error) {
 			if err := dec.Decode(&r); err != nil {
 				break
 			}
+			if r.Ended != nil {
+				s.end(*r.Ended)
+				continue
+			}
+			if r.Job > 0 {
+				s.begin(r) // before the reply goes on, so its end always finds it
+			}
 			select {
 			case s.replies <- r:
 			case <-s.closing:
@@ -277,6 +300,9 @@ func (s *Sandbox) do(ctx context.Context, req request) (reply, error) {
 	if err := ctx.Err(); err != nil {
 		return reply{}, err // the turn is over: do not start anything more
 	}
+	s.jmu.Lock()
+	s.serving = served{ctx: ctx, req: req}
+	s.jmu.Unlock()
 	data, _ := json.Marshal(req)
 	if _, err := s.stdin.Write(append(data, '\n')); err != nil {
 		return reply{}, errClosed
@@ -325,8 +351,110 @@ func (s *Sandbox) Close() error {
 		_ = s.stdin.Close()
 		<-s.exited
 		s.removeCgroup()
+		s.jmu.Lock()
+		for _, j := range s.jobs {
+			j.span.SetAttributes(telemetry.JobKilled.Bool(true))
+			j.span.End()
+		}
+		clear(s.jobs)
+		s.jmu.Unlock()
 	})
 	return nil
+}
+
+// served is a request and the context of the tool call that made it.
+type served struct {
+	ctx context.Context //nolint:containedctx // held only while its request is served, for the span of the job it starts
+	req request
+}
+
+// job is a command that went on in the background.
+type job struct {
+	command string // what the model sees of it
+	waited  bool   // it outlasted its timeout, so the turn waits for it
+	span    trace.Span
+}
+
+// begin records the job that a run's reply starts. Its span is a child of
+// the tool call's, and lasts until the job ends.
+func (s *Sandbox) begin(r reply) {
+	s.jmu.Lock()
+	defer s.jmu.Unlock()
+	_, span := telemetry.Start(context.WithoutCancel(s.serving.ctx), "bash job",
+		telemetry.JobNumber.Int(r.Job), telemetry.JobMoved.Bool(r.Moved))
+	s.jobs[r.Job] = &job{command: summary(s.serving.req.Command), waited: r.Moved, span: span}
+}
+
+// end records a job's end and keeps its notice for Ended.
+func (s *Sandbox) end(e ended) {
+	s.jmu.Lock()
+	j := s.jobs[e.Job]
+	delete(s.jobs, e.Job)
+	if j != nil {
+		j.span.SetAttributes(semconv.ProcessExitCode(e.Exit))
+		j.span.End()
+		s.ended = append(s.ended, msgJobEnded(e.Job, j.command, shownText(e.shown), e.Exit))
+	}
+	s.jmu.Unlock()
+	select {
+	case s.changed <- struct{}{}:
+	default:
+	}
+}
+
+// Ended returns a notice for each job that ended since the last call, in
+// the order they ended: what the model reads of it, with its output and
+// exit code.
+func (s *Sandbox) Ended() []string {
+	s.jmu.Lock()
+	defer s.jmu.Unlock()
+	out := s.ended
+	s.ended = nil
+	return out
+}
+
+// Waiting reports whether a job the turn waits for is still running: a
+// command that outlasted its timeout, whose result the model asked for. A
+// command started in the background is not waited for; it ends with the
+// sandbox.
+func (s *Sandbox) Waiting() bool {
+	s.jmu.Lock()
+	defer s.jmu.Unlock()
+	for _, j := range s.jobs {
+		if j.waited {
+			return true
+		}
+	}
+	return false
+}
+
+// Changed receives when a job ends.
+func (s *Sandbox) Changed() <-chan struct{} { return s.changed }
+
+// Paused returns a notice for each job still running, which closing the
+// sandbox at the end of a paused turn kills, so that the turn that
+// resumes it knows.
+func (s *Sandbox) Paused() []string {
+	s.jmu.Lock()
+	defer s.jmu.Unlock()
+	out := make([]string, 0, len(s.jobs))
+	for _, n := range slices.Sorted(maps.Keys(s.jobs)) {
+		out = append(out, msgJobPaused(n, s.jobs[n].command))
+	}
+	return out
+}
+
+// summary is what a job's notice shows of its command: its first line,
+// cut short.
+func summary(command string) string {
+	line, _, more := strings.Cut(strings.TrimSpace(command), "\n")
+	if r := []rune(line); len(r) > 60 {
+		line, more = string(r[:60]), true
+	}
+	if more {
+		line += " …"
+	}
+	return line
 }
 
 func newCgroup(parent string, l Limits) (fd int, dir string, err error) {

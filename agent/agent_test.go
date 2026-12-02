@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -221,7 +222,7 @@ func TestContextEnds(t *testing.T) {
 func TestPauseSteerResume(t *testing.T) {
 	a, m := newAgent(t, Config{}, `tool:echo:{"text":"a"}`, `tool:echo:{"text":"b"}`, "done")
 	calls := 0
-	between := func(bool) ([]Message, bool) {
+	between := func(context.Context, bool) ([]Message, bool) {
 		calls++
 		switch calls {
 		case 2: // after the first step
@@ -519,7 +520,7 @@ func TestSchema(t *testing.T) {
 func TestSteerDuringAnswer(t *testing.T) {
 	a, m := newAgent(t, Config{}, "first answer", "second answer")
 	var answered []bool
-	between := func(done bool) ([]Message, bool) {
+	between := func(_ context.Context, done bool) ([]Message, bool) {
 		answered = append(answered, done)
 		if done && len(answered) == 2 {
 			return []Message{User("also the refunds")}, false
@@ -560,4 +561,56 @@ func TestPrepare(t *testing.T) {
 	if got := res.Messages[0].ToolCalls[0].Input; got != `{"txt":"hi"}` {
 		t.Fatalf("history input %q", got)
 	}
+}
+
+// After an answer, Between may wait for work that goes on, such as a
+// job. What it then returns wakes the model; a pause with it ends the
+// turn there; and if the turn ends while it waits, the stop says why.
+func TestBetweenWaitsAfterAnswer(t *testing.T) {
+	notice := Message{Role: RoleUser, Content: "[background job 1 ended]", Notice: true}
+	t.Run("wakes", func(t *testing.T) {
+		a, _ := newAgent(t, Config{}, "waiting", "done")
+		n := 0
+		between := func(_ context.Context, answered bool) ([]Message, bool) {
+			if answered {
+				n++
+				if n == 1 {
+					return []Message{notice}, false
+				}
+			}
+			return nil, false
+		}
+		res, err := a.Run(context.Background(), Turn{History: []Message{User("q")}, Between: between}, nil)
+		if err != nil || res.Stop != StopDone || roles(res.Messages) != "assistant,user,assistant" || !res.Messages[1].Notice {
+			t.Fatalf("err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
+		}
+	})
+	t.Run("paused", func(t *testing.T) {
+		a, _ := newAgent(t, Config{}, "waiting", "never")
+		between := func(_ context.Context, answered bool) ([]Message, bool) {
+			if answered {
+				return []Message{notice}, true
+			}
+			return nil, false
+		}
+		res, err := a.Run(context.Background(), Turn{History: []Message{User("q")}, Between: between}, nil)
+		if err != nil || res.Stop != StopPaused || roles(res.Messages) != "assistant,user" {
+			t.Fatalf("err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
+		}
+	})
+	t.Run("deadline", func(t *testing.T) {
+		a, _ := newAgent(t, Config{}, "waiting")
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		between := func(ctx context.Context, answered bool) ([]Message, bool) {
+			if answered {
+				<-ctx.Done()
+			}
+			return nil, false
+		}
+		res, err := a.Run(ctx, Turn{History: []Message{User("q")}, Between: between}, nil)
+		if err != nil || res.Stop != StopDeadline || roles(res.Messages) != "assistant" {
+			t.Fatalf("err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
+		}
+	})
 }

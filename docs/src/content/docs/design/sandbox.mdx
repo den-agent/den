@@ -16,7 +16,7 @@ saved. It has no network and holds no secret.
 
 | Tool | What it does | Why it exists |
 |---|---|---|
-| `bash` | runs a command, with an optional `timeout` | the main tool: the model can pipe, filter, save and search |
+| `bash` | runs a command, with an optional `timeout` and `run_in_background` | the main tool: the model can pipe, filter, save and search |
 | `write` | writes a whole file | with bash alone, models wrote wrong files through heredocs and reported them as done |
 | `edit` | replaces exact text in a file, once | the same reason, for changes to an existing file (experiments 0003 to 0006) |
 
@@ -95,16 +95,65 @@ one request at a time.
 - **State carries over between calls**: the current directory, exported
   variables and background processes. A server started in one call
   answers in the next.
-- **Output is captured** up to 64MB per command. What a background process
-  prints after its command ends is dropped, so the harness tells the model
-  to send such output to a file.
-- **A timeout kills the command**, not the sandbox: 120 seconds unless the
-  model sets `timeout`. The model reads what it printed and why it was
-  killed.
+- **Output is captured** up to 64MB per command. What a process started
+  with `&` prints after its command ends is dropped; a
+  [job](#jobs) keeps its output.
+- **A timeout does not kill the command.** After 120 seconds, or the
+  model's `timeout`, the command goes on as a job.
 - **`write` and `edit`** go to the supervisor as their own operations, so
   a file's content never passes through a shell's quoting. Their paths are
   relative to the directory the last command ended in, as the next bash
   call would see them.
+
+## Jobs
+
+A command that outlasts its timeout goes on in the background as a job,
+and so does one the model starts with `run_in_background`. Nothing is cut
+off half way: a build keeps building, and a tool call that waits for a
+person goes on waiting.
+
+```mermaid title="A command that outlasts its timeout"
+sequenceDiagram
+  participant M as Model
+  participant L as Loop
+  participant S as Sandbox
+  M->>L: bash: ./build.sh (timeout 120s)
+  L->>S: run
+  Note over S: 120s pass
+  S-->>L: output so far, "went on in the background as job 1"
+  L->>M: the result
+  M-->>L: "The build is still running."
+  Note over L: the model answered, but job 1 runs:<br/>the turn waits
+  S-->>L: job 1 ended: output, exit code
+  L->>M: a notice with them
+  M-->>L: "It is built."
+```
+
+- **The model gets control back.** The call's result is what the command
+  printed so far, the job's number, the file its output goes on to, and how
+  to stop it (`kill -- -$(cat /run/agent/jobs/N.pid)`, which stops its
+  whole process group). It can carry on with other work or answer.
+- **Its end comes as a notice**: a user message with `notice` set, added
+  before the next model call, with the job's whole output and exit code as
+  a command's result shows them. The model is told not to wait or poll
+  with `sleep`, since the notice comes anyway.
+- **The turn waits for a command that outlasted its timeout.** Its result
+  was asked for, so once the model answers, the turn stays open until the
+  job ends, then calls the model again with the notice. The turn's
+  deadline still holds, and a steer or a pause wakes it.
+- **A command started in the background is not waited for.** It is for a
+  process that keeps running while the model works, such as a server; the
+  end of the turn kills it. Its notice comes only if it ends during the
+  turn.
+- **A pause kills the jobs.** The turn ends with a notice for each one, so
+  the history ends with a user message and the turn that resumes it knows
+  they did not finish.
+- **A job's directory and environment do not carry over.** Commands have
+  run since it started, so the next command starts where the last
+  command that ended in the foreground left off.
+
+The PID is in a file rather than in what the model reads, so the same
+turn reads the same text on every run, which [conformance](/guides/other-languages/) relies on.
 
 ## Closing
 
@@ -152,7 +201,7 @@ tell the sandbox's processes from the runtime's. See
 | Limit | Default | Where |
 |---|---|---|
 | Memory, processes, CPU per sandbox | 2GB, 512, 2 | a cgroup, when the runtime has a writable one (`SANDBOX_CGROUP`) |
-| Command timeout | 120 seconds | the model may set `timeout` |
+| Command timeout, before it becomes a job | 120 seconds | the model may set `timeout`, at most 30 minutes |
 | Output kept per command | 64MB | the rest is counted, its end shown |
 | Workspace size | 1GB | checked when the workspace is saved |
 | Turn | 30 minutes | the turn's deadline, capped by `TURN_MAX_DEADLINE` |

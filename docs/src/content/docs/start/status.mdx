@@ -16,6 +16,7 @@ Checked means built and tested.
 - [x] Pause, stop, steer; deadline; loop check
 - [x] A tool call cut at the output limit comes back to the model as a failed call, not a failed turn
 - [x] Keepalive on the SSE stream through long reasoning
+- [x] Jobs: a command that outlasts its timeout goes on in the background instead of being killed, and the turn waits for it; `run_in_background` for a server
 - [ ] Approval in two modes: a request the turn goes on past, or a pause the turn resumes from once approved
 - [ ] Hooks for the caller's guardrails: on input, tool results and the answer
 
@@ -73,7 +74,9 @@ part:
   output
 - **the history**: `context` on user messages, the append-only view and its
   golden file
-- **the sandbox**: bash with state between calls, write, edit, timeouts,
+- **the sandbox**: bash with state between calls, write, edit, jobs (a
+  command that outlasts its timeout, one started in the background, their
+  notices, a pause that kills them, the turn that waits for them),
   background processes, loopback forwards, close, cgroup limits
 - **the workspace store** against Garage: local cache by ETag, download on
   another pod, expiry, size cap, safe pack and unpack

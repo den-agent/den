@@ -17,8 +17,9 @@ const (
 )
 
 type bashInput struct {
-	Command string `json:"command"           jsonschema:"Bash script to run"`
-	Timeout int    `json:"timeout,omitempty" jsonschema:"Seconds before the command is killed; default 120, at most 1800"`
+	Command         string `json:"command"                     jsonschema:"Bash script to run"`
+	Timeout         int    `json:"timeout,omitempty"           jsonschema:"Seconds to wait before the command goes on in the background; default 120, at most 1800"`
+	RunInBackground bool   `json:"run_in_background,omitempty" jsonschema:"Start the command in the background and return at once, for a process that keeps running while you work, such as a server"`
 }
 
 type writeInput struct {
@@ -46,6 +47,15 @@ var editSchema = func() *jsonschema.ForOptions {
 	}}
 }()
 
+// shownText is a command's output as the model reads it: all of it, or
+// where it was saved and an excerpt. It is "" for no output.
+func shownText(sh shown) string {
+	if sh.Saved != "" {
+		return agent.SavedOutput(sh.Saved, sh.Size, sh.Kept, sh.Lines, sh.Head, sh.Tail)
+	}
+	return strings.TrimSuffix(sh.Output, "\n")
+}
+
 // Tools returns the bash, write and edit tools, which run in this sandbox.
 func (s *Sandbox) Tools() []agent.Tool {
 	return ToolsOf(func(context.Context) (*Sandbox, error) { return s, nil })
@@ -64,13 +74,14 @@ func ToolsOf(get func(ctx context.Context) (*Sandbox, error)) []agent.Tool {
 	}
 	bash := agent.NewTool("bash",
 		"Run a bash script in the sandbox. It starts in the directory the last script ended in, with the variables it exported. "+
-			"The result is the output (stdout and stderr, in order) and the exit code.",
+			"The result is the output (stdout and stderr, in order) and the exit code. "+
+			"A script still running after its timeout is not killed: it goes on in the background as a job, and you are told when it ends.",
 		func(ctx context.Context, in bashInput) (string, error) {
 			timeout := defaultTimeout
 			if in.Timeout > 0 {
 				timeout = min(time.Duration(in.Timeout)*time.Second, maxTimeout)
 			}
-			r, err := do(ctx, request{Op: "run", Name: agent.CallID(ctx), Command: in.Command, Timeout: timeout.Milliseconds()})
+			r, err := do(ctx, request{Op: "run", Name: agent.CallID(ctx), Command: in.Command, Timeout: timeout.Milliseconds(), Background: in.RunInBackground})
 			if ctx.Err() != nil {
 				if errors.Is(context.Cause(ctx), agent.ErrStopped) {
 					return msgStopped, nil
@@ -81,17 +92,15 @@ func ToolsOf(get func(ctx context.Context) (*Sandbox, error)) []agent.Tool {
 				return "", err
 			}
 			var b strings.Builder
-			if r.Saved != "" {
-				b.WriteString(agent.SavedOutput(r.Saved, r.Size, r.Kept, r.Lines, r.Head, r.Tail))
-			} else {
-				b.WriteString(strings.TrimSuffix(r.Output, "\n"))
+			if out := shownText(r.shown); out != "" {
+				b.WriteString(out + "\n")
 			}
-			if b.Len() > 0 {
-				b.WriteString("\n")
-			}
-			if r.TimedOut {
-				b.WriteString(msgTimedOut(timeout))
-			} else {
+			switch {
+			case r.Moved:
+				b.WriteString(msgMoved(timeout, r.Job, r.File))
+			case r.Job > 0:
+				b.WriteString(msgStarted(r.Job, r.File))
+			default:
 				b.WriteString(msgExit(r.Exit))
 			}
 			return b.String(), nil
