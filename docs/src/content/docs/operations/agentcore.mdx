@@ -83,17 +83,35 @@ sequenceDiagram
 
 ## Settings for a microVM
 
-AgentCore's session storage holds 1GB, and the skill cache lives on it.
-Shrink the skill limits to fit:
+By default the skill cache is on the microVM's own disk, at
+`/var/lib/agent/skills`, and goes with the microVM: when the session stops
+(after 15 idle minutes by default, or at its maximum lifetime), the next
+turn starts a new microVM that fetches every skill again.
+
+To keep the cache across a stop and resume, give the runtime AgentCore's
+session storage and put the cache on it. Session storage belongs to one
+session, so the cache still has a single owner. It holds 1GB, is cleared
+after 14 days without a turn, and starts empty again after a new runtime
+version.
+
+```json title="filesystemConfigurations"
+[{ "sessionStorage": { "mountPath": "/mnt/workspace" } }]
+```
 
 | Variable | Value |
 |---|---|
 | `S3_ENDPOINT` | `s3.<region>.amazonaws.com`, with `S3_SECURE=true` |
-| `SKILLS_CACHE_MAX_BYTES` | about 600MB |
-| `SKILLS_MAX_UNPACKED_BYTES` | 300MB (at most half the cache, or the runtime does not start) |
 | `SKILLS_ORIGINS` | your skill bucket's origin, so turns can carry URLs |
+| `SKILLS_CACHE` | `/mnt/workspace/skills`, with session storage |
+| `SKILLS_CACHE_MAX_BYTES` | about 600MB, with session storage |
+| `SKILLS_MAX_UNPACKED_BYTES` | 300MB, with session storage (at most half the cache, or the runtime does not start) |
 
-The workspace's local copy shares that disk, so plan `WORKSPACE_MAX_BYTES`
-with the skill cache in mind. Everything else (the model gateway, the
-workspaces bucket, the package proxy) must be reachable from the microVM's
-network.
+If `WORKSPACE_CACHE` goes on session storage too, the two share the 1GB, so
+plan `WORKSPACE_MAX_BYTES` with the skill cache in mind. Everything else
+(the model gateway, the workspaces bucket, the package proxy) must be
+reachable from the microVM's network.
+
+Do not point `SKILLS_CACHE` at a file system that several sessions mount,
+such as EFS or S3 Files: the cache removes bundles, and on a shared
+directory it would remove another session's (see
+[Skills](/design/skills/#each-runtime-has-its-own-cache)).

@@ -81,6 +81,26 @@ bundle: past it, the bundles used longest ago go (see
 [Skill bundles](/api/skills/#the-cache)). A fresh runtime starts empty and
 simply asks again.
 
+### Each runtime has its own cache
+
+The caller's storage holds the bundles, and each runtime keeps its own
+unpacked copies on its own disk. A cache that several runtimes share on a
+network file system was considered and left out:
+
+- **It is slower where it matters.** On a network file system each file
+  operation is a round trip of about a millisecond, and the sandbox pays
+  it on every read of every turn. A skill of many small files, such as one
+  that carries its libraries, runs slower than after one fetch and a local
+  unpack, which a runtime pays once.
+- **Removing is what breaks.** Reading bundles that never change is safe
+  to share. Removing them is not: the cache drops bundles past its size
+  and clears unfinished uploads at startup, and on a shared directory that
+  would take a bundle another runtime has mounted, or its upload half way.
+  Sharing would need removal to move out of den, to one owner.
+
+A runtime that starts empty for each conversation pays one fetch per skill
+per conversation. With a URL, that fetch is part of the turn's request.
+
 ## Opening the skills of a turn
 
 Once every digest is present, the runtime opens each skill for the turn.
