@@ -411,7 +411,11 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 		span.SetAttributes(semconv.GenAIRequestModel(req.Model))
 	}
 	skillProblem := s.checkSkills(req.Skills)
-	sources, sourceProblem := openSources(req.Sources)
+	withMemory, sourceProblem := withMemoryTool(req.Sources, req.MemoryTool)
+	var sources []*opened
+	if sourceProblem == "" {
+		sources, sourceProblem = openSources(withMemory)
+	}
 	memProblem := memoryProblem(notes, s.cfg.MaxMemoryBytes)
 	switch {
 	case !ConversationID.MatchString(req.ConversationID):
@@ -763,9 +767,9 @@ func (e *turnSandbox) get(ctx context.Context) (*sandbox.Sandbox, error) {
 }
 
 // systemPrompt is a turn's whole system prompt: the caller's instructions,
-// then the harness, tools and skills sections.
+// then the harness, tools, skills and memory sections.
 func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []skills.Skill) string {
-	return strings.TrimSpace(instructions) + "\n\n" + s.system + section(toolsSection(sources)) + section(skillsSection(skillList))
+	return strings.TrimSpace(instructions) + "\n\n" + s.system + section(toolsSection(sources)) + section(skillsSection(skillList)) + section(memorySection(sources))
 }
 
 // section formats text as a system prompt section that follows another

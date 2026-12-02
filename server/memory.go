@@ -1,16 +1,24 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/harness/api"
+	"github.com/den-agent/harness/source"
 )
+
+// noteID is what a memory note's id may be: short, so the model copies it
+// right, and plain, so it reads the same in a note's line and in a call.
+var noteID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,16}$`)
 
 // newestMemory returns the notes of the history's newest user message,
 // the set the model goes by (experiment 0017).
-func newestMemory(history []agent.Message) []string {
+func newestMemory(history []agent.Message) []agent.Note {
 	for _, m := range slices.Backward(history) {
 		if m.Role == agent.RoleUser && !m.Notice {
 			return m.Memory
@@ -23,20 +31,63 @@ func newestMemory(history []agent.Message) []string {
 // user message's notes are checked: an earlier message's were checked
 // when its turn ran, perhaps under a larger budget, and a conversation
 // stored then still runs. The size counts each note as the model reads
-// it, a line that starts with "- ".
-func memoryProblem(notes []string, budget int) string {
+// it, a line with its id.
+func memoryProblem(notes []agent.Note, budget int) string {
 	size := 0
+	seen := map[string]bool{}
 	for i, n := range notes {
 		switch {
-		case strings.TrimSpace(n) == "":
-			return fmt.Sprintf("memory note %d is empty", i+1)
-		case strings.ContainsAny(n, "\r\n"):
-			return fmt.Sprintf("memory note %d has a line break: a note is one line", i+1)
+		case !noteID.MatchString(n.ID):
+			return fmt.Sprintf("memory note %d: an id must be 1 to 16 letters, digits, _ or -", i+1)
+		case seen[n.ID]:
+			return fmt.Sprintf("two memory notes have the id %q", n.ID)
+		case strings.TrimSpace(n.Text) == "":
+			return fmt.Sprintf("memory note %q is empty", n.ID)
+		case strings.ContainsAny(n.Text, "\r\n"):
+			return fmt.Sprintf("memory note %q has a line break: a note is one line", n.ID)
 		}
-		size += len(n) + len("- \n")
+		seen[n.ID] = true
+		size += len(agent.NoteLine(n)) + 1
 	}
 	if size > budget {
 		return fmt.Sprintf("the memory notes take %.1fKB, over this runtime's %.1fKB: send fewer or shorter notes", float64(size)/1024, float64(budget)/1024)
 	}
 	return ""
+}
+
+// memoryTool is den's memory tool (experiment 0018). den writes its
+// schemas and what the model reads of it; the caller runs its calls.
+var memoryTool = source.Tool{
+	Name:    api.MemoryTool,
+	Summary: "Delete notes kept for later conversations by id, and add new ones, in one call.",
+	Description: "Changes the notes kept for later conversations, which come in a <memory> block with their ids. " +
+		"A note is changed by deleting it and adding the new one. The whole call is applied, or declined, at once. " +
+		"The result gives the ids of the added notes, in the order of add.",
+	InputSchema: json.RawMessage(`{"type":"object","properties":{` +
+		`"delete":{"type":"array","description":"Ids of the notes to delete","items":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,16}$"}},` +
+		`"add":{"type":"array","description":"New notes, one line each","items":{"type":"string","pattern":"^[^\\r\\n]*\\S[^\\r\\n]*$"}}` +
+		`},"additionalProperties":false}`),
+	OutputSchema: json.RawMessage(`{"type":"object","properties":{"added":{"type":"array","items":{"type":"string"}}},"required":["added"]}`),
+}
+
+// withMemoryTool adds den's memory source to a turn's sources, for a turn
+// that asks for it. A caller's source may not take its name.
+func withMemoryTool(list []api.Source, on bool) (out []api.Source, problem string) {
+	if !on {
+		return list, ""
+	}
+	if slices.ContainsFunc(list, func(s api.Source) bool { return s.Name == api.MemorySource }) {
+		return nil, fmt.Sprintf("source %q: the name is den's memory tool's, which this turn asks for", api.MemorySource)
+	}
+	return append(slices.Clone(list), api.Source{Name: api.MemorySource, Tools: []source.Tool{memoryTool}}), ""
+}
+
+// memorySection returns the system prompt's section on when to use the
+// memory tool, or "" for a turn without it. It depends only on whether
+// the turn has the tool, so it is the same on every turn that does.
+func memorySection(sources []*opened) string {
+	if !slices.ContainsFunc(sources, func(o *opened) bool { return o.name == api.MemorySource }) {
+		return ""
+	}
+	return render("memory.tmpl", map[string]any{"Cmd": api.MemorySource + " " + api.MemoryTool})
 }

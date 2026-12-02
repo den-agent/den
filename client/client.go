@@ -223,6 +223,10 @@ func (c *Client) Start(ctx context.Context, req api.TurnRequest, sources ...*Sou
 			continue
 		}
 		used = append(used, s)
+		if s.den {
+			req.MemoryTool = true
+			continue
+		}
 		spec := api.Source{Name: s.name}
 		for _, t := range s.tools {
 			spec.Tools = append(spec.Tools, t.Spec)

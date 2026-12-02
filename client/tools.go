@@ -23,12 +23,39 @@ import (
 type Source struct {
 	name  string
 	tools []Tool
+	den   bool // den's memory tool, whose spec den writes
 }
 
 // NewSource returns a source named name, which must be lowercase letters,
 // digits and -, and not a command the sandbox already has.
 func NewSource(name string, tools ...Tool) *Source {
 	return &Source{name: name, tools: tools}
+}
+
+// NewMemory returns den's memory tool, run by update: give it to Start
+// and the turn offers `memory update`, with the system prompt's section on
+// when to use it (api.TurnRequest.MemoryTool). den writes the tool's
+// schemas and description; update keeps the notes. It applies a call as a
+// whole or not at all, may hold it for a person and return Declined, and
+// returns the ids it gave the added notes, in their order. The notes go
+// back to the model on a later user message (agent.Message.Memory).
+func NewMemory(update func(ctx context.Context, u api.MemoryUpdate) (api.MemoryUpdated, error)) *Source {
+	run := func(ctx context.Context, input json.RawMessage) (Result, error) {
+		var u api.MemoryUpdate
+		if err := json.Unmarshal(input, &u); err != nil {
+			return Result{}, fmt.Errorf("memory update: read the input: %w", err)
+		}
+		out, err := update(ctx, u)
+		if err != nil {
+			return Result{}, err
+		}
+		if out.Added == nil {
+			out.Added = []string{}
+		}
+		data, err := json.Marshal(out)
+		return Result{JSON: data}, err
+	}
+	return &Source{name: api.MemorySource, den: true, tools: []Tool{{Spec: source.Tool{Name: api.MemoryTool}, Run: run}}}
 }
 
 // Name returns the source's name.

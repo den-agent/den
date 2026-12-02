@@ -89,11 +89,37 @@ type TurnRequest struct {
 	// Sources are the turn's tool sources. Each is a command in the
 	// sandbox whose subcommands are its tools. The caller runs every call
 	// (see Call), so it sends only the tools this turn may use.
-	Sources  []Source  `json:"sources,omitempty"`
-	Skills   []Skill   `json:"skills,omitempty"`    // mounted at /skills and listed in the system prompt
-	Model    string    `json:"model,omitempty"`     // the model name at the gateway; "" means the runtime's default
-	ModelKey string    `json:"model_key,omitempty"` // the gateway key for this turn; "" means the runtime's own
-	Deadline time.Time `json:"deadline,omitzero"`   // capped at the runtime's longest
+	Sources []Source `json:"sources,omitempty"`
+	Skills  []Skill  `json:"skills,omitempty"` // mounted at /skills and listed in the system prompt
+	// MemoryTool offers den's memory tool, `memory update`, and the system
+	// prompt's section on when to use it. Its calls come as Calls of
+	// MemorySource and MemoryTool, which the caller must run: it keeps the
+	// notes, and sends them back on a user message (agent.Message.Memory).
+	MemoryTool bool      `json:"memory_tool,omitempty"`
+	Model      string    `json:"model,omitempty"`     // the model name at the gateway; "" means the runtime's default
+	ModelKey   string    `json:"model_key,omitempty"` // the gateway key for this turn; "" means the runtime's own
+	Deadline   time.Time `json:"deadline,omitzero"`   // capped at the runtime's longest
+}
+
+// The source and tool of den's memory tool (TurnRequest.MemoryTool).
+const (
+	MemorySource = "memory"
+	MemoryTool   = "update"
+)
+
+// MemoryUpdate is the input of a call to the memory tool: the ids of the
+// notes to delete and the notes to add, one line each. A note is changed
+// by deleting it and adding the new one, so one call holds every change
+// and is applied, or declined, as a whole.
+type MemoryUpdate struct {
+	Delete []string `json:"delete,omitempty"`
+	Add    []string `json:"add,omitempty"`
+}
+
+// MemoryUpdated is the memory tool's result: the ids the caller gave the
+// added notes, in the order of MemoryUpdate.Add.
+type MemoryUpdated struct {
+	Added []string `json:"added"`
 }
 
 // Source is a tool source: a command name and its tools.

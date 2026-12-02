@@ -32,7 +32,7 @@ func renderMessage(m Message) string {
 	}
 	fmt.Fprintf(&b, "=== %s\n", head)
 	for _, n := range m.Memory {
-		fmt.Fprintf(&b, "[memory] %s\n", n)
+		fmt.Fprintf(&b, "[memory] %s: %s\n", n.ID, n.Text)
 	}
 	if m.Context != "" {
 		fmt.Fprintf(&b, "[context] %s\n", m.Context)

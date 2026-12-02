@@ -81,7 +81,7 @@ func trials(sc scenario) int {
 
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -94,8 +94,12 @@ type scenario struct {
 	tools   []agent.Tool
 	history []agent.Message // earlier turns
 	context string          // the Context of the user message
-	memory  []string        // the Memory of the user message
-	prompt  string
+	memory  []agent.Note    // the Memory of the user message
+	// memoryTool offers den's memory tool, for sandbox scenarios. Its calls
+	// are applied to nothing: each adds notes m100, m101, ... and the
+	// check reads them in outcome.memory.
+	memoryTool bool
+	prompt     string
 	// sandbox runs the scenario through the runtime, with bash, write and
 	// edit in a sandbox and files in its workspace. tools is then unused.
 	sandbox bool
@@ -171,6 +175,9 @@ type outcome struct {
 	// scenarios: path relative to /workspace to content.
 	files map[string]string
 	start map[string]string // the files the scenario began with
+	// memory are the calls to den's memory tool that reached the caller,
+	// in order.
+	memory []api.MemoryUpdate
 }
 
 // commands returns the bash commands the model ran, including the forced
@@ -399,8 +406,9 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 	var events []agent.Event
 	var files map[string]string
 	var err error
+	mem := &memoryLog{}
 	if sc.sandbox {
-		res, events, files, err = runSandbox(ctx, rec, sc, history)
+		res, events, files, err = runSandbox(ctx, rec, sc, history, mem)
 	} else {
 		var a *agent.Agent
 		a, err = agent.New(agent.Config{Model: rec, Instructions: sc.turnInstructions(), Tools: sc.tools})
@@ -410,7 +418,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		res, err = a.Run(ctx, agent.Turn{History: history}, func(e agent.Event) { events = append(events, e) })
 	}
 
-	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files}
+	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files, memory: mem.updates}
 	for i := range events {
 		e := &events[i]
 		switch e.Type {
@@ -444,7 +452,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 // runSandbox runs the turn through the runtime's HTTP API with the client,
 // the same way a caller would, which runs the calls to the turn's tools.
 // It also returns the workspace's files as the turn left them.
-func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []agent.Message) (res agent.Result, events []agent.Event, files map[string]string, err error) {
+func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []agent.Message, mem *memoryLog) (res agent.Result, events []agent.Event, files map[string]string, err error) {
 	root, err := os.MkdirTemp("", "eval-ws-")
 	if err != nil {
 		return agent.Result{}, nil, nil, err
@@ -459,7 +467,11 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		}
 	}
 	cfg := server.Config{Model: model, Store: localStore(root), Tools: sc.sandboxTools}
-	if len(sc.sources) > 0 {
+	sources := sc.sources
+	if sc.memoryTool {
+		sources = append(slices.Clone(sources), client.NewMemory(mem.update))
+	}
+	if len(sources) > 0 {
 		cmd, terr := agentTool()
 		if terr != nil {
 			return agent.Result{}, nil, nil, terr
@@ -495,7 +507,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	c := &client.Client{URL: hs.URL + "/invocations", Bundle: func(_ context.Context, s api.Skill) (io.ReadCloser, error) {
 		return io.NopCloser(bytes.NewReader(bundles[s.Digest])), nil
 	}}
-	stream, err := c.Start(ctx, api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs}, sc.sources...)
+	stream, err := c.Start(ctx, api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs}, sources...)
 	if err != nil {
 		return agent.Result{}, nil, nil, err
 	}
@@ -511,6 +523,26 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		return res, events, nil, errors.New(result.Error)
 	}
 	return res, events, nil, nil
+}
+
+// memoryLog is a trial's memory tool: it records each call and gives the
+// added notes ids from m100 up.
+type memoryLog struct {
+	mu      sync.Mutex
+	updates []api.MemoryUpdate
+	next    int
+}
+
+func (m *memoryLog) update(_ context.Context, u api.MemoryUpdate) (api.MemoryUpdated, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.updates = append(m.updates, u)
+	out := api.MemoryUpdated{Added: []string{}}
+	for range u.Add {
+		out.Added = append(out.Added, fmt.Sprint("m", 100+m.next))
+		m.next++
+	}
+	return out, nil
 }
 
 // readFiles reads the files under dir, leaving out the harness's own

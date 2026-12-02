@@ -239,3 +239,27 @@ func TestSkillUpload(t *testing.T) {
 		t.Fatalf("wrong bundle: %v", err)
 	}
 }
+
+// NewMemory sends no spec, sets the turn's memory_tool, and runs the
+// memory tool's calls with the update it was given.
+func TestMemory(t *testing.T) {
+	hs, got, sent := runtime(t, api.Call{ID: "call-1", Source: api.MemorySource, Tool: api.MemoryTool, Input: json.RawMessage(`{"delete":["m2"],"add":["Wants amounts newest first."]}`)})
+	var update api.MemoryUpdate
+	mem := NewMemory(func(_ context.Context, u api.MemoryUpdate) (api.MemoryUpdated, error) {
+		update = u
+		return api.MemoryUpdated{Added: []string{"m7"}}, nil
+	})
+	c := &Client{URL: hs.URL + "/invocations"}
+	stream, err := c.Start(t.Context(), api.TurnRequest{ConversationID: "c", TurnID: "t"}, mem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range stream.Events() {
+	}
+	if !sent.MemoryTool || len(sent.Sources) != 0 {
+		t.Fatalf("memory_tool %v, sources %+v", sent.MemoryTool, sent.Sources)
+	}
+	if fmt.Sprint(update) != "{[m2] [Wants amounts newest first.]}" || string(got["c/call-1"].Output) != `{"added":["m7"]}` {
+		t.Fatalf("update %+v, result %+v", update, got["c/call-1"])
+	}
+}

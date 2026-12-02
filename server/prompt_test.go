@@ -39,6 +39,11 @@ func TestSystemPromptGolden(t *testing.T) {
 		{Name: "reports", Description: "Build the weekly sales report.", Metadata: map[string]string{"when": "Use when asked for the weekly sales report."}},
 		{Name: "returns", Description: "Handle a return."},
 	}
+	withMem, _ := withMemoryTool(nil, true)
+	mem, problem := openSources(withMem)
+	if problem != "" {
+		t.Fatal(problem)
+	}
 	for _, c := range []struct {
 		name    string
 		cfg     Config
@@ -48,6 +53,7 @@ func TestSystemPromptGolden(t *testing.T) {
 		{"prompt-bare", Config{}, nil, nil},
 		{"prompt-bash-only", Config{Tools: []string{"bash"}}, []*opened{list}, nil},
 		{"prompt-full", Config{PackageProxy: "http://proxy:4873"}, []*opened{full}, skillList},
+		{"prompt-memory", Config{}, append([]*opened{list}, mem...), nil},
 	} {
 		c.cfg.Model, c.cfg.Store = &script{}, &dirs{}
 		s, err := New(c.cfg)

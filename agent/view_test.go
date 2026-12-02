@@ -50,8 +50,8 @@ func TestViewGolden(t *testing.T) {
 	history = append(history, turn(1, big, false)...)
 	history = append(history, turn(2, "get order: pq: connection refused", true)...)
 	history = append(history, turn(3, "short result", false)...)
-	history[0].Memory = []string{"Wants amounts in a table.", "Calls the north warehouse \"HN\"."}
-	history[8].Memory = []string{"Wants amounts in a table, newest first."}
+	history[0].Memory = []Note{{"m1", "Wants amounts in a table."}, {"m2", "Calls the north warehouse \"HN\"."}}
+	history[8].Memory = []Note{{"m2", "Calls the north warehouse \"HN\"."}, {"m3", "Wants amounts in a table, newest first."}}
 	// Turn 3 is in the middle of a tool loop, with a steer in it.
 	history = append(history[:len(history)-1],
 		Message{Role: RoleUser, Content: "only shipped ones"},

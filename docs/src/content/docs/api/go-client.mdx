@@ -72,6 +72,30 @@ For a tool whose schema is not a Go type (built from an OpenAPI spec, for
 example), build a `client.Tool` yourself: `{Spec: source.Tool{...}, Run:
 func(ctx, input json.RawMessage) (client.Result, error)}`.
 
+## The memory tool
+
+`client.NewMemory` is den's memory tool with its handler. Give it to
+`Start` like a source: the turn gets `memory_tool`, and den writes the
+tool's schema and text. The handler applies a call as a whole, may hold
+it for a person, and returns the ids of the added notes in their order.
+
+```go
+mem := client.NewMemory(func(ctx context.Context, u api.MemoryUpdate) (api.MemoryUpdated, error) {
+	ok, reason, err := approvals.Ask(ctx, "memory", u) // the user sees what goes and what comes
+	if err != nil {
+		return api.MemoryUpdated{}, err
+	}
+	if !ok {
+		return api.MemoryUpdated{}, client.Declined(reason)
+	}
+	ids, err := notes.Apply(ctx, userOf(client.CallOf(ctx).TurnID), u.Delete, u.Add) // one transaction
+	return api.MemoryUpdated{Added: ids}, err
+})
+stream, err := c.Start(ctx, req, tools, mem)
+```
+
+Send the notes back on the next user message, `agent.Message.Memory`.
+
 ## Only the tools a turn may use
 
 Register a source once, at startup, and give each turn the tools it may

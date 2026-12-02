@@ -23,12 +23,13 @@ type Message struct {
 	// new, which the prompt cache depends on. Keep Content for what the
 	// user typed.
 	Context string `json:"context,omitempty"`
-	// Memory holds notes the caller kept from earlier conversations, one
-	// line each: the whole set as of this message, which replaces the set
-	// of an earlier message. Like Context it is stored with the message,
-	// and the model sees it in a <memory> block before the <context> block.
-	// Who a note belongs to and which notes are sent is the caller's.
-	Memory []string `json:"memory,omitempty"`
+	// Memory holds notes the caller kept from earlier conversations: the
+	// whole set as of this message, which replaces the set of an earlier
+	// message. Like Context it is stored with the message, and the model
+	// sees it in a <memory> block before the <context> block, each note
+	// with its id. Who a note belongs to and which notes are sent is the
+	// caller's.
+	Memory []Note `json:"memory,omitempty"`
 	// Notice marks a user message the harness wrote, not the user, such
 	// as the end of a command that went on in the background. The model
 	// reads it as a user message; a caller shows it apart from what the
@@ -39,6 +40,13 @@ type Message struct {
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`   // assistant
 	ToolCallID string     `json:"tool_call_id,omitempty"` // tool: the call this answers
 	IsError    bool       `json:"is_error,omitempty"`     // tool: Content is an error
+}
+
+// Note is one of a user message's memory notes. ID is the caller's, which
+// the memory tool's calls name to delete it; Text is one line.
+type Note struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
 }
 
 // ToolCall is one tool call the model made.

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"os/exec"
 	"strings"
@@ -10,13 +11,26 @@ import (
 	"github.com/den-agent/harness/api"
 )
 
+// A turn with den's memory tool may not have a source of its own named
+// memory.
+func TestMemoryToolName(t *testing.T) {
+	if _, problem := withMemoryTool([]api.Source{{Name: api.MemorySource}}, true); problem == "" {
+		t.Fatal("a caller's source named memory was taken")
+	}
+	if list, problem := withMemoryTool([]api.Source{{Name: api.MemorySource}}, false); problem != "" || len(list) != 1 {
+		t.Fatalf("without the memory tool: %v, %q", list, problem)
+	}
+}
+
 // The newest user message's notes must fit the budget, one line each, or
 // the turn gets a 400 with no stream. An earlier message's notes are not
 // checked, so a conversation stored under a larger budget still runs.
 func TestMemoryChecked(t *testing.T) {
-	user := func(content string, notes ...string) agent.Message {
+	user := func(content string, texts ...string) agent.Message {
 		m := agent.User(content)
-		m.Memory = notes
+		for i, t := range texts {
+			m.Memory = append(m.Memory, agent.Note{ID: fmt.Sprint("m", i+1), Text: t})
+		}
 		return m
 	}
 	long := strings.Repeat("x", 40)
@@ -28,6 +42,8 @@ func TestMemoryChecked(t *testing.T) {
 		{"over the budget", []agent.Message{user("go", long, long)}, true},
 		{"a line break", []agent.Message{user("go", "one\ntwo")}, true},
 		{"an empty note", []agent.Message{user("go", " ")}, true},
+		{"no id", []agent.Message{{Role: agent.RoleUser, Content: "go", Memory: []agent.Note{{Text: "x"}}}}, true},
+		{"two notes with one id", []agent.Message{{Role: agent.RoleUser, Content: "go", Memory: []agent.Note{{ID: "a", Text: "x"}, {ID: "a", Text: "y"}}}}, true},
 		{"fits", []agent.Message{user("go", long)}, false},
 		{"an earlier message over it", []agent.Message{user("hi", long, long), {Role: agent.RoleAssistant, Content: "hello"}, user("go", long)}, false},
 	} {

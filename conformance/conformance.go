@@ -221,6 +221,18 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		sources = append(sources, client.NewSource(s.Name, tools...))
 	}
 	turn.Sources = nil
+	if turn.MemoryTool {
+		run := calls.handler(api.MemorySource, api.MemoryTool)
+		sources = append(sources, client.NewMemory(func(ctx context.Context, u api.MemoryUpdate) (api.MemoryUpdated, error) {
+			in, _ := json.Marshal(u)
+			res, rerr := run(ctx, in)
+			var out api.MemoryUpdated
+			if rerr == nil {
+				rerr = json.Unmarshal(res.JSON, &out)
+			}
+			return out, rerr
+		}))
+	}
 
 	var (
 		mu       sync.Mutex
