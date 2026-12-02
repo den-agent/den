@@ -58,6 +58,7 @@ lift it.
 | `SKILLS_MAX_BYTES`, `SKILLS_MAX_UNPACKED_BYTES`, `SKILLS_MAX_ENTRIES` | a bundle's limits; the unpacked limit must be at most half of `SKILLS_CACHE_MAX_BYTES` | 256MB, 1GB, 10000 |
 | `SKILLS_MAX_CATALOG_BYTES` | the skills' catalog in the system prompt | 8KB |
 | `PACKAGE_PROXY` | `host:port` of package-proxy; unset means no package installs | |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER` | traces over OTLP/HTTP, and the standard OpenTelemetry settings (see [Traces](/operations/traces/)) | no export; service `den` |
 | `SANDBOX_CGROUP` | a writable cgroup v2 directory for per-sandbox limits | |
 | `SANDBOX_MEMORY_BYTES`, `SANDBOX_PIDS`, `SANDBOX_CPUS` | per-sandbox limits, with a cgroup | 2GB, 512, 2 |
 | `SANDBOX_READ_ONLY` | more host paths for the sandbox, `:`-separated | |

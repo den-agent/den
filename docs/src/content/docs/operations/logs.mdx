@@ -8,8 +8,10 @@ related: [/operations/troubleshooting/, /operations/]
 ---
 
 den writes JSON lines to stderr, one per event, with Go's `slog`. Lines
-about a turn carry its `conversation`. den does not log prompts, messages
-or tool inputs and outputs; the caller has those.
+about a turn carry its `conversation`. Lines written during a request carry
+`trace_id` and `span_id`, which lead to its [trace](/operations/traces/).
+den does not log prompts, messages or tool inputs and outputs; the caller
+has those.
 
 ```json
 {"time":"2026-12-01T10:00:07Z","level":"INFO","msg":"turn","conversation":"c-1","stop":"done","error":"","workspace_error":"","messages":6,"input_tokens":18234,"cached_tokens":16384,"output_tokens":412,"took":"6.81s"}

@@ -23,10 +23,15 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/codes"
+	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/sandbox"
 	"github.com/den-agent/harness/skills"
+	"github.com/den-agent/harness/telemetry"
 	"github.com/den-agent/harness/workspace"
 )
 
@@ -200,14 +205,15 @@ func New(cfg Config) (*Server, error) {
 }
 
 // ServeHTTP serves den's API (see package api), and /healthz for a
-// cluster's probes.
+// cluster's probes. Each POST /invocations is a span, the child of the
+// caller's when it sends a traceparent; the probes and /ping are not.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
 
 func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /ping", s.ping)
-	mux.HandleFunc("POST /invocations", s.invoke)
+	mux.Handle("POST /invocations", telemetry.Handler("POST /invocations", http.HandlerFunc(s.invoke)))
 	return mux
 }
 
@@ -221,9 +227,10 @@ func (s *Server) invoke(w http.ResponseWriter, r *http.Request) {
 		s.addSkill(w, r)
 		return
 	}
+	ctx := r.Context()
 	var inv api.Invocation
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&inv); err != nil {
-		refuse(w, api.CodeBadRequest, "body: "+err.Error())
+		refuse(ctx, w, api.CodeBadRequest, "body: "+err.Error())
 		return
 	}
 	set := 0
@@ -232,27 +239,28 @@ func (s *Server) invoke(w http.ResponseWriter, r *http.Request) {
 			set++
 		}
 	}
-	var conversation string
+	var conversation, kind string
 	switch {
 	case inv.Turn != nil:
-		conversation = inv.Turn.ConversationID
+		conversation, kind = inv.Turn.ConversationID, "turn"
 	case inv.Control != nil:
-		conversation = inv.Control.ConversationID
+		conversation, kind = inv.Control.ConversationID, "control"
 	case inv.CallResult != nil:
-		conversation = inv.CallResult.ConversationID
+		conversation, kind = inv.CallResult.ConversationID, "call_result"
 	default:
 	}
+	trace.SpanFromContext(ctx).SetAttributes(telemetry.Invocation.String(kind), semconv.GenAIConversationID(conversation))
 	switch session := r.Header.Get(api.SessionHeader); {
 	case set != 1:
-		refuse(w, api.CodeBadRequest, "set exactly one of turn, control and call_result")
+		refuse(ctx, w, api.CodeBadRequest, "set exactly one of turn, control and call_result")
 	case session != "" && session != conversation:
-		refuse(w, api.CodeBadRequest, "the "+api.SessionHeader+" header names another conversation than the body")
+		refuse(ctx, w, api.CodeBadRequest, "the "+api.SessionHeader+" header names another conversation than the body")
 	case inv.Turn != nil:
 		s.turn(w, r, *inv.Turn)
 	case inv.Control != nil:
-		s.control(w, *inv.Control)
+		s.control(ctx, w, *inv.Control)
 	default:
-		s.callResult(w, *inv.CallResult)
+		s.callResult(ctx, w, *inv.CallResult)
 	}
 }
 
@@ -270,20 +278,20 @@ func (s *Server) ping(w http.ResponseWriter, _ *http.Request) {
 }
 
 // control pauses, stops or steers the turn running in a conversation.
-func (s *Server) control(w http.ResponseWriter, req api.ControlRequest) {
+func (s *Server) control(ctx context.Context, w http.ResponseWriter, req api.ControlRequest) {
 	switch {
 	case req.Action != api.ActionPause && req.Action != api.ActionStop && req.Action != api.ActionSteer:
-		refuse(w, api.CodeBadRequest, fmt.Sprintf("action %q: want pause, stop or steer", req.Action))
+		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("action %q: want pause, stop or steer", req.Action))
 		return
 	case req.Action == api.ActionSteer && strings.TrimSpace(req.Content) == "":
-		refuse(w, api.CodeBadRequest, "content is empty")
+		refuse(ctx, w, api.CodeBadRequest, "content is empty")
 		return
 	}
 	s.mu.Lock()
 	t := s.busy[req.ConversationID]
 	s.mu.Unlock()
 	if t == nil || t.turnID != req.TurnID {
-		refuse(w, api.CodeNoTurn, "no such turn is running")
+		refuse(ctx, w, api.CodeNoTurn, "no such turn is running")
 		return
 	}
 	t.mu.Lock()
@@ -298,7 +306,7 @@ func (s *Server) control(w http.ResponseWriter, req api.ControlRequest) {
 	}
 	t.mu.Unlock()
 	if closed {
-		refuse(w, api.CodeNoTurn, "the turn is ending")
+		refuse(ctx, w, api.CodeNoTurn, "the turn is ending")
 		return
 	}
 	if req.Action == api.ActionStop {
@@ -307,10 +315,18 @@ func (s *Server) control(w http.ResponseWriter, req api.ControlRequest) {
 	answer(w, struct{}{})
 }
 
-// refuse answers with a refusal. Its status is 200, since AgentCore
-// replaces a 4xx or 5xx with an error of its own.
-func refuse(w http.ResponseWriter, code, msg string) {
+// refuse answers with a refusal, and marks ctx's span with it. Its status
+// is 200, since AgentCore replaces a 4xx or 5xx with an error of its own.
+func refuse(ctx context.Context, w http.ResponseWriter, code, msg string) {
+	refused(ctx, code, msg)
 	answer(w, api.Error{Error: msg, Code: code})
+}
+
+// refused marks ctx's span as refused with code.
+func refused(ctx context.Context, code, msg string) {
+	span := trace.SpanFromContext(ctx)
+	span.SetAttributes(telemetry.Refusal.String(code))
+	span.SetStatus(codes.Error, msg)
 }
 
 // answer answers with v as JSON.
@@ -322,34 +338,42 @@ func answer(w http.ResponseWriter, v any) {
 // keepalive is how often a turn's stream gets a comment line.
 var keepalive = 15 * time.Second
 
+// turn runs a turn in a span of its own, from its checks to its result.
 func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnRequest) {
+	ctx, span := telemetry.Start(r.Context(), "invoke_agent", semconv.GenAIOperationNameInvokeAgent,
+		semconv.GenAIConversationID(req.ConversationID), telemetry.TurnID.String(req.TurnID),
+		telemetry.Skills.Int(len(req.Skills)), telemetry.Sources.Int(len(req.Sources)))
+	defer span.End()
+	if req.Model != "" {
+		span.SetAttributes(semconv.GenAIRequestModel(req.Model))
+	}
 	skillProblem := s.checkSkills(req.Skills)
 	sources, sourceProblem := openSources(req.Sources)
 	switch {
 	case !ConversationID.MatchString(req.ConversationID):
-		refuse(w, api.CodeBadRequest, "conversation_id must be 1 to 128 letters, digits, _ or -")
+		refuse(ctx, w, api.CodeBadRequest, "conversation_id must be 1 to 128 letters, digits, _ or -")
 		return
 	case strings.TrimSpace(req.Instructions) == "":
-		refuse(w, api.CodeBadRequest, "instructions are empty")
+		refuse(ctx, w, api.CodeBadRequest, "instructions are empty")
 		return
 	case len(req.History) == 0:
-		refuse(w, api.CodeBadRequest, "history is empty")
+		refuse(ctx, w, api.CodeBadRequest, "history is empty")
 		return
 	case sourceProblem != "":
-		refuse(w, api.CodeBadRequest, sourceProblem)
+		refuse(ctx, w, api.CodeBadRequest, sourceProblem)
 		return
 	case skillProblem != "":
-		refuse(w, api.CodeBadRequest, skillProblem)
+		refuse(ctx, w, api.CodeBadRequest, skillProblem)
 		return
 	case s.cfg.Model == nil && req.Model == "":
-		refuse(w, api.CodeBadRequest, "model is empty, and the runtime has no default")
+		refuse(ctx, w, api.CodeBadRequest, "model is empty, and the runtime has no default")
 		return
 	case s.cfg.NewModel == nil && (req.Model != "" || req.ModelKey != ""):
-		refuse(w, api.CodeBadRequest, "this runtime takes no model or model_key from the turn")
+		refuse(ctx, w, api.CodeBadRequest, "this runtime takes no model or model_key from the turn")
 		return
 	}
 	if last := req.History[len(req.History)-1].Role; last != agent.RoleUser && last != agent.RoleTool {
-		refuse(w, api.CodeBadRequest, fmt.Sprintf("history ends with a %s message; want user or tool", last))
+		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("history ends with a %s message; want user or tool", last))
 		return
 	}
 	// The skills the runtime lacks are fetched from their URLs before the
@@ -360,27 +384,29 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	if !req.Deadline.IsZero() && req.Deadline.Before(deadline) {
 		deadline = req.Deadline
 	}
-	fctx, fcancel := context.WithDeadline(r.Context(), deadline)
+	fctx, fcancel := context.WithDeadline(ctx, deadline)
 	missing, why := s.fetchSkills(fctx, s.cfg.Log.With("conversation", req.ConversationID), req.Skills)
 	fcancel()
 	if len(missing) > 0 {
-		answer(w, api.Error{Error: "upload these skills, then send the turn again" + why, Code: api.CodeMissingSkills, MissingSkills: missing})
+		msg := "upload these skills, then send the turn again" + why
+		refused(ctx, api.CodeMissingSkills, msg)
+		answer(w, api.Error{Error: msg, Code: api.CodeMissingSkills, MissingSkills: missing})
 		return
 	}
 	select {
 	case s.slots <- struct{}{}:
 		defer func() { <-s.slots }()
 	default:
-		refuse(w, api.CodeUnavailable, "too many turns running")
+		refuse(ctx, w, api.CodeUnavailable, "too many turns running")
 		return
 	}
-	dctx, cancel := context.WithDeadline(r.Context(), deadline)
+	dctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	ctx, stop := context.WithCancelCause(dctx)
 	defer stop(nil)
 	t := &running{turnID: req.TurnID, stop: stop, calls: map[string]chan api.CallResult{}}
 	if code, msg := s.lock(req.ConversationID, t); code != "" {
-		refuse(w, code, msg)
+		refuse(ctx, w, code, msg)
 		return
 	}
 	defer s.unlock(req.ConversationID)
@@ -389,7 +415,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	// catalog does not fit is refused rather than streamed.
 	skillList, skillErrors := s.openSkills(ctx, log, req.Skills)
 	if problem := overBudget(skillList, s.cfg.MaxCatalogBytes); problem != "" {
-		refuse(w, api.CodeBadRequest, problem)
+		refuse(ctx, w, api.CodeBadRequest, problem)
 		return
 	}
 
@@ -443,10 +469,27 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	if res.Messages == nil {
 		res.Messages = []agent.Message{}
 	}
-	log.InfoContext(r.Context(), "turn", "stop", res.Stop, "error", res.Error, "workspace_error", res.WorkspaceError,
+	log.InfoContext(ctx, "turn", "stop", res.Stop, "error", res.Error, "workspace_error", res.WorkspaceError,
 		"messages", len(res.Messages), "input_tokens", res.Usage.InputTokens, "cached_tokens", res.Usage.CachedTokens,
 		"output_tokens", res.Usage.OutputTokens, "took", time.Since(start).Round(time.Millisecond).String())
+	span.SetAttributes(telemetry.Stop.String(res.Stop),
+		semconv.GenAIUsageInputTokens(res.Usage.InputTokens), semconv.GenAIUsageCacheReadInputTokens(res.Usage.CachedTokens),
+		semconv.GenAIUsageOutputTokens(res.Usage.OutputTokens))
+	telemetry.Fail(span, turnError(res))
 	send(api.EventResult, res)
+}
+
+// turnError is what went wrong in a turn, for its span: the error that
+// ended it, or else the workspace that was not saved.
+func turnError(res api.TurnResult) error {
+	switch {
+	case res.Error != "":
+		return errors.New(agent.Redact(res.Error))
+	case res.WorkspaceError != "":
+		return errors.New("workspace not saved: " + agent.Redact(res.WorkspaceError))
+	default:
+		return nil
+	}
 }
 
 // lock makes t the running turn of a conversation, or returns the code
@@ -520,7 +563,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	}()
 	cfg := s.cfg.Sandbox
 	if len(sources) > 0 {
-		b := &broker{sources: sources, turn: t, send: send, timeout: s.cfg.CallTimeout, log: log}
+		b := &broker{sources: sources, turn: t, span: trace.SpanFromContext(ctx), send: send, timeout: s.cfg.CallTimeout, log: log}
 		c, berr := b.serve(filepath.Join(sockets, toolSocket))
 		if berr != nil {
 			return api.TurnResult{Error: "tool broker: " + berr.Error()}
@@ -555,9 +598,9 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		if !env.restored {
 			return
 		}
-		// Saving uses its own context, so a turn that ran out of time
-		// still keeps its work.
-		saveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		// Saving has a deadline of its own, so a turn that ran out of
+		// time still keeps its work; it stays in the turn's trace.
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 		defer cancel()
 		if serr := s.cfg.Store.Save(saveCtx, req.ConversationID); serr != nil {
 			res.WorkspaceError = serr.Error()
@@ -621,7 +664,10 @@ func (s *Server) startSandbox(ctx context.Context, log *slog.Logger, conversatio
 		}
 		env.restored = true
 		cfg.Workspace = dir
-		if env.sb, err = sandbox.Start(cfg); err != nil {
+		_, span := telemetry.Start(ctx, "start sandbox")
+		env.sb, err = sandbox.Start(cfg)
+		telemetry.End(span, err)
+		if err != nil {
 			env.err = err
 			fail(errStart)
 			return

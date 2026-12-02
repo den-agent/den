@@ -35,8 +35,13 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
+
 	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/api"
+	"github.com/den-agent/harness/telemetry"
 )
 
 // Client is a den runtime's API.
@@ -98,8 +103,9 @@ func (c *Client) log() *slog.Logger {
 	return slog.Default()
 }
 
-// invoke posts body to the runtime for a conversation. Its answer is 200,
-// or a *StatusError.
+// invoke posts body to the runtime for a conversation, with ctx's trace
+// context, so the runtime's spans join the caller's trace. Its answer is
+// 200, or a *StatusError.
 func (c *Client) invoke(ctx context.Context, conversation, contentType string, body io.Reader) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL, body)
 	if err != nil {
@@ -107,6 +113,7 @@ func (c *Client) invoke(ctx context.Context, conversation, contentType string, b
 	}
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set(api.SessionHeader, conversation)
+	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
 	resp, err := c.http().Do(req)
 	if err != nil {
 		return nil, err
@@ -334,11 +341,21 @@ func (s *Stream) handle(name string, data []byte, yield func(agent.Event) bool) 
 
 // runCall runs a call and sends its result. The runtime gives up on a
 // call after its own timeout; a result that comes later is refused.
+//
+// The handler runs in a span, in the caller's tracer provider, that is the
+// child of the runtime's span for the call. Its error marks the span failed
+// but stays out of it: the model reads it, so it is the tool's output.
 func (s *Stream) runCall(c api.Call) {
-	ctx := context.WithValue(s.ctx, callKey{}, Call{
+	ctx, span := telemetry.Start(telemetry.Extract(s.ctx, c.TraceContext), "execute_tool "+c.Tool,
+		semconv.GenAIOperationNameExecuteTool, semconv.GenAIToolName(c.Tool), telemetry.Source.String(c.Source))
+	defer span.End()
+	ctx = context.WithValue(ctx, callKey{}, Call{
 		ConversationID: s.req.ConversationID, TurnID: s.req.TurnID, ID: c.ID, Source: c.Source, Tool: c.Tool,
 	})
 	res, err := run(ctx, s.sources, c)
+	if err != nil {
+		telemetry.Fail(span, errToolFailed)
+	}
 	out := api.CallResult{ConversationID: s.req.ConversationID, TurnID: s.req.TurnID, CallID: c.ID}
 	if err != nil {
 		out.Error = err.Error()
@@ -352,6 +369,9 @@ func (s *Stream) runCall(c api.Call) {
 		s.c.log().Warn("den: post a call's result", "conversation", s.req.ConversationID, "call", c.ID, "tool", c.Source+" "+c.Tool, "error", err)
 	}
 }
+
+// errToolFailed marks the span of a call whose handler returned an error.
+var errToolFailed = errors.New("the tool returned an error")
 
 // Result returns the turn's result once Events has ended. The error is
 // set when the stream ended without one, for example because the

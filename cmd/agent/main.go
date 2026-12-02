@@ -24,12 +24,13 @@ import (
 	"github.com/den-agent/harness/sandbox"
 	"github.com/den-agent/harness/server"
 	"github.com/den-agent/harness/skills"
+	"github.com/den-agent/harness/telemetry"
 	"github.com/den-agent/harness/workspace"
 )
 
 func main() {
 	sandbox.MaybeSupervise() // the sandbox runs this binary as its supervisor
-	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	log := slog.New(telemetry.LogHandler(slog.NewJSONHandler(os.Stderr, nil)))
 	if err := run(log); err != nil {
 		log.Error("agent", "error", err)
 		os.Exit(1)
@@ -110,14 +111,32 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	shutdownTracing, err := setupTracing(context.Background())
+	if err != nil {
+		return err
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if terr := shutdownTracing(ctx); terr != nil {
+			log.Warn("agent", "tracing", terr)
+		}
+	}()
+
 	creds := credentials.NewStaticV4(s3Key, s3Secret, "")
 	if s3Key == "" {
 		creds = credentials.NewIAM("")
 	}
+	secure := env("S3_SECURE", "false") == "true"
+	s3Transport, err := minio.DefaultTransport(secure)
+	if err != nil {
+		return err
+	}
 	client, err := minio.New(s3, &minio.Options{
-		Creds:  creds,
-		Region: os.Getenv("S3_REGION"),
-		Secure: env("S3_SECURE", "false") == "true",
+		Creds:     creds,
+		Region:    os.Getenv("S3_REGION"),
+		Secure:    secure,
+		Transport: telemetry.Transport(s3Transport),
 	})
 	if err != nil {
 		return err

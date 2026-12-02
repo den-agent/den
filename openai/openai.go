@@ -12,10 +12,14 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
+	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
+
 	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/harness/telemetry"
 )
 
 // Model calls an OpenAI-compatible Chat Completions API.
@@ -24,12 +28,37 @@ type Model struct {
 	APIKey     string
 	Model      string
 	Extra      map[string]any // extra request fields, e.g. {"temperature": 0.2}
-	HTTPClient *http.Client   // nil means http.DefaultClient
+	HTTPClient *http.Client   // nil means a client whose requests are traced (telemetry.Transport)
 }
 
-// Stream sends req as a streaming chat completion. It implements
-// agent.Model.
-func (m *Model) Stream(ctx context.Context, req agent.Request, delta func(agent.Delta)) (agent.Response, error) {
+var defaultClient = &http.Client{Transport: telemetry.Transport(nil)}
+
+// Stream sends req as a streaming chat completion, in a span of its own
+// that ends with the stream. It implements agent.Model.
+func (m *Model) Stream(ctx context.Context, req agent.Request, delta func(agent.Delta)) (res agent.Response, err error) {
+	ctx, span := telemetry.Start(ctx, strings.TrimSpace("chat "+m.Model),
+		semconv.GenAIOperationNameChat, semconv.GenAIRequestModel(m.Model), semconv.ServerAddress(host(m.BaseURL)))
+	defer func() {
+		span.SetAttributes(
+			semconv.GenAIUsageInputTokens(res.Usage.InputTokens),
+			semconv.GenAIUsageCacheReadInputTokens(res.Usage.CachedTokens),
+			semconv.GenAIUsageOutputTokens(res.Usage.OutputTokens),
+		)
+		if err == nil {
+			span.SetAttributes(semconv.GenAIResponseFinishReasons(finishReason(res)))
+		}
+		telemetry.End(span, err)
+	}()
+	next, first := delta, true
+	delta = func(d agent.Delta) {
+		if first {
+			first = false
+			span.AddEvent("first token")
+		}
+		if next != nil {
+			next(d)
+		}
+	}
 	body := map[string]any{
 		"model":          m.Model,
 		"messages":       wireMessages(req),
@@ -57,9 +86,9 @@ func (m *Model) Stream(ctx context.Context, req agent.Request, delta func(agent.
 func (m *Model) post(ctx context.Context, data []byte) (*http.Response, error) {
 	client := m.HTTPClient
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultClient
 	}
-	url := strings.TrimRight(m.BaseURL, "/") + "/chat/completions"
+	endpoint := strings.TrimRight(m.BaseURL, "/") + "/chat/completions"
 	var lastErr error
 	for attempt := range 3 {
 		if attempt > 0 {
@@ -69,7 +98,7 @@ func (m *Model) post(ctx context.Context, data []byte) (*http.Response, error) {
 			case <-time.After(time.Duration(attempt) * time.Second):
 			}
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(data))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
 		if err != nil {
 			return nil, err
 		}
@@ -103,6 +132,28 @@ func (m *Model) post(ctx context.Context, data []byte) (*http.Response, error) {
 		}
 	}
 	return nil, lastErr
+}
+
+// host is the host of the model's URL, for the span.
+func host(baseURL string) string {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
+
+// finishReason says why a response ended, in the OpenAI words the
+// semantic conventions use.
+func finishReason(res agent.Response) string {
+	switch {
+	case res.Truncated:
+		return "length"
+	case len(res.Message.ToolCalls) > 0:
+		return "tool_calls"
+	default:
+		return "stop"
+	}
 }
 
 // contextFull reports whether an error response means the request is too

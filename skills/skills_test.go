@@ -57,7 +57,7 @@ func pack(t *testing.T, dir string) (ref api.Skill, bundle []byte) {
 func put(t *testing.T, s *Store, dir string) api.Skill {
 	t.Helper()
 	ref, data := pack(t, dir)
-	if err := s.Put(ref.Digest, bytes.NewReader(data)); err != nil {
+	if err := s.Put(t.Context(), ref.Digest, bytes.NewReader(data)); err != nil {
 		t.Fatal(err)
 	}
 	return ref
@@ -88,7 +88,7 @@ func TestOpen(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
-			if err := s.Put(ref.Digest, bytes.NewReader(data)); err != nil {
+			if err := s.Put(t.Context(), ref.Digest, bytes.NewReader(data)); err != nil {
 				t.Error(err)
 			}
 		})
@@ -129,7 +129,7 @@ func TestTopLevelDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Store{Cache: t.TempDir()}
-	if err = s.Put(digest, &buf); err != nil {
+	if err = s.Put(t.Context(), digest, &buf); err != nil {
 		t.Fatal(err)
 	}
 	sk, err := s.Open(api.Skill{Name: "docx", Digest: digest})
@@ -143,13 +143,13 @@ func TestBadBundles(t *testing.T) {
 	_, data := pack(t, write(t, t.TempDir(), map[string]string{"SKILL.md": docx}))
 	// A bundle whose bytes do not match its digest.
 	other := strings.Repeat("a", 64)
-	if err := s.Put("sha256:"+other, bytes.NewReader(data)); err == nil || !strings.Contains(err.Error(), "not the digest") {
+	if err := s.Put(t.Context(), "sha256:"+other, bytes.NewReader(data)); err == nil || !strings.Contains(err.Error(), "not the digest") {
 		t.Fatalf("wrong hash: %v", err)
 	}
 	if entries, _ := os.ReadDir(s.Cache); len(entries) != 0 {
 		t.Fatalf("a bundle with the wrong hash left %v", entries)
 	}
-	if err := s.Put("md5:x", bytes.NewReader(data)); err == nil {
+	if err := s.Put(t.Context(), "md5:x", bytes.NewReader(data)); err == nil {
 		t.Fatal("a bad digest was taken")
 	}
 	// A bundle without a valid SKILL.md is refused.
@@ -158,7 +158,7 @@ func TestBadBundles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Put(bad, &badData); err == nil || s.Has(bad) {
+	if err := s.Put(t.Context(), bad, &badData); err == nil || s.Has(bad) {
 		t.Fatalf("no frontmatter: %v", err)
 	}
 	// A SKILL.md that links outside the bundle is not read: the runtime
@@ -171,7 +171,7 @@ func TestBadBundles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.Put(digest, &buf); err == nil {
+		if err := s.Put(t.Context(), digest, &buf); err == nil {
 			t.Errorf("SKILL.md linked to %s taken", target)
 		}
 	}
@@ -391,7 +391,7 @@ func TestLimits(t *testing.T) {
 		"bundle":  {MaxSize: 100},
 	} {
 		s.Cache = t.TempDir()
-		err := s.Put(ref.Digest, bytes.NewReader(data))
+		err := s.Put(t.Context(), ref.Digest, bytes.NewReader(data))
 		if err == nil {
 			t.Errorf("%s: taken", what)
 		}
@@ -403,7 +403,7 @@ func TestLimits(t *testing.T) {
 		}
 	}
 	s := &Store{Cache: t.TempDir(), MaxUnpacked: 3 << 20, MaxEntries: 4}
-	if err := s.Put(ref.Digest, bytes.NewReader(data)); err != nil {
+	if err := s.Put(t.Context(), ref.Digest, bytes.NewReader(data)); err != nil {
 		t.Fatalf("within the limits: %v", err)
 	}
 }

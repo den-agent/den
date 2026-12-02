@@ -11,6 +11,10 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+
+	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
+
+	"github.com/den-agent/harness/telemetry"
 )
 
 // Config configures an Agent.
@@ -305,9 +309,9 @@ func ctxStop(ctx context.Context) string {
 	return ""
 }
 
-// runTool runs one tool call. It returns what the model will see, whether
-// that is an error, and extra detail for the logs (such as a panic's
-// stack).
+// runTool runs one tool call, in a span of its own. It returns what the
+// model will see, whether that is an error, and extra detail for the logs
+// (such as a panic's stack).
 //
 // Once the turn's context is done, a call is not run: a step's calls run
 // one after another, and those after a stop must not start.
@@ -316,6 +320,19 @@ func (a *Agent) runTool(ctx context.Context, call ToolCall) (out string, isErr b
 		return msgNotRun(stop == StopStopped), true, ""
 	}
 	t, ok := a.tools[call.Name]
+	name := "execute_tool"
+	if ok { // a name the model made up stays out of the span's name
+		name += " " + call.Name
+	}
+	ctx, span := telemetry.Start(ctx, name,
+		semconv.GenAIOperationNameExecuteTool, semconv.GenAIToolName(call.Name), semconv.GenAIToolCallID(call.ID))
+	defer func() {
+		span.SetAttributes(telemetry.ToolFailed.Bool(isErr))
+		if detail != "" {
+			telemetry.Fail(span, errToolPanicked)
+		}
+		span.End()
+	}()
 	if !ok {
 		return msgUnknownTool(call.Name, a.names), true, ""
 	}
@@ -343,6 +360,9 @@ func (a *Agent) runTool(ctx context.Context, call ToolCall) (out string, isErr b
 	}
 	return result, false, ""
 }
+
+// errToolPanicked marks a tool call's span; the stack goes to the logs only.
+var errToolPanicked = errors.New("the tool panicked")
 
 type callIDKey struct{}
 

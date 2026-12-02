@@ -24,6 +24,8 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/minio/minio-go/v7"
+
+	"github.com/den-agent/harness/telemetry"
 )
 
 // Store keeps workspaces in an S3 bucket, with local copies in Cache.
@@ -65,14 +67,17 @@ func (s *Store) etag(id string) string { return filepath.Join(s.Cache, id+".etag
 // the same content as the last saved version. If the local copy is that
 // version, it is used; otherwise the workspace is downloaded. A
 // conversation with no saved workspace, or one that expired, gets an empty
-// directory.
-func (s *Store) Open(ctx context.Context, id string) (string, error) {
+// directory. The span says which of the three it was.
+func (s *Store) Open(ctx context.Context, id string) (_ string, err error) {
+	ctx, span := telemetry.Start(ctx, "open workspace")
+	defer func() { telemetry.End(span, err) }()
 	if !validID.MatchString(id) {
 		return "", fmt.Errorf("workspace: bad conversation id %q", id)
 	}
 	dir := s.dir(id)
 	info, err := s.Client.StatObject(ctx, s.Bucket, s.key(id), minio.StatObjectOptions{})
 	if minio.ToErrorResponse(err).Code == minio.NoSuchKey {
+		span.SetAttributes(telemetry.Restore.String("new"))
 		if err = s.drop(id); err != nil {
 			return "", err
 		}
@@ -81,9 +86,12 @@ func (s *Store) Open(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	span.SetAttributes(telemetry.WorkspaceBytes.Int64(info.Size))
 	if s.useLocal(id, info.ETag) {
+		span.SetAttributes(telemetry.Restore.String("local"))
 		return dir, nil
 	}
+	span.SetAttributes(telemetry.Restore.String("download"))
 
 	obj, err := s.Client.GetObject(ctx, s.Bucket, s.key(id), minio.GetObjectOptions{})
 	if err != nil {
@@ -131,9 +139,11 @@ func touch(dir string) error {
 	return os.Chtimes(dir, now, now)
 }
 
-// Save uploads the workspace. Call it only when nothing is running in it
-// anymore.
-func (s *Store) Save(ctx context.Context, id string) error {
+// Save uploads the workspace, in a span of its own. Call it only when
+// nothing is running in it anymore.
+func (s *Store) Save(ctx context.Context, id string) (err error) {
+	ctx, span := telemetry.Start(ctx, "save workspace")
+	defer func() { telemetry.End(span, err) }()
 	if !validID.MatchString(id) {
 		return fmt.Errorf("workspace: bad conversation id %q", id)
 	}
@@ -147,6 +157,7 @@ func (s *Store) Save(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	span.SetAttributes(telemetry.WorkspaceBytes.Int64(info.Size))
 	return os.WriteFile(s.etag(id), []byte(info.ETag), 0o644)
 }
 

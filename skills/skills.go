@@ -30,9 +30,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"go.opentelemetry.io/otel/trace"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/den-agent/harness/api"
+	"github.com/den-agent/harness/telemetry"
 	"github.com/den-agent/harness/workspace"
 )
 
@@ -118,7 +120,10 @@ func (s *Store) CheckLimits() error {
 // client fetches bundles. It follows no redirects, so a URL cannot lead it
 // to an origin that is not allowed. How long a fetch may take is the
 // caller's context.
-var client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var client = &http.Client{
+	Transport:     telemetry.Transport(nil),
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
 
 var (
 	digestForm = regexp.MustCompile(`^sha256:([0-9a-f]{64})$`)
@@ -205,10 +210,12 @@ func (s *Store) Open(r api.Skill) (Skill, error) {
 	return sk, nil
 }
 
-// Fetch gets a skill's bundle from its URL and keeps it, as Put does. The
-// skill must have passed Check. Its errors name the URL without its query,
-// which holds a presigned URL's signature.
-func (s *Store) Fetch(ctx context.Context, r api.Skill) error {
+// Fetch gets a skill's bundle from its URL and keeps it, as Put does, in a
+// span of its own. The skill must have passed Check. Its errors name the
+// URL without its query, which holds a presigned URL's signature.
+func (s *Store) Fetch(ctx context.Context, r api.Skill) (err error) {
+	ctx, span := telemetry.Start(ctx, "fetch skill", telemetry.SkillName.String(r.Name), telemetry.SkillDigest.String(r.Digest))
+	defer func() { telemetry.End(span, err) }()
 	u, err := url.Parse(r.URL)
 	if err != nil {
 		return errors.New("fetch: the url does not parse")
@@ -229,7 +236,7 @@ func (s *Store) Fetch(ctx context.Context, r api.Skill) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("fetch %s: %s", shown, resp.Status)
 	}
-	if err = s.Put(r.Digest, resp.Body); err != nil {
+	if err = s.Put(ctx, r.Digest, resp.Body); err != nil {
 		return fmt.Errorf("fetch %s: %w", shown, err)
 	}
 	return nil
@@ -238,8 +245,8 @@ func (s *Store) Fetch(ctx context.Context, r api.Skill) error {
 // Put reads a bundle (a tar.zst of the skill's directory, as Bundle
 // writes it), checks that its sha256 is digest and that it holds a valid
 // SKILL.md, and keeps it unpacked. Putting a bundle the store has is a
-// no-op.
-func (s *Store) Put(digest string, body io.Reader) error {
+// no-op. The sizes go on ctx's span.
+func (s *Store) Put(ctx context.Context, digest string, body io.Reader) error {
 	m := digestForm.FindStringSubmatch(digest)
 	if m == nil {
 		return fmt.Errorf("digest %q: want sha256:<64 hex digits>", digest)
@@ -247,23 +254,26 @@ func (s *Store) Put(digest string, body io.Reader) error {
 	if isDir(filepath.Join(s.Cache, m[1])) {
 		return nil
 	}
-	_, err := s.keep(m[1], body)
+	_, err := s.keep(ctx, m[1], body)
 	return err
 }
 
-// Add is Put for a bundle whose digest the caller did not give: it
-// returns the digest, for the caller to check.
-func (s *Store) Add(body io.Reader) (digest string, err error) {
-	sum, err := s.keep("", body)
+// Add is Put for a bundle whose digest the caller did not give, in a span
+// of its own: it returns the digest, for the caller to check.
+func (s *Store) Add(ctx context.Context, body io.Reader) (digest string, err error) {
+	ctx, span := telemetry.Start(ctx, "add skill")
+	defer func() { telemetry.End(span, err) }()
+	sum, err := s.keep(ctx, "", body)
 	if err != nil {
 		return "", err
 	}
+	span.SetAttributes(telemetry.SkillDigest.String("sha256:" + sum))
 	return "sha256:" + sum, nil
 }
 
 // keep keeps a bundle and returns its sha256 in hex, which must be want
-// unless want is "".
-func (s *Store) keep(want string, body io.Reader) (string, error) {
+// unless want is "". Its sizes go on ctx's span.
+func (s *Store) keep(ctx context.Context, want string, body io.Reader) (string, error) {
 	limit := s.MaxBundle()
 	if err := os.MkdirAll(s.Cache, 0o755); err != nil {
 		return "", err
@@ -282,6 +292,8 @@ func (s *Store) keep(want string, body io.Reader) (string, error) {
 	if n > limit {
 		return "", fmt.Errorf("%w: over %dMB", ErrTooLarge, limit>>20)
 	}
+	span := trace.SpanFromContext(ctx)
+	span.SetAttributes(telemetry.BundleBytes.Int64(n))
 	sum := hex.EncodeToString(h.Sum(nil))
 	if want != "" && sum != want {
 		return "", fmt.Errorf("the bundle's sha256 is %s, not the digest", sum)
@@ -312,6 +324,7 @@ func (s *Store) keep(want string, body io.Reader) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	span.SetAttributes(telemetry.UnpackedBytes.Int64(size))
 	// Touched before it is in place, so it is never first in line for eviction.
 	if err = touch(root); err != nil {
 		return "", err
@@ -321,13 +334,14 @@ func (s *Store) keep(want string, body io.Reader) (string, error) {
 	if err = os.Rename(root, dir); err != nil && !isDir(dir) {
 		return "", err
 	}
-	return sum, s.fit(sum, size)
+	return sum, s.fit(ctx, sum, size)
 }
 
 // fit removes the bundles used longest ago until the cache is within
 // MaxTotal, sparing the one just kept, sum, of the given size. A bundle
-// never changes, so each one's size is measured once.
-func (s *Store) fit(sum string, size int64) error {
+// never changes, so each one's size is measured once. Each removal is an
+// event on ctx's span, and a log line.
+func (s *Store) fit(ctx context.Context, sum string, size int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.sizes == nil {
@@ -379,7 +393,8 @@ func (s *Store) fit(sum string, size int64) error {
 			continue
 		}
 		total -= c.size
-		cmp.Or(s.Log, slog.Default()).Info("skill evicted", "digest", "sha256:"+c.name, "bytes", c.size, "cache_bytes", total, "max_bytes", limit, "for", "sha256:"+sum)
+		trace.SpanFromContext(ctx).AddEvent("skill evicted", trace.WithAttributes(telemetry.SkillDigest.String("sha256:"+c.name), telemetry.UnpackedBytes.Int64(c.size)))
+		cmp.Or(s.Log, slog.Default()).InfoContext(ctx, "skill evicted", "digest", "sha256:"+c.name, "bytes", c.size, "cache_bytes", total, "max_bytes", limit, "for", "sha256:"+sum)
 	}
 	return errors.Join(errs...)
 }

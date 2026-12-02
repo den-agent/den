@@ -1,0 +1,90 @@
+---
+title: Traces
+description: The spans den makes, how they join the caller's trace, what they hold and what they never hold.
+group: Watching den
+groupOrder: 3
+order: 2
+related: [/operations/logs/, /api/calls/, /api/go-client/]
+---
+
+den traces with OpenTelemetry. A turn is one trace, or part of the
+caller's: a request that carries a `traceparent` header makes den's spans
+children of the caller's span, and each call to the caller's tools carries
+den's span on to the caller, whose handler's span is its child. One trace
+then runs from the user's request through the model calls and the tool
+calls and back into the caller's code.
+
+```mermaid title="One turn, across caller and runtime"
+flowchart TD
+  caller["caller's span<br/>(its request)"] --> req["POST /invocations<br/>den.invocation = turn"]
+  req --> turn["invoke_agent<br/>conversation, turn, stop, tokens"]
+  turn --> fetch["fetch skill"] --> get1["GET bucket"]
+  turn --> open["open workspace<br/>local / download / new"] --> s3a["GET garage"]
+  turn --> sb["start sandbox"]
+  turn --> chat["chat model<br/>tokens, finish reason,<br/>first token event"] --> post["POST gateway"]
+  turn --> bash["execute_tool bash"]
+  turn --> call["call shop listOrders"] --> handler["execute_tool listOrders<br/>(the caller's handler)"]
+  turn --> save["save workspace"] --> s3b["PUT garage"]
+```
+
+A call to the caller's tools is a child of the turn, beside the
+`execute_tool bash` span of the command that made it: its time falls inside
+that command's.
+
+## The spans
+
+| Span | Where | Holds |
+|---|---|---|
+| `POST /invocations` | every invocation | `den.invocation` (turn, control, call_result, skill), `gen_ai.conversation.id`; `den.refusal` and an error status when refused |
+| `invoke_agent` | a turn, from its checks to its result | `gen_ai.conversation.id`, `den.turn.id`, `den.turn.skills`, `den.turn.sources`, `gen_ai.request.model` if the turn names one, `den.turn.stop`, token counts; an error status with the turn's error, or with the workspace that was not saved |
+| `chat <model>` | each model call, to the end of its stream | `gen_ai.request.model`, `server.address`, `gen_ai.usage.*_tokens`, `gen_ai.response.finish_reasons`; a `first token` event |
+| `execute_tool <tool>` | each tool call the model makes | `gen_ai.tool.name`, `gen_ai.tool.call.id`, `den.tool.failed` when the model read an error |
+| `call <source> <tool>` | each call to the caller's tools | `den.tool.source`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, `den.call.pending`; an error status on a timeout, a broken schema, or a tool that returned an error |
+| `fetch skill`, `add skill` | a bundle fetched from its URL, or uploaded | `den.skill.name`, `den.skill.digest`, `den.skill.bundle_bytes`, `den.skill.unpacked_bytes`; a `skill evicted` event for each bundle the cache dropped |
+| `open workspace`, `save workspace` | the workspace restored, and saved | `den.workspace.restore` (`local`, `download` or `new`), `den.workspace.bytes` |
+| `start sandbox` | the sandbox starting | |
+| `<METHOD> <host>` | each HTTP request den sends: the gateway, the bucket, a skill's URL | `http.request.method`, `server.address`, `url.path`, `http.response.status_code` |
+
+The names follow the [GenAI semantic
+conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/), so a
+backend that knows them shows the turn as an agent run.
+
+## What a span never holds
+
+A span holds names, ids, sizes, counts and outcomes. It never holds the
+instructions, a message, the model's text or reasoning, a tool's input or
+output, a key, or a URL's query. That rules out two things that look
+harmless:
+
+- **The error a caller's tool returns** is what the model reads, so it is
+  the tool's output. Its span is marked failed with "the tool returned an
+  error", and the text stays in the stream and the result.
+- **A URL's query** is where a presigned URL keeps its signature. An HTTP
+  span holds the host and the path only.
+
+## Settings
+
+den reads the standard OpenTelemetry variables. Without an endpoint, spans
+still get ids, so log lines still carry `trace_id` and `span_id`, but
+nothing is exported.
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | the collector, over OTLP/HTTP, such as `http://collector:4318` | unset: no export |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | the same, for traces only | |
+| `OTEL_SERVICE_NAME` | the service's name in the backend | `den` |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | how many traces to keep | `parentbased_always_on`: every trace, unless the caller's says not to |
+| `OTEL_RESOURCE_ATTRIBUTES` | more attributes for every span, such as `deployment.environment.name=prod` | |
+
+The runtime's network policy must let it reach the collector.
+
+## Joining the caller's trace
+
+- **Send `traceparent`** on each `POST /invocations`. The [Go
+  client](/api/go-client/) sends the trace context of the context it is
+  given.
+- **Continue from the call event.** A `call` event's `trace_context` holds
+  den's span for the call; start the handler's span from it. The Go client
+  does, in the caller's tracer provider.
+- **Log lines** that den writes during a request carry `trace_id` and
+  `span_id`, so a line in [Logs](/operations/logs/) leads to its trace.

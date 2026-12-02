@@ -1,0 +1,27 @@
+package telemetry
+
+import "go.opentelemetry.io/otel/attribute"
+
+// den's own span attributes. The GenAI, HTTP and server ones come from the
+// OpenTelemetry semantic conventions (package semconv).
+const (
+	Invocation = attribute.Key("den.invocation") // what a POST /invocations carried: turn, control, call_result or skill
+	Refusal    = attribute.Key("den.refusal")    // the code a request was refused with
+
+	TurnID  = attribute.Key("den.turn.id")
+	Stop    = attribute.Key("den.turn.stop")
+	Skills  = attribute.Key("den.turn.skills")  // how many skills the turn names
+	Sources = attribute.Key("den.turn.sources") // how many tool sources the turn sends
+
+	ToolFailed = attribute.Key("den.tool.failed") // the model read the call's result as an error
+	Source     = attribute.Key("den.tool.source") // a caller's tool's source
+	Pending    = attribute.Key("den.call.pending")
+
+	SkillName     = attribute.Key("den.skill.name")
+	SkillDigest   = attribute.Key("den.skill.digest")
+	BundleBytes   = attribute.Key("den.skill.bundle_bytes")
+	UnpackedBytes = attribute.Key("den.skill.unpacked_bytes")
+
+	Restore        = attribute.Key("den.workspace.restore") // local, download or new
+	WorkspaceBytes = attribute.Key("den.workspace.bytes")   // as stored, compressed
+)

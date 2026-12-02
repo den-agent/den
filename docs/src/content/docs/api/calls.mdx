@@ -27,8 +27,13 @@ sequenceDiagram
 ## The call event
 
 ```json
-{"id": "call-3", "source": "shop", "tool": "listOrders", "input": {"status": "open"}}
+{"id": "call-3", "source": "shop", "tool": "listOrders", "input": {"status": "open"},
+ "trace_context": {"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"}}
 ```
+
+`trace_context` is the W3C trace context of den's span for the call: start
+the span of your handler from it, and the call joins the turn's trace (see
+[Traces](/operations/traces/)). It is absent when den traces nothing.
 
 The input has already been checked against the tool's input schema. A
 call that broke it never reaches the caller: the model read the problem

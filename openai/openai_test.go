@@ -12,7 +12,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"go.opentelemetry.io/otel/attribute"
+
 	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/harness/telemetry/telemetrytest"
 )
 
 func sse(chunks ...string) string {
@@ -134,5 +137,51 @@ func TestRetryAndErrors(t *testing.T) {
 	}
 	if _, err := (&Model{BaseURL: srv.URL + "/cut"}).Stream(ctx, req, noop); err == nil || !strings.Contains(err.Error(), "ended before") {
 		t.Fatalf("cut stream: %v", err)
+	}
+}
+
+// A model call is one span with its usage and finish reason, and its
+// request carries the trace to the gateway. The key and the messages stay
+// out of the trace.
+func TestStreamSpan(t *testing.T) {
+	rec := telemetrytest.Record(t)
+	var traceparent string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		traceparent = r.Header.Get("Traceparent")
+		io.WriteString(w, sse(
+			`{"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}]}`,
+			`{"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":80}}}`,
+			`[DONE]`))
+	}))
+	defer srv.Close()
+	m := &Model{BaseURL: srv.URL + "/v1", APIKey: "sk-secret", Model: "m"}
+	if _, err := m.Stream(t.Context(), agent.Request{System: "sys", Messages: []agent.Message{agent.User("my secret question")}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	span := telemetrytest.Find(t, rec, "chat m")
+	want := map[attribute.Key]string{
+		"gen_ai.operation.name": "chat", "gen_ai.request.model": "m", "server.address": "127.0.0.1",
+		"gen_ai.usage.input_tokens": "100", "gen_ai.usage.cache_read.input_tokens": "80", "gen_ai.usage.output_tokens": "20",
+		"gen_ai.response.finish_reasons": `["stop"]`,
+	}
+	for _, a := range span.Attributes() {
+		if v, ok := want[a.Key]; ok && a.Value.String() != v {
+			t.Errorf("%s = %s, want %s", a.Key, a.Value.String(), v)
+		}
+		delete(want, a.Key)
+		if strings.Contains(a.Value.String(), "secret") {
+			t.Errorf("%s holds the key or a message", a.Key)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("missing %v", want)
+	}
+	if len(span.Events()) != 1 || span.Events()[0].Name != "first token" {
+		t.Errorf("events %v", span.Events())
+	}
+	req := telemetrytest.Find(t, rec, "POST "+strings.TrimPrefix(srv.URL, "http://"))
+	telemetrytest.ChildOf(t, req, span.SpanContext())
+	if !strings.Contains(traceparent, req.SpanContext().SpanID().String()) {
+		t.Errorf("traceparent %q, want the request's span", traceparent)
 	}
 }

@@ -11,9 +11,12 @@ import (
 	"strings"
 	"sync"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/sandbox"
 	"github.com/den-agent/harness/skills"
+	"github.com/den-agent/harness/telemetry"
 )
 
 // SkillDir is where the turn's skills are mounted in the sandbox, one
@@ -97,16 +100,18 @@ func (s *Server) openSkills(ctx context.Context, log *slog.Logger, refs []api.Sk
 
 // addSkill takes a skill's bundle: POST /invocations, application/zstd.
 func (s *Server) addSkill(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	trace.SpanFromContext(ctx).SetAttributes(telemetry.Invocation.String("skill"))
 	if s.cfg.Skills == nil {
-		refuse(w, api.CodeBadRequest, "this runtime has no skill store, so it takes no skills")
+		refuse(ctx, w, api.CodeBadRequest, "this runtime has no skill store, so it takes no skills")
 		return
 	}
-	digest, err := s.cfg.Skills.Add(http.MaxBytesReader(w, r.Body, s.cfg.Skills.MaxBundle()+1))
+	digest, err := s.cfg.Skills.Add(ctx, http.MaxBytesReader(w, r.Body, s.cfg.Skills.MaxBundle()+1))
 	switch {
 	case errors.Is(err, skills.ErrTooLarge), errors.As(err, new(*http.MaxBytesError)):
-		refuse(w, api.CodeTooLarge, err.Error())
+		refuse(ctx, w, api.CodeTooLarge, err.Error())
 	case err != nil:
-		refuse(w, api.CodeBadRequest, err.Error())
+		refuse(ctx, w, api.CodeBadRequest, err.Error())
 	default:
 		answer(w, api.Added{Digest: digest})
 	}

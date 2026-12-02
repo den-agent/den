@@ -185,6 +185,10 @@ type Call struct {
 	Source string          `json:"source"`
 	Tool   string          `json:"tool"`
 	Input  json.RawMessage `json:"input"`
+	// TraceContext is the W3C trace context (traceparent, tracestate) of
+	// the runtime's span for the call, so the caller's span for running it
+	// can be that span's child. Empty when the runtime traces nothing.
+	TraceContext map[string]string `json:"trace_context,omitempty"`
 }
 
 // CallResult is a call's result: Invocation.CallResult.

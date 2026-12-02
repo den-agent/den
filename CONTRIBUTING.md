@@ -41,6 +41,30 @@ and [Running and comparing](https://den-agent.github.io/harness/eval/running/)
 the rest. [docs/experiments/README.md](docs/experiments/README.md) has the
 layout and templates.
 
+## Tracing
+
+Every operation that crosses a process or takes noticeable time is a span,
+so one trace follows a turn from the caller's request through the model
+calls and tool calls and back into the caller's handlers:
+
+- **A new operation gets a span** through `telemetry.Start` and
+  `telemetry.End`: a request, a model call, a tool call, a transfer, a
+  process that starts. Name it as the GenAI semantic conventions do where
+  they have a name (`invoke_agent`, `chat`, `execute_tool`), and as a short
+  verb and object otherwise (`open workspace`). Its attributes come from
+  `semconv`, or from `telemetry/attributes.go` for den's own.
+- **Outgoing HTTP goes through `telemetry.Transport`**, and a new endpoint
+  through `telemetry.Handler`, so the trace context crosses every hop.
+- **A context is passed on, never replaced.** Work that must outlive a
+  cancelled request takes `context.WithoutCancel(ctx)`, not
+  `context.Background()`, so it stays in the trace.
+- **Logs go through the `*Context` methods** of `slog.Logger`, so a line
+  carries its `trace_id`.
+- **No content in a span**: no message, prompt, tool input or output (the
+  error a caller's tool returns counts as output), key, or URL query.
+  `server/trace_test.go` checks the turn's tree and this rule; a new span
+  in a turn belongs in it.
+
 ## Docs
 
 The docs site is `docs/` (Astro). A pull request that changes a flow, a

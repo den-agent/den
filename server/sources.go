@@ -16,9 +16,13 @@ import (
 	"strings"
 	"time"
 
+	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/source"
+	"github.com/den-agent/harness/telemetry"
 )
 
 // DefaultToolCommand is the path of agent-tool (cmd/agent-tool) inside the
@@ -125,10 +129,11 @@ func compileTool(t source.Tool) (tool, error) {
 // the caller (a "call" event, answered by a CallResult), and checks the
 // result against the output schema. An error is returned as text/plain,
 // which agent-tool prints for the model. A pending result has the header
-// Agent-Pending: true.
+// Agent-Pending: true. Each call is a span, a child of the turn's.
 type broker struct {
 	sources []*opened
 	turn    *running
+	span    trace.Span // the turn's
 	send    func(event string, v any)
 	timeout time.Duration
 	log     *slog.Logger
@@ -176,8 +181,14 @@ func (b *broker) serve(path string) (func(), error) {
 			http.Error(w, msgNoTool(o.name, name), http.StatusNotFound)
 			return
 		}
+		// The request's context ends with the command; the span belongs
+		// to the turn.
+		ctx, span := telemetry.Start(trace.ContextWithSpan(r.Context(), b.span), "call "+o.name+" "+name,
+			telemetry.Source.String(o.name), semconv.GenAIToolName(name))
+		defer span.End()
 		input, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
 		if err != nil {
+			telemetry.Fail(span, err)
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -186,30 +197,38 @@ func (b *broker) serve(path string) (func(), error) {
 			in = "{}"
 		}
 		if problem := t.input.CheckInput(name, in); problem != "" {
+			telemetry.Fail(span, errors.New("the input breaks the tool's schema"))
 			http.Error(w, problem, http.StatusBadRequest)
 			return
 		}
 		start := time.Now()
-		res, err := b.call(r.Context(), o.name, name, json.RawMessage(in))
+		res, err := b.call(ctx, o.name, name, json.RawMessage(in))
 		took := time.Since(start).Round(time.Millisecond).String()
-		if err == nil && res.Error != "" {
+		switch {
+		case err != nil: // a timeout, or the turn ended: den's own words
+			telemetry.Fail(span, err)
+		case res.Error != "": // the caller's words are the tool's output, which stays out of the trace
+			telemetry.Fail(span, errToolFailed)
 			err = errors.New(res.Error)
+		default:
 		}
 		if err != nil {
 			msg := agent.Redact(err.Error())
-			b.log.InfoContext(r.Context(), "tool", "source", o.name, "tool", name, "error", msg, "took", took)
+			b.log.InfoContext(ctx, "tool", "source", o.name, "tool", name, "error", msg, "took", took)
 			http.Error(w, msg, http.StatusBadGateway)
 			return
 		}
 		// A pending result, or an empty one, has no body to check.
 		if sch := t.output; sch != nil && !res.Pending && strings.TrimSpace(string(res.Output)) != "" {
 			if problem := sch.CheckValue(string(res.Output)); problem != "" {
-				b.log.WarnContext(r.Context(), "tool", "source", o.name, "tool", name, "output_schema", problem, "took", took)
+				telemetry.Fail(span, errors.New("the result breaks the tool's output schema"))
+				b.log.WarnContext(ctx, "tool", "source", o.name, "tool", name, "output_schema", problem, "took", took)
 				http.Error(w, msgBadOutput(o.name, name, problem), http.StatusBadGateway)
 				return
 			}
 		}
-		b.log.InfoContext(r.Context(), "tool", "source", o.name, "tool", name, "pending", res.Pending, "took", took)
+		span.SetAttributes(telemetry.Pending.Bool(res.Pending))
+		b.log.InfoContext(ctx, "tool", "source", o.name, "tool", name, "pending", res.Pending, "took", took)
 		w.Header().Set("Content-Type", "application/json")
 		if res.Pending {
 			w.Header().Set("Agent-Pending", "true")
@@ -225,8 +244,12 @@ func (b *broker) serve(path string) (func(), error) {
 	return func() { _ = srv.Close() }, nil
 }
 
-// call sends a call to the caller and waits for its result. ctx ends when
-// the command that made the call is killed or the turn ends.
+// errToolFailed marks the span of a call whose tool returned an error.
+var errToolFailed = errors.New("the tool returned an error")
+
+// call sends a call to the caller, with ctx's trace context, and waits for
+// its result. ctx ends when the command that made the call is killed or the
+// turn ends.
 func (b *broker) call(ctx context.Context, src, tool string, input json.RawMessage) (api.CallResult, error) {
 	t := b.turn
 	t.mu.Lock()
@@ -240,7 +263,8 @@ func (b *broker) call(ctx context.Context, src, tool string, input json.RawMessa
 		delete(t.calls, id)
 		t.mu.Unlock()
 	}()
-	b.send(api.EventCall, api.Call{ID: id, Source: src, Tool: tool, Input: input})
+	trace.SpanFromContext(ctx).SetAttributes(semconv.GenAIToolCallID(id))
+	b.send(api.EventCall, api.Call{ID: id, Source: src, Tool: tool, Input: input, TraceContext: telemetry.Inject(ctx)})
 	timer := time.NewTimer(b.timeout)
 	defer timer.Stop()
 	select {
@@ -255,26 +279,26 @@ func (b *broker) call(ctx context.Context, src, tool string, input json.RawMessa
 
 // callResult takes a call's result from the caller. It is refused if no
 // such call is waiting: the turn ended, or the call timed out.
-func (s *Server) callResult(w http.ResponseWriter, req api.CallResult) {
+func (s *Server) callResult(ctx context.Context, w http.ResponseWriter, req api.CallResult) {
 	s.mu.Lock()
 	t := s.busy[req.ConversationID]
 	s.mu.Unlock()
 	if t == nil || t.turnID != req.TurnID {
-		refuse(w, api.CodeNoTurn, "no such turn is running")
+		refuse(ctx, w, api.CodeNoTurn, "no such turn is running")
 		return
 	}
 	t.mu.Lock()
 	wait := t.calls[req.CallID]
 	t.mu.Unlock()
 	if wait == nil {
-		refuse(w, api.CodeNoCall, "no such call is waiting")
+		refuse(ctx, w, api.CodeNoCall, "no such call is waiting")
 		return
 	}
 	select {
 	case wait <- req:
 		answer(w, struct{}{})
 	default:
-		refuse(w, api.CodeNoCall, "the call already has a result")
+		refuse(ctx, w, api.CodeNoCall, "the call already has a result")
 	}
 }
 

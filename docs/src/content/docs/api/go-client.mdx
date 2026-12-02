@@ -160,6 +160,17 @@ c.Steer(ctx, conv.ID, turn.ID, "Only today's orders", "now: 2026-11-27 10:05")
 `client.ErrNoTurn` means the turn is not running or is already ending. See
 [Controls](/api/controls/).
 
+## Traces
+
+The client sends the trace context of the `ctx` it is given with every
+request, so den's spans join the caller's trace. Each handler runs in an
+`execute_tool <tool>` span, the child of den's span for the call, in the
+caller's global tracer provider; a handler that starts spans of its own
+from its `ctx` nests them there. A handler's error marks the span failed
+without its text, which is the tool's output (see
+[Traces](/operations/traces/)). With no tracer provider set up, all of
+this is a no-op.
+
 ## Errors
 
 | Error | Meaning |

@@ -122,6 +122,11 @@ queries removed first: a presigned URL's signature or a connection
 string's password never lands in the history. The same redaction applies
 to what the broker logs.
 
+A trace holds less still: names, ids, sizes, counts and outcomes, never a
+message, a tool's input or output, a key or a URL's query. The error a
+caller's tool returns is the tool's output, so its span says only that the
+tool failed (see [Traces](/operations/traces/#what-a-span-never-holds)).
+
 ## Not built yet
 
 The [status page](/start/status/) lists what is missing, such as secrets a

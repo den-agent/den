@@ -891,7 +891,7 @@ func TestSkillCatalogBudget(t *testing.T) {
 func TestSkillsOverBudget(t *testing.T) {
 	report, bundle := skillBundle(t, "report", "---\nname: report\ndescription: Monthly reports, for whenever someone asks for one.\n---\n", map[string]string{})
 	store := &skills.Store{Cache: t.TempDir()}
-	if err := store.Put(report.Digest, bytes.NewReader(bundle)); err != nil {
+	if err := store.Put(t.Context(), report.Digest, bytes.NewReader(bundle)); err != nil {
 		t.Fatal(err)
 	}
 	srv, err := New(Config{Model: &script{}, Store: &dirs{root: t.TempDir()}, Skills: store, MaxCatalogBytes: 20})
