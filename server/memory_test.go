@@ -80,3 +80,18 @@ func TestMemoryChecked(t *testing.T) {
 		})
 	}
 }
+
+// The memory tool's output schema refuses an id the next message's notes
+// could not have, so the caller finds out on its first call.
+func TestMemoryToolOutput(t *testing.T) {
+	tl, err := compileTool(memoryTool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := tl.output.CheckValue(`{"added":["m7"]}`); p != "" {
+		t.Fatalf("a short id: %s", p)
+	}
+	if p := tl.output.CheckValue(`{"added":["0b5c8f9e-2d4a-4c1e-9f3b-7a6d5e4c3b2a"]}`); p == "" {
+		t.Fatal("a UUID passed")
+	}
+}

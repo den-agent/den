@@ -71,6 +71,18 @@ func withMemory(notes []Note, content string) string {
 // NoteLine is a note as the model reads it in a <memory> block.
 func NoteLine(n Note) string { return "- [" + n.ID + "] " + n.Text }
 
+// MemoryBytes is the size notes take against the runtime's memory budget
+// (MEMORY_MAX_BYTES, 4KB by default): each note's line and its newline.
+// A caller that keeps notes checks it when it saves one, so the next
+// conversation's first message is not refused for too many.
+func MemoryBytes(notes []Note) int {
+	n := 0
+	for _, note := range notes {
+		n += len(NoteLine(note)) + 1
+	}
+	return n
+}
+
 func withContext(context, content string) string {
 	return "<context>\n" + strings.TrimSpace(context) + "\n</context>\n\n" + content
 }

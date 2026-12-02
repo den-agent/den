@@ -38,7 +38,6 @@ func newestMemory(history []agent.Message) []agent.Note {
 // stored then still runs. The size counts each note as the model reads
 // it, a line with its id.
 func memoryProblem(notes []agent.Note, budget int) string {
-	size := 0
 	seen := map[string]bool{}
 	for i, n := range notes {
 		switch {
@@ -54,9 +53,8 @@ func memoryProblem(notes []agent.Note, budget int) string {
 			return fmt.Sprintf("memory note %q has %d characters, over %d", n.ID, utf8.RuneCountInString(n.Text), maxNote)
 		}
 		seen[n.ID] = true
-		size += len(agent.NoteLine(n)) + 1
 	}
-	if size > budget {
+	if size := agent.MemoryBytes(notes); size > budget {
 		return fmt.Sprintf("the memory notes take %.1fKB, over this runtime's %.1fKB: send fewer or shorter notes", float64(size)/1024, float64(budget)/1024)
 	}
 	return ""
@@ -74,7 +72,9 @@ var memoryTool = source.Tool{
 		`"delete":{"type":"array","description":"Ids of the notes to delete","items":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,16}$"}},` +
 		`"add":{"type":"array","description":"New notes, one line each","items":{"type":"string","maxLength":` + strconv.Itoa(maxNote) + `,"pattern":"^[^\\r\\n]*\\S[^\\r\\n]*$"}}` +
 		`},"additionalProperties":false}`),
-	OutputSchema: json.RawMessage(`{"type":"object","properties":{"added":{"type":"array","items":{"type":"string"}}},"required":["added"]}`),
+	// The output's ids are checked as the next message's will be, so a
+	// caller that gives longer ones finds out on its first call.
+	OutputSchema: json.RawMessage(`{"type":"object","properties":{"added":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,16}$"}}},"required":["added"]}`),
 }
 
 // withMemoryTool adds den's memory source to a turn's sources, for a turn

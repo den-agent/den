@@ -49,6 +49,9 @@ func NewMemory(update func(ctx context.Context, u api.MemoryUpdate) (api.MemoryU
 		if err != nil {
 			return Result{}, err
 		}
+		if len(out.Added) != len(u.Add) {
+			return Result{}, fmt.Errorf("memory update: the caller gave %d ids for %d added notes", len(out.Added), len(u.Add))
+		}
 		if out.Added == nil {
 			out.Added = []string{}
 		}

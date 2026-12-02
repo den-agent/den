@@ -88,11 +88,24 @@ mem := client.NewMemory(func(ctx context.Context, u api.MemoryUpdate) (api.Memor
 	if !ok {
 		return api.MemoryUpdated{}, client.Declined(reason)
 	}
-	ids, err := notes.Apply(ctx, userOf(client.CallOf(ctx).TurnID), u.Delete, u.Add) // one transaction
+	ids, err := notes.Apply(ctx, userOf(client.CallOf(ctx).TurnID), u, func(after []agent.Note) error {
+		if agent.MemoryBytes(after) > memoryBudget { // the runtime's MEMORY_MAX_BYTES
+			return errors.New("memory is full: delete notes before adding more")
+		}
+		return nil
+	}) // one transaction, rolled back on an error
 	return api.MemoryUpdated{Added: ids}, err
 })
 stream, err := c.Start(ctx, req, tools, mem)
 ```
+
+Check the notes' size when they are saved, with `agent.MemoryBytes`, the
+count the runtime checks the first message's notes against: a store that
+outgrows the budget gets the next conversation refused. The error is what
+the model reads, so it can delete notes and try again. The client fails a
+call whose handler gives another number of ids than notes added, and den
+one whose ids are longer than 16 characters, so a caller finds out on its
+first call rather than on the next conversation.
 
 Send the notes on the first user message of a conversation,
 `agent.Message.Memory`. A later message needs no block: the model reads

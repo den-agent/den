@@ -263,3 +263,20 @@ func TestMemory(t *testing.T) {
 		t.Fatalf("update %+v, result %+v", update, got["c/call-1"])
 	}
 }
+
+// A memory handler that gives fewer ids than notes added fails the call.
+func TestMemoryIDsCounted(t *testing.T) {
+	hs, got, _ := runtime(t, api.Call{ID: "call-1", Source: api.MemorySource, Tool: api.MemoryTool, Input: json.RawMessage(`{"add":["a","b"]}`)})
+	mem := NewMemory(func(context.Context, api.MemoryUpdate) (api.MemoryUpdated, error) {
+		return api.MemoryUpdated{Added: []string{"m7"}}, nil
+	})
+	stream, err := (&Client{URL: hs.URL + "/invocations"}).Start(t.Context(), api.TurnRequest{ConversationID: "c", TurnID: "t"}, mem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range stream.Events() {
+	}
+	if e := got["c/call-1"].Error; !strings.Contains(e, "1 ids for 2 added notes") {
+		t.Fatalf("error %q", e)
+	}
+}

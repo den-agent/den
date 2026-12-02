@@ -170,7 +170,13 @@ memory update '{"delete": ["m1"], "add": ["Wants amounts newest first, as a list
   enough for the model to copy right. The result gives the ids of the
   added notes, so a note added in the middle of a conversation can be
   changed later in it. den checks only the input's shape; whether an id
-  exists is the caller's to say, in the tool's error.
+  exists is the caller's to say, in the tool's error. The ids a caller
+  gives back are checked as the next message's will be, so a caller that
+  gives longer ones finds out on its first call.
+- **The caller keeps the notes within the budget** when it saves them,
+  counting as den does (`agent.MemoryBytes`); otherwise the next
+  conversation's first message is refused. Its error, such as memory
+  being full, is what the model reads.
 - **The block is built once**, on the conversation's first message. What
   the model changes later in it is in its calls and their results, which
   stay in the history, so a later message needs no block; the section
