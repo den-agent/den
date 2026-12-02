@@ -15,7 +15,7 @@ func msgExit(code int) string { return fmt.Sprintf("[exit code %d]", code) }
 // wait or poll.
 func msgMoved(after time.Duration, job int, file string) string {
 	return fmt.Sprintf("[still running after %s, so it went on in the background as job %d. Its output goes on to %s. "+
-		"You are told when it ends, even after you answer, so do not wait or poll for it. To stop it: %s]", after, job, file, stopJob(job))
+		"You are told when it ends, even after you answer, so do not wait for it or check whether it is still running. To stop it: %s]", after, job, file, stopJob(job))
 }
 
 // msgStarted is the result of a command started in the background.

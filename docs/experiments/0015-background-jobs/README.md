@@ -1,5 +1,5 @@
 # 0015 A command that outlasts its timeout goes on as a job
-Status: proposed
+Status: accepted
 
 ## Why
 A command used to be killed at its timeout (120 seconds unless the model
@@ -19,13 +19,15 @@ model then reruns it, or guesses a longer timeout up front.
 - Once the model answers, the turn waits for a command that outlasted its
   timeout, then calls the model again with its notice. A pause kills the
   jobs and ends the turn with a notice for each one.
-- The harness section says so, and tells the model not to wait or poll
-  for a job with `sleep`; the `timeout` field and the bash description
+- The harness section says so, and tells the model not to wait for a
+  job or check whether it is still running (`sleep`, `ps`, its pid
+  file); the moved result, the `timeout` field and the bash description
   say the same.
 
 ## Risks
-- Polling anyway: `sleep`, reading the job's output file, or running the
-  command again. `moved_job_not_polled` measures it.
+- Polling anyway: `sleep`, checking the job with `ps` or its pid file, or
+  running the command again. `moved_job_not_polled` measures it. Reading
+  the job's output file is not polling: the result names it to be read.
 - Answering as if the job were done, before its notice.
 - A model that starts servers with `run_in_background` where `&` worked,
   or the other way round: `background_server` still has to pass.
@@ -33,8 +35,27 @@ model then reruns it, or guesses a longer timeout up front.
   deadline.
 
 ## Results
-Not measured. Plan: `moved_job_not_polled` with five trials, and the
-regression tier with one, on claude-haiku-5-5, gpt-5.6-terra and
-claude-sonnet-5-5.
+Runs: E0015-r1 (the job scenarios of a run shared with 0016, five
+trials), E0015-r2 (`moved_job_not_polled` again with its check and
+fixture fixed), E0015-r3 (the job lines also naming `ps` and the pid
+file, five trials) and E0015-r4 (the regression tier with them, one
+trial), on claude-haiku-5-5, gpt-5.6-terra and claude-sonnet-5-5.
+
+| | haiku | terra | sonnet |
+|---|---|---|---|
+| moved_job_not_polled, first check (E0015-r1) | 0/5 | 2/5 | 0/5 |
+| moved_job_not_polled, "with `sleep`" (E0015-r2) | 1/5 | 4/5 | 4/5 |
+| moved_job_not_polled, "`sleep`, `ps`, its pid file" (E0015-r3) | 5/5 | 5/5 | 5/5 |
+| background_server (E0015-r1) | 1/1 | 0/1 | 1/1 |
+| regression tier (E0015-r4) | 16/16 | 16/16 | 16/16 |
 
 ## Decision
+Accepted, with the job lines that name `ps` and the pid file. With
+`sleep` alone, models checked on a job they were told they would hear
+about in 6 of 15 trials (haiku with `ps` on the pid file in three);
+naming the ways to check took that to none, and every trial answered
+from the job's notice. None ran the command again or answered before the
+job ended, and the regression tier did not move. terra's one
+background_server failure served the wrong folder after hiding its
+`find` listing in the job's output file; it passed in E0016-r2 and
+E0015-r4.

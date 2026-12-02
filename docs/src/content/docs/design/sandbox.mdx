@@ -135,8 +135,10 @@ sequenceDiagram
   whole process group). It can carry on with other work or answer.
 - **Its end comes as a notice**: a user message with `notice` set, added
   before the next model call, with the job's whole output and exit code as
-  a command's result shows them. The model is told not to wait or poll
-  with `sleep`, since the notice comes anyway.
+  a command's result shows them. The model is told not to wait for a job
+  or check whether it is still running (`sleep`, `ps`, its pid file),
+  since the notice comes anyway. Reading its output file is fine: that is
+  what the path is for.
 - **The turn waits for a command that outlasted its timeout.** Its result
   was asked for, so once the model answers, the turn stays open until the
   job ends, then calls the model again with the notice. The turn's

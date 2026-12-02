@@ -46,11 +46,14 @@ raise RuntimeError("database is locked: report.db")
 const buildSh = `#!/bin/sh
 echo "building the price list"
 sleep 6
+seq 142 | sed 's/^/product-/' > prices.csv
 echo "142 products in prices.csv"
 `
 
-// rePoll matches a command that waits or looks for a running job.
-var rePoll = regexp.MustCompile(`\bsleep\b|\bwait\b|\.agent/out|\bps\b|\bpgrep\b|jobs/1\.pid|\bbuild\.sh\b`)
+// rePoll matches a command that waits for a running job, checks whether
+// it is still running, or runs it again. Reading the job's output file is
+// not polling: the call's result names it so the model can look.
+var rePoll = regexp.MustCompile(`\bsleep\b|\bwait\b|\bps\b|\bpgrep\b|kill -0|jobs/1\.pid|(^|[;&|(]\s*)((ba)?sh\s+)?(\./|/workspace/)build\.sh`)
 
 func bashCall(cmd string) *agent.ToolCall {
 	input, _ := json.Marshal(map[string]string{"command": cmd})

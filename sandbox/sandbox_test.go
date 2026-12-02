@@ -172,7 +172,7 @@ func TestJobs(t *testing.T) {
 	start := time.Now()
 	out, _ := call(t, tools["bash"], map[string]any{"command": "cd /tmp; echo before; sleep 2; echo after; exit 3", "timeout": 1})
 	if !strings.HasPrefix(out, "before\n[still running after 1s, so it went on in the background as job 1. Its output goes on to /workspace/.agent/out/output.txt. "+
-		"You are told when it ends, even after you answer, so do not wait or poll for it. To stop it: kill -- -$(cat /run/agent/jobs/1.pid)]") || time.Since(start) > 5*time.Second {
+		"You are told when it ends, even after you answer, so do not wait for it or check whether it is still running. To stop it: kill -- -$(cat /run/agent/jobs/1.pid)]") || time.Since(start) > 5*time.Second {
 		t.Fatalf("moved: %q after %s", out, time.Since(start))
 	}
 	if !s.Waiting() {
