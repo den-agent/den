@@ -94,7 +94,11 @@ mem := client.NewMemory(func(ctx context.Context, u api.MemoryUpdate) (api.Memor
 stream, err := c.Start(ctx, req, tools, mem)
 ```
 
-Send the notes back on the next user message, `agent.Message.Memory`.
+Send the notes on the first user message of a conversation,
+`agent.Message.Memory`. A later message needs no block: the model reads
+what changed in the calls' results. Send a new one only when the notes
+changed elsewhere, such as in another conversation, before the user came
+back to this one.
 
 ## Only the tools a turn may use
 

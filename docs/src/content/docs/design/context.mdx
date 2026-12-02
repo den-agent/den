@@ -171,8 +171,14 @@ memory update '{"delete": ["m1"], "add": ["Wants amounts newest first, as a list
   added notes, so a note added in the middle of a conversation can be
   changed later in it. den checks only the input's shape; whether an id
   exists is the caller's to say, in the tool's error.
-- **The block stays as it was** until the next user message, which
-  carries the new set.
+- **The block is built once**, on the conversation's first message. What
+  the model changes later in it is in its calls and their results, which
+  stay in the history, so a later message needs no block; the section
+  says the block is not updated, and models went by their own change over
+  the block (E0019-r1). A caller sends a new block only for notes changed
+  elsewhere, such as in another conversation.
+- **A note has at most 200 characters**, checked on the message and in
+  the tool's input, so a long one is refused when it is written.
 - **What to keep** is in the section: what the user asks to remember or
   forget, and how they want things done from now on; not what only this
   conversation needs, nor a record's state, which a tool reads fresh.

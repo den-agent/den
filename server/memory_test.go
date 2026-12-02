@@ -11,6 +11,18 @@ import (
 	"github.com/den-agent/harness/api"
 )
 
+// A note may have 200 characters, counted as characters, not bytes.
+func TestNoteLength(t *testing.T) {
+	ok := []agent.Note{{ID: "m1", Text: strings.Repeat("ê", 200)}}
+	if p := memoryProblem(ok, 64<<10); p != "" {
+		t.Fatalf("200 characters: %s", p)
+	}
+	long := []agent.Note{{ID: "m1", Text: strings.Repeat("ê", 201)}}
+	if p := memoryProblem(long, 64<<10); !strings.Contains(p, "201 characters") {
+		t.Fatalf("201 characters: %q", p)
+	}
+}
+
 // A turn with den's memory tool may not have a source of its own named
 // memory.
 func TestMemoryToolName(t *testing.T) {

@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/api"
@@ -15,6 +17,9 @@ import (
 // noteID is what a memory note's id may be: short, so the model copies it
 // right, and plain, so it reads the same in a note's line and in a call.
 var noteID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,16}$`)
+
+// maxNote is the most characters a note may have (experiment 0019).
+const maxNote = 200
 
 // newestMemory returns the notes of the history's newest user message,
 // the set the model goes by (experiment 0017).
@@ -45,6 +50,8 @@ func memoryProblem(notes []agent.Note, budget int) string {
 			return fmt.Sprintf("memory note %q is empty", n.ID)
 		case strings.ContainsAny(n.Text, "\r\n"):
 			return fmt.Sprintf("memory note %q has a line break: a note is one line", n.ID)
+		case utf8.RuneCountInString(n.Text) > maxNote:
+			return fmt.Sprintf("memory note %q has %d characters, over %d", n.ID, utf8.RuneCountInString(n.Text), maxNote)
 		}
 		seen[n.ID] = true
 		size += len(agent.NoteLine(n)) + 1
@@ -65,7 +72,7 @@ var memoryTool = source.Tool{
 		"The result gives the ids of the added notes, in the order of add.",
 	InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 		`"delete":{"type":"array","description":"Ids of the notes to delete","items":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,16}$"}},` +
-		`"add":{"type":"array","description":"New notes, one line each","items":{"type":"string","pattern":"^[^\\r\\n]*\\S[^\\r\\n]*$"}}` +
+		`"add":{"type":"array","description":"New notes, one line each","items":{"type":"string","maxLength":` + strconv.Itoa(maxNote) + `,"pattern":"^[^\\r\\n]*\\S[^\\r\\n]*$"}}` +
 		`},"additionalProperties":false}`),
 	OutputSchema: json.RawMessage(`{"type":"object","properties":{"added":{"type":"array","items":{"type":"string"}}},"required":["added"]}`),
 }
@@ -89,5 +96,5 @@ func memorySection(sources []*opened) string {
 	if !slices.ContainsFunc(sources, func(o *opened) bool { return o.name == api.MemorySource }) {
 		return ""
 	}
-	return render("memory.tmpl", map[string]any{"Cmd": api.MemorySource + " " + api.MemoryTool})
+	return render("memory.tmpl", map[string]any{"Cmd": api.MemorySource + " " + api.MemoryTool, "MaxNote": maxNote})
 }

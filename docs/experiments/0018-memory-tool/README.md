@@ -41,7 +41,7 @@ one den's eval does not measure.
        ── caller's handler: shows the user what goes and what comes
              ├─ yes ─► one transaction ─► {"added": ["m7"]}
              └─ no  ─► declined
- next user message ── memory: [m3, m7] ── a new <memory> block
+ later messages ── no new block (0019): the model reads the change in the call
 ```
 
 ## Risks

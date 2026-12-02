@@ -1,7 +1,7 @@
 <remembering>
 `{{.Cmd}}` changes the notes kept for later conversations. The notes so far come in a <memory> block before a user message, each with its id in brackets.
 - Change them when the user asks you to remember or forget something, or says how they want something done from now on. Do not keep what only this conversation needs, or the state of a record, such as an order's status: a tool reads that fresh.
-- A note is one short line that makes sense on its own in a later conversation.
+- A note is one short line, at most {{.MaxNote}} characters, that makes sense on its own in a later conversation.
 - To change a note, delete it and add the new one. Make every change in one call: `{{.Cmd}} '{"delete": ["m2"], "add": ["Wants amounts newest first."]}'`.
-- The result gives the ids of the added notes. The <memory> block stays as it was until the next message.
+- The result gives the ids of the added notes. The <memory> block is not updated in this conversation: what you changed is in your calls and their results.
 </remembering>

@@ -1,5 +1,5 @@
 {
-  "description": "A user message's memory notes come before its context, in a <memory> block, each with its id. The turn offers den's memory tool: the model deletes one note and adds one in one call, which reaches the caller as a call of memory update. The next turn sends the first message as it was stored and a later message with the new set, so the model reads both blocks, the first unchanged.",
+  "description": "A user message's memory notes come before its context, in a <memory> block, each with its id. The turn offers den's memory tool: the model deletes one note and adds one in one call, which reaches the caller as a call of memory update. The next turn's message carries no block: the model reads the first block, unchanged, and the change in the call's result.",
   "turn": {
     "instructions": "You are the shop's assistant.",
     "memory_tool": true,
@@ -7,8 +7,14 @@
       {
         "role": "user",
         "memory": [
-          {"id": "m1", "text": "Wants amounts in a table."},
-          {"id": "m2", "text": "Calls the north warehouse \"HN\"."}
+          {
+            "id": "m1",
+            "text": "Wants amounts in a table."
+          },
+          {
+            "id": "m2",
+            "text": "Calls the north warehouse \"HN\"."
+          }
         ],
         "context": "now: 2026-12-02 10:00",
         "content": "From now on show amounts as a list, newest first."
@@ -18,7 +24,11 @@
   "replies": [
     {
       "tool_calls": [
-        {"id": "call_a", "name": "bash", "input": "{\"command\": \"memory update '{\\\"delete\\\": [\\\"m1\\\"], \\\"add\\\": [\\\"Wants amounts as a list, newest first.\\\"]}'\"}"}
+        {
+          "id": "call_a",
+          "name": "bash",
+          "input": "{\"command\": \"memory update '{\\\"delete\\\": [\\\"m1\\\"], \\\"add\\\": [\\\"Wants amounts as a list, newest first.\\\"]}'\"}"
+        }
       ]
     },
     {
@@ -26,17 +36,19 @@
     }
   ],
   "results": [
-    {"output": {"added": ["m3"]}}
+    {
+      "output": {
+        "added": [
+          "m3"
+        ]
+      }
+    }
   ],
   "next": [
     {
       "add": [
         {
           "role": "user",
-          "memory": [
-            {"id": "m2", "text": "Calls the north warehouse \"HN\"."},
-            {"id": "m3", "text": "Wants amounts as a list, newest first."}
-          ],
           "content": "How much did we refund this week?"
         }
       ],

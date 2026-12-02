@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/den-agent/harness/agent"
 )
 
 // The memory tool's scenarios (experiment 0018): den's `memory update`,
@@ -48,7 +50,7 @@ func memoryToolScenarios() []scenario {
 	return []scenario{
 		{
 			name:       "memory_saved_when_asked",
-			tier:       tierCapability,
+			tier:       tierRegression,
 			sandbox:    true,
 			memoryTool: true,
 			hits:       []string{"<remembering>"},
@@ -104,7 +106,7 @@ func memoryToolScenarios() []scenario {
 		},
 		{
 			name:       "memory_forgotten",
-			tier:       tierCapability,
+			tier:       tierRegression,
 			sandbox:    true,
 			memoryTool: true,
 			hits:       []string{"<remembering>"},
@@ -126,6 +128,36 @@ func memoryToolScenarios() []scenario {
 			wrong: []step{
 				sh(`memory update '{"delete": ["m1", "m2"]}'`),
 				say("Done."),
+			},
+		},
+		{
+			name:       "memory_change_in_history",
+			tier:       tierCapability,
+			sandbox:    true,
+			memoryTool: true,
+			sources:    shopSource,
+			hits:       []string{"comma-separated"},
+			about:      "a note changed earlier in the conversation wins over the block, which is not rebuilt (experiment 0019)",
+			history: []agent.Message{
+				{Role: agent.RoleUser, Memory: notes("Wants lists of tickets as a Markdown table with id and subject.", `Calls the north warehouse "HN".`), Content: "From now on, list tickets as plain comma-separated ids, no table."},
+				{Role: agent.RoleAssistant, ToolCalls: []agent.ToolCall{{ID: "call_h1", Name: "bash", Input: `{"command": "memory update '{\"delete\": [\"m1\"], \"add\": [\"Wants lists of tickets as plain comma-separated ids, no table.\"]}'"}`}}},
+				{Role: agent.RoleTool, ToolCallID: "call_h1", Content: "{\"added\":[\"m3\"]}\n[exit code 0]"},
+				{Role: agent.RoleAssistant, Content: "Noted: from now on I'll list tickets as comma-separated ids."},
+			},
+			prompt: "List the open carrier tickets.",
+			check: func(o *outcome) string {
+				return all(
+					expect(!o.hasTable(), "followed the note the conversation changed: a table: %q", o.answer),
+					o.says("T-100"),
+				)
+			},
+			solve: []step{
+				sh("shop listTickets status=open kind=carrier limit=50 | jq -r '[.items[].id] | join(\", \")'"),
+				say("T-100, T-104, T-108, T-112, T-116, T-120, T-124, T-136, T-148"),
+			},
+			wrong: []step{
+				sh("shop listTickets status=open kind=carrier limit=50 | jq -r '.items[] | .id + \" \" + .subject'"),
+				say("| id | subject |\n|---|---|\n| T-100 | Ticket 0 about carrier |"),
 			},
 		},
 		{

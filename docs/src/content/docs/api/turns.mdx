@@ -65,7 +65,7 @@ curl -N http://localhost:8080/invocations \
 | `role` | all | `user`, `assistant` or `tool` |
 | `content` | all | the text |
 | `context` | user | facts about this message (time, user, record), rendered in a `<context>` block before it |
-| `memory` | user | notes kept from earlier conversations, `[{id, text}]`: an id of at most 16 letters, digits, `_` or `-`, and one line, rendered in a `<memory>` block before the context. The whole set as of this message: a later message's set replaces it. The newest user message's notes must fit `MEMORY_MAX_BYTES`. See [Memory](/design/context/#memory) |
+| `memory` | user | notes kept from earlier conversations, `[{id, text}]`: an id of at most 16 letters, digits, `_` or `-`, and one line of at most 200 characters, rendered in a `<memory>` block before the context. The whole set as of this message: a later message's set replaces it. The newest user message's notes must fit `MEMORY_MAX_BYTES`. See [Memory](/design/context/#memory) |
 | `notice` | user | den wrote this message, not the user: the end of a [background job](/design/sandbox/#jobs). Show it apart from what the user typed, or not at all |
 | `reasoning` | assistant | the model's thinking, as the turn returned it |
 | `tool_calls` | assistant | `[{id, name, input}]`, `input` a JSON object as a string |
@@ -94,7 +94,7 @@ status 200 (see [Refusals](/api/#refusals)):
 
 | Code | When | What to do |
 |---|---|---|
-| `bad_request` | a field is wrong, a source or skill is malformed, a skill's URL is not at an allowed origin, the skills catalog is over its budget, a memory note is empty, more than one line or without an id, two notes share an id, a source is named `memory` in a turn with `memory_tool`, the newest user message's notes are over their budget | fix the request |
+| `bad_request` | a field is wrong, a source or skill is malformed, a skill's URL is not at an allowed origin, the skills catalog is over its budget, a memory note is empty, more than one line, over 200 characters or without an id, two notes share an id, a source is named `memory` in a turn with `memory_tool`, the newest user message's notes are over their budget | fix the request |
 | `busy` | a turn is already running in this conversation | wait for it, or stop it |
 | `missing_skills` | a skill the runtime lacks and could not fetch; `missing_skills` lists the digests | upload them (see [Skill bundles](/api/skills/)), send the turn again |
 | `unavailable` | the runtime is full, or shutting down | retry, on another replica if there is one |
