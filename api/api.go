@@ -149,8 +149,8 @@ type TurnResult struct {
 	// previously saved workspace is kept.
 	WorkspaceError string `json:"workspace_error,omitempty"`
 	// SkillErrors says, by skill name, why a skill the turn named was left
-	// out, such as a SKILL.md that names another skill. The turn ran
-	// without it.
+	// out, such as a SKILL.md that names another skill or a command in
+	// metadata.requires that the image lacks. The turn ran without it.
 	SkillErrors map[string]string `json:"skill_errors,omitempty"`
 }
 

@@ -728,7 +728,7 @@ func putSkill(t *testing.T, base string, bundle []byte) (digest, code string) {
 // A turn's skills are mounted read-only at /skills and listed in the
 // system prompt. One the runtime lacks gets a 424 that names it. A skill
 // that needs a missing command is left out, and so is one whose SKILL.md
-// names another skill, which the result reports.
+// names another skill; the result reports both.
 func TestSkills(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -772,7 +772,7 @@ func TestSkills(t *testing.T) {
 	if res.Error != "" || len(res.Messages) < 2 {
 		t.Fatalf("result %+v", res)
 	}
-	if len(res.SkillErrors) != 1 || !strings.Contains(res.SkillErrors["renamed"], `names it "report"`) {
+	if len(res.SkillErrors) != 2 || !strings.Contains(res.SkillErrors["renamed"], `names it "report"`) || res.SkillErrors["gone"] != "it needs no-such-command, which this image lacks" {
 		t.Fatalf("skill errors %v", res.SkillErrors)
 	}
 	if got := res.Messages[1].Content; got != "report\nreport-ok\ntouch: cannot touch '/skills/report/x': Read-only file system\n[exit code 1]" {

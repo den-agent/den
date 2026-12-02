@@ -26,6 +26,7 @@ never retry something whose second attempt would differ from the first.
 | The caller does not answer a call in time | the call fails; the model reads that it may still have run, so it checks before calling again | |
 | A call's result breaks the output schema | the call fails as a fault in the tool | fixes the tool |
 | A skill cannot be opened | left out, in `skill_errors`; the turn runs without it | fixes the skill |
+| A skill needs a command the image lacks | left out, in `skill_errors`, which names the command; the turn runs without it | adds the command to its image |
 | The workspace cannot be saved | `workspace_error`; the last saved workspace stays | |
 | The workspace or sandbox does not start (they start alongside the first model call) | the turn ends at once with `error`; a workspace that never opened is not saved | retries |
 

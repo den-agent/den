@@ -69,24 +69,25 @@ func (s *Server) fetchSkills(ctx context.Context, log *slog.Logger, refs []api.S
 }
 
 // openSkills opens the turn's skills in the order the turn lists them. A
-// skill that needs a command this sandbox does not have is left out. So is
-// one that cannot be opened (its SKILL.md names another skill, or it was
-// pruned since it was fetched or uploaded): the turn goes on without it, and
-// failed holds why, by name, for the caller. The model is not told, since
-// a skill it never saw is not one it can miss.
+// skill that cannot be opened (its SKILL.md names another skill, or it was
+// evicted since it was fetched or uploaded) is left out, and so is one that
+// needs a command this sandbox does not have: the turn goes on without it,
+// and failed holds why, by name, for the caller. The model is not told,
+// since a skill it never saw is not one it can miss.
 func (s *Server) openSkills(ctx context.Context, log *slog.Logger, refs []api.Skill) (out []skills.Skill, failed map[string]string) {
 	for _, r := range refs {
-		sk, oerr := s.cfg.Skills.Open(r)
-		if oerr != nil {
-			log.WarnContext(ctx, "skill left out", "skill", r.Name, "error", oerr)
+		sk, err := s.cfg.Skills.Open(r)
+		if err == nil {
+			if missing := s.missing(sk.Requires()); missing != "" {
+				err = fmt.Errorf("it needs %s, which this image lacks", missing)
+			}
+		}
+		if err != nil {
+			log.WarnContext(ctx, "skill left out", "skill", r.Name, "error", err)
 			if failed == nil {
 				failed = map[string]string{}
 			}
-			failed[r.Name] = oerr.Error()
-			continue
-		}
-		if missing := s.missing(sk.Requires()); missing != "" {
-			log.InfoContext(ctx, "skill left out", "skill", sk.Name, "missing", missing)
+			failed[r.Name] = err.Error()
 			continue
 		}
 		out = append(out, sk)

@@ -26,8 +26,7 @@ or tool inputs and outputs; the caller has those.
 | `tool` | INFO | a call to one of the turn's tools ends | `source`, `tool`, `pending`, `took`, or `error` |
 | `tool` | WARN | a tool's result broke its output schema | `source`, `tool`, `output_schema`, `took` |
 | `skill not fetched` | WARN | a skill's URL failed | `skill`, `error` |
-| `skill left out` | WARN | a skill could not be opened (in `skill_errors`) | `skill`, `error` |
-| `skill left out` | INFO | a skill needs a command the image lacks | `skill`, `missing` |
+| `skill left out` | WARN | a skill could not be opened, or needs a command the image lacks (in `skill_errors`) | `skill`, `error` |
 | `skill evicted` | INFO | the skill cache went over its cap | `digest`, `bytes`, `cache_bytes`, `max_bytes`, `for` |
 | `egress` | WARN | the package proxy could not be reached | `error` |
 | `tool broker` | WARN | the broker's socket failed | `error` |

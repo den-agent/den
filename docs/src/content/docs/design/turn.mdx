@@ -86,8 +86,8 @@ A few things this order buys:
   A lock on one replica is not seen by another, so with several replicas
   the caller keeps its own rule of one turn per conversation.
 - **The catalog check needs the opened skills**, so it runs last. A skill
-  that fails to open is left out and reported in `skill_errors`; it does
-  not refuse the turn.
+  that fails to open, or needs a command the image lacks, is left out and
+  reported in `skill_errors`; it does not refuse the turn.
 
 ## Inside the stream
 
