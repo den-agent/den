@@ -734,7 +734,7 @@ func TestSkills(t *testing.T) {
 		t.Skip("no bwrap")
 	}
 	report, reportBundle := skillBundle(t, "report", "---\nname: report\ndescription: >\n  Monthly reports.\n  Use for reports.\n---\nRun scripts/run.sh.\n", map[string]string{"scripts/run.sh": "#!/bin/sh\necho report-ok\n"})
-	gone, goneBundle := skillBundle(t, "gone", "---\nname: gone\ndescription: Needs a command.\nmetadata:\n  den-requires: no-such-command\n---\n", map[string]string{})
+	gone, goneBundle := skillBundle(t, "gone", "---\nname: gone\ndescription: Needs a command.\nmetadata:\n  requires: no-such-command\n---\n", map[string]string{})
 	m := &script{steps: []string{"$ ls /skills && /skills/report/scripts/run.sh && touch /skills/report/x", "ok"}}
 	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), MaxSize: 64 << 10}})
 	if err != nil {

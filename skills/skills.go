@@ -45,9 +45,9 @@ type Skill struct {
 }
 
 // Requires returns the commands the skill says it needs, taken from
-// metadata.den-requires.
+// metadata.requires.
 func (s Skill) Requires() []string {
-	return strings.Fields(s.Metadata["den-requires"])
+	return strings.Fields(s.Metadata["requires"])
 }
 
 // When returns what the catalog in the system prompt shows for the skill:

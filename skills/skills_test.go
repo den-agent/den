@@ -69,7 +69,7 @@ description: >
   Use when the user mentions .docx.
 license: Proprietary
 metadata:
-  den-requires: python3 shopnexus
+  requires: python3 shopnexus
   version: 1.0
 ---
 # docx

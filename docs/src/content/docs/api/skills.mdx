@@ -49,7 +49,7 @@ name: docx
 description: Create and edit Word documents.
 metadata:
   when: Use when asked to create or edit a Word document.
-  den-requires: pandoc soffice
+  requires: pandoc soffice
 ---
 
 # Word documents
@@ -61,7 +61,7 @@ metadata:
 | `name` | must equal the name the turn gives; lowercase letters, digits and single hyphens, at most 64 |
 | `description` | the catalog line, when there is no `metadata.when` |
 | `metadata.when` | the catalog line: when to use the skill |
-| `metadata.den-requires` | commands the skill needs; it is left out of a turn when the image lacks one |
+| `metadata.requires` | commands the skill needs; it is left out of a turn when the image lacks one |
 
 ## Limits
 

@@ -14,7 +14,7 @@ the image's `/usr`, so the tools in the image are the model's tools.
 flowchart LR
   base["ghcr.io/den-agent/harness:X.Y.Z<br/>runtime + base toolchain"] --> product["FROM … @sha256:…<br/>+ what the product's tasks need"]
   product --> deploy["The product's deployment"]
-  skills["The product's skills<br/>(metadata.den-requires)"] -. need .-> product
+  skills["The product's skills<br/>(metadata.requires)"] -. need .-> product
 ```
 
 ## The base
@@ -45,7 +45,7 @@ USER agent
 - **The model learns of the extra tools** from the skills that use them, or
   from the caller's instructions. den's harness section lists only the
   base.
-- **A skill that needs a command** lists it in `metadata.den-requires`; on
+- **A skill that needs a command** lists it in `metadata.requires`; on
   an image without it, the skill is left out instead of failing halfway.
 - **Each den release is a rebuild** of the product's image, which pins the
   release by digest.

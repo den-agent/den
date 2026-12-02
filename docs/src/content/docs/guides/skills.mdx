@@ -33,7 +33,7 @@ name: weekly-report
 description: Build the weekly sales report as an XLSX from the orders API.
 metadata:
   when: Use when asked for the weekly sales report, or sales by week.
-  den-requires: python3
+  requires: python3
 ---
 
 # Weekly sales report
@@ -51,7 +51,7 @@ Ask before including cancelled orders; the finance team counts them apart.
 | `name` | lowercase letters, digits and single hyphens, at most 64; must equal the name the turn sends | the directory's name |
 | `description` | required, at most 1024 characters | what the skill does |
 | `metadata.when` | at most 200 characters | **the line the model chooses by**: when to use it, in the words a user would say |
-| `metadata.den-requires` | commands, separated by spaces | every command the skill needs that is not in den's base image |
+| `metadata.requires` | commands, separated by spaces | every command the skill needs that is not in den's base image |
 | body | `SKILL.md` at most 1MB | numbered steps, exact commands, paths relative to the skill's directory |
 
 ### The catalog line decides

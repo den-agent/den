@@ -89,7 +89,7 @@ Once every digest is present, the runtime opens each skill for the turn.
 flowchart LR
   open["Open each named skill"] --> names{"Its SKILL.md gives<br/>another name than the turn?"}
   names -- yes --> out1["Left out,<br/>in skill_errors"]
-  names -- no --> req{"metadata.den-requires:<br/>every command present?"}
+  names -- no --> req{"metadata.requires:<br/>every command present?"}
   req -- no --> out2["Left out, logged"]
   req -- yes --> in[Mounted and listed]
   in --> budget{"Catalog lines fit<br/>8KB?"}
@@ -102,7 +102,7 @@ flowchart LR
   must agree. The result's `skill_errors` says which skill and why, and the
   turn runs without it.
 - **A skill that needs a command the image lacks is left out**, when it
-  lists that command in `metadata.den-requires`. A product adds what its
+  lists that command in `metadata.requires`. A product adds what its
   skills need to its own image (see [Images](/operations/images/)).
 - **The catalog has a budget.** The system prompt lists every skill on one
   line. If the lines do not fit in 8KB (about 90 skills), the turn is
