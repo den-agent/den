@@ -71,8 +71,25 @@ type Result struct {
 	// model reads as "ok".
 	JSON json.RawMessage
 	// Pending means the call was accepted but has not finished, such as a
-	// change that waits for approval: what it asked for may still fail.
+	// job the tool queued: what it asked for may still fail.
 	Pending bool
+}
+
+// Declined returns the error for a call that a person reviewed and said
+// no to, so it did not run. A tool that holds a change for a person's
+// approval waits for their answer and returns this when they decline;
+// the model reads that the call was declined, with the reason, and that
+// it must not do the same another way. reason may be "".
+func Declined(reason string) error { return &DeclinedError{Reason: reason} }
+
+// DeclinedError is the error Declined returns.
+type DeclinedError struct{ Reason string }
+
+func (e *DeclinedError) Error() string {
+	if e.Reason == "" {
+		return "declined"
+	}
+	return "declined: " + e.Reason
 }
 
 // Option sets something about a tool built with NewTool.
@@ -80,17 +97,12 @@ type Option func(*options)
 
 type options struct {
 	description string
-	approval    bool
 	schemas     *jsonschema.ForOptions
 }
 
 // Description gives the tool a longer description, which the model reads
 // with `<source> help <tool>`. The summary is what the tool list shows.
 func Description(text string) Option { return func(o *options) { o.description = text } }
-
-// Approval marks a tool that does not make its change but asks a person
-// to approve it. The model is told so, and every result is pending.
-func Approval() Option { return func(o *options) { o.approval = true } }
 
 // Schemas passes opts to jsonschema.For when the tool's schemas are built,
 // for example TypeSchemas that give a Go type its own schema.
@@ -110,7 +122,7 @@ func NewTool[In, Out any](name, summary string, run func(ctx context.Context, in
 		opt(&o)
 	}
 	nothing := reflect.TypeFor[Out]() == reflect.TypeFor[struct{}]()
-	spec := source.Tool{Name: name, Summary: summary, Description: o.description, Approval: o.approval, InputSchema: schemaOf[In](name, o.schemas)}
+	spec := source.Tool{Name: name, Summary: summary, Description: o.description, InputSchema: schemaOf[In](name, o.schemas)}
 	if !nothing {
 		spec.OutputSchema = schemaOf[Out](name, o.schemas)
 	}
@@ -123,7 +135,7 @@ func NewTool[In, Out any](name, summary string, run func(ctx context.Context, in
 		if err != nil {
 			return Result{}, err
 		}
-		res := Result{Pending: o.approval}
+		var res Result
 		if !nothing {
 			if res.JSON, err = json.Marshal(out); err != nil {
 				return Result{}, fmt.Errorf("%s: encode the result: %w", name, err)

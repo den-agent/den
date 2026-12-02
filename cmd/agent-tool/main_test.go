@@ -94,6 +94,13 @@ func TestInputErrors(t *testing.T) {
 	if err := run("agent-tool", nil, nil, io.Discard, io.Discard, nil); err == nil {
 		t.Error("ran as agent-tool")
 	}
+	// Stdin from a pipe that holds nothing: the command before it printed
+	// nothing, so no call goes out.
+	c2, calls := fake(t)
+	err := run("shopnexus", []string{"listOrders"}, strings.NewReader(" \n"), io.Discard, io.Discard, c2)
+	if err == nil || err.Error() != "shopnexus listOrders got no input on stdin, so it was not called: the command before it in the pipe printed nothing" || len(*calls) != 0 {
+		t.Errorf("empty stdin: %v, sent %q", err, *calls)
+	}
 }
 
 func TestListAndHelp(t *testing.T) {

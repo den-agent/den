@@ -39,20 +39,29 @@ shop := client.NewSource("shop",
 			call := client.CallOf(ctx) // conversation, turn, call id
 			return orders.List(ctx, userOf(call.TurnID), in)
 		}),
-	client.NewTool("cancelOrder", "Cancel a pending order.",
-		func(ctx context.Context, in CancelIn) (Approval, error) {
-			return approvals.Hold(ctx, "cancelOrder", in) // stored, not run
+	client.NewTool("cancelOrder", "Cancel an order that has not shipped.",
+		func(ctx context.Context, in CancelIn) (Cancelled, error) {
+			ok, reason, err := approvals.Ask(ctx, "cancelOrder", in) // waits for a person
+			if err != nil {
+				return Cancelled{}, err
+			}
+			if !ok {
+				return Cancelled{}, client.Declined(reason) // it did not run
+			}
+			return orders.Cancel(ctx, in)
 		},
-		client.Approval(),
-		client.Description("Cancels an order that has not shipped. A person approves it first.")),
+		client.Description("Cancels an order that has not shipped, once the user approves it.")),
 )
 ```
 
 | Option | Effect |
 |---|---|
 | `client.Description(text)` | the longer text `shop help <tool>` shows |
-| `client.Approval()` | lists the tool as `[approval]`; every result is sent as pending |
 | `client.Schemas(opts)` | passes options to `jsonschema.For`, such as a type's own schema |
+
+A handler can take as long as it needs, such as waiting for a person to
+approve the call: den waits for it (see [How long a call waits](/api/calls/#how-long-a-call-waits)).
+`client.Declined(reason)` is the error for a call the person said no to.
 
 A handler's error is what the model reads, so write it for the model:
 `order o-17 is in state shipped`, not `internal error`. A panic in a

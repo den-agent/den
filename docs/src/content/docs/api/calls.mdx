@@ -62,28 +62,30 @@ or in the background.
 | `call_id` | The `id` of the call event. |
 | `output` | The result, checked against the tool's output schema. Empty means the tool returns nothing, which the model reads as `ok`. |
 | `error` | The call failed. The model reads it as is, with secrets removed, so say what failed and why. |
-| `pending` | Accepted but not finished, such as a change waiting for approval. The model reads `accepted, not finished yet`. |
+| `pending` | Accepted but not finished, such as a job the source queued. The model reads `accepted, not finished yet`. |
+| `declined` | `{"reason": "…"}`, reason optional: a person reviewed the call and said no, so it did not run. The model reads that, the reason, and that it must not run the call again or do the same another way, with exit code 1. |
 
 Write `error` for the model, not for a log. `409 Conflict: order is in
 state shipped` tells it what to do next; `internal error` does not.
 
 The answer is `{}` when the result is taken, or a refusal: `no_turn` when
-no such turn is running, `no_call` when the call is not waiting (it timed
-out, or it already has a result), `bad_request` when the
+no such turn is running, `no_call` when the call is not waiting (its
+command was killed, or it already has a result), `bad_request` when the
 body is wrong.
 
-## Timeouts
+## How long a call waits
 
-The caller has `TOOL_CALL_TIMEOUT` (2 minutes by default) to answer. After
-that the call fails, and the model reads that it got no result in time and
-may still have run, so it checks before calling again. A result sent
-later is refused as `no_call`.
+den sets no timeout of its own on a call: it waits for the result as long
+as the command that made the call runs. A command that outlasts its own
+timeout is not killed: it goes on as a [job](/design/sandbox/#jobs), and
+its calls keep waiting. So a handler can hold a call until a person
+approves it, then run it and send the real result, or send `declined`.
 
-If the command that made the call is killed (a stop, the end of the
-turn, or the model stopping its job), the call is dropped as well, and a
-late result is refused. A command that outlasts its own timeout is not
-killed: it goes on as a [job](/design/sandbox/#jobs), and its calls keep
-waiting.
+If the command is killed (a stop, the end of the turn, or the model
+stopping its job), the call is dropped, and a late result is refused as
+`no_call`. A handler that may take long should stop when the turn ends
+(the Go client's handler context ends with the turn's stream), and should
+not carry out a change once its result can no longer be sent.
 
 ## Output that breaks its schema
 

@@ -38,14 +38,11 @@ type Tool struct {
 	InputSchema json.RawMessage `json:"inputSchema"`
 	// OutputSchema, if set, is a schema that every result must match.
 	OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
-	// Approval marks a tool whose call does not make the change itself but
-	// asks a person to approve it.
-	Approval bool `json:"approval,omitempty"`
 }
 
 // Line formats a tool as one line of a tool list. The line has its name,
-// its fields (? marks an optional one), the shape of its result, whether it
-// waits for approval, and its summary.
+// its fields (? marks an optional one), the shape of its result, and its
+// summary.
 //
 //	listOrders status? limit? → {orders[], next_cursor?}: List orders.
 func Line(t Tool) string {
@@ -65,9 +62,6 @@ func Line(t Tool) string {
 		b.WriteString(s)
 	}
 	b.WriteString(":")
-	if t.Approval {
-		b.WriteString(" [approval]")
-	}
 	if s := strings.TrimSpace(t.Summary); s != "" {
 		b.WriteString(" ")
 		b.WriteString(s)

@@ -39,7 +39,7 @@ no credential and never calls the caller's services.
     { from: "broker", to: "broker", label: "Check input against the input schema", detail: "a bad input is answered here, the caller never sees it" },
     { from: "broker", to: "caller", label: "call event on the turn's stream", detail: "`{id: call-3, source, tool, input}`" },
     { from: "caller", to: "caller", label: "Run the handler with its own rights" },
-    { from: "caller", to: "broker", label: "POST /invocations {call_result}", detail: "`call_id`, and `output`, `error` or `pending`" },
+    { from: "caller", to: "broker", label: "POST /invocations {call_result}", detail: "`call_id`, and `output`, `error`, `pending` or `declined`" },
     { from: "broker", to: "broker", label: "Check output against the output schema" },
     { from: "broker", to: "tool", label: "200 JSON, or an error as text", back: true },
     { from: "tool", to: "bash", label: "JSON on stdout, notes and errors on stderr", back: true },
@@ -100,7 +100,7 @@ everything else on stderr, which a pipe never swallows.
 | Input breaks the schema | | every problem, in schema order | 1 |
 | The handler returned an error | | the error, word for word, secrets removed | 1 |
 | The result breaks the output schema | | that it is a fault in the tool, not in the call | 1 |
-| No answer within the call timeout (2 minutes) | | that it may still have run, so check before calling again | 1 |
+| A person declined it (`declined`) | | that it did not run, the reason, and not to do the same another way | 1 |
 | Unknown tool | | the tool does not exist, run `shop` to list them | 1 |
 
 Before `ok` and `accepted, not finished yet` were printed, an empty result
@@ -115,7 +115,7 @@ its fields, their values and ranges, and the shape of its result.
 ```text
 shop
 - listOrders status?=open|paid limit?=1..50 → {id}: List orders.
-- cancelOrder id reason? → {id}: [approval] Cancel a pending order.
+- cancelOrder id reason? → {id}: Cancel a pending order.
 ```
 
 `?` marks an optional field, `[]` a list, `{}` an object, `=a|b` the values
@@ -145,29 +145,49 @@ since the system's `git` comes first on `PATH`). The turn is refused with
 
 ## Changes that need a person
 
-A tool marked `approval: true` is listed as `[approval]`. den does nothing
-else with the mark: it is the caller's handler that holds the change and
-answers `pending`. The harness tells the model what that means.
+den has no mark for a change that needs a person, and the model is not
+told which tools need one. The caller's handler asks the person and holds
+the call until they decide, as a permission prompt does; den waits as long
+as the command that made the call runs (see
+[How long a call waits](/api/calls/#how-long-a-call-waits)).
 
-```mermaid title="A change held for approval, across two turns"
+```mermaid title="A change a person approves, inside one call"
 sequenceDiagram
   participant M as Model
   participant D as den
   participant C as Caller
-  participant P as A person
+  participant P as The user
   M->>D: shop cancelOrder id=o-17
   D->>C: call event
-  C->>C: store the request, do not run it
-  C-->>D: {"output": {"approval_id": "a-9"}, "pending": true}
-  D-->>M: {"approval_id":"a-9"} + "accepted, not finished yet"
-  M->>D: answer: "cancelling o-17 waits for your approval"
-  Note over D,C: turn ends, result event
-  P->>C: approve a-9
-  C->>C: run the stored request as that person
-  Note over C: the next turn's user message<br/>carries the decision in its context
+  C->>P: approve cancelling o-17?
+  alt approved
+    P-->>C: yes
+    C->>C: cancel o-17
+    C-->>D: {"output": {"id": "o-17", "refund_id": "R-552"}}
+    D-->>M: the real result
+  else declined
+    P-->>C: no, "the customer changed their mind"
+    C-->>D: {"declined": {"reason": "the customer changed their mind"}}
+    D-->>M: declined, did not run, do not work around it (exit 1)
+  end
 ```
 
-The `<tools>` section tells the model that such a tool is not done when it
-returns, that later reads will not show the change until it is approved,
-and that it works best to gather first and ask for the changes together
-near the end.
+- **The model reads the real result**, so a later step can use it, also
+  in a pipe: `shop cancelOrder id=o-17 | jq -r .refund_id` gets the refund
+  id once the person approves. Each change in a pipe asks on its own, in
+  order, with the values the earlier ones produced.
+- **Nothing about approval is in the prompt.** The model has nothing to
+  do with the knowledge but wait, which it does anyway, and told that a
+  tool needs approval it tends to ask in the chat first, so the person
+  confirms twice.
+- **A declined call says so, in den's words**: that it did not run, the
+  reason, and not to run it again or do the same another way. A model
+  that knew nothing of the approval would otherwise read the refusal as
+  an obstacle and look for a way round it.
+- **A wait longer than the command's timeout does not cut the call off**:
+  the command goes on as a [job](/design/sandbox/#jobs), and its end comes
+  to the model as a notice.
+- **A change a person decides on later**, after the conversation has moved
+  on, is not this. It is a tool whose effect is to file a request
+  (`requestRefund → {request_id}`), and its result says so, or it answers
+  `pending`.

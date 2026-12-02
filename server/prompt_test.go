@@ -16,9 +16,9 @@ var update = flag.Bool("update", false, "rewrite testdata/*.golden")
 // every branch of the harness, tools and skills sections. A change here is
 // a change to what the model reads: see CONTRIBUTING.md.
 func TestSystemPromptGolden(t *testing.T) {
-	mk := func(name, summary, input string, approval bool) source.Tool {
+	mk := func(name, summary, input string) source.Tool {
 		return source.Tool{
-			Name: name, Summary: summary, InputSchema: json.RawMessage(input), Approval: approval,
+			Name: name, Summary: summary, InputSchema: json.RawMessage(input),
 			OutputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`),
 		}
 	}
@@ -29,10 +29,10 @@ func TestSystemPromptGolden(t *testing.T) {
 		}
 		return o
 	}
-	list := shop(mk("listOrders", "List orders.", `{"type":"object","properties":{"status":{"type":"string","enum":["open","paid"]},"limit":{"type":"integer","minimum":1,"maximum":50}}}`, false))
+	list := shop(mk("listOrders", "List orders.", `{"type":"object","properties":{"status":{"type":"string","enum":["open","paid"]},"limit":{"type":"integer","minimum":1,"maximum":50}}}`))
 	full := shop(
-		mk("listOrders", "List orders.", `{"type":"object","properties":{"status":{"type":"string","enum":["open","paid"]},"limit":{"type":"integer","minimum":1,"maximum":50}}}`, false),
-		mk("cancelOrder", "Cancel a pending order.", `{"type":"object","properties":{"id":{"type":"string"},"reason":{"type":"string"}},"required":["id"]}`, true),
+		mk("listOrders", "List orders.", `{"type":"object","properties":{"status":{"type":"string","enum":["open","paid"]},"limit":{"type":"integer","minimum":1,"maximum":50}}}`),
+		mk("cancelOrder", "Cancel a pending order.", `{"type":"object","properties":{"id":{"type":"string"},"reason":{"type":"string"}},"required":["id"]}`),
 	)
 	skillList := []skills.Skill{
 		{Name: "refunds", Description: "How to refund an order:\n  check, then ask."},

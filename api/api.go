@@ -203,6 +203,15 @@ type CallResult struct {
 	// with secrets removed, so it should say what failed and why.
 	Error string `json:"error,omitempty"`
 	// Pending means the call was accepted but has not finished, such as a
-	// change that waits for approval: what it asked for may still fail.
+	// job the source queued: what it asked for may still fail.
 	Pending bool `json:"pending,omitempty"`
+	// Declined, if set, means a person reviewed the call and said no, so
+	// it did not run. The model reads that, the reason, and that it must
+	// not do the same another way.
+	Declined *Declined `json:"declined,omitempty"`
+}
+
+// Declined is a call a person said no to.
+type Declined struct {
+	Reason string `json:"reason,omitempty"` // in the person's words; optional
 }

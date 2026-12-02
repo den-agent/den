@@ -136,9 +136,11 @@ print("\nstop:", result["stop"])
 - **Do not buffer the stream.** A proxy in front of den must pass the
   response through as it comes and allow at least 15 seconds of quiet
   between keepalives.
-- **Answer every call.** A call with no result fails after
-  `TOOL_CALL_TIMEOUT` (2 minutes by default), and the model reads that it
-  may still have run.
+- **Answer every call, and stop when the turn ends.** den waits for a
+  call's result as long as the command that made it runs, so a call that
+  is never answered holds its command until the turn ends. Do not carry
+  out a change after the turn has ended: its result is refused, and the
+  model never learns it ran.
 - **Send controls and results to the same session.** On AgentCore the
   session header is what routes them to the microVM that runs the turn.
 - **Use your own ids.** `turn_id` must be unique per turn, so a late

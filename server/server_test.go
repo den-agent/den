@@ -80,9 +80,15 @@ func shopnexus(extra ...client.Tool) *client.Source {
 		client.NewTool("cancelOrder", "Cancel an order.", func(_ context.Context, in id) (id, error) {
 			return id{}, fmt.Errorf("order %s is in state shipped (Authorization: Bearer sk-live-123)", in.ID)
 		}),
-		client.NewTool("replyTicket", "Reply in a ticket.", func(_ context.Context, in id) (id, error) {
-			return in, nil
-		}, client.Approval()),
+		client.Tool{ // accepted, not finished: a reply that goes out with the next batch
+			Spec: source.Tool{Name: "replyTicket", Summary: "Reply in a ticket.", InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}}}`)},
+			Run: func(_ context.Context, input json.RawMessage) (client.Result, error) {
+				return client.Result{JSON: input, Pending: true}, nil
+			},
+		},
+		client.NewTool("refundOrder", "Refund an order, once a person approves.", func(context.Context, id) (struct{}, error) {
+			return struct{}{}, client.Declined("the customer already got a voucher")
+		}),
 	)...)
 }
 
@@ -370,13 +376,14 @@ func TestSandboxStartsAlongside(t *testing.T) {
 }
 
 // The caller runs each call: its handler learns which turn the call is
-// from, its error reaches the model as is with secrets removed, and an
-// approval tool's result is pending.
+// from, its error reaches the model as is with secrets removed, a pending
+// result says so, and a declined call says that it did not run and must
+// not be worked around.
 func TestCallerRunsCalls(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
 	}
-	m := &script{steps: []string{"$ shopnexus whoami; shopnexus cancelOrder id=SN-1; shopnexus replyTicket id=T-1", "ok"}}
+	m := &script{steps: []string{"$ shopnexus whoami; shopnexus cancelOrder id=SN-1; shopnexus replyTicket id=T-1; shopnexus refundOrder id=SN-2", "ok"}}
 	srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}}))
 	if err != nil {
 		t.Fatal(err)
@@ -389,37 +396,43 @@ func TestCallerRunsCalls(t *testing.T) {
 		return struct{}{}, nil
 	})
 	_, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", TurnID: "t", Instructions: "x", History: []agent.Message{agent.User("go")}},
-		shopnexus(whoami).Only("whoami", "cancelOrder", "replyTicket"))
+		shopnexus(whoami).Only("whoami", "cancelOrder", "replyTicket", "refundOrder"))
 	if got != (client.Call{ConversationID: "c", TurnID: "t", ID: "call-1", Source: "shopnexus", Tool: "whoami"}) {
 		t.Fatalf("call %+v", got)
 	}
-	want := "ok\norder SN-1 is in state shipped (Authorization: Bearer REDACTED)\n" + `{"id":"T-1"}` + "\naccepted, not finished yet\n[exit code 0]"
+	want := "ok\norder SN-1 is in state shipped (Authorization: Bearer REDACTED)\n" + `{"id":"T-1"}` + "\naccepted, not finished yet\n" +
+		`shopnexus refundOrder was declined: a person reviewed it and said no, so it did not run. Their reason: "the customer already got a voucher". ` +
+		"Do not run it again or do the same another way; tell the user it was declined.\n[exit code 1]"
 	if len(res.Messages) < 3 || res.Messages[1].Content != want {
 		t.Fatalf("messages %+v", res.Messages)
 	}
 }
 
-// A call the caller does not answer in time fails, and the model reads
-// that it may still have run.
-func TestCallTimeout(t *testing.T) {
+// A call waits for the caller as long as it takes, such as a person who
+// approves it: the command that made it outlasts its timeout and goes on
+// as a job, whose end brings the call's result.
+func TestCallWaits(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
 	}
-	m := &script{steps: []string{"$ shopnexus slow", "ok"}}
-	srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}, CallTimeout: 200 * time.Millisecond}))
+	m := &script{steps: []string{`bash {"command":"shopnexus slow","timeout":1}`, "It waits for approval.", "Approved and done."}}
+	srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
-	slow := client.NewTool("slow", "Take long.", func(ctx context.Context, _ struct{}) (struct{}, error) {
-		<-ctx.Done()
-		return struct{}{}, ctx.Err()
+	slow := client.NewTool("slow", "Wait for a person.", func(ctx context.Context, _ struct{}) (struct{}, error) {
+		select {
+		case <-time.After(2 * time.Second):
+			return struct{}{}, nil
+		case <-ctx.Done():
+			return struct{}{}, ctx.Err()
+		}
 	})
 	_, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}}, client.NewSource("shopnexus", slow))
-	want := "shopnexus slow got no result within 200ms; it may still have run, so check before you call it again\n[exit code 1]"
-	if len(res.Messages) < 3 || res.Messages[1].Content != want {
-		t.Fatalf("messages %+v", res.Messages)
+	if res.Stop != agent.StopDone || len(res.Messages) != 5 || res.Messages[3].Content != "[background job 1 ended: shopnexus slow]\nok\n[exit code 0]" {
+		t.Fatalf("result %+v", res)
 	}
 }
 

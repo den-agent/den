@@ -221,6 +221,15 @@ A call the API refuses reads as its status line, then the body:
 
 ## 6. Holding changes for approval
 
+<Callout type="warning" title="ShopNexus is on an older den">
+ShopNexus pins den at a65c2c2, which still had the `[approval]` label and a
+two-minute call timeout, so this section shows a change stored and answered
+`pending`. On den today the label is gone and a call waits as long as its
+handler takes: the handler asks the staff member, then runs the request and
+returns its result, or returns `declined` (see
+[Changes that need a person](/design/tool-calls/#changes-that-need-a-person)).
+</Callout>
+
 den only labels a tool `[approval]`; holding the change is the API's job.
 The server's gate sits in front of the console API, so a tool's request
 meets it as any request with a turn token does:

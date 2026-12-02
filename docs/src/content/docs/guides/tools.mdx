@@ -16,7 +16,7 @@ returns. Everything below is about those three.
 ```text
 shop
 - listOrders status?=open|paid|shipped limit?=1..50 cursor? → {items[], next?}: List orders, newest first.
-- cancelOrder id reason? → {approval_id, status}: [approval] Cancel an order that has not shipped.
+- cancelOrder id reason? → {id, refund_id?}: Cancel an order that has not shipped.
 ```
 
 Each part of that line comes from your spec:
@@ -29,7 +29,6 @@ Each part of that line comes from your spec:
 | `limit?=1..50` | `minimum` and `maximum` | every number has its range |
 | `→ {items[], next?}` | the output schema | the result's shape is declared, so the model can `jq` it without looking first |
 | `List orders, newest first.` | `summary` | one line: what it returns, and its order |
-| `[approval]` | `approval: true` | set on every tool that changes something a person must approve |
 
 A longer `description` is shown only by `shop help listOrders`. Put there
 what the model needs rarely: what each status means, which fields are
@@ -95,20 +94,23 @@ model may call it again.
 
 ```mermaid title="Why a change should be checkable"
 flowchart LR
-  call["shop createRefund"] --> slow["Your handler is slow"]
-  slow --> timeout["No result in 2 minutes:<br/>the model reads it may still have run"]
-  timeout --> check{"Can the model check?"}
+  call["shop createRefund"] --> slow["Your handler is still running"]
+  slow --> stop["The user stops the turn:<br/>the model reads the command was killed"]
+  stop --> check{"Can the model check?"}
   check -- "yes: listRefunds shows it" --> ok["It checks, then decides"]
   check -- no --> twice["It may call again:<br/>two refunds"]
 ```
 
 - **Make changes idempotent or checkable.** Accept a client key, or give
-  the model a read that shows whether the change happened. When a call
-  times out, den tells the model it may still have run and to check first.
-- **Hold changes that need a person.** Mark the tool `approval: true`,
-  store the request instead of running it, and answer `pending` with an id
-  the model can tell the user about. den tells the model the change is not
-  done and that later reads will not show it yet.
+  the model a read that shows whether the change happened. A command that
+  is killed while its call runs leaves the model not knowing whether the
+  change happened.
+- **Ask the person inside the handler.** For a change that needs a
+  person's approval, hold the call until they decide, then run it and
+  return the real result, or return `declined` (`client.Declined(reason)`
+  in Go). den waits for as long as it takes, and the model is not told
+  that the tool needs approval (see
+  [Changes that need a person](/design/tool-calls/#changes-that-need-a-person)).
 - **Check rights in the handler, every call.** The tool list a turn gets is
   what the model is told; the handler is what enforces it.
 
@@ -129,6 +131,6 @@ throws away the prompt cache for the whole history behind it.
 - [ ] Every tool that returns data has an output schema
 - [ ] Lists page with a `limit` and a cursor
 - [ ] Errors say what failed and why, for the model
-- [ ] Changes are idempotent or checkable; the ones that need a person are `approval: true`
+- [ ] Changes are idempotent or checkable; the ones that need a person ask inside the handler and answer `declined` on a no
 - [ ] Rights are checked in the handler
 - [ ] The tool list is stable across a user's turns

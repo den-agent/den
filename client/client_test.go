@@ -32,7 +32,10 @@ func shop(calls chan<- Call) *Source {
 		}),
 		NewTool("cancelOrder", "Cancel an order.", func(_ context.Context, in orderIn) (struct{}, error) {
 			return struct{}{}, fmt.Errorf("order %s has shipped", in.ID)
-		}, Approval()),
+		}),
+		NewTool("refund", "Refund an order, once a person approves.", func(context.Context, orderIn) (struct{}, error) {
+			return struct{}{}, Declined("not this customer")
+		}),
 		NewTool("boom", "Panic.", func(context.Context, struct{}) (struct{}, error) { panic("oops") }),
 	)
 }
@@ -98,6 +101,7 @@ func TestStream(t *testing.T) {
 		api.Call{ID: "call-2", Source: "shop", Tool: "cancelOrder", Input: json.RawMessage(`{"id":"SN-2"}`)},
 		api.Call{ID: "call-3", Source: "shop", Tool: "boom", Input: json.RawMessage(`{}`)},
 		api.Call{ID: "call-4", Source: "shop", Tool: "nope", Input: json.RawMessage(`{}`)},
+		api.Call{ID: "call-5", Source: "shop", Tool: "refund", Input: json.RawMessage(`{"id":"SN-3"}`)},
 	)
 	c := &Client{URL: hs.URL + "/invocations"}
 	stream, err := c.Start(t.Context(), api.TurnRequest{ConversationID: "c", TurnID: "t"}, shop(calls), NewSource("empty"))
@@ -112,7 +116,7 @@ func TestStream(t *testing.T) {
 	if err != nil || res.Stop != "done" || strings.Join(texts, ",") != "text:hi" {
 		t.Fatalf("result %+v, %v; events %v", res, err, texts)
 	}
-	if len(sent.Sources) != 1 || sent.Sources[0].Name != "shop" || len(sent.Sources[0].Tools) != 3 {
+	if len(sent.Sources) != 1 || sent.Sources[0].Name != "shop" || len(sent.Sources[0].Tools) != 4 {
 		t.Fatalf("sources %+v", sent.Sources)
 	}
 	if call := <-calls; call != (Call{ConversationID: "c", TurnID: "t", ID: "call-1", Source: "shop", Tool: "getOrder"}) {
@@ -123,8 +127,10 @@ func TestStream(t *testing.T) {
 		"c/call-2": {TurnID: "t", Error: "order SN-2 has shipped"},
 		"c/call-3": {TurnID: "t", Error: "panic: oops"},
 		"c/call-4": {TurnID: "t", Error: "shop has no tool nope"},
+		"c/call-5": {TurnID: "t", Declined: &api.Declined{Reason: "not this customer"}},
 	} {
-		if g := got[id]; g.TurnID != want.TurnID || g.ConversationID != "c" || "c/"+g.CallID != id || string(g.Output) != string(want.Output) || g.Error != want.Error || g.Pending != want.Pending {
+		if g := got[id]; g.TurnID != want.TurnID || g.ConversationID != "c" || "c/"+g.CallID != id || string(g.Output) != string(want.Output) || g.Error != want.Error ||
+			g.Pending != want.Pending || fmt.Sprint(g.Declined) != fmt.Sprint(want.Declined) {
 			t.Errorf("%s: %+v, want %+v", id, g, want)
 		}
 	}
@@ -147,7 +153,7 @@ func TestRefusals(t *testing.T) {
 func TestNewTool(t *testing.T) {
 	s := shop(nil)
 	cancel, _ := s.find("cancelOrder")
-	if !cancel.Spec.Approval || cancel.Spec.OutputSchema != nil {
+	if cancel.Spec.OutputSchema != nil {
 		t.Fatalf("cancelOrder %+v", cancel.Spec)
 	}
 	get, _ := s.find("getOrder")

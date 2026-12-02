@@ -1,5 +1,5 @@
 {
-  "description": "The turn gives one tool source with a read tool and a tool that asks a person to approve; the model answers without calling them. The system prompt lists them.",
+  "description": "The turn gives one tool source with a read tool and a tool that makes a change; the model answers without calling them. The system prompt lists them.",
   "turn": {
     "instructions": "You are the shop's assistant.",
     "history": [{"role": "user", "content": "What can you do with orders?"}],
@@ -17,8 +17,7 @@
           {
             "name": "cancelOrder",
             "summary": "Cancel an order that has not shipped.",
-            "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "reason": {"type": "string"}}, "required": ["id"], "additionalProperties": false},
-            "approval": true
+            "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "reason": {"type": "string"}}, "required": ["id"], "additionalProperties": false}
           }
         ]
       }

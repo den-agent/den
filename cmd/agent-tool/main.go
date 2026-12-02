@@ -120,14 +120,14 @@ func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *ht
 const (
 	msgDone    = "ok"
 	msgPending = "accepted, not finished yet"
+	// msgEmptyStdin is the error for a call whose input was to come on
+	// stdin, which held nothing.
+	msgEmptyStdin = "%s %s got no input on stdin, so it was not called: the command before it in the pipe printed nothing"
 )
 
 func help(cmd string, t source.Tool) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "%s %s: %s\n", cmd, t.Name, strings.TrimSpace(t.Summary))
-	if t.Approval {
-		out.WriteString("A change: it is not done when the command returns, but waits for a person's approval.\n")
-	}
 	if d := strings.TrimSpace(t.Description); d != "" {
 		fmt.Fprintf(&out, "\n%s\n", d)
 	}
@@ -154,7 +154,10 @@ type broker struct {
 
 // input builds the JSON object a call sends. It comes from the single JSON
 // argument, the name=value arguments, or stdin, and is {} if there is
-// none.
+// none. Stdin that is a pipe or a file but holds nothing is an error, not
+// {}: it is what the command before this one in a pipe printed, and
+// nothing means that command failed or found nothing, so the call must
+// not go out with an empty input.
 func (b broker) input(tool string, args []string, stdin io.Reader) ([]byte, error) {
 	if len(args) == 1 && strings.HasPrefix(strings.TrimSpace(args[0]), "{") { //nolint:gosec // len(args) is 1
 		return []byte(args[0]), nil //nolint:gosec // as above
@@ -168,7 +171,7 @@ func (b broker) input(tool string, args []string, stdin io.Reader) ([]byte, erro
 			return nil, fmt.Errorf("read the input from stdin: %w", err)
 		}
 		if len(bytes.TrimSpace(data)) == 0 {
-			return []byte("{}"), nil
+			return nil, fmt.Errorf(msgEmptyStdin, b.source, tool)
 		}
 		return data, nil
 	}

@@ -94,8 +94,11 @@ This exact shape (uid 10001, no capabilities, read-only root,
 every sandbox test on k3s. The pod's root is an idmapped overlay, and each
 sandbox gets its own `/proc`.
 
-The grace period must cover `SHUTDOWN_WAIT`, one tool call's timeout
-(`TOOL_CALL_TIMEOUT`) and a workspace save.
+The grace period must cover `SHUTDOWN_WAIT`, one command's timeout and a
+workspace save. A draining runtime pauses a turn once its running command
+returns, and a command returns by its timeout at the latest (120 seconds
+unless the model sets one): one still running, such as one whose call waits
+for a person, goes on as a job, which the pause kills.
 
 ### Who may reach den
 

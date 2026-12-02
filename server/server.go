@@ -62,9 +62,6 @@ type Config struct {
 	// ToolCommand is the path of agent-tool in the sandbox, which each of
 	// a turn's tool sources runs as. "" means DefaultToolCommand.
 	ToolCommand string
-	// CallTimeout is how long the caller has to post a call's result; 0
-	// means 2 minutes. The model reads that the call timed out.
-	CallTimeout time.Duration
 	// PackageProxy is the host:port of a git-pkgs/proxy, which serves npm,
 	// PyPI and Go modules from one address and holds back versions newer
 	// than its cooldown. The sandbox reaches it at 127.0.0.1:4873, which
@@ -243,9 +240,6 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.ToolCommand == "" {
 		cfg.ToolCommand = DefaultToolCommand
-	}
-	if cfg.CallTimeout <= 0 {
-		cfg.CallTimeout = 2 * time.Minute
 	}
 	s := &Server{cfg: cfg, slots: make(chan struct{}, cfg.MaxTurns), busy: map[string]*running{}}
 	env := map[string]string{}
@@ -623,7 +617,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	}()
 	cfg := s.cfg.Sandbox
 	if len(sources) > 0 {
-		b := &broker{sources: sources, turn: t, span: trace.SpanFromContext(ctx), send: send, timeout: s.cfg.CallTimeout, log: log}
+		b := &broker{sources: sources, turn: t, span: trace.SpanFromContext(ctx), send: send, log: log}
 		c, berr := b.serve(filepath.Join(sockets, toolSocket))
 		if berr != nil {
 			return api.TurnResult{Error: "tool broker: " + berr.Error()}

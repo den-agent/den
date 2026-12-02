@@ -115,18 +115,21 @@ the model to clean up, or raise the limit.
 ## Tools
 
 <AccordionGroup>
-<Accordion title="The model reads that a call got no result in time">
+<Accordion title="A command waits on a call that never ends">
 
-The caller did not send a `call_result` within `TOOL_CALL_TIMEOUT`. Check
-that the caller keeps reading the stream while calls run (each call should
-run in the background), that it sends results to the same session, and
-that the handler is not slower than the timeout.
+den waits for a call's result as long as the command runs, so a call
+the caller never answers holds its command until the turn ends; after its
+timeout the command goes on as a job. Check that the caller keeps reading
+the stream while calls run (each call should run in the background), and
+that it sends results to the same session.
 
 </Accordion>
 <Accordion title="call_result is refused as no_call">
 
-The call is no longer waiting: it timed out, or it already has a result.
-A result sent late is dropped; the model already read the timeout.
+The call is no longer waiting: its command was killed (a stop, the end of
+the turn, the model stopping its job), or it already has a result. A
+result sent late is dropped, and the model never reads it: do not carry
+out a change whose result can no longer be sent.
 
 </Accordion>
 <Accordion title="The model reads that a result breaks its output schema">

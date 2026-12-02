@@ -51,7 +51,6 @@ lift it.
 | `WORKSPACE_CACHE` | local copies of workspaces | `/var/lib/agent/workspaces` |
 | `WORKSPACE_MAX_BYTES` | the largest workspace that is saved | 1GB |
 | `WORKSPACE_EXPIRE_DAYS` | what the harness tells the model; match the bucket's rule | 7 |
-| `TOOL_CALL_TIMEOUT` | how long the caller has to answer a call | `2m` |
 | `SKILLS_CACHE` | unpacked skill bundles; the runtime creates it and does not start if it cannot write there | `/var/lib/agent/skills` |
 | `SKILLS_ORIGINS` | where a skill's URL may point: scheme and host, optional port, separated by commas or spaces; unset means a turn whose skill has a URL is refused as `bad_request` | |
 | `SKILLS_CACHE_MAX_BYTES` | how much the unpacked bundles may take together; past it the bundles used longest ago go, never the new one, each logged as `skill evicted` | 2GB |

@@ -25,7 +25,7 @@ has those.
 | `agent` | INFO | the runtime starts draining | `shutdown`, `wait` |
 | `turn` | INFO | a turn ends | `stop`, `error`, `workspace_error`, `messages`, `input_tokens`, `cached_tokens`, `output_tokens`, `took` |
 | `sandbox` | INFO | the workspace is restored and the sandbox is up | `workspace_took`, `took` |
-| `tool` | INFO | a call to one of the turn's tools ends | `source`, `tool`, `pending`, `took`, or `error` |
+| `tool` | INFO | a call to one of the turn's tools ends | `source`, `tool`, `pending`, `took`, or `error`, or `declined` |
 | `tool` | WARN | a tool's result broke its output schema | `source`, `tool`, `output_schema`, `took` |
 | `skill not fetched` | WARN | a skill's URL failed | `skill`, `error` |
 | `skill left out` | WARN | a skill could not be opened, or needs a command the image lacks (in `skill_errors`) | `skill`, `error` |
@@ -40,7 +40,7 @@ has those.
 flowchart LR
   cache["cached_tokens / input_tokens<br/>falls"] --> c1["Something in the system prompt<br/>changes between turns"]
   sb["workspace_took high"] --> c2["Workspace downloads:<br/>turns move between replicas"]
-  tool["tool took near<br/>TOOL_CALL_TIMEOUT"] --> c3["Slow handlers:<br/>raise the timeout or fix them"]
+  tool["tool took long,<br/>and it asks no person"] --> c3["Slow handlers:<br/>fix them"]
   ev["skill evicted, often"] --> c4["Raise SKILLS_CACHE_MAX_BYTES"]
   stop["stop = loop / length / context_full"] --> c5["Read that conversation's<br/>transcript in the caller"]
 ```

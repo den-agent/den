@@ -36,11 +36,10 @@ These commands call tools that run outside the sandbox: `shop`. Each tool is a s
 - Give a tool its input as one JSON object, as an argument (`shop cancelOrder '{"id": "..."}'`) or on stdin, or give its top-level fields as name=value (`shop cancelOrder id=...`), never as --flags. Lists and objects go in JSON.
 - The result is JSON on stdout: filter it with `jq` in the same call. An error goes to stderr, with exit code 1.
 - Each tool below lists its fields: ? marks an optional one, [] a list, {} an object, =a|b the values it takes, =1..50 its range. After → comes the shape of its result. `shop help cancelOrder` shows a tool's description and full schemas.
-- A tool marked [approval] changes something. It is not done when it returns: it becomes a request that a person approves or rejects, and later reads do not show it until then. So it works best to gather what you need first and ask for the changes together near the end, rather than alternating reads and changes. Tell the user which requests wait for their approval.
 
 shop
 - listOrders status?=open|paid limit?=1..50 → {id}: List orders.
-- cancelOrder id reason? → {id}: [approval] Cancel a pending order.
+- cancelOrder id reason? → {id}: Cancel a pending order.
 </tools>
 
 <skills>

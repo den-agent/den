@@ -70,7 +70,7 @@ flowchart LR
 | Toolchain | den's image is a base. A product builds its own image from it and adds what its tasks need. | [Images](/operations/images/) |
 | Workspace | Saved between turns, kept 7 days after the last one, 1GB at most. | [Workspace](/design/workspace/) |
 | Skills | Agent Skills, unchanged. The caller sends them by digest; den mounts them read-only and lists them in the system prompt. | [Skills](/design/skills/) |
-| Changes | den never holds a change itself: a tool marked `[approval]` tells the model the caller holds it until a person approves. | [Approval](/design/tool-calls/#changes-that-need-a-person) |
+| Changes | den never holds a change itself: the caller's handler holds the call until a person decides, and den waits for it; a declined call reads as declined. | [Approval](/design/tool-calls/#changes-that-need-a-person) |
 | Context | The history is never trimmed, so the prompt cache keeps working. A full context window ends the turn. | [What the model reads](/design/context/) |
 | Steps | No step limit. A deadline and a loop check stop a runaway turn. | [The agent loop](/design/agent-loop/) |
 | Errors | The model reads them word for word, with secrets removed. | [What the model reads](/design/context/) |

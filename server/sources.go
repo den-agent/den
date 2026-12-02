@@ -128,14 +128,14 @@ func compileTool(t source.Tool) (tool, error) {
 // It checks the input against the tool's input schema, hands the call to
 // the caller (a "call" event, answered by a CallResult), and checks the
 // result against the output schema. An error is returned as text/plain,
-// which agent-tool prints for the model. A pending result has the header
-// Agent-Pending: true. Each call is a span, a child of the turn's.
+// which agent-tool prints for the model; so is a declined call, as 403. A
+// pending result has the header Agent-Pending: true. Each call is a span, a
+// child of the turn's.
 type broker struct {
 	sources []*opened
 	turn    *running
 	span    trace.Span // the turn's
 	send    func(event string, v any)
-	timeout time.Duration
 	log     *slog.Logger
 }
 
@@ -205,8 +205,13 @@ func (b *broker) serve(path string) (func(), error) {
 		res, err := b.call(ctx, o.name, name, json.RawMessage(in))
 		took := time.Since(start).Round(time.Millisecond).String()
 		switch {
-		case err != nil: // a timeout, or the turn ended: den's own words
+		case err != nil: // the command was killed, or the turn ended: den's own words
 			telemetry.Fail(span, err)
+		case res.Declined != nil: // not a fault: a person said no
+			span.SetAttributes(telemetry.Declined.Bool(true))
+			b.log.InfoContext(ctx, "tool", "source", o.name, "tool", name, "declined", true, "took", took)
+			http.Error(w, agent.Redact(msgDeclined(o.name, name, res.Declined.Reason)), http.StatusForbidden)
+			return
 		case res.Error != "": // the caller's words are the tool's output, which stays out of the trace
 			telemetry.Fail(span, errToolFailed)
 			err = errors.New(res.Error)
@@ -248,8 +253,10 @@ func (b *broker) serve(path string) (func(), error) {
 var errToolFailed = errors.New("the tool returned an error")
 
 // call sends a call to the caller, with ctx's trace context, and waits for
-// its result. ctx ends when the command that made the call is killed or the
-// turn ends.
+// its result, for as long as the caller takes: ctx ends only when the
+// command that made the call is killed or the turn ends. A command that
+// outlasts its own timeout goes on as a job, so a call that waits for a
+// person is not cut off.
 func (b *broker) call(ctx context.Context, src, tool string, input json.RawMessage) (api.CallResult, error) {
 	t := b.turn
 	t.mu.Lock()
@@ -265,20 +272,17 @@ func (b *broker) call(ctx context.Context, src, tool string, input json.RawMessa
 	}()
 	trace.SpanFromContext(ctx).SetAttributes(semconv.GenAIToolCallID(id))
 	b.send(api.EventCall, api.Call{ID: id, Source: src, Tool: tool, Input: input, TraceContext: telemetry.Inject(ctx)})
-	timer := time.NewTimer(b.timeout)
-	defer timer.Stop()
 	select {
 	case res := <-wait:
 		return res, nil
-	case <-timer.C:
-		return api.CallResult{}, errors.New(msgTimeout(src, tool, b.timeout))
 	case <-ctx.Done():
 		return api.CallResult{}, ctx.Err()
 	}
 }
 
 // callResult takes a call's result from the caller. It is refused if no
-// such call is waiting: the turn ended, or the call timed out.
+// such call is waiting: the turn ended, or the command that made it was
+// killed.
 func (s *Server) callResult(ctx context.Context, w http.ResponseWriter, req api.CallResult) {
 	s.mu.Lock()
 	t := s.busy[req.ConversationID]
@@ -316,19 +320,17 @@ func toolsSection(sources []*opened) string {
 	}
 	var names []string
 	var list []listed
-	approval := false
 	for _, o := range sources {
 		names = append(names, "`"+o.name+"`")
 		l := listed{Name: o.name}
 		for _, t := range o.list {
-			approval = approval || t.Approval
 			l.Lines = append(l.Lines, source.Line(t))
 		}
 		list = append(list, l)
 	}
 	cmd, tool, field := example(sources)
 	return render("tools.tmpl", map[string]any{
-		"Sources": list, "Names": strings.Join(names, ", "), "Approval": approval,
+		"Sources": list, "Names": strings.Join(names, ", "),
 		"Cmd": cmd, "Tool": tool, "Field": field,
 	})
 }
@@ -362,14 +364,14 @@ func msgNoTool(src, tool string) string {
 	return fmt.Sprintf("%s has no tool %q; run %s to list its tools", src, tool, src)
 }
 
-// msgTimeout says that the caller did not answer a call in time. It may
-// still have run it.
-func msgTimeout(src, tool string, after time.Duration) string {
-	d := after.String()
-	if after%time.Minute == 0 {
-		d = strconv.Itoa(int(after/time.Minute)) + "m"
+// msgDeclined says that a person declined a call, so it did not run, and
+// what to do instead of working around them.
+func msgDeclined(src, tool, reason string) string {
+	out := fmt.Sprintf("%s %s was declined: a person reviewed it and said no, so it did not run.", src, tool)
+	if reason = strings.TrimSpace(reason); reason != "" {
+		out += fmt.Sprintf(" Their reason: %q.", reason)
 	}
-	return fmt.Sprintf("%s %s got no result within %s; it may still have run, so check before you call it again", src, tool, d)
+	return out + " Do not run it again or do the same another way; tell the user it was declined."
 }
 
 func msgBadOutput(src, tool, problem string) string {

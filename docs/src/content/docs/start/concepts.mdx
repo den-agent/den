@@ -63,5 +63,6 @@ read-only under `/skills`.
 and the loop's rules. It is the same for every model and every deployment,
 and every change to it is measured.
 
-**Approval.** A mark on a tool whose change waits for a person. den only
-tells the model; the caller holds the change and answers `pending`.
+**Approval.** The caller's: its handler holds a call until a person
+decides, and den waits for it. The model reads the real result, or that
+the call was declined.

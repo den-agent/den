@@ -1,0 +1,26 @@
+{
+  "description": "The model calls a tool whose call a person reviews, and the person declines it with a reason. The model reads that the call was declined and did not run, the reason, and that it must not do the same another way, with exit code 1.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [{"role": "user", "content": "Refund order SN-7."}],
+    "sources": [
+      {
+        "name": "shop",
+        "tools": [
+          {
+            "name": "refundOrder",
+            "summary": "Refund an order in full.",
+            "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": false}
+          }
+        ]
+      }
+    ]
+  },
+  "replies": [
+    {"tool_calls": [{"id": "call_1", "name": "bash", "input": "{\"command\": \"shop refundOrder id=SN-7\"}"}]},
+    {"content": "The refund of SN-7 was declined: the customer already got a voucher."}
+  ],
+  "results": [
+    {"declined": {"reason": "the customer already got a voucher"}}
+  ]
+}

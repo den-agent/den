@@ -35,7 +35,7 @@ nothing in memory between turns. The workspace is the only thing that lasts.
     { from: "rt", to: "sb", label: "Run bash, write or edit", detail: "the first one waits until the sandbox is up" },
     { from: "sb", to: "rt", label: "A source's command asks the broker", detail: "`shop listOrders status=open`" },
     { from: "rt", to: "caller", label: "call event", detail: "input already checked against the schema" },
-    { from: "caller", to: "rt", label: "POST /invocations {call_result}", detail: "output, error, or pending" },
+    { from: "caller", to: "rt", label: "POST /invocations {call_result}", detail: "output, error, pending or declined" },
     { from: "rt", to: "sb", label: "Checked result back to the command", back: true },
     { from: "rt", to: "caller", label: "step event", detail: "the messages this step added, to store now" },
     { from: "rt", to: "model", label: "Next request: the last one plus what is new" },

@@ -36,7 +36,7 @@ curl -N http://localhost:8080/invocations \
   ],
   "sources": [{"name": "shop", "tools": [
     {"name": "listOrders", "summary": "List orders, newest first.", "inputSchema": {}, "outputSchema": {}},
-    {"name": "cancelOrder", "summary": "Cancel an order.", "approval": true, "inputSchema": {}}
+    {"name": "cancelOrder", "summary": "Cancel an order.", "inputSchema": {}}
   ]}],
   "skills": [{"name": "docx", "digest": "sha256:9f2c…", "url": "https://skills.s3.example.com/9f2c…?X-Amz-Signature=…"}],
   "model": "console-agent",
@@ -84,7 +84,6 @@ A tool has MCP's shape:
 | `description` | more text, shown by `<source> help <tool>` |
 | `inputSchema` | JSON Schema of the input, an object |
 | `outputSchema` | JSON Schema of the result; omit when it returns nothing |
-| `approval` | `true` for a change the caller holds for a person |
 
 ## Refusals
 

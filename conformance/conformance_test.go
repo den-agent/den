@@ -99,7 +99,6 @@ func den(t *testing.T, modelURL string) string {
 		ToolCommand:    toolCommand,
 		Sandbox:        sandbox.Config{ReadOnly: []string{filepath.Dir(toolCommand)}},
 		WorkspaceLimit: 1 << 30,
-		CallTimeout:    2 * time.Minute,
 		Skills:         &skills.Store{Cache: filepath.Join(root, "skills")},
 		MaxTurns:       16,
 		MaxDeadline:    30 * time.Minute,

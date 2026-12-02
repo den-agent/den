@@ -4,7 +4,7 @@
 //
 //	shop := client.NewSource("shop",
 //		client.NewTool("listOrders", "List orders, newest first.", listOrders),
-//		client.NewTool("cancelOrder", "Cancel an order.", cancelOrder, client.Approval()),
+//		client.NewTool("cancelOrder", "Cancel an order.", cancelOrder),
 //	)
 //	stream, err := c.Start(ctx, api.TurnRequest{...}, shop.Only(allowed...))
 //	for e := range stream.Events() {
@@ -339,8 +339,10 @@ func (s *Stream) handle(name string, data []byte, yield func(agent.Event) bool) 
 	}
 }
 
-// runCall runs a call and sends its result. The runtime gives up on a
-// call after its own timeout; a result that comes later is refused.
+// runCall runs a call and sends its result. The runtime waits for it as
+// long as the command that made the call runs, so a handler may wait for a
+// person; a result that comes after the command was killed or the turn
+// ended is refused.
 //
 // The handler runs in a span, in the caller's tracer provider, that is the
 // child of the runtime's span for the call. Its error marks the span failed
@@ -353,13 +355,16 @@ func (s *Stream) runCall(c api.Call) {
 		ConversationID: s.req.ConversationID, TurnID: s.req.TurnID, ID: c.ID, Source: c.Source, Tool: c.Tool,
 	})
 	res, err := run(ctx, s.sources, c)
-	if err != nil {
-		telemetry.Fail(span, errToolFailed)
-	}
 	out := api.CallResult{ConversationID: s.req.ConversationID, TurnID: s.req.TurnID, CallID: c.ID}
-	if err != nil {
+	var declined *DeclinedError
+	switch {
+	case errors.As(err, &declined): // not a fault: a person said no
+		span.SetAttributes(telemetry.Declined.Bool(true))
+		out.Declined = &api.Declined{Reason: declined.Reason}
+	case err != nil:
+		telemetry.Fail(span, errToolFailed)
 		out.Error = err.Error()
-	} else {
+	default:
 		out.Output, out.Pending = res.JSON, res.Pending
 	}
 	pctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)

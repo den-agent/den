@@ -105,8 +105,6 @@ func run(log *slog.Logger) error {
 	errs = append(errs, err)
 	maxCatalog, err := number("SKILLS_MAX_CATALOG_BYTES", 0)
 	errs = append(errs, err)
-	callTimeout, err := time.ParseDuration(env("TOOL_CALL_TIMEOUT", "2m"))
-	errs = append(errs, err)
 	if err = errors.Join(errs...); err != nil {
 		return err
 	}
@@ -196,7 +194,6 @@ func run(log *slog.Logger) error {
 		Store:           store,
 		WorkspaceLimit:  maxBytes,
 		Sandbox:         sb,
-		CallTimeout:     callTimeout,
 		PackageProxy:    os.Getenv("PACKAGE_PROXY"),
 		Skills:          skillStore,
 		MaxCatalogBytes: maxCatalog,

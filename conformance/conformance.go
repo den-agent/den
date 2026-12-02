@@ -94,9 +94,10 @@ type Skill struct {
 
 // CallResult is the result the caller gives one call.
 type CallResult struct {
-	Output  json.RawMessage `json:"output,omitempty"`
-	Error   string          `json:"error,omitempty"`
-	Pending bool            `json:"pending,omitempty"`
+	Output   json.RawMessage `json:"output,omitempty"`
+	Error    string          `json:"error,omitempty"`
+	Pending  bool            `json:"pending,omitempty"`
+	Declined *api.Declined   `json:"declined,omitempty"`
 }
 
 // Outcome is what a harness did with a case: what it sent the model
@@ -387,6 +388,9 @@ func (c *caller) handler(src, tool string) func(context.Context, json.RawMessage
 			return client.Result{}, fmt.Errorf("conformance: the turn scripts %d call results, and this is call %d", len(results), n+1)
 		}
 		r := results[n]
+		if r.Declined != nil {
+			return client.Result{}, client.Declined(r.Declined.Reason)
+		}
 		if r.Error != "" {
 			return client.Result{}, errors.New(r.Error)
 		}

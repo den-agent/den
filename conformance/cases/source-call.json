@@ -1,5 +1,5 @@
 {
-  "description": "The model calls a source's read tool from bash, then its approval tool. The caller receives both calls, its results come back to the model as the tools' output, and the approval tool's result is pending.",
+  "description": "The model calls a source's read tool from bash, then its tool that makes a change. The caller receives both calls, its results come back to the model as the tools' output, and the change's result is pending: accepted, not finished.",
   "turn": {
     "instructions": "You are the shop's assistant.",
     "history": [
@@ -79,8 +79,7 @@
                 "id"
               ],
               "additionalProperties": false
-            },
-            "approval": true
+            }
           }
         ]
       }
@@ -106,7 +105,7 @@
       ]
     },
     {
-      "content": "I asked to cancel order SN-7; it waits for your approval."
+      "content": "The cancellation of order SN-7 was accepted and has not finished yet."
     }
   ],
   "results": [
