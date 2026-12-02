@@ -1,0 +1,26 @@
+{
+  "description": "The gateway fails the call with 500 three times. The harness tries the call three times in all, then the turn fails.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Hello"
+      }
+    ]
+  },
+  "replies": [
+    {
+      "status": 500,
+      "error": "upstream error"
+    },
+    {
+      "status": 500,
+      "error": "upstream error"
+    },
+    {
+      "status": 500,
+      "error": "upstream error"
+    }
+  ]
+}

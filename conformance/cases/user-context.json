@@ -1,0 +1,12 @@
+{
+  "description": "The user message carries context, such as who the user is and the time, which the model reads before what the user typed.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {"role": "user", "context": "User: Lan (customer 42)\nTime: 2026-12-02 09:30 +07:00", "content": "Where is my order?"}
+    ]
+  },
+  "replies": [
+    {"content": "Let me check."}
+  ]
+}

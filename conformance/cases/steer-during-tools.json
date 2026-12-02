@@ -1,0 +1,39 @@
+{
+  "description": "A steer arrives while the model asks for a tool call. The call runs, and the steer is added after its result, before the next model call.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Count the files in the workspace."
+      }
+    ]
+  },
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "bash",
+          "input": "{\"command\": \"ls /workspace | wc -l\"}"
+        }
+      ],
+      "control": {
+        "action": "steer",
+        "content": "Count hidden files too."
+      }
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_2",
+          "name": "bash",
+          "input": "{\"command\": \"ls -A /workspace | wc -l\"}"
+        }
+      ]
+    },
+    {
+      "content": "There is 1 entry, the harness's own .agent directory."
+    }
+  ]
+}

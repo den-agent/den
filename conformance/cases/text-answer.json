@@ -1,0 +1,10 @@
+{
+  "description": "A turn with the caller's instructions and one user message, no tools or skills of its own; the model answers in text.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [{"role": "user", "content": "Hello"}]
+  },
+  "replies": [
+    {"content": "Hello! How can I help?"}
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "description": "The output token limit cuts the model's answer. The cut answer is stored, and the turn ends with stop length.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Describe every product."
+      }
+    ]
+  },
+  "replies": [
+    {
+      "content": "We sell scarves, socks and",
+      "finish_reason": "length"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "description": "The output token limit cuts the reply before any text, as when reasoning takes the whole limit. The empty answer is not stored, and the turn ends with stop length.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Plan the whole year."
+      }
+    ]
+  },
+  "replies": [
+    {
+      "reasoning": "First, January.",
+      "finish_reason": "length"
+    }
+  ]
+}

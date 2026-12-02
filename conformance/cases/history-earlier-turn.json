@@ -1,0 +1,43 @@
+{
+  "description": "The history holds an earlier turn whose tool call failed, then a new user message. The model sees the earlier turn without its reasoning, and the failed result marked as an error.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "How many orders are open?"
+      },
+      {
+        "role": "assistant",
+        "reasoning": "I should count them.",
+        "tool_calls": [
+          {
+            "id": "call_a",
+            "name": "bash",
+            "input": "{\"command\": \"shop listOrders status=open | jq '.orders | length'\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_a",
+        "content": "bash: shop: command not found\n[exit code 127]",
+        "is_error": true
+      },
+      {
+        "role": "assistant",
+        "reasoning": "The tool is not there.",
+        "content": "I could not reach the shop."
+      },
+      {
+        "role": "user",
+        "content": "Try again please."
+      }
+    ]
+  },
+  "replies": [
+    {
+      "content": "Sorry, the shop is still out of reach."
+    }
+  ]
+}

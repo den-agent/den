@@ -1,0 +1,41 @@
+{
+  "description": "The model makes the same call, with the same result, three steps in a row. The turn ends with stop loop.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Is the shop open?"
+      }
+    ]
+  },
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "bash",
+          "input": "{\"command\": \"echo closed\"}"
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_2",
+          "name": "bash",
+          "input": "{\"command\": \"echo closed\"}"
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_3",
+          "name": "bash",
+          "input": "{\"command\": \"echo closed\"}"
+        }
+      ]
+    }
+  ]
+}

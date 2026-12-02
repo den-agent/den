@@ -1,0 +1,43 @@
+{
+  "description": "The history ends with tool results, as a turn that was paused leaves it, so the turn resumes the same tool loop: the model sees that loop's reasoning, and the reasoning of its own reply in the next call.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "What is in the workspace?"
+      },
+      {
+        "role": "assistant",
+        "reasoning": "Look at the workspace first.",
+        "tool_calls": [
+          {
+            "id": "call_a",
+            "name": "bash",
+            "input": "{\"command\": \"ls /workspace\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_a",
+        "content": "[exit code 0]"
+      }
+    ]
+  },
+  "replies": [
+    {
+      "reasoning": "It is empty; check for hidden files too.",
+      "tool_calls": [
+        {
+          "id": "call_b",
+          "name": "bash",
+          "input": "{\"command\": \"ls -A /workspace | grep -v '^.agent$' | wc -l\"}"
+        }
+      ]
+    },
+    {
+      "content": "The workspace is empty."
+    }
+  ]
+}

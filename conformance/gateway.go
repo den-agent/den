@@ -1,0 +1,196 @@
+package conformance
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/den-agent/harness/api"
+	"github.com/den-agent/harness/telemetry"
+)
+
+// Reply is what the gateway answers one model call with.
+type Reply struct {
+	Content   string     `json:"content,omitempty"`
+	Reasoning string     `json:"reasoning,omitempty"`
+	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
+	// FinishReason is the chunk's finish_reason; "" means "tool_calls"
+	// when the reply calls a tool and "stop" otherwise.
+	FinishReason string `json:"finish_reason,omitempty"`
+	// Status, if set, answers the call with that HTTP status and Error as
+	// the error's message instead of a stream, as a gateway refuses a call.
+	Status int    `json:"status,omitempty"`
+	Error  string `json:"error,omitempty"`
+	// Control, if set, is sent to the running turn when this call
+	// arrives, and the gateway answers once the runtime has answered the
+	// control: the control reaches the turn while the model writes. After
+	// a stop the gateway does not answer, and waits for the harness to
+	// give up the call.
+	Control *Control `json:"control,omitempty"`
+}
+
+// Control is a control the runner sends a running turn.
+type Control struct {
+	Action  string `json:"action"`            // pause, stop or steer
+	Content string `json:"content,omitempty"` // steer: what the user wrote
+	Context string `json:"context,omitempty"` // steer: the user message's Context
+}
+
+// abandonWait is how long the gateway waits, after a stop, for the
+// harness to give up the model call.
+const abandonWait = 10 * time.Second
+
+// ToolCall is a tool call in a Reply. Input is the arguments as the
+// model writes them, a JSON object in a string.
+type ToolCall struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Input string `json:"input"`
+}
+
+// Request is one model call as the gateway received it: what the model
+// would see.
+type Request struct {
+	Path          string `json:"path"`
+	Authorization string `json:"authorization,omitempty"`
+	Body          any    `json:"body"`
+	// Abandoned means the harness gave up the call before the gateway
+	// answered it.
+	Abandoned bool `json:"abandoned,omitempty"`
+}
+
+// Gateway is a fake OpenAI-compatible Chat Completions gateway. It answers
+// each call with the next reply of the script it was given and records
+// what it received. One case runs at a time.
+type Gateway struct {
+	mu       sync.Mutex
+	replies  []Reply
+	control  func(context.Context, Control)
+	requests []Request
+}
+
+// script starts a case: the gateway forgets what it recorded, answers
+// with replies, in order, and sends their controls with control.
+func (g *Gateway) script(replies []Reply, control func(context.Context, Control)) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.replies, g.control, g.requests = replies, control, nil
+}
+
+// recorded returns the requests received since script.
+func (g *Gateway) recorded() []Request {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.requests)
+}
+
+// Handler serves the gateway at /v1/chat/completions, so a harness's
+// MODEL_BASE_URL is the gateway's address followed by /v1.
+func (g *Gateway) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/chat/completions", g.complete)
+	return telemetry.Handler("gateway", mux)
+}
+
+func (g *Gateway) complete(w http.ResponseWriter, r *http.Request) {
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	var body any
+	if err := json.Unmarshal(data, &body); err != nil {
+		http.Error(w, "conformance: body is not JSON: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	g.mu.Lock()
+	n := len(g.requests)
+	g.requests = append(g.requests, Request{Path: r.URL.Path, Authorization: r.Header.Get("Authorization"), Body: body})
+	var reply *Reply
+	if n < len(g.replies) {
+		reply = &g.replies[n]
+	}
+	control := g.control
+	g.mu.Unlock()
+	if reply == nil {
+		// 400, not 5xx, so that a harness does not retry the call.
+		http.Error(w, fmt.Sprintf("conformance: the case scripts %d model calls, and this is call %d", n, n+1), http.StatusBadRequest)
+		return
+	}
+	if c := reply.Control; c != nil {
+		// Not the call's context: a stop makes the harness give up the
+		// call, which must not cut off the stop's own answer.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), abandonWait)
+		control(ctx, *c)
+		cancel()
+		if c.Action == api.ActionStop {
+			select {
+			case <-r.Context().Done():
+				g.mu.Lock()
+				g.requests[n].Abandoned = true
+				g.mu.Unlock()
+				return
+			case <-time.After(abandonWait):
+				// The harness kept the call: answer it, and the outcome
+				// shows the call was not given up.
+			}
+		}
+	}
+	if reply.Status != 0 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(reply.Status)
+		data, _ := json.Marshal(map[string]any{"error": map[string]any{"message": reply.Error}})
+		_, _ = w.Write(data)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	var b bytes.Buffer
+	for _, c := range chunks(*reply) {
+		data, _ := json.Marshal(c)
+		b.WriteString("data: " + string(data) + "\n\n")
+	}
+	b.WriteString("data: [DONE]\n\n")
+	_, _ = w.Write(b.Bytes()) // a harness that hung up gets nothing more anyway
+}
+
+// chunks streams a reply as an OpenAI-compatible gateway does: the
+// reasoning, the text, each tool call, the finish reason, and the usage
+// last, each in a chunk of its own.
+func chunks(r Reply) []map[string]any {
+	choice := func(delta map[string]any, finish any) map[string]any {
+		if len(delta) > 0 {
+			delta["role"] = "assistant"
+		}
+		return map[string]any{"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}}}
+	}
+	var out []map[string]any
+	if r.Reasoning != "" {
+		out = append(out, choice(map[string]any{"reasoning_content": r.Reasoning}, nil))
+	}
+	if r.Content != "" {
+		out = append(out, choice(map[string]any{"content": r.Content}, nil))
+	}
+	for i, c := range r.ToolCalls {
+		out = append(out, choice(map[string]any{"tool_calls": []any{map[string]any{
+			"index": i, "id": c.ID, "type": "function",
+			"function": map[string]any{"name": c.Name, "arguments": c.Input},
+		}}}, nil))
+	}
+	finish := r.FinishReason
+	if finish == "" {
+		finish = "stop"
+		if len(r.ToolCalls) > 0 {
+			finish = "tool_calls"
+		}
+	}
+	return append(out,
+		choice(map[string]any{}, finish),
+		map[string]any{"choices": []any{}, "usage": map[string]any{"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110}},
+	)
+}

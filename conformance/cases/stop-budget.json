@@ -1,0 +1,18 @@
+{
+  "description": "The gateway refuses the call with 402 because the caller's budget is spent. The turn ends with stop budget, without failing.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Hello"
+      }
+    ]
+  },
+  "replies": [
+    {
+      "status": 402,
+      "error": "Budget has been exceeded."
+    }
+  ]
+}

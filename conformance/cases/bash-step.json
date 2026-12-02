@@ -1,0 +1,11 @@
+{
+  "description": "The model runs a bash command that writes a file and prints to stdout and stderr, then answers. The second model call carries the command's result as the model reads it.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [{"role": "user", "content": "Make a note that the shop opens at 9."}]
+  },
+  "replies": [
+    {"tool_calls": [{"id": "call_1", "name": "bash", "input": "{\"command\": \"echo 'opens at 9' > /workspace/note.txt && cat /workspace/note.txt && echo done >&2\"}"}]},
+    {"content": "Noted: the shop opens at 9."}
+  ]
+}

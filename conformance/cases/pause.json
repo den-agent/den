@@ -1,0 +1,26 @@
+{
+  "description": "A pause arrives while the model asks for a tool call. The call runs to the end, and the turn ends with stop paused, before another model call; the stored history ends with the call's result, so the next turn resumes the loop.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Write the report."
+      }
+    ]
+  },
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "bash",
+          "input": "{\"command\": \"echo draft > /workspace/report.txt && echo saved\"}"
+        }
+      ],
+      "control": {
+        "action": "pause"
+      }
+    }
+  ]
+}

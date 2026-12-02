@@ -1,0 +1,25 @@
+{
+  "description": "A steer arrives while the model writes its answer. The turn does not end on the answer: the steer is added as a user message, with its context, and the model is called again.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Suggest a gift."
+      }
+    ]
+  },
+  "replies": [
+    {
+      "content": "How about a scarf?",
+      "control": {
+        "action": "steer",
+        "content": "Under 20 dollars, please.",
+        "context": "Time: 2026-12-02 09:31 +07:00"
+      }
+    },
+    {
+      "content": "A pair of wool socks, at 15 dollars."
+    }
+  ]
+}

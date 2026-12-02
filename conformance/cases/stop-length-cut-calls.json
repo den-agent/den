@@ -1,0 +1,34 @@
+{
+  "description": "The output token limit cuts a tool call's input. The call is not run: its input is stored as {} and the model reads why. The model is called again, and when the next call is cut too, the turn ends with stop length.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Save the catalogue to a file."
+      }
+    ]
+  },
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "write",
+          "input": "{\"path\": \"/workspace/catalogue.txt\", \"content\": \"scarf, sock"
+        }
+      ],
+      "finish_reason": "length"
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_2",
+          "name": "write",
+          "input": "{\"path\": \"/workspace/catalogue.txt\", \"content\": \"scarf"
+        }
+      ],
+      "finish_reason": "length"
+    }
+  ]
+}

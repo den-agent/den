@@ -9,6 +9,7 @@
 !/api/
 !/client/
 !/cmd/
+!/conformance/
 !/docs/
 !/eval/
 !/openai/

@@ -1,0 +1,20 @@
+{
+  "description": "A stop arrives while the model writes. The harness gives up the model call at once, and the turn ends with stop stopped and nothing stored.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Write a long story."
+      }
+    ]
+  },
+  "replies": [
+    {
+      "content": "Once upon a time",
+      "control": {
+        "action": "stop"
+      }
+    }
+  ]
+}
