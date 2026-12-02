@@ -111,6 +111,43 @@ what changed in the calls' results. Send a new one only when the notes
 changed elsewhere, such as in another conversation, before the user came
 back to this one.
 
+## Files from the workspace
+
+A field of type `client.File` takes a file or a directory in the
+workspace: its schema is a string with the format `workspace-path`, the
+model gives the path, and the handler gets a copy taken when the model
+called. `Open` downloads it and fails if the bytes do not have its
+digest. Open it before the handler returns: the file goes with the call's
+result.
+
+```go
+createSkill := client.NewTool("createSkill", "Save a skill the user asked to keep, for a person to review.",
+	func(ctx context.Context, in struct {
+		Name client.File `json:"name" jsonschema:"the skill's directory, named as the skill"`
+	}) (Saved, error) {
+		if !in.Name.IsDir() {
+			return Saved{}, fmt.Errorf("%s is a file: give the skill's directory", in.Name.Path)
+		}
+		r, err := in.Name.Open(ctx) // a tar.zst, the format of a skill's bundle
+		if err != nil {
+			return Saved{}, err
+		}
+		defer r.Close()
+		key, err := store.Put(ctx, r) // keep the bytes as they are: in.Name.Digest names them
+		if err != nil {
+			return Saved{}, err
+		}
+		skill, err := drafts.Check(ctx, key, path.Base(in.Name.Path)) // skills.Read, the name, and whether it is taken
+		if err != nil {
+			return Saved{}, err // the model reads it, renames the skill and saves it again
+		}
+		return Saved{Name: skill.Name, Status: "in review"}, nil
+	})
+```
+
+See [Skills the model writes](/design/skills/#skills-the-model-writes)
+for the rest of it.
+
 ## Only the tools a turn may use
 
 Register a source once, at startup, and give each turn the tools it may

@@ -150,3 +150,55 @@ skills fit and nothing says which.
 **Trust.** A skill is instructions by nature, so it steers the model. The
 sandbox bounds what its scripts can do, changes still go through the
 caller's tools, and the caller's instructions win where a skill disagrees.
+
+## Skills the model writes
+
+A user who teaches the model a way of doing a task can ask it to keep it
+as a skill. den has nothing of its own for this: the model writes the
+skill as files in its workspace, and hands the directory to a tool of the
+caller's, which decides whether it becomes a skill (see
+[Files to a tool](/design/tool-calls/#files-to-a-tool)). What a skill must
+say, whether a name is free, who approves it and where it is kept are the
+caller's, as they are on other products that let a model write skills.
+
+```text
+skills:  skill-creator            the caller's: how to write a skill, and the steps below
+tools:   portal checkSkillName name
+         portal createSkill name   (name: "format": "workspace-path")
+
+model:   portal checkSkillName name=weekly-report       → {"free": true}
+model:   writes /workspace/weekly-report/SKILL.md, scripts/, assets/template.pptx
+model:   portal createSkill name=weekly-report
+caller:  downloads the directory, packed: the bundle, digest and all
+         checks SKILL.md, and that its name is the directory's
+         checks the name again; a taken one is an error the model reads
+         keeps the bundle, answers that it is in review
+next conversation: the turn names {weekly-report, digest}
+```
+
+- **Check the name first, and again on the save.** The first check spares
+  the model a whole skill written under a taken name; only the check when
+  the skill is saved holds, since another can take the name in between,
+  or the model can skip the first. A taken name is an error, and the
+  model renames the skill, in `SKILL.md` and its directory, and saves it
+  again. The caller does not rename it itself: the name is in `SKILL.md`,
+  so a rename is another bundle, which neither the model nor the person
+  who reviews it has seen.
+- **A name is unique within one turn's skills**, not everywhere: den keeps
+  bundles by digest and knows a name only as a turn gives it. Two users
+  may each have a skill of the same name.
+- **Approve outside the turn.** The save answers, once the bundle is
+  downloaded, that the skill is in review; a person reviews it in the
+  product, however long that takes. Holding the call for them would hold the turn, and its runtime,
+  for a result that changes nothing in the answer.
+- **It counts from the next conversation.** The `<skills>` section is in
+  the system prompt, so adding a skill in the middle of a conversation
+  would change the prompt and lose the cache for all of it.
+- **A skill is followed, not read as data.** One that a tool result
+  talked the model into is an instruction in every later conversation of
+  that user, so a person should read every skill, and what changed from
+  the version before, before a turn names it.
+
+With a `skill-creator` of this kind, every model checked the name, wrote
+the skill with the user's steps and saved it, and renamed one refused as
+taken (E0022-r2).

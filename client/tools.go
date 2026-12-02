@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 
@@ -184,7 +185,18 @@ func NewTool[In, Out any](name, summary string, run func(ctx context.Context, in
 }
 
 func schemaOf[T any](tool string, opts *jsonschema.ForOptions) json.RawMessage {
-	s, err := jsonschema.For[T](opts)
+	o := jsonschema.ForOptions{}
+	if opts != nil {
+		o = *opts
+	}
+	o.TypeSchemas = maps.Clone(o.TypeSchemas)
+	if o.TypeSchemas == nil {
+		o.TypeSchemas = map[reflect.Type]*jsonschema.Schema{}
+	}
+	if _, ok := o.TypeSchemas[fileType]; !ok {
+		o.TypeSchemas[fileType] = &jsonschema.Schema{Type: "string", Format: api.WorkspacePath}
+	}
+	s, err := jsonschema.For[T](&o)
 	if err != nil {
 		panic(fmt.Sprintf("client: schema of tool %s: %v", tool, err))
 	}
@@ -204,7 +216,10 @@ type Call struct {
 	Tool           string
 }
 
-type callKey struct{}
+type (
+	callKey   struct{}
+	clientKey struct{}
+)
 
 // CallOf returns the call that a handler's context belongs to, so the
 // handler can find the turn's user and act with their rights.

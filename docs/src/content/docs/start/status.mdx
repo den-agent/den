@@ -34,6 +34,7 @@ Checked means built and tested.
 
 - [x] Tool sources as commands; input and output checked by the broker
 - [x] Background tools: a call returns at once, and its result comes in a notice after the answer, which the turn waits for
+- [x] Files to a tool: a field that takes a path in the workspace gives the caller the file, or the directory packed, taken when the model calls
 - [x] The caller's tools sent with the turn and run by the caller; a Go client that registers each tool with its handler
 - [ ] Untrusted sources: descriptions and results marked as data
 - [ ] Large catalogues: a capped list in the prompt, the rest behind `help` or search

@@ -22,6 +22,10 @@ import (
 	"strings"
 )
 
+// PathFormat is the format of a field that takes a file or a directory
+// in the workspace (api.WorkspacePath, which this package cannot import).
+const PathFormat = "workspace-path"
+
 // The JSON Schema types den reads.
 const (
 	typeObject = "object"
@@ -84,8 +88,9 @@ const maxValues = 8
 // hint is what a tool's line shows of a field's schema beyond its name:
 // [] for a list and {} for an object, then =a|b for the values it takes or
 // =1..50 for its range, so the model can get a call right the first time.
+// A field that takes a file or a directory in the workspace shows =path.
 //
-//	status=open|resolved  limit?=1..50  ids?[]  tags?[]=new|sale
+//	status=open|resolved  limit?=1..50  ids?[]  tags?[]=new|sale  name=path
 func hint(schema json.RawMessage) string {
 	var v struct {
 		Type    json.RawMessage `json:"type"`
@@ -96,6 +101,7 @@ func hint(schema json.RawMessage) string {
 		ExMin   *float64        `json:"exclusiveMinimum"`
 		ExMax   *float64        `json:"exclusiveMaximum"`
 		Items   json.RawMessage `json:"items"`
+		Format  string          `json:"format"`
 	}
 	if json.Unmarshal(schema, &v) != nil {
 		return ""
@@ -106,6 +112,9 @@ func hint(schema json.RawMessage) string {
 		return "[]" + hint(v.Items)
 	case typeObject:
 		return "{}"
+	}
+	if v.Format == PathFormat && typ == "string" {
+		return "=path"
 	}
 	if v.Const != nil {
 		v.Enum = []any{v.Const}
@@ -152,6 +161,7 @@ func hint(schema json.RawMessage) string {
 type Field struct {
 	Name     string
 	Type     string
+	Format   string // the schema's format, such as api.WorkspacePath
 	Required bool
 }
 
@@ -160,7 +170,11 @@ func FieldsOf(schema json.RawMessage) []Field {
 	o := parse(schema)
 	out := make([]Field, 0, len(o.props))
 	for _, p := range o.props {
-		out = append(out, Field{Name: p.name, Type: parse(p.schema).typ, Required: slices.Contains(o.required, p.name)})
+		var f struct {
+			Format string `json:"format"`
+		}
+		_ = json.Unmarshal(p.schema, &f)
+		out = append(out, Field{Name: p.name, Type: parse(p.schema).typ, Format: f.Format, Required: slices.Contains(o.required, p.name)})
 	}
 	return out
 }

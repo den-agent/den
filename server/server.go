@@ -75,6 +75,9 @@ type Config struct {
 	// refused with api.CodeBadRequest.
 	Skills          *skills.Store
 	MaxCatalogBytes int
+	// MaxCallFileBytes is how many bytes the files one call gives a
+	// caller's tool may take (api.WorkspacePath); 0 means 64MB.
+	MaxCallFileBytes int64
 	// MaxMemoryBytes is how many bytes the newest user message's memory
 	// notes may take, one line each; 0 means 4KB. A turn whose notes take
 	// more is refused with api.CodeBadRequest: choosing which notes to send
@@ -136,10 +139,14 @@ type running struct {
 	// reads once it has answered.
 	background map[string]bool
 	ended      []string
+	// files are the files each waiting call's input gives the caller, by
+	// call and file ID, kept until the call has a result.
+	files    map[string]map[string]callFile
+	nextFile int
 }
 
 func newRunning(turnID string, stop context.CancelCauseFunc) *running {
-	return &running{turnID: turnID, stop: stop, wake: make(chan struct{}, 1), calls: map[string]chan api.CallResult{}, background: map[string]bool{}}
+	return &running{turnID: turnID, stop: stop, wake: make(chan struct{}, 1), calls: map[string]chan api.CallResult{}, background: map[string]bool{}, files: map[string]map[string]callFile{}}
 }
 
 // startBackground records a background call the turn waits for.
@@ -313,6 +320,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.MaxCatalogBytes <= 0 {
 		cfg.MaxCatalogBytes = 8 << 10
 	}
+	if cfg.MaxCallFileBytes <= 0 {
+		cfg.MaxCallFileBytes = 64 << 20
+	}
 	if cfg.MaxMemoryBytes <= 0 {
 		cfg.MaxMemoryBytes = 4 << 10
 	}
@@ -364,7 +374,7 @@ func (s *Server) invoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	set := 0
-	for _, ok := range []bool{inv.Turn != nil, inv.Control != nil, inv.CallResult != nil} {
+	for _, ok := range []bool{inv.Turn != nil, inv.Control != nil, inv.CallResult != nil, inv.CallFile != nil} {
 		if ok {
 			set++
 		}
@@ -377,18 +387,22 @@ func (s *Server) invoke(w http.ResponseWriter, r *http.Request) {
 		conversation, kind = inv.Control.ConversationID, "control"
 	case inv.CallResult != nil:
 		conversation, kind = inv.CallResult.ConversationID, "call_result"
+	case inv.CallFile != nil:
+		conversation, kind = inv.CallFile.ConversationID, "call_file"
 	default:
 	}
 	trace.SpanFromContext(ctx).SetAttributes(telemetry.Invocation.String(kind), semconv.GenAIConversationID(conversation))
 	switch session := r.Header.Get(api.SessionHeader); {
 	case set != 1:
-		refuse(ctx, w, api.CodeBadRequest, "set exactly one of turn, control and call_result")
+		refuse(ctx, w, api.CodeBadRequest, "set exactly one of turn, control, call_result and call_file")
 	case session != "" && session != conversation:
 		refuse(ctx, w, api.CodeBadRequest, "the "+api.SessionHeader+" header names another conversation than the body")
 	case inv.Turn != nil:
 		s.turn(w, r, *inv.Turn)
 	case inv.Control != nil:
 		s.control(ctx, w, *inv.Control)
+	case inv.CallFile != nil:
+		s.callFileServe(ctx, w, *inv.CallFile)
 	default:
 		s.callResult(ctx, w, *inv.CallResult)
 	}
@@ -705,8 +719,16 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		}
 	}()
 	cfg := s.cfg.Sandbox
+	var b *broker
 	if len(sources) > 0 {
-		b := &broker{sources: sources, turn: t, ctx: ctx, span: trace.SpanFromContext(ctx), emit: send, log: log}
+		// The files calls give the caller are kept apart from the
+		// sockets, which the sandbox sees.
+		files, ferr := os.MkdirTemp("", "agent-files-")
+		if ferr != nil {
+			return api.TurnResult{Error: ferr.Error()}
+		}
+		defer func() { _ = os.RemoveAll(files) }()
+		b = &broker{sources: sources, turn: t, ctx: ctx, span: trace.SpanFromContext(ctx), emit: send, log: log, filesDir: files, maxFileBytes: s.cfg.MaxCallFileBytes}
 		c, berr := b.serve(filepath.Join(sockets, toolSocket))
 		if berr != nil {
 			return api.TurnResult{Error: "tool broker: " + berr.Error()}
@@ -733,6 +755,14 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	ctx, fail := context.WithCancelCause(ctx)
 	defer fail(nil)
 	env := s.startSandbox(ctx, log, req.ConversationID, cfg, fail)
+	if b != nil {
+		b.workspace = func(ctx context.Context) (string, error) {
+			if _, gerr := env.get(ctx); gerr != nil {
+				return "", gerr
+			}
+			return env.dir, nil
+		}
+	}
 	defer func() {
 		<-env.done
 		if env.sb != nil {
@@ -783,6 +813,7 @@ var errStart = errors.New("the workspace or the sandbox did not start")
 type turnSandbox struct {
 	done     chan struct{} // closed once both have started, or one failed
 	restored bool          // the workspace was restored, so it is saved at the end
+	dir      string        // the workspace's directory, once restored
 	sb       *sandbox.Sandbox
 	err      error
 }
@@ -802,7 +833,7 @@ func (s *Server) startSandbox(ctx context.Context, log *slog.Logger, conversatio
 			fail(errStart)
 			return
 		}
-		env.restored = true
+		env.restored, env.dir = true, dir
 		cfg.Workspace = dir
 		_, span := telemetry.Start(ctx, "start sandbox")
 		env.sb, err = sandbox.Start(cfg)

@@ -302,6 +302,10 @@ func (b broker) send(method, u string, body []byte) ([]byte, http.Header, error)
 	if err != nil {
 		return nil, nil, err
 	}
+	// A relative path in a field that takes a file is from here.
+	if wd, werr := os.Getwd(); werr == nil {
+		req.Header.Set("Agent-Cwd", wd)
+	}
 	resp, err := b.c.Do(req) //nolint:gosec // as above
 	if err != nil {
 		if ue, ok := errors.AsType[*url.Error](err); ok {

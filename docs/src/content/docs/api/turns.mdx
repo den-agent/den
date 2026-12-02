@@ -84,7 +84,7 @@ A tool has MCP's shape:
 | `name` | letters, digits, `_`, `.` and `-`; starts with a letter; not `help` |
 | `summary` | one line, shown in the tool list |
 | `description` | more text, shown by `<source> help <tool>` |
-| `inputSchema` | JSON Schema of the input, an object |
+| `inputSchema` | JSON Schema of the input, an object. A top-level string property with `"format": "workspace-path"` takes a file or a directory in the workspace (see [Files to a tool](/design/tool-calls/#files-to-a-tool)) |
 | `outputSchema` | JSON Schema of the result; omit when it returns nothing |
 | `background` | the call returns at once and its result comes after the answer, in a notice; the turn waits for it. For a tool whose result the work does not need. See [Background tools](/design/tool-calls/#background-tools) |
 

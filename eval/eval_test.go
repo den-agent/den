@@ -81,7 +81,7 @@ func trials(sc scenario) int {
 
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -101,7 +101,13 @@ type scenario struct {
 	memoryTool bool
 	// memoryBudget is the memory tool's budget in bytes; 0 means 4KB.
 	memoryBudget int
-	prompt       string
+	// portal offers the portal source, for sandbox scenarios: tools that
+	// take workspace files (experiment 0022), whose calls the check reads
+	// in outcome.portal. taken are the skill names createSkill refuses
+	// as taken, the first time each is saved.
+	portal bool
+	taken  []string
+	prompt string
 	// sandbox runs the scenario through the runtime, with bash, write and
 	// edit in a sandbox and files in its workspace. tools is then unused.
 	sandbox bool
@@ -183,6 +189,7 @@ type outcome struct {
 	memory  []api.MemoryUpdate
 	notes   []agent.Note
 	applied int
+	portal  *portalLog
 	// early are the assistant texts before the first background call's
 	// result came.
 	early []string
@@ -415,8 +422,9 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 	var files map[string]string
 	var err error
 	mem := newMemoryLog(sc)
+	portal := newPortalLog(sc)
 	if sc.sandbox {
-		res, events, files, err = runSandbox(ctx, rec, sc, history, mem)
+		res, events, files, err = runSandbox(ctx, rec, sc, history, mem, portal)
 	} else {
 		var a *agent.Agent
 		a, err = agent.New(agent.Config{Model: rec, Instructions: sc.turnInstructions(), Tools: sc.tools})
@@ -426,7 +434,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		res, err = a.Run(ctx, agent.Turn{History: history}, func(e agent.Event) { events = append(events, e) })
 	}
 
-	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files, memory: mem.updates, notes: mem.notes, applied: mem.applied}
+	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files, memory: mem.updates, notes: mem.notes, applied: mem.applied, portal: portal}
 	for i := range events {
 		e := &events[i]
 		switch e.Type {
@@ -465,7 +473,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 // runSandbox runs the turn through the runtime's HTTP API with the client,
 // the same way a caller would, which runs the calls to the turn's tools.
 // It also returns the workspace's files as the turn left them.
-func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []agent.Message, mem *memoryLog) (res agent.Result, events []agent.Event, files map[string]string, err error) {
+func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []agent.Message, mem *memoryLog, portal *portalLog) (res agent.Result, events []agent.Event, files map[string]string, err error) {
 	root, err := os.MkdirTemp("", "eval-ws-")
 	if err != nil {
 		return agent.Result{}, nil, nil, err
@@ -483,6 +491,9 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	sources := sc.sources
 	if sc.memoryTool {
 		sources = append(slices.Clone(sources), client.NewMemory(mem.update))
+	}
+	if sc.portal {
+		sources = append(slices.Clone(sources), portal.source())
 	}
 	if len(sources) > 0 {
 		cmd, terr := agentTool()

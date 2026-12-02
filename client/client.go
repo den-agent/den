@@ -358,6 +358,7 @@ func (s *Stream) runCall(c api.Call) {
 	ctx = context.WithValue(ctx, callKey{}, Call{
 		ConversationID: s.req.ConversationID, TurnID: s.req.TurnID, ID: c.ID, Source: c.Source, Tool: c.Tool,
 	})
+	ctx = context.WithValue(ctx, clientKey{}, s.c)
 	res, err := run(ctx, s.sources, c)
 	out := api.CallResult{ConversationID: s.req.ConversationID, TurnID: s.req.TurnID, CallID: c.ID}
 	var declined *DeclinedError

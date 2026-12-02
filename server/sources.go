@@ -138,6 +138,12 @@ type broker struct {
 	span    trace.Span      // the turn's
 	emit    func(event string, v any)
 	log     *slog.Logger
+	// workspace returns the workspace's directory, once the sandbox has
+	// started; filesDir is where the files calls give the caller are
+	// kept, at most maxFileBytes a call.
+	workspace    func(ctx context.Context) (string, error)
+	filesDir     string
+	maxFileBytes int64
 }
 
 func (b *broker) serve(path string) (func(), error) {
@@ -203,11 +209,18 @@ func (b *broker) serve(path string) (func(), error) {
 			http.Error(w, problem, http.StatusBadRequest)
 			return
 		}
+		in, files, problem := b.takeFiles(ctx, t, in, r.Header.Get(cwdHeader))
+		if problem != "" {
+			telemetry.Fail(span, errors.New("a file the input names cannot be given"))
+			span.End()
+			http.Error(w, problem, http.StatusBadRequest)
+			return
+		}
 		if t.Background {
 			// The call goes on without the command: its result comes as
 			// a notice once the model has answered (experiment 0020).
 			bctx := trace.ContextWithSpan(context.WithoutCancel(b.ctx), span)
-			id, wait := b.send(bctx, o.name, name, json.RawMessage(in))
+			id, wait := b.send(bctx, o.name, name, json.RawMessage(in), files)
 			b.turn.startBackground(id)
 			go func() {
 				defer span.End()
@@ -222,7 +235,7 @@ func (b *broker) serve(path string) (func(), error) {
 		}
 		defer span.End()
 		start := time.Now()
-		id, wait := b.send(ctx, o.name, name, json.RawMessage(in))
+		id, wait := b.send(ctx, o.name, name, json.RawMessage(in), files)
 		res, err := b.wait(ctx, id, wait)
 		out := b.outcome(ctx, o.name, t, res, err, time.Since(start))
 		if out.status != http.StatusOK {
@@ -248,14 +261,22 @@ func (b *broker) serve(path string) (func(), error) {
 var errToolFailed = errors.New("the tool returned an error")
 
 // send hands a call to the caller, with ctx's trace context, and returns
-// its ID and where its result comes.
-func (b *broker) send(ctx context.Context, src, tool string, input json.RawMessage) (id string, wait chan api.CallResult) {
+// its ID and where its result comes. The files its input gives can be
+// downloaded from the moment the caller sees the call.
+func (b *broker) send(ctx context.Context, src, tool string, input json.RawMessage, files []callFile) (id string, wait chan api.CallResult) {
 	t := b.turn
 	t.mu.Lock()
 	t.nextID++
 	id = "call-" + strconv.Itoa(t.nextID)
 	wait = make(chan api.CallResult, 1)
 	t.calls[id] = wait
+	if len(files) > 0 {
+		byID := make(map[string]callFile, len(files))
+		for _, f := range files {
+			byID[f.ID] = f
+		}
+		t.files[id] = byID
+	}
 	t.mu.Unlock()
 	trace.SpanFromContext(ctx).SetAttributes(semconv.GenAIToolCallID(id))
 	b.emit(api.EventCall, api.Call{ID: id, Source: src, Tool: tool, Input: input, TraceContext: telemetry.Inject(ctx)})
@@ -270,7 +291,12 @@ func (b *broker) wait(ctx context.Context, id string, wait chan api.CallResult) 
 	defer func() {
 		b.turn.mu.Lock()
 		delete(b.turn.calls, id)
+		files := b.turn.files[id]
+		delete(b.turn.files, id)
 		b.turn.mu.Unlock()
+		for _, f := range files {
+			_ = os.Remove(f.local)
+		}
 	}()
 	select {
 	case res := <-wait:
@@ -371,16 +397,19 @@ func toolsSection(sources []*opened) string {
 		}
 		list = append(list, l)
 	}
-	background := false
+	background, paths := false, false
 	for _, o := range sources {
 		for _, t := range o.list {
 			background = background || t.Background
+			for _, f := range source.FieldsOf(t.InputSchema) {
+				paths = paths || f.Format == api.WorkspacePath
+			}
 		}
 	}
 	cmd, tool, field := example(sources)
 	return render("tools.tmpl", map[string]any{
 		"Sources": list, "Names": strings.Join(names, ", "),
-		"Cmd": cmd, "Tool": tool, "Field": field, "Background": background,
+		"Cmd": cmd, "Tool": tool, "Field": field, "Background": background, "Paths": paths,
 	})
 }
 

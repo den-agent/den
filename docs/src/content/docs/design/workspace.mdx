@@ -81,4 +81,7 @@ runtime's disk. That only costs a download.
 
 den has no API to read or write a workspace. It is the model's scratch
 space, not a file service: what the caller gets is the turn's messages,
-and anything the model sends through the caller's tools.
+and anything the model sends through the caller's tools, files included:
+a tool's field can take a file or a directory, which the caller
+downloads while the call waits (see
+[Files to a tool](/design/tool-calls/#files-to-a-tool)).

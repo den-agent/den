@@ -39,6 +39,33 @@ The input has already been checked against the tool's input schema. A
 call that broke it never reaches the caller: the model read the problem
 and can try again.
 
+A field the tool's schema marks `"format": "workspace-path"` holds a file
+in place of the path the model gave (see
+[Files to a tool](/design/tool-calls/#files-to-a-tool)):
+
+```json
+{"name": {"file": "f-1", "path": "/workspace/weekly-report", "type": "directory",
+          "size": 4823112, "digest": "sha256:3b1f…"}}
+```
+
+| Field | Meaning |
+|---|---|
+| `file` | the file's id in the turn, to download it |
+| `path` | where it was in the sandbox |
+| `type` | `file`, or `directory`: packed as a `tar.zst`, the format of a skill's bundle |
+| `size`, `digest` | of the bytes as downloaded: the size, and `sha256:<hex>` |
+
+Download it before you post the call's result, after which it is gone:
+
+```json
+{"call_file": {"conversation_id": "c-123", "turn_id": "t-9", "call_id": "call-3", "file": "f-1"}}
+```
+
+The answer is the bytes, `application/zstd` for a directory and
+`application/octet-stream` for a file, or a refusal: `no_turn`, `no_call`
+when the call already has a result, `bad_request` when the call has no
+such file. Check the digest; the Go client's `File.Open` does.
+
 Call ids are unique within a turn, not across turns. Run calls as they
 come and in parallel: the model can start several at once, in a pipeline
 or in the background.

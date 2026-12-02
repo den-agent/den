@@ -1,0 +1,62 @@
+{
+  "description": "The model writes a skill's directory and a file in the workspace, and gives both to a tool whose fields take a workspace path. The call's input holds each as a file to download, not its path; the caller downloads the directory, packed, and the file, and its result comes back to the model.",
+  "turn": {
+    "instructions": "You are the portal's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Keep how we build the weekly report as a skill, with this example."
+      }
+    ],
+    "sources": [
+      {
+        "name": "portal",
+        "tools": [
+          {
+            "name": "createSkill",
+            "summary": "Save a skill the user asked to keep, for a person to review.",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "format": "workspace-path"
+                },
+                "example": {
+                  "type": "string",
+                  "format": "workspace-path"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "bash",
+          "input": "{\"command\": \"mkdir -p weekly-report/scripts && printf -- '---\\\\nname: weekly-report\\\\ndescription: Builds the weekly sales report.\\\\n---\\\\n1. Run scripts/build.py.\\\\n' > weekly-report/SKILL.md && printf 'print(1)\\\\n' > weekly-report/scripts/build.py && printf 'a,b\\\\n1,2\\\\n' > report.csv && portal createSkill name=weekly-report example=report.csv\"}"
+        }
+      ]
+    },
+    {
+      "content": "The weekly-report skill went to review."
+    }
+  ],
+  "results": [
+    {
+      "pending": true,
+      "output": {
+        "name": "weekly-report"
+      }
+    }
+  ]
+}

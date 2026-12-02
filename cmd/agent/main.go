@@ -107,6 +107,8 @@ func run(log *slog.Logger) error {
 	errs = append(errs, err)
 	maxMemory, err := number("MEMORY_MAX_BYTES", 0)
 	errs = append(errs, err)
+	maxCallFile, err := number("MAX_CALL_FILE_BYTES", int64(0))
+	errs = append(errs, err)
 	if err = errors.Join(errs...); err != nil {
 		return err
 	}
@@ -191,19 +193,20 @@ func run(log *slog.Logger) error {
 		model = newModel("", "")
 	}
 	srv, err := server.New(server.Config{
-		Model:           model,
-		NewModel:        newModel,
-		Store:           store,
-		WorkspaceLimit:  maxBytes,
-		Sandbox:         sb,
-		PackageProxy:    os.Getenv("PACKAGE_PROXY"),
-		Skills:          skillStore,
-		MaxCatalogBytes: maxCatalog,
-		MaxMemoryBytes:  maxMemory,
-		MaxTurns:        maxTurns,
-		MaxDeadline:     deadline,
-		ExpireDays:      expireDays,
-		Log:             log,
+		Model:            model,
+		NewModel:         newModel,
+		Store:            store,
+		WorkspaceLimit:   maxBytes,
+		Sandbox:          sb,
+		PackageProxy:     os.Getenv("PACKAGE_PROXY"),
+		Skills:           skillStore,
+		MaxCatalogBytes:  maxCatalog,
+		MaxMemoryBytes:   maxMemory,
+		MaxCallFileBytes: maxCallFile,
+		MaxTurns:         maxTurns,
+		MaxDeadline:      deadline,
+		ExpireDays:       expireDays,
+		Log:              log,
 	})
 	if err != nil {
 		return err

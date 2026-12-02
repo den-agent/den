@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
@@ -42,6 +43,7 @@ import (
 	"github.com/den-agent/harness/client"
 	"github.com/den-agent/harness/skills"
 	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/harness/workspace"
 )
 
 // The model and gateway key every case's turn names. The golden files
@@ -148,6 +150,11 @@ type Call struct {
 	Source string `json:"source"`
 	Tool   string `json:"tool"`
 	Input  any    `json:"input"`
+	// Files are what the caller downloaded for the input's workspace
+	// files, by field: a file's sha256, or a directory's files and the
+	// sha256 of each. A directory's own size and digest are left out of
+	// Input, since they depend on the zstd encoder.
+	Files map[string]any `json:"files,omitempty"`
 }
 
 // Cases returns the cases, in the order of their names.
@@ -386,14 +393,18 @@ type caller struct {
 }
 
 func (c *caller) handler(src, tool string) func(context.Context, json.RawMessage) (client.Result, error) {
-	return func(_ context.Context, input json.RawMessage) (client.Result, error) {
+	return func(ctx context.Context, input json.RawMessage) (client.Result, error) {
 		var in any
 		if err := json.Unmarshal(input, &in); err != nil {
 			in = string(input)
 		}
+		got, ferr := download(ctx, in)
+		if ferr != nil {
+			return client.Result{}, ferr
+		}
 		c.mu.Lock()
 		n := len(c.received) - c.offset
-		c.received = append(c.received, Call{Source: src, Tool: tool, Input: in})
+		c.received = append(c.received, Call{Source: src, Tool: tool, Input: in, Files: got})
 		results := c.results
 		c.mu.Unlock()
 		if n >= len(results) {
@@ -408,6 +419,77 @@ func (c *caller) handler(src, tool string) func(context.Context, json.RawMessage
 		}
 		return client.Result{JSON: r.Output, Pending: r.Pending}, nil
 	}
+}
+
+// download fetches each workspace file a call's input gives, as a caller
+// would, and records what came: a file's sha256, or a directory's files
+// with the sha256 of each. It clears a directory's size and digest in in,
+// which depend on the zstd encoder.
+func download(ctx context.Context, in any) (map[string]any, error) {
+	obj, _ := in.(map[string]any)
+	out := map[string]any{}
+	for name, v := range obj {
+		m, ok := v.(map[string]any)
+		if !ok || m["file"] == nil || m["type"] == nil || m["digest"] == nil {
+			continue
+		}
+		data, _ := json.Marshal(m)
+		var f client.File
+		if err := json.Unmarshal(data, &f); err != nil {
+			continue
+		}
+		r, err := f.Open(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("conformance: download %s: %w", name, err)
+		}
+		if !f.IsDir() {
+			body, rerr := io.ReadAll(r)
+			_ = r.Close()
+			if rerr != nil {
+				return nil, fmt.Errorf("conformance: download %s: %w", name, rerr)
+			}
+			out[name] = sha(body)
+			continue
+		}
+		dir, err := os.MkdirTemp("", "conformance-file-")
+		if err != nil {
+			return nil, err
+		}
+		err = workspace.Extract(r, dir, workspace.Limits{})
+		_ = r.Close()
+		if err != nil {
+			_ = os.RemoveAll(dir)
+			return nil, fmt.Errorf("conformance: unpack %s: %w", name, err)
+		}
+		files := map[string]any{}
+		root, err := os.OpenRoot(dir)
+		if err == nil {
+			err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+				if err != nil || d.IsDir() {
+					return err
+				}
+				body, err := fs.ReadFile(root.FS(), p)
+				if err != nil {
+					return err
+				}
+				files[p] = sha(body)
+				return nil
+			})
+			_ = root.Close()
+		}
+		_ = os.RemoveAll(dir)
+		if err != nil {
+			return nil, err
+		}
+		out[name] = files
+		m["size"], m["digest"] = 0, ""
+	}
+	return out, nil
+}
+
+func sha(b []byte) string {
+	h := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(h[:])
 }
 
 // Encode is the form of a golden file: the outcome as indented JSON, with

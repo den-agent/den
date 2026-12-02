@@ -10,6 +10,7 @@
 //	                     turn         200, then an SSE stream
 //	                     control      200, {}
 //	                     call_result  200, {}
+//	                     call_file    200, the file (application/zstd or application/octet-stream)
 //	                   application/zstd: a skill's bundle (tar.zst)
 //	                                  200, Added
 //	GET  /ping         200, Ping
@@ -66,6 +67,7 @@ type Invocation struct {
 	Turn       *TurnRequest    `json:"turn,omitempty"`
 	Control    *ControlRequest `json:"control,omitempty"`
 	CallResult *CallResult     `json:"call_result,omitempty"`
+	CallFile   *CallFile       `json:"call_file,omitempty"`
 }
 
 // Added is the answer to a skill's bundle: its digest, which the caller
@@ -215,6 +217,41 @@ type Call struct {
 	// the runtime's span for the call, so the caller's span for running it
 	// can be that span's child. Empty when the runtime traces nothing.
 	TraceContext map[string]string `json:"trace_context,omitempty"`
+}
+
+// WorkspacePath is the JSON Schema format of a tool's top-level string
+// field that takes a file or a directory in the workspace. The model gives
+// its path; when it calls, den copies the file, or packs the directory as
+// a tar.zst (a skill bundle's format), and the call's input has a File in
+// the field's place, for the caller to download with a CallFile.
+const WorkspacePath = source.PathFormat
+
+// The types of a File.
+const (
+	FileRegular   = "file"
+	FileDirectory = "directory" // packed as a tar.zst
+)
+
+// File is what a call's input holds in place of the path the model gave
+// for a WorkspacePath field: a copy taken when the model called, which the
+// caller downloads with a CallFile while the call waits for its result.
+type File struct {
+	ID     string `json:"file"`   // the file's ID in the turn, for CallFile
+	Path   string `json:"path"`   // where it was in the sandbox, such as /workspace/weekly-report
+	Type   string `json:"type"`   // FileRegular, or FileDirectory
+	Size   int64  `json:"size"`   // bytes, as downloaded
+	Digest string `json:"digest"` // sha256:<hex> of the bytes, as downloaded
+}
+
+// CallFile downloads a file of a call: Invocation.CallFile. The answer is
+// the bytes, application/zstd for a directory and application/octet-stream
+// for a file, or a refusal. A call's files can be downloaded until it has
+// a result.
+type CallFile struct {
+	ConversationID string `json:"conversation_id"`
+	TurnID         string `json:"turn_id"`
+	CallID         string `json:"call_id"` // Call.ID
+	File           string `json:"file"`    // File.ID
 }
 
 // CallResult is a call's result: Invocation.CallResult.

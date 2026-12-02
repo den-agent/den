@@ -105,6 +105,51 @@ which is safe to have run late or not at all. A tool whose result the
 model needs, or that a person must approve before the work goes on, stays
 in the foreground.
 
+## Files to a tool
+
+A tool can take a file the model made, such as a report to attach or a
+skill to keep: a top-level string field with `"format": "workspace-path"`.
+The model gives the path; the tool gets the file.
+
+```mermaid title="A file, from the workspace to the caller"
+sequenceDiagram
+  participant M as Model
+  participant B as Broker
+  participant C as Caller
+  M->>B: portal createSkill name=weekly-report
+  B->>B: /workspace/weekly-report, through a root of the workspace:<br/>a directory packed as tar.zst, a file copied
+  B->>C: call event, name = {file: f-1, path, type, size, digest}
+  C->>B: POST /invocations {call_file: {call_id, file: f-1}}
+  B-->>C: the bytes, streamed
+  C->>B: call_result
+  Note over B: f-1 is removed
+```
+
+- **The path is in `/workspace`.** A relative one is from the command's
+  current directory. The broker opens it through an `os.Root` of the
+  workspace's directory, so neither `..` nor a link leaves it. A path
+  outside it, one that does not exist and one over `MAX_CALL_FILE_BYTES`
+  (64MB a call) are the model's to fix, exit 1; the call does not go out.
+- **A copy, taken when the model calls.** The caller gets what the model
+  meant when it called, even if the model goes on changing the files, as
+  it can during a background call. A caller that read the path itself
+  would get whatever is there when it gets to it.
+- **A directory is packed as a skill bundle is**: `tar.zst`, links kept as
+  links, caches left out, the same files giving the same digest. A skill
+  the model wrote is a bundle the caller can keep and name as it is (see
+  [Skills the model writes](/design/skills/#skills-the-model-writes)).
+- **The caller downloads it while the call waits**, with an invocation
+  that reaches the turn's runtime as a call result does; the file goes
+  when the call has a result, or when the turn ends. The bytes are not in
+  the event: a template of a few MB, base64 in one SSE event, would be a
+  third larger and hold the stream up.
+- **The model reads `=path`** after the field in the tool list, and one
+  line in `<tools>`: give the path, not the content, and finish writing
+  the file first. Every model gave the path, and wrote a file it was asked
+  for before sending it (E0022-r1).
+- **Only what the model hands a tool leaves.** den has no API to read a
+  workspace; a file reaches the caller only as part of a call.
+
 ## The parts
 
 ```mermaid title="Where each part runs"
@@ -156,6 +201,7 @@ everything else on stderr, which a pipe never swallows.
 | The result breaks the output schema | | that it is a fault in the tool, not in the call | 1 |
 | A person declined it (`declined`) | | that it did not run, the reason, and not to do the same another way | 1 |
 | Unknown tool | | the tool does not exist, run `shop` to list them | 1 |
+| A path field's file is not in `/workspace`, does not exist, or is too large | | which, and what to give instead | 1 |
 
 Before `ok` and `accepted, not finished yet` were printed, an empty result
 and a queued change both read as a bare `[exit code 0]`: models doubted the
@@ -173,7 +219,8 @@ shop
 ```
 
 `?` marks an optional field, `[]` a list, `{}` an object, `=a|b` the values
-a field takes, `=1..50` its range. `shop help cancelOrder` prints the full
+a field takes, `=1..50` its range, `=path` a field that takes a file or a
+directory in `/workspace`. `shop help cancelOrder` prints the full
 description and schemas, and `shop` alone lists the tools again.
 
 The model gives a tool its input as one JSON object (an argument or stdin),

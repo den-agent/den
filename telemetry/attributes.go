@@ -5,7 +5,7 @@ import "go.opentelemetry.io/otel/attribute"
 // den's own span attributes. The GenAI, HTTP and server ones come from the
 // OpenTelemetry semantic conventions (package semconv).
 const (
-	Invocation = attribute.Key("den.invocation") // what a POST /invocations carried: turn, control, call_result or skill
+	Invocation = attribute.Key("den.invocation") // what a POST /invocations carried: turn, control, call_result, call_file or skill
 	Refusal    = attribute.Key("den.refusal")    // the code a request was refused with
 
 	TurnID  = attribute.Key("den.turn.id")
@@ -19,6 +19,8 @@ const (
 	Pending    = attribute.Key("den.call.pending")
 	Background = attribute.Key("den.call.background") // the call's result comes after the answer
 	Declined   = attribute.Key("den.call.declined")   // a person said no to the call
+	Files      = attribute.Key("den.call.files")      // how many workspace files the call's input gives the caller
+	FileBytes  = attribute.Key("den.call.file_bytes") // their bytes, as the caller downloads them
 
 	JobNumber = attribute.Key("den.job.number") // a bash job's number in its turn
 	JobMoved  = attribute.Key("den.job.moved")  // the command outlasted its timeout, rather than being started in the background

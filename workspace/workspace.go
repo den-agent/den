@@ -257,27 +257,36 @@ func PackStable(dir string, w io.Writer, limit int64) error {
 	return packTar(dir, w, limit, true)
 }
 
+// PackRootStable is PackStable for a directory opened as an [os.Root],
+// such as one found through the root of a workspace: the walk, too, goes
+// through the root, so no path on the way to a file can lead out of it.
+func PackRootStable(root *os.Root, w io.Writer, limit int64) error {
+	return packRoot(root, w, limit, true)
+}
+
 func packTar(dir string, w io.Writer, limit int64, stable bool) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
+	return packRoot(root, w, limit, stable)
+}
+
+func packRoot(root *os.Root, w io.Writer, limit int64, stable bool) error {
 	zw, err := zstd.NewWriter(w, zstd.WithEncoderLevel(zstd.SpeedDefault))
 	if err != nil {
 		return err
 	}
 	tw := tar.NewWriter(zw)
 	var total int64
-	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(dir, p)
 		if rel == "." {
 			return nil
 		}
-		rel = filepath.ToSlash(rel)
 		if skipped(rel, d) {
 			return filepath.SkipDir
 		}
