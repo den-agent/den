@@ -124,12 +124,21 @@
       }
     }
   ],
-  "result": {
-    "stop": "budget",
-    "messages": [],
-    "usage": {
-      "input_tokens": 0,
-      "output_tokens": 0
+  "results": [
+    {
+      "stop": "budget",
+      "messages": [],
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
     }
-  }
+  ],
+  "events": [
+    [
+      {
+        "type": "step_failed"
+      }
+    ]
+  ]
 }

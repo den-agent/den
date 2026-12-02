@@ -124,17 +124,31 @@
       }
     }
   ],
-  "result": {
-    "stop": "done",
-    "messages": [
-      {
-        "content": "I can list your orders and ask to cancel one.",
-        "role": "assistant"
+  "results": [
+    {
+      "stop": "done",
+      "messages": [
+        {
+          "content": "I can list your orders and ask to cancel one.",
+          "role": "assistant"
+        }
+      ],
+      "usage": {
+        "input_tokens": 100,
+        "output_tokens": 10
       }
-    ],
-    "usage": {
-      "input_tokens": 100,
-      "output_tokens": 10
     }
-  }
+  ],
+  "events": [
+    [
+      {
+        "type": "text",
+        "delta": "I can list your orders and ask to cancel one."
+      },
+      {
+        "type": "step",
+        "messages": 1
+      }
+    ]
+  ]
 }

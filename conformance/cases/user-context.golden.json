@@ -124,17 +124,31 @@
       }
     }
   ],
-  "result": {
-    "stop": "done",
-    "messages": [
-      {
-        "content": "Let me check.",
-        "role": "assistant"
+  "results": [
+    {
+      "stop": "done",
+      "messages": [
+        {
+          "content": "Let me check.",
+          "role": "assistant"
+        }
+      ],
+      "usage": {
+        "input_tokens": 100,
+        "output_tokens": 10
       }
-    ],
-    "usage": {
-      "input_tokens": 100,
-      "output_tokens": 10
     }
-  }
+  ],
+  "events": [
+    [
+      {
+        "type": "text",
+        "delta": "Let me check."
+      },
+      {
+        "type": "step",
+        "messages": 1
+      }
+    ]
+  ]
 }

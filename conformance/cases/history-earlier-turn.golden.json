@@ -151,17 +151,31 @@
       }
     }
   ],
-  "result": {
-    "stop": "done",
-    "messages": [
-      {
-        "content": "Sorry, the shop is still out of reach.",
-        "role": "assistant"
+  "results": [
+    {
+      "stop": "done",
+      "messages": [
+        {
+          "content": "Sorry, the shop is still out of reach.",
+          "role": "assistant"
+        }
+      ],
+      "usage": {
+        "input_tokens": 100,
+        "output_tokens": 10
       }
-    ],
-    "usage": {
-      "input_tokens": 100,
-      "output_tokens": 10
     }
-  }
+  ],
+  "events": [
+    [
+      {
+        "type": "text",
+        "delta": "Sorry, the shop is still out of reach."
+      },
+      {
+        "type": "step",
+        "messages": 1
+      }
+    ]
+  ]
 }

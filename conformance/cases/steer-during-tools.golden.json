@@ -440,51 +440,101 @@
       "action": "steer"
     }
   ],
-  "result": {
-    "stop": "done",
-    "messages": [
-      {
-        "role": "assistant",
-        "tool_calls": [
-          {
-            "id": "call_1",
-            "input": "{\"command\": \"ls /workspace | wc -l\"}",
-            "name": "bash"
-          }
-        ]
-      },
-      {
-        "content": "0\n[exit code 0]",
-        "role": "tool",
-        "tool_call_id": "call_1"
-      },
-      {
-        "content": "Count hidden files too.",
-        "role": "user"
-      },
-      {
-        "role": "assistant",
-        "tool_calls": [
-          {
-            "id": "call_2",
-            "input": "{\"command\": \"ls -A /workspace | wc -l\"}",
-            "name": "bash"
-          }
-        ]
-      },
-      {
-        "content": "1\n[exit code 0]",
-        "role": "tool",
-        "tool_call_id": "call_2"
-      },
-      {
-        "content": "There is 1 entry, the harness's own .agent directory.",
-        "role": "assistant"
+  "results": [
+    {
+      "stop": "done",
+      "messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "input": "{\"command\": \"ls /workspace | wc -l\"}",
+              "name": "bash"
+            }
+          ]
+        },
+        {
+          "content": "0\n[exit code 0]",
+          "role": "tool",
+          "tool_call_id": "call_1"
+        },
+        {
+          "content": "Count hidden files too.",
+          "role": "user"
+        },
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "call_2",
+              "input": "{\"command\": \"ls -A /workspace | wc -l\"}",
+              "name": "bash"
+            }
+          ]
+        },
+        {
+          "content": "1\n[exit code 0]",
+          "role": "tool",
+          "tool_call_id": "call_2"
+        },
+        {
+          "content": "There is 1 entry, the harness's own .agent directory.",
+          "role": "assistant"
+        }
+      ],
+      "usage": {
+        "input_tokens": 300,
+        "output_tokens": 30
       }
-    ],
-    "usage": {
-      "input_tokens": 300,
-      "output_tokens": 30
     }
-  }
+  ],
+  "events": [
+    [
+      {
+        "type": "tool_call",
+        "tool_call_id": "call_1",
+        "tool": "bash",
+        "input": "{\"command\": \"ls /workspace | wc -l\"}"
+      },
+      {
+        "type": "tool_result",
+        "tool_call_id": "call_1",
+        "tool": "bash",
+        "output": "0\n[exit code 0]"
+      },
+      {
+        "type": "step",
+        "messages": 2
+      },
+      {
+        "type": "step",
+        "messages": 1
+      },
+      {
+        "type": "tool_call",
+        "tool_call_id": "call_2",
+        "tool": "bash",
+        "input": "{\"command\": \"ls -A /workspace | wc -l\"}"
+      },
+      {
+        "type": "tool_result",
+        "tool_call_id": "call_2",
+        "tool": "bash",
+        "output": "1\n[exit code 0]"
+      },
+      {
+        "type": "step",
+        "messages": 2
+      },
+      {
+        "type": "text",
+        "delta": "There is 1 entry, the harness's own .agent directory."
+      },
+      {
+        "type": "step",
+        "messages": 1
+      }
+    ]
+  ]
 }

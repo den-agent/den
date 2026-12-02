@@ -124,17 +124,31 @@
       }
     }
   ],
-  "result": {
-    "stop": "done",
-    "messages": [
-      {
-        "content": "Hello! How can I help?",
-        "role": "assistant"
+  "results": [
+    {
+      "stop": "done",
+      "messages": [
+        {
+          "content": "Hello! How can I help?",
+          "role": "assistant"
+        }
+      ],
+      "usage": {
+        "input_tokens": 100,
+        "output_tokens": 10
       }
-    ],
-    "usage": {
-      "input_tokens": 100,
-      "output_tokens": 10
     }
-  }
+  ],
+  "events": [
+    [
+      {
+        "type": "text",
+        "delta": "Hello! How can I help?"
+      },
+      {
+        "type": "step",
+        "messages": 1
+      }
+    ]
+  ]
 }

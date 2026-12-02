@@ -130,12 +130,21 @@
       "action": "stop"
     }
   ],
-  "result": {
-    "stop": "stopped",
-    "messages": [],
-    "usage": {
-      "input_tokens": 0,
-      "output_tokens": 0
+  "results": [
+    {
+      "stop": "stopped",
+      "messages": [],
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
     }
-  }
+  ],
+  "events": [
+    [
+      {
+        "type": "step_failed"
+      }
+    ]
+  ]
 }

@@ -1,0 +1,50 @@
+{
+  "description": "Two turns in one conversation. What the first leaves in /workspace is there in the second, while /tmp starts empty; the second turn's history is the first's with what it stored.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Remember that the sale starts on Friday."
+      }
+    ]
+  },
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "bash",
+          "input": "{\"command\": \"echo 'sale starts Friday' > /workspace/notes.txt && echo scratch > /tmp/scratch.txt\"}"
+        }
+      ]
+    },
+    {
+      "content": "Noted."
+    }
+  ],
+  "next": [
+    {
+      "add": [
+        {
+          "role": "user",
+          "content": "When does the sale start?"
+        }
+      ],
+      "replies": [
+        {
+          "tool_calls": [
+            {
+              "id": "call_2",
+              "name": "bash",
+              "input": "{\"command\": \"cat /workspace/notes.txt; ls -A /tmp | wc -l\"}"
+            }
+          ]
+        },
+        {
+          "content": "On Friday."
+        }
+      ]
+    }
+  ]
+}

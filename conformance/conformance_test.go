@@ -26,7 +26,13 @@ var toolCommand string
 
 func TestMain(m *testing.M) {
 	sandbox.MaybeSupervise() // the sandbox runs the test binary as its supervisor
-	dir, err := os.MkdirTemp("", "agent-tool-")
+	// Not under /tmp: the sandbox mounts the directory where it is, and a
+	// turn's /tmp must start empty, as it does in the image.
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		panic(err)
+	}
+	dir, err := os.MkdirTemp(cache, "den-conformance-")
 	if err != nil {
 		panic(err)
 	}

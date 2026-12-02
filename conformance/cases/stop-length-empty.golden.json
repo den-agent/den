@@ -124,12 +124,25 @@
       }
     }
   ],
-  "result": {
-    "stop": "length",
-    "messages": [],
-    "usage": {
-      "input_tokens": 100,
-      "output_tokens": 10
+  "results": [
+    {
+      "stop": "length",
+      "messages": [],
+      "usage": {
+        "input_tokens": 100,
+        "output_tokens": 10
+      }
     }
-  }
+  ],
+  "events": [
+    [
+      {
+        "type": "reasoning",
+        "delta": "First, January."
+      },
+      {
+        "type": "step_failed"
+      }
+    ]
+  ]
 }

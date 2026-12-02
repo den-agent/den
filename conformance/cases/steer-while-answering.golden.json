@@ -260,26 +260,52 @@
       "action": "steer"
     }
   ],
-  "result": {
-    "stop": "done",
-    "messages": [
-      {
-        "content": "How about a scarf?",
-        "role": "assistant"
-      },
-      {
-        "content": "Under 20 dollars, please.",
-        "context": "Time: 2026-12-02 09:31 +07:00",
-        "role": "user"
-      },
-      {
-        "content": "A pair of wool socks, at 15 dollars.",
-        "role": "assistant"
+  "results": [
+    {
+      "stop": "done",
+      "messages": [
+        {
+          "content": "How about a scarf?",
+          "role": "assistant"
+        },
+        {
+          "content": "Under 20 dollars, please.",
+          "context": "Time: 2026-12-02 09:31 +07:00",
+          "role": "user"
+        },
+        {
+          "content": "A pair of wool socks, at 15 dollars.",
+          "role": "assistant"
+        }
+      ],
+      "usage": {
+        "input_tokens": 200,
+        "output_tokens": 20
       }
-    ],
-    "usage": {
-      "input_tokens": 200,
-      "output_tokens": 20
     }
-  }
+  ],
+  "events": [
+    [
+      {
+        "type": "text",
+        "delta": "How about a scarf?"
+      },
+      {
+        "type": "step",
+        "messages": 1
+      },
+      {
+        "type": "step",
+        "messages": 1
+      },
+      {
+        "type": "text",
+        "delta": "A pair of wool socks, at 15 dollars."
+      },
+      {
+        "type": "step",
+        "messages": 1
+      }
+    ]
+  ]
 }

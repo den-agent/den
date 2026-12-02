@@ -266,45 +266,85 @@
       }
     }
   ],
-  "result": {
-    "stop": "length",
-    "messages": [
-      {
-        "role": "assistant",
-        "tool_calls": [
-          {
-            "id": "call_1",
-            "input": "{}",
-            "name": "write"
-          }
-        ]
-      },
-      {
-        "content": "[not run: your reply hit the output token limit (10 tokens for a whole reply) in the middle of this call, after 60 bytes of input, so the input was cut off and dropped. Make the call smaller: split what it writes over several calls, each well under the limit.]",
-        "is_error": true,
-        "role": "tool",
-        "tool_call_id": "call_1"
-      },
-      {
-        "role": "assistant",
-        "tool_calls": [
-          {
-            "id": "call_2",
-            "input": "{}",
-            "name": "write"
-          }
-        ]
-      },
-      {
-        "content": "[not run: your reply hit the output token limit (10 tokens for a whole reply) in the middle of this call, after 54 bytes of input, so the input was cut off and dropped. Make the call smaller: split what it writes over several calls, each well under the limit.]",
-        "is_error": true,
-        "role": "tool",
-        "tool_call_id": "call_2"
+  "results": [
+    {
+      "stop": "length",
+      "messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "input": "{}",
+              "name": "write"
+            }
+          ]
+        },
+        {
+          "content": "[not run: your reply hit the output token limit (10 tokens for a whole reply) in the middle of this call, after 60 bytes of input, so the input was cut off and dropped. Make the call smaller: split what it writes over several calls, each well under the limit.]",
+          "is_error": true,
+          "role": "tool",
+          "tool_call_id": "call_1"
+        },
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "call_2",
+              "input": "{}",
+              "name": "write"
+            }
+          ]
+        },
+        {
+          "content": "[not run: your reply hit the output token limit (10 tokens for a whole reply) in the middle of this call, after 54 bytes of input, so the input was cut off and dropped. Make the call smaller: split what it writes over several calls, each well under the limit.]",
+          "is_error": true,
+          "role": "tool",
+          "tool_call_id": "call_2"
+        }
+      ],
+      "usage": {
+        "input_tokens": 200,
+        "output_tokens": 20
       }
-    ],
-    "usage": {
-      "input_tokens": 200,
-      "output_tokens": 20
     }
-  }
+  ],
+  "events": [
+    [
+      {
+        "type": "tool_call",
+        "tool_call_id": "call_1",
+        "tool": "write",
+        "input": "{}"
+      },
+      {
+        "type": "tool_result",
+        "tool_call_id": "call_1",
+        "tool": "write",
+        "output": "[not run: your reply hit the output token limit (10 tokens for a whole reply) in the middle of this call, after 60 bytes of input, so the input was cut off and dropped. Make the call smaller: split what it writes over several calls, each well under the limit.]",
+        "is_error": true
+      },
+      {
+        "type": "step",
+        "messages": 2
+      },
+      {
+        "type": "tool_call",
+        "tool_call_id": "call_2",
+        "tool": "write",
+        "input": "{}"
+      },
+      {
+        "type": "tool_result",
+        "tool_call_id": "call_2",
+        "tool": "write",
+        "output": "[not run: your reply hit the output token limit (10 tokens for a whole reply) in the middle of this call, after 54 bytes of input, so the input was cut off and dropped. Make the call smaller: split what it writes over several calls, each well under the limit.]",
+        "is_error": true
+      },
+      {
+        "type": "step",
+        "messages": 2
+      }
+    ]
+  ]
 }

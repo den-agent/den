@@ -124,12 +124,21 @@
       }
     }
   ],
-  "result": {
-    "stop": "context_full",
-    "messages": [],
-    "usage": {
-      "input_tokens": 0,
-      "output_tokens": 0
+  "results": [
+    {
+      "stop": "context_full",
+      "messages": [],
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
     }
-  }
+  ],
+  "events": [
+    [
+      {
+        "type": "step_failed"
+      }
+    ]
+  ]
 }

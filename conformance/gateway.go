@@ -35,11 +35,14 @@ type Reply struct {
 	Control *Control `json:"control,omitempty"`
 }
 
-// Control is a control the runner sends a running turn.
+// Control is a control the runner sends a running turn, or, with action
+// "turn", another turn it sends the conversation while the turn runs.
 type Control struct {
-	Action  string `json:"action"`            // pause, stop or steer
+	Action  string `json:"action"`            // pause, stop, steer or turn
 	Content string `json:"content,omitempty"` // steer: what the user wrote
 	Context string `json:"context,omitempty"` // steer: the user message's Context
+	// OtherTurn names a turn that is not the one running.
+	OtherTurn bool `json:"other_turn,omitempty"`
 }
 
 // abandonWait is how long the gateway waits, after a stop, for the
@@ -71,16 +74,24 @@ type Request struct {
 type Gateway struct {
 	mu       sync.Mutex
 	replies  []Reply
-	control  func(context.Context, Control)
+	control  func(context.Context, Control) bool // reports whether the runtime took it
 	requests []Request
+	base     int // the requests of the turns before the current one
 }
 
-// script starts a case: the gateway forgets what it recorded, answers
-// with replies, in order, and sends their controls with control.
-func (g *Gateway) script(replies []Reply, control func(context.Context, Control)) {
+// reset starts a case: the gateway forgets what it recorded.
+func (g *Gateway) reset() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.replies, g.control, g.requests = replies, control, nil
+	g.requests, g.base = nil, 0
+}
+
+// script starts a turn: the gateway answers its model calls with
+// replies, in order, and sends their controls with control.
+func (g *Gateway) script(replies []Reply, control func(context.Context, Control) bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.replies, g.control, g.base = replies, control, len(g.requests)
 }
 
 // recorded returns the requests received since script.
@@ -113,23 +124,23 @@ func (g *Gateway) complete(w http.ResponseWriter, r *http.Request) {
 	n := len(g.requests)
 	g.requests = append(g.requests, Request{Path: r.URL.Path, Authorization: r.Header.Get("Authorization"), Body: body})
 	var reply *Reply
-	if n < len(g.replies) {
-		reply = &g.replies[n]
+	if i := n - g.base; i < len(g.replies) {
+		reply = &g.replies[i]
 	}
 	control := g.control
 	g.mu.Unlock()
 	if reply == nil {
 		// 400, not 5xx, so that a harness does not retry the call.
-		http.Error(w, fmt.Sprintf("conformance: the case scripts %d model calls, and this is call %d", n, n+1), http.StatusBadRequest)
+		http.Error(w, fmt.Sprintf("conformance: the turn scripts %d model calls, and this is call %d", len(g.replies), n-g.base+1), http.StatusBadRequest)
 		return
 	}
 	if c := reply.Control; c != nil {
 		// Not the call's context: a stop makes the harness give up the
 		// call, which must not cut off the stop's own answer.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), abandonWait)
-		control(ctx, *c)
+		taken := control(ctx, *c)
 		cancel()
-		if c.Action == api.ActionStop {
+		if taken && c.Action == api.ActionStop {
 			select {
 			case <-r.Context().Done():
 				g.mu.Lock()

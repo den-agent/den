@@ -1,0 +1,21 @@
+{
+  "description": "While a turn runs, another turn for the same conversation is refused with busy, and the running turn goes on.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Hello"
+      }
+    ]
+  },
+  "replies": [
+    {
+      "content": "Hello!",
+      "control": {
+        "action": "turn",
+        "other_turn": true
+      }
+    }
+  ]
+}

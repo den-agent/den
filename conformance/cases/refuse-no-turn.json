@@ -1,0 +1,21 @@
+{
+  "description": "A control that names a turn that is not running is refused with no_turn, and the running turn goes on.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Hello"
+      }
+    ]
+  },
+  "replies": [
+    {
+      "content": "Hello!",
+      "control": {
+        "action": "stop",
+        "other_turn": true
+      }
+    }
+  ]
+}

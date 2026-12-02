@@ -1,0 +1,35 @@
+{
+  "description": "A command prints more than the 4KB that come back whole. The output is saved to a file under /workspace/.agent/out named after the call, and the model reads its path, size and first and last lines; it then searches the file.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "List the order numbers and find 1234."
+      }
+    ]
+  },
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "bash",
+          "input": "{\"command\": \"seq 1 3000\"}"
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_2",
+          "name": "bash",
+          "input": "{\"command\": \"rg -n '^1234$' /workspace/.agent/out/call_1.txt\"}"
+        }
+      ]
+    },
+    {
+      "content": "Order 1234 is on line 1234."
+    }
+  ]
+}

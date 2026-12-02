@@ -1,0 +1,32 @@
+{
+  "description": "A skill needs a command the sandbox lacks (metadata.requires). The turn runs without it: the system prompt does not list it, and the result says it was left out.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Print the label for order 7."
+      }
+    ]
+  },
+  "skills": [
+    {
+      "name": "refunds",
+      "files": {
+        "SKILL.md": "---\nname: refunds\ndescription: How to refund an order. Use when a customer asks for their money back.\n---\n# Refunds\n\nRun `python3 /skills/refunds/scripts/policy.py <days since delivery>` and tell the customer what it prints.\n",
+        "scripts/policy.py": "import sys\ndays = int(sys.argv[1])\nprint('full refund' if days <= 30 else 'store credit only')\n"
+      }
+    },
+    {
+      "name": "labels",
+      "files": {
+        "SKILL.md": "---\nname: labels\ndescription: Print shipping labels.\nmetadata:\n  requires: lp-print-label\n---\n# Labels\n\nRun `lp-print-label <order>`.\n"
+      }
+    }
+  ],
+  "replies": [
+    {
+      "content": "I cannot print labels here."
+    }
+  ]
+}

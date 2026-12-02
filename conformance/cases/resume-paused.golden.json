@@ -307,33 +307,67 @@
       }
     }
   ],
-  "result": {
-    "stop": "done",
-    "messages": [
-      {
-        "reasoning": "It is empty; check for hidden files too.",
-        "role": "assistant",
-        "tool_calls": [
-          {
-            "id": "call_b",
-            "input": "{\"command\": \"ls -A /workspace | grep -v '^.agent$' | wc -l\"}",
-            "name": "bash"
-          }
-        ]
-      },
-      {
-        "content": "0\n[exit code 1]",
-        "role": "tool",
-        "tool_call_id": "call_b"
-      },
-      {
-        "content": "The workspace is empty.",
-        "role": "assistant"
+  "results": [
+    {
+      "stop": "done",
+      "messages": [
+        {
+          "reasoning": "It is empty; check for hidden files too.",
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "call_b",
+              "input": "{\"command\": \"ls -A /workspace | grep -v '^.agent$' | wc -l\"}",
+              "name": "bash"
+            }
+          ]
+        },
+        {
+          "content": "0\n[exit code 1]",
+          "role": "tool",
+          "tool_call_id": "call_b"
+        },
+        {
+          "content": "The workspace is empty.",
+          "role": "assistant"
+        }
+      ],
+      "usage": {
+        "input_tokens": 200,
+        "output_tokens": 20
       }
-    ],
-    "usage": {
-      "input_tokens": 200,
-      "output_tokens": 20
     }
-  }
+  ],
+  "events": [
+    [
+      {
+        "type": "reasoning",
+        "delta": "It is empty; check for hidden files too."
+      },
+      {
+        "type": "tool_call",
+        "tool_call_id": "call_b",
+        "tool": "bash",
+        "input": "{\"command\": \"ls -A /workspace | grep -v '^.agent$' | wc -l\"}"
+      },
+      {
+        "type": "tool_result",
+        "tool_call_id": "call_b",
+        "tool": "bash",
+        "output": "0\n[exit code 1]"
+      },
+      {
+        "type": "step",
+        "messages": 2
+      },
+      {
+        "type": "text",
+        "delta": "The workspace is empty."
+      },
+      {
+        "type": "step",
+        "messages": 1
+      }
+    ]
+  ]
 }

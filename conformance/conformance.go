@@ -26,15 +26,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"maps"
 	"net/http"
+	"os"
 	"path"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/client"
+	"github.com/den-agent/harness/skills"
 	"github.com/den-agent/harness/telemetry"
 )
 
@@ -60,6 +66,30 @@ type Case struct {
 	// Results answer the calls to the turn's sources, in the order the
 	// calls arrive, so a case makes one call at a time.
 	Results []CallResult `json:"results,omitempty"`
+	// Next are later turns in the same conversation, sent one after
+	// another, each once the turn before it has ended.
+	Next []Next `json:"next,omitempty"`
+	// Skills are the turn's skills, in order. The runner bundles each one
+	// and names it in the turn by its digest, and uploads it when the
+	// runtime lacks it. A runtime keeps the bundles it has, so whether it
+	// asks for one is not part of the outcome.
+	Skills []Skill `json:"skills,omitempty"`
+}
+
+// Next is a later turn: its history is the turn before's, with the
+// messages that turn stored and then Add, as a caller keeps it. It has its
+// own replies and call results, and the first turn's instructions,
+// sources and skills.
+type Next struct {
+	Add     []agent.Message `json:"add"`
+	Replies []Reply         `json:"replies"`
+	Results []CallResult    `json:"results,omitempty"`
+}
+
+// Skill is a skill's files, by path in its directory.
+type Skill struct {
+	Name  string            `json:"name"`
+	Files map[string]string `json:"files"`
 }
 
 // CallResult is the result the caller gives one call.
@@ -76,7 +106,22 @@ type Outcome struct {
 	ModelRequests []Request        `json:"model_requests"`
 	Calls         []Call           `json:"calls,omitempty"`
 	Controls      []ControlOutcome `json:"controls,omitempty"`
-	Result        *Result          `json:"result,omitempty"`
+	Results       []Result         `json:"results"` // one for each turn that ended
+	Events        [][]Event        `json:"events"`  // each turn's stream, but its calls and result
+}
+
+// Event is one of the agent's events of a turn's stream (agent.Event),
+// without Err, which is meant for logs, and with a step's messages
+// counted, since the turn's result holds them.
+type Event struct {
+	Type       string `json:"type"`
+	Delta      string `json:"delta,omitempty"`
+	ToolCallID string `json:"tool_call_id,omitempty"`
+	Tool       string `json:"tool,omitempty"`
+	Input      string `json:"input,omitempty"`
+	Output     string `json:"output,omitempty"`
+	IsError    bool   `json:"is_error,omitempty"`
+	Messages   int    `json:"messages,omitempty"`
 }
 
 // ControlOutcome is how the runtime answered a control: Refused is the
@@ -86,14 +131,15 @@ type ControlOutcome struct {
 	Refused string `json:"refused,omitempty"`
 }
 
-// Result is the turn's result. Whether it failed counts, and not the
-// error's text, which is meant for logs and that each harness words in
-// its own way.
+// Result is the turn's result. Whether it failed counts, and which
+// skills were left out, but not the text of why, which is meant for
+// people and logs and that each harness words in its own way.
 type Result struct {
-	Stop     string      `json:"stop,omitempty"`
-	Failed   bool        `json:"failed,omitempty"`
-	Messages any         `json:"messages"` // as stored, for the next turn's history
-	Usage    agent.Usage `json:"usage"`
+	Stop       string      `json:"stop,omitempty"`
+	Failed     bool        `json:"failed,omitempty"`
+	Messages   any         `json:"messages"` // as stored, for the next turn's history
+	Usage      agent.Usage `json:"usage"`
+	SkillsLeft []string    `json:"skills_left_out,omitempty"`
 }
 
 // Call is a call to one of the turn's tools, as the caller received it.
@@ -145,7 +191,22 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 	turn.ConversationID = "conformance-" + c.Name + "-" + randomHex()
 	turn.TurnID = "turn-" + randomHex()
 	turn.Model, turn.ModelKey = Model, ModelKey
-	cl := &client.Client{URL: target, HTTP: &http.Client{Transport: telemetry.Transport(nil)}}
+	bundles := map[string][]byte{}
+	for _, sk := range c.Skills {
+		ref, bundle, serr := makeSkill(sk)
+		if serr != nil {
+			return out, fmt.Errorf("skill %s: %w", sk.Name, serr)
+		}
+		turn.Skills = append(turn.Skills, ref)
+		bundles[ref.Digest] = bundle
+	}
+	cl := &client.Client{
+		URL:  target,
+		HTTP: &http.Client{Transport: telemetry.Transport(nil)},
+		Bundle: func(_ context.Context, s api.Skill) (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(bundles[s.Digest])), nil
+		},
+	}
 
 	// client.Start sends the sources it is given, with their handlers, so
 	// the case's sources go to it instead of in the turn.
@@ -165,19 +226,32 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		controls []ControlOutcome
 		failures []error
 	)
-	g.script(c.Replies, func(ctx context.Context, ctl Control) {
+	control := func(ctx context.Context, ctl Control) (taken bool) {
+		id := turn.TurnID
+		if ctl.OtherTurn {
+			id = "turn-" + randomHex()
+		}
 		var cerr error
 		switch ctl.Action {
 		case api.ActionPause:
-			cerr = cl.Pause(ctx, turn.ConversationID, turn.TurnID)
+			cerr = cl.Pause(ctx, turn.ConversationID, id)
 		case api.ActionStop:
-			cerr = cl.Stop(ctx, turn.ConversationID, turn.TurnID)
+			cerr = cl.Stop(ctx, turn.ConversationID, id)
+		case api.ActionSteer:
+			cerr = cl.Steer(ctx, turn.ConversationID, id, ctl.Content, ctl.Context)
+		case "turn":
+			again := turn
+			again.TurnID = id
+			var stream *client.Stream
+			if stream, cerr = cl.Start(ctx, again, sources...); cerr == nil {
+				stream.Close() // taken while another turn runs: the outcome shows it
+			}
 		default:
-			cerr = cl.Steer(ctx, turn.ConversationID, turn.TurnID, ctl.Content, ctl.Context)
+			cerr = errors.New("the case names no such control")
 		}
-		o := ControlOutcome{Action: ctl.Action}
-		if r, ok := errors.AsType[*client.RefusalError](cerr); ok {
-			o.Refused, cerr = r.Code, nil
+		o := ControlOutcome{Action: ctl.Action, Refused: refusal(cerr)}
+		if o.Refused != "" {
+			cerr = nil
 		}
 		mu.Lock()
 		defer mu.Unlock()
@@ -185,7 +259,10 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		if cerr != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", ctl.Action, cerr))
 		}
-	})
+		return o.Refused == "" && cerr == nil
+	}
+	g.reset()
+	g.script(c.Replies, control)
 	defer func() {
 		out.ModelRequests, out.Calls = g.recorded(), calls.received
 		mu.Lock()
@@ -194,23 +271,86 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		mu.Unlock()
 	}()
 
+	for i := 0; ; i++ {
+		res, events, err := runTurn(ctx, cl, turn, sources)
+		out.Events = append(out.Events, events)
+		if err != nil {
+			return out, err
+		}
+		var msgs any
+		if err := remarshal(res.Messages, &msgs); err != nil {
+			return out, err
+		}
+		out.Results = append(out.Results, Result{
+			Stop: res.Stop, Failed: res.Error != "", Messages: msgs, Usage: res.Usage,
+			SkillsLeft: slices.Sorted(maps.Keys(res.SkillErrors)),
+		})
+		if i == len(c.Next) {
+			return out, nil
+		}
+		next := c.Next[i]
+		turn.History = slices.Concat(turn.History, res.Messages, next.Add)
+		turn.TurnID = "turn-" + randomHex()
+		g.script(next.Replies, control)
+		calls.mu.Lock()
+		calls.results, calls.offset = next.Results, len(calls.received)
+		calls.mu.Unlock()
+	}
+}
+
+// refusal returns the code of the refusal err is, or "". The client turns
+// the codes busy and no_turn into errors of their own.
+func refusal(err error) string {
+	switch {
+	case errors.Is(err, client.ErrBusy):
+		return api.CodeBusy
+	case errors.Is(err, client.ErrNoTurn):
+		return api.CodeNoTurn
+	}
+	if r, ok := errors.AsType[*client.RefusalError](err); ok {
+		return r.Code
+	}
+	return ""
+}
+
+// runTurn sends one turn and reads its stream to its result.
+func runTurn(ctx context.Context, cl *client.Client, turn api.TurnRequest, sources []*client.Source) (api.TurnResult, []Event, error) {
 	stream, err := cl.Start(ctx, turn, sources...)
 	if err != nil {
-		return out, err
+		return api.TurnResult{}, nil, err
 	}
 	defer stream.Close()
-	for range stream.Events() {
+	events := []Event{}
+	for e := range stream.Events() {
+		events = append(events, Event{
+			Type: e.Type, Delta: e.Delta, ToolCallID: e.ToolCallID, Tool: e.Tool,
+			Input: e.Input, Output: e.Output, IsError: e.IsError, Messages: len(e.Messages),
+		})
 	}
 	res, err := stream.Result()
+	return res, events, err
+}
+
+// makeSkill writes a skill's files to a directory of its own and bundles
+// it as a caller does.
+func makeSkill(sk Skill) (api.Skill, []byte, error) {
+	dir, err := os.MkdirTemp("", "conformance-skill-")
 	if err != nil {
-		return out, err
+		return api.Skill{}, nil, err
 	}
-	var msgs any
-	if err := remarshal(res.Messages, &msgs); err != nil {
-		return out, err
+	defer func() { _ = os.RemoveAll(dir) }()
+	for p, content := range sk.Files {
+		full := filepath.Join(dir, filepath.FromSlash(p))
+		if err = os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			return api.Skill{}, nil, err
+		}
+		if err = os.WriteFile(full, []byte(content), 0o755); err != nil { // 0755: a skill's scripts run in the sandbox
+			return api.Skill{}, nil, err
+		}
 	}
-	out.Result = &Result{Stop: res.Stop, Failed: res.Error != "", Messages: msgs, Usage: res.Usage}
-	return out, nil
+	var b bytes.Buffer
+	digest, err := skills.Bundle(dir, &b)
+	return api.Skill{Name: sk.Name, Digest: digest}, b.Bytes(), err
 }
 
 // remarshal turns v into decoded JSON, whose objects are maps, so that it
@@ -227,7 +367,8 @@ func remarshal(v any, out *any) error {
 // the calls.
 type caller struct {
 	mu       sync.Mutex
-	results  []CallResult
+	results  []CallResult // the current turn's
+	offset   int          // the calls received before the current turn
 	received []Call
 }
 
@@ -238,13 +379,14 @@ func (c *caller) handler(src, tool string) func(context.Context, json.RawMessage
 			in = string(input)
 		}
 		c.mu.Lock()
-		n := len(c.received)
+		n := len(c.received) - c.offset
 		c.received = append(c.received, Call{Source: src, Tool: tool, Input: in})
+		results := c.results
 		c.mu.Unlock()
-		if n >= len(c.results) {
-			return client.Result{}, fmt.Errorf("conformance: the case scripts %d call results, and this is call %d", len(c.results), n+1)
+		if n >= len(results) {
+			return client.Result{}, fmt.Errorf("conformance: the turn scripts %d call results, and this is call %d", len(results), n+1)
 		}
-		r := c.results[n]
+		r := results[n]
 		if r.Error != "" {
 			return client.Result{}, errors.New(r.Error)
 		}

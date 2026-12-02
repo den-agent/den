@@ -1,0 +1,53 @@
+{
+  "description": "The model writes a file with write, changes it with edit, once with an old text that does not match and once with one that does, and reads it with bash.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Save our opening hours, then fix Sunday."
+      }
+    ]
+  },
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "write",
+          "input": "{\"path\": \"/workspace/hours.txt\", \"content\": \"Mon-Sat 9-18\\nSun 9-18\\n\"}"
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_2",
+          "name": "edit",
+          "input": "{\"path\": \"/workspace/hours.txt\", \"old_text\": \"Sunday 9-18\", \"new_text\": \"Sun closed\"}"
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_3",
+          "name": "edit",
+          "input": "{\"path\": \"/workspace/hours.txt\", \"old_text\": \"Sun 9-18\", \"new_text\": \"Sun closed\"}"
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_4",
+          "name": "bash",
+          "input": "{\"command\": \"cat /workspace/hours.txt\"}"
+        }
+      ]
+    },
+    {
+      "content": "Saved: Monday to Saturday 9 to 18, closed on Sunday."
+    }
+  ]
+}
