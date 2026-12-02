@@ -37,6 +37,16 @@ process, and the runtime's environment.
 Lower the first or raise the second.
 
 </Accordion>
+<Accordion title="The runtime will not start: SKILLS_CACHE">
+
+The runtime creates the skill cache at startup and writes a file there to
+check it can. `permission denied` means its user (uid 10001 in den's image)
+cannot write the directory; `read-only file system` means the container's
+root is read-only and nothing is mounted there. Mount a volume at
+`SKILLS_CACHE`, such as an `emptyDir`, or point it at a directory the user
+owns.
+
+</Accordion>
 <Accordion title="The runtime was killed with every turn in it">
 
 A sandbox filled the pod's memory, and the kubelet killed the whole

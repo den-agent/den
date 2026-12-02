@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -293,6 +294,33 @@ func TestSweep(t *testing.T) {
 	}
 	if _, err := s.Open(kept); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Sweep creates a missing cache, and stops the runtime when it cannot
+// write there, as when the image's user does not own the directory.
+func TestSweepNeedsAWritableCache(t *testing.T) {
+	s := &Store{Cache: filepath.Join(t.TempDir(), "a", "skills")}
+	if err := s.Sweep(); err != nil || !isDir(s.Cache) {
+		t.Fatalf("missing cache: %v", err)
+	}
+	if entries, _ := os.ReadDir(s.Cache); len(entries) != 0 {
+		t.Fatalf("left %v", entries)
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	parent := t.TempDir()
+	os.Chmod(parent, 0o555)
+	t.Cleanup(func() { os.Chmod(parent, 0o755) })
+	if err := (&Store{Cache: filepath.Join(parent, "skills")}).Sweep(); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("read-only parent: %v", err)
+	}
+	ro := filepath.Join(t.TempDir(), "skills")
+	os.Mkdir(ro, 0o555)
+	t.Cleanup(func() { os.Chmod(ro, 0o755) })
+	if err := (&Store{Cache: ro}).Sweep(); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("read-only cache: %v", err)
 	}
 }
 

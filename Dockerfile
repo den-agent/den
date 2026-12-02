@@ -21,7 +21,8 @@ COPY --from=build /agent /usr/local/bin/agent
 # each source's name), which reaches the tools through the broker.
 COPY --from=build /agent-tool /usr/local/bin/agent-tool
 RUN useradd --uid 10001 --create-home agent \
-    && mkdir -p /var/lib/agent/workspaces && chown agent /var/lib/agent/workspaces
+    && mkdir -p /var/lib/agent/workspaces /var/lib/agent/skills \
+    && chown agent /var/lib/agent/workspaces /var/lib/agent/skills
 USER agent
 ENV WORKSPACE_CACHE=/var/lib/agent/workspaces LISTEN=:8080
 EXPOSE 8080

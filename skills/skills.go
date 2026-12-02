@@ -185,7 +185,7 @@ func (s *Store) Open(r api.Skill) (Skill, error) {
 		return Skill{}, errors.New(problem)
 	}
 	dir := filepath.Join(s.Cache, digestForm.FindStringSubmatch(r.Digest)[1])
-	// The touch tells Prune the copy is in use.
+	// The touch puts the copy last in line for eviction.
 	s.mu.Lock()
 	err := touch(dir)
 	s.mu.Unlock()
@@ -312,7 +312,7 @@ func (s *Store) keep(want string, body io.Reader) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Touched before it is in place, so Prune never sees it old.
+	// Touched before it is in place, so it is never first in line for eviction.
 	if err = touch(root); err != nil {
 		return "", err
 	}
@@ -418,20 +418,22 @@ func isDir(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// touch marks a directory as in use, for Prune.
+// touch marks a directory as just used, for the eviction order.
 func touch(dir string) error {
 	now := time.Now()
 	return os.Chtimes(dir, now, now)
 }
 
-// Sweep removes what fetches, uploads and removals that did not finish
-// left behind, such as when the runtime was killed. It is for startup,
-// before any runs.
+// Sweep readies the cache for startup, before any runs. It creates the
+// cache and checks the runtime can write in it, so a cache on a read-only
+// or foreign directory stops the runtime instead of failing the first
+// fetch or upload. It removes what fetches, uploads and removals that did
+// not finish left behind, such as when the runtime was killed.
 func (s *Store) Sweep() error {
-	entries, err := os.ReadDir(s.Cache)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+	if err := os.MkdirAll(s.Cache, 0o755); err != nil {
+		return err
 	}
+	entries, err := os.ReadDir(s.Cache)
 	if err != nil {
 		return err
 	}
@@ -441,7 +443,15 @@ func (s *Store) Sweep() error {
 			errs = append(errs, workspace.RemoveAll(filepath.Join(s.Cache, e.Name())))
 		}
 	}
-	return errors.Join(errs...)
+	if err = errors.Join(errs...); err != nil {
+		return err
+	}
+	probe, err := os.CreateTemp(s.Cache, "bundle.put-")
+	if err != nil {
+		return err
+	}
+	_ = probe.Close()
+	return os.Remove(probe.Name())
 }
 
 // or returns v, or def if v is not greater than 0.
