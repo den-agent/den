@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/den-agent/harness"
 	"github.com/den-agent/harness/conformance"
 )
 
@@ -38,7 +39,12 @@ func main() {
 	flag.StringVar(&o.gatewayURL, "gateway-url", "", "the gateway's origin as the harness reaches it; default http://localhost:<port of -gateway>")
 	flag.StringVar(&o.only, "run", "", "run only the cases whose name matches this regular expression")
 	flag.DurationVar(&o.timeout, "timeout", time.Minute, "how long each case may take")
+	version := flag.Bool("version", false, "print the harness version these cases are, which every assistant message must name, and exit")
 	flag.Parse()
+	if *version {
+		fmt.Println(harness.Version)
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	err := run(ctx, o)
 	stop()
@@ -100,6 +106,6 @@ func run(ctx context.Context, o options) error {
 	case failed > 0:
 		return fmt.Errorf("%d of %d cases differ from den", failed, ran)
 	}
-	fmt.Printf("all %d cases behave as den does\n", ran)
+	fmt.Printf("all %d cases behave as den does at harness %s\n", ran, harness.Version)
 	return nil
 }

@@ -32,7 +32,10 @@ what the model reads or what its calls do: the harness section, a tool's
 description or schema, a tool result or error text, which tools a turn
 offers, or how the loop treats a call. A diff in the golden files
 (`agent/testdata/`, `server/testdata/`, rewritten by
-`go test ./agent ./server -update`) is the sign.
+`go test ./agent ./server -update`) is the sign. A change to the golden
+files, those and the conformance cases', is a new harness version
+(`harness.Version`), which every assistant message and eval trial
+names.
 
 [How den is measured](https://den-agent.github.io/harness/eval/) has the
 rule, the path from idea to merge and what does not go in den;

@@ -7,7 +7,7 @@ import (
 	"github.com/den-agent/harness/sandbox"
 )
 
-// harness returns the fixed section of the system prompt that explains how
+// harnessSection returns the fixed section of the system prompt that explains how
 // the harness works, from prompts/harness.tmpl. It depends only on configuration, so it is the same on
 // every turn and stays in the prompt cache. It covers only the mechanics;
 // guidance about the business comes from the caller, in the turn's
@@ -15,7 +15,7 @@ import (
 // toolView is the sandbox's tool that shows the model an image.
 const toolView = "view"
 
-func harness(c *Config, vision bool) string {
+func harnessSection(c *Config, vision bool) string {
 	tools := slices.DeleteFunc(slices.Clone(c.Tools), func(n string) bool { return n == toolView && !vision })
 	return render("harness.tmpl", map[string]any{
 		"Tools":          tools,

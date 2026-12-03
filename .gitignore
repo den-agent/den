@@ -27,6 +27,8 @@
 !/README.md
 !/go.mod
 !/go.sum
+!/harness.go
+!/harness_test.go
 
 # Build and test output inside the tracked directories
 *.test

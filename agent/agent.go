@@ -26,6 +26,10 @@ type Config struct {
 	// history reaches the model as a line that says what it was, and a
 	// tool that adds an image fails.
 	Vision bool
+	// Harness, if set, is stamped on every assistant message the loop
+	// adds, as Message.Harness: the version of what the model reads and
+	// how the loop treats it.
+	Harness string
 }
 
 // Agent holds only configuration, so one Agent can serve any number of
@@ -230,6 +234,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		}
 		msg := resp.Message
 		msg.Role = RoleAssistant
+		msg.Harness = a.cfg.Harness
 		answered := len(msg.ToolCalls) == 0
 
 		// A tool call the output limit cut is not run, and its input is

@@ -58,6 +58,11 @@ type Message struct {
 	// sent it. It is stored and sent back as it is; the model never sees
 	// it.
 	Meta json.RawMessage `json:"meta,omitempty"`
+	// Harness is the version of the harness that ran the model call an
+	// assistant message came from (Config.Harness), so a stored
+	// conversation says which harness wrote each step. The model never
+	// sees it.
+	Harness string `json:"harness,omitempty"`
 }
 
 // Image is an image the model sees. It is stored whole, downscaled to

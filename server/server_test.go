@@ -488,7 +488,7 @@ func TestToolChoice(t *testing.T) {
 		"bash write edit":      "through 3 tools: bash, write and edit.",
 		"bash write edit view": "through 4 tools: bash, write, edit and view.",
 	} {
-		if got := harness(&Config{Tools: strings.Fields(tools)}, true); !strings.Contains(got, want) {
+		if got := harnessSection(&Config{Tools: strings.Fields(tools)}, true); !strings.Contains(got, want) {
 			t.Errorf("%s: harness does not say %q", tools, want)
 		}
 	}

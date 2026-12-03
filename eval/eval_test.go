@@ -36,6 +36,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/den-agent/harness"
 	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/client"
@@ -273,7 +274,7 @@ func TestEval(t *testing.T) {
 						start := time.Now()
 						reason, transcript, o := runOnce(model, sc)
 						r := measure(o)
-						r.Model, r.Scenario, r.Tier, r.Trial = id, sc.name, sc.tier, i+1
+						r.Harness, r.Model, r.Scenario, r.Tier, r.Trial = harness.Version, id, sc.name, sc.tier, i+1
 						r.Pass, r.Reason, r.Infra = reason == "", reason, isInfra(reason)
 						r.Seconds = time.Since(start).Seconds()
 						mu.Lock()
