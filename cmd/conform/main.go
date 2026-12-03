@@ -3,9 +3,12 @@
 //
 //	conform -target http://localhost:8080/invocations -gateway :4000
 //
-// Start the harness with every setting at its default and MODEL_BASE_URL
-// set to the gateway's address followed by /v1, here
-// http://localhost:4000/v1. See package conformance.
+// Start the harness with every setting at its default, MODEL_BASE_URL set
+// to the gateway's address followed by /v1, here http://localhost:4000/v1,
+// and SKILLS_ORIGINS to the gateway's origin, here http://localhost:4000,
+// which serves the skills' bundles. A harness that reaches the gateway at
+// another address, such as from a container, names it with -gateway-url.
+// See package conformance.
 package main
 
 import (
@@ -24,14 +27,15 @@ import (
 )
 
 type options struct {
-	target, gateway, only string
-	timeout               time.Duration
+	target, gateway, gatewayURL, only string
+	timeout                           time.Duration
 }
 
 func main() {
 	var o options
 	flag.StringVar(&o.target, "target", "http://localhost:8080/invocations", "the harness's invocation URL")
 	flag.StringVar(&o.gateway, "gateway", ":4000", "the address the fake model gateway listens on")
+	flag.StringVar(&o.gatewayURL, "gateway-url", "", "the gateway's origin as the harness reaches it; default http://localhost:<port of -gateway>")
 	flag.StringVar(&o.only, "run", "", "run only the cases whose name matches this regular expression")
 	flag.DurationVar(&o.timeout, "timeout", time.Minute, "how long each case may take")
 	flag.Parse()
@@ -59,11 +63,14 @@ func run(ctx context.Context, o options) error {
 	if err != nil {
 		return fmt.Errorf("-gateway: %w", err)
 	}
-	g := &conformance.Gateway{}
+	g := &conformance.Gateway{URL: o.gatewayURL}
+	if addr, ok := ln.Addr().(*net.TCPAddr); ok && g.URL == "" {
+		g.URL = fmt.Sprintf("http://localhost:%d", addr.Port)
+	}
 	hs := &http.Server{Handler: g.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = hs.Serve(ln) }()
 	defer func() { _ = hs.Close() }()
-	fmt.Printf("gateway at %s: the harness's MODEL_BASE_URL is this address followed by /v1\n", ln.Addr())
+	fmt.Printf("gateway at %s: the harness's MODEL_BASE_URL is %s/v1, and its SKILLS_ORIGINS %s\n", ln.Addr(), g.URL, g.URL)
 
 	var failed, ran int
 	for i := range cases {

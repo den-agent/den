@@ -11,8 +11,6 @@
 //	                     control      200, {}
 //	                     call_result  200, {}
 //	                     call_file    200, the file (application/zstd or application/octet-stream)
-//	                   application/zstd: a skill's bundle (tar.zst)
-//	                                  200, Added
 //	GET  /ping         200, Ping
 //
 // A refusal is an Error with a Code, sent with status 200: AgentCore
@@ -25,18 +23,18 @@
 //
 // Every request names its conversation, in SessionHeader too. AgentCore
 // sends the requests with the same session ID to the same microVM, so a
-// running turn's controls and call results, and the bundles it lacks,
-// reach the runtime that runs it. The body's conversation is the one that
+// running turn's controls and call results reach the runtime that runs
+// it. The body's conversation is the one that
 // counts: a request whose header names another is refused with
 // CodeBadRequest, since it reached a runtime chosen for another
 // conversation. A request with no header, as in a cluster, is not checked.
 //
-// A turn names each skill by digest, and may give a URL the runtime
-// fetches the bundle from if it lacks it. A skill the runtime lacks and
-// does not get from its URL gets the turn an Error with CodeMissingSkills:
-// the caller uploads those bundles and sends the turn again. Each runtime
-// keeps its own bundles, and drops the ones used longest ago when they
-// outgrow its cache.
+// A turn names each skill by digest, with the line the system prompt
+// lists it by. Nothing of a skill is fetched until the model loads it
+// with den's skill tool. A runtime that lacks its bundle then asks the
+// caller for a URL with a Call of SkillSource and SkillURLTool, and
+// fetches the bundle from it. Each runtime keeps its own bundles, and
+// drops the ones used longest ago when they outgrow its cache.
 //
 // The stream's events are named by their type: the agent's events
 // (agent.Event), a Call whenever the model calls one of the turn's tools,
@@ -70,12 +68,6 @@ type Invocation struct {
 	CallFile   *CallFile       `json:"call_file,omitempty"`
 }
 
-// Added is the answer to a skill's bundle: its digest, which the caller
-// checks is the one it meant to send.
-type Added struct {
-	Digest string `json:"digest"` // sha256:<hex>
-}
-
 // Ping is the answer to GET /ping. Status is "Healthy", or "HealthyBusy"
 // while a turn runs, which keeps an AgentCore session alive.
 type Ping struct {
@@ -92,7 +84,7 @@ type TurnRequest struct {
 	// sandbox whose subcommands are its tools. The caller runs every call
 	// (see Call), so it sends only the tools this turn may use.
 	Sources []Source `json:"sources,omitempty"`
-	Skills  []Skill  `json:"skills,omitempty"` // mounted at /skills and listed in the system prompt
+	Skills  []Skill  `json:"skills,omitempty"` // listed in the system prompt; loaded into /skills when the model asks
 	// MemoryTool offers den's memory tool, `memory update`, and the system
 	// prompt's section on when to use it. Its calls come as Calls of
 	// MemorySource and MemoryTool, which the caller must run: it keeps the
@@ -130,38 +122,55 @@ type Source struct {
 	Tools []source.Tool `json:"tools"`
 }
 
-// Skill names a skill for a turn: its name, as its SKILL.md gives it, and
-// the sha256 of its bundle, which says which version it is.
+// Skill names a skill for a turn: its name, as its SKILL.md gives it, or
+// group:name; the sha256 of its bundle, which says which version it is;
+// and what the system prompt's catalog shows for it. The caller keeps
+// When and Requires with the bundle when it imports it (skills.Read), so
+// a turn is listed without a bundle being fetched.
 type Skill struct {
 	Name   string `json:"name"`
 	Digest string `json:"digest"` // sha256:<hex> of the bundle
-	// URL, if set, is where the runtime fetches the bundle when it lacks
-	// it, such as a presigned GET on the caller's bucket. It must be at
-	// one of the runtime's origins (SKILLS_ORIGINS). The digest, not the
-	// URL, says which bundle it is: one whose sha256 differs fails, and so
-	// does a fetch, which gets the turn refused with CodeMissingSkills as if there were no URL.
-	URL string `json:"url,omitempty"`
+	// When is the catalog's line for the skill: when to use it. It is
+	// its SKILL.md's metadata.when, or its description when there is
+	// none (skills.Skill.When). Required.
+	When string `json:"when"`
+	// Requires are the commands the skill needs, its metadata.requires.
+	// A skill that needs one the image lacks is left out of the turn, and
+	// TurnResult.SkillErrors says so.
+	Requires []string `json:"requires,omitempty"`
+}
+
+// The source and tool of the Call that asks the caller for a skill's
+// bundle. The model loaded a skill whose bundle the runtime lacks; the
+// call's input is the Skill as the turn gave it, and its result a
+// SkillURL. The caller answers with an Error when it will not give it.
+const (
+	SkillSource  = "skills"
+	SkillURLTool = "url"
+)
+
+// SkillURL is the result of a call to SkillURLTool: where the runtime
+// fetches the skill's bundle, such as a presigned GET on the caller's
+// bucket. It must be at one of the runtime's origins (SKILLS_ORIGINS). The
+// digest, not the URL, says which bundle it is: one whose sha256 differs
+// is refused.
+type SkillURL struct {
+	URL string `json:"url"`
 }
 
 // Error is the body of a refusal.
 type Error struct {
 	Error string `json:"error"`
 	Code  string `json:"code"` // one of the Code constants
-	// MissingSkills are the digests a turn names that the runtime does not
-	// have and did not get from their URLs (CodeMissingSkills). Upload
-	// them, then send the turn again.
-	MissingSkills []string `json:"missing_skills,omitempty"`
 }
 
 // The codes of a refusal.
 const (
-	CodeBadRequest    = "bad_request"    // the request is wrong; Error says how
-	CodeBusy          = "busy"           // the conversation already has a turn running
-	CodeUnavailable   = "unavailable"    // the runtime is full or shutting down; try again, or elsewhere
-	CodeMissingSkills = "missing_skills" // upload MissingSkills, then send the turn again
-	CodeNoTurn        = "no_turn"        // the turn a control or call result names is not running, or is ending
-	CodeNoCall        = "no_call"        // the call is not waiting: it timed out, or already has a result
-	CodeTooLarge      = "too_large"      // a bundle over the runtime's limit
+	CodeBadRequest  = "bad_request" // the request is wrong; Error says how
+	CodeBusy        = "busy"        // the conversation already has a turn running
+	CodeUnavailable = "unavailable" // the runtime is full or shutting down; try again, or elsewhere
+	CodeNoTurn      = "no_turn"     // the turn a control or call result names is not running, or is ending
+	CodeNoCall      = "no_call"     // the call is not waiting: it timed out, or already has a result
 )
 
 // TurnResult is the data of a turn's last event, "result".
@@ -177,8 +186,9 @@ type TurnResult struct {
 	// previously saved workspace is kept.
 	WorkspaceError string `json:"workspace_error,omitempty"`
 	// SkillErrors says, by skill name, why a skill the turn named was left
-	// out, such as a SKILL.md that names another skill or a command in
-	// metadata.requires that the image lacks. The turn ran without it.
+	// out, for a command in Requires that the image lacks, or could not be
+	// loaded when the model asked for it, such as a URL the runtime could
+	// not fetch or a SKILL.md that names another skill.
 	SkillErrors map[string]string `json:"skill_errors,omitempty"`
 }
 

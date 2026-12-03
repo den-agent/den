@@ -15,10 +15,9 @@ A caller in any language needs to do five things.
 flowchart TD
   send["POST /invocations {turn}<br/>with the session header"] --> ct{Content-Type?}
   ct -- "application/json" --> refusal["A refusal: read code"]
-  refusal -- missing_skills --> upload["Upload each bundle<br/>(application/zstd), send again"] --> send
   ct -- "text/event-stream" --> read["Read events line by line"]
   read --> ev{event}
-  ev -- call --> run["Run the tool in the background,<br/>POST {call_result}"]
+  ev -- call --> run["Run the tool, or sign a skill's URL,<br/>in the background; POST {call_result}"]
   ev -- step --> store["Store messages"]
   ev -- "text, reasoning,<br/>tool_call, tool_result" --> show["Show progress"]
   ev -- result --> done["Done: store anything left,<br/>read stop"]
@@ -34,7 +33,9 @@ flowchart TD
 3. **Read the SSE stream**: `event:` lines name the event, `data:` lines
    carry one JSON object, and lines starting with `:` are keepalives.
 4. **Run each `call` without blocking the reader**, and send its result as
-   a `call_result` invocation. The command in the sandbox waits for it;
+   a `call_result` invocation. A call of source `skills`, tool `url`,
+   asks for a skill's bundle: answer `{"url": …}` (see
+   [Skill bundles](/api/skills/)). The command in the sandbox waits for it;
    if your reader stops reading, the turn stalls.
 5. **Store each `step`'s messages**, and stop at `result`.
 

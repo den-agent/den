@@ -45,9 +45,10 @@ USER agent
 - **The model learns of the extra tools** from the skills that use them, or
   from the caller's instructions. den's harness section lists only the
   base.
-- **A skill that needs a command** lists it in `metadata.requires`; on
-  an image without it, the skill is left out instead of failing halfway,
-  and the turn's `skill_errors` names the command.
+- **A skill that needs a command** lists it in `metadata.requires`, which
+  the caller sends as the turn's `requires`; on an image without it, the
+  skill is left out instead of failing halfway, and the turn's
+  `skill_errors` names the command.
 - **Each den release is a rebuild** of the product's image, which pins the
   release by digest.
 

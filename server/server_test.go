@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -144,6 +146,10 @@ func (m *script) Stream(ctx context.Context, req agent.Request, delta func(agent
 	if input, ok := strings.CutPrefix(step, "bash "); ok { // bash's whole input, as JSON
 		return agent.Response{Message: agent.Message{ToolCalls: []agent.ToolCall{{ID: fmt.Sprint("call_", n), Name: "bash", Input: input}}}}, nil
 	}
+	if name, ok := strings.CutPrefix(step, "skill "); ok {
+		input, _ := json.Marshal(map[string]string{"name": name})
+		return agent.Response{Message: agent.Message{ToolCalls: []agent.ToolCall{{ID: fmt.Sprint("call_", n), Name: agent.SkillTool, Input: string(input)}}}}, nil
+	}
 	if cmd, ok := strings.CutPrefix(step, "$ "); ok {
 		input, _ := json.Marshal(map[string]string{"command": cmd})
 		return agent.Response{Message: agent.Message{ToolCalls: []agent.ToolCall{{ID: fmt.Sprint("call_", n), Name: "bash", Input: string(input)}}}}, nil
@@ -176,20 +182,20 @@ type event struct {
 	data string
 }
 
-// invoke posts body to /invocations and returns the answer: its status,
-// and the refusal it holds, if any, or the bytes it holds.
-func invoke(t *testing.T, base, contentType string, body []byte) (status int, refusal api.Error, data []byte) {
+// invoke posts a JSON body to /invocations and returns the answer: its
+// status, and the refusal it holds, if any.
+func invoke(t *testing.T, base string, body []byte) (status int, refusal api.Error) {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodPost, base+"/invocations", bytes.NewReader(body))
-	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	data, _ = io.ReadAll(resp.Body)
+	data, _ := io.ReadAll(resp.Body)
 	json.Unmarshal(data, &refusal)
-	return resp.StatusCode, refusal, data
+	return resp.StatusCode, refusal
 }
 
 // post sends a turn and returns the code of its refusal, or "" and the
@@ -517,7 +523,7 @@ func TestRequests(t *testing.T) {
 		`{"call_result":{"conversation_id":"c","turn_id":"x","call_id":"y"}}`: {200, api.CodeNoTurn},
 		`not json`: {200, api.CodeBadRequest},
 	} {
-		if status, refusal, _ := invoke(t, hs.URL, "application/json", []byte(body)); status != want.status || refusal.Code != want.code {
+		if status, refusal := invoke(t, hs.URL, []byte(body)); status != want.status || refusal.Code != want.code {
 			t.Errorf("%s: %d %+v", body, status, refusal)
 		}
 	}
@@ -690,7 +696,7 @@ func control(t *testing.T, base, action string, body api.ControlRequest) string 
 	t.Helper()
 	body.ConversationID, body.Action = "c", action
 	data, _ := json.Marshal(api.Invocation{Control: &body})
-	_, refusal, _ := invoke(t, base, "application/json", data)
+	_, refusal := invoke(t, base, data)
 	return refusal.Code
 }
 
@@ -766,7 +772,7 @@ func TestControls(t *testing.T) {
 }
 
 // skillBundle creates a skill with this SKILL.md and files, and returns
-// it, under name, with its bundle.
+// it, under name, as a caller names it, with its bundle.
 func skillBundle(t *testing.T, name, skillMD string, files map[string]string) (ref api.Skill, bundle []byte) {
 	t.Helper()
 	dir := t.TempDir()
@@ -780,220 +786,246 @@ func skillBundle(t *testing.T, name, skillMD string, files map[string]string) (r
 	if err != nil {
 		t.Fatal(err)
 	}
-	return api.Skill{Name: name, Digest: digest}, buf.Bytes()
+	sk, err := skills.Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref = sk.Ref(digest)
+	ref.Name = name
+	return ref, buf.Bytes()
 }
 
-// putSkill uploads a bundle and returns its digest, or the code of its
-// refusal.
-func putSkill(t *testing.T, base string, bundle []byte) (digest, code string) {
+// bucket serves bundles at /<sha256 hex>, as a caller's storage does, and
+// counts the GETs of each.
+type bucket struct {
+	*httptest.Server
+
+	mu      sync.Mutex
+	bundles map[string][]byte
+	gets    map[string]int
+}
+
+func newBucket(t *testing.T, bundles ...[]byte) *bucket {
 	t.Helper()
-	_, refusal, data := invoke(t, base, "application/zstd", bundle)
-	var added api.Added
-	json.Unmarshal(data, &added)
-	return added.Digest, refusal.Code
+	b := &bucket{bundles: map[string][]byte{}, gets: map[string]int{}}
+	for _, data := range bundles {
+		sum := sha256.Sum256(data)
+		b.bundles[hex.EncodeToString(sum[:])] = data
+	}
+	b.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.gets[r.URL.Path]++
+		data, ok := b.bundles[strings.TrimPrefix(r.URL.Path, "/")]
+		if !ok {
+			w.WriteHeader(http.StatusForbidden) // as an expired signature
+			return
+		}
+		w.Write(data)
+	}))
+	t.Cleanup(b.Close)
+	return b
 }
 
-// A turn's skills are mounted read-only at /skills and listed in the
-// system prompt. One the runtime lacks gets a 424 that names it. A skill
-// that needs a missing command is left out, and so is one whose SKILL.md
-// names another skill; the result reports both.
+// urls is the SkillURLs source of a caller whose bundles are in b, which
+// counts how often it is asked, by skill.
+func (b *bucket) urls(asked map[string]int) *client.Source {
+	var mu sync.Mutex
+	return client.SkillURLs(func(_ context.Context, sk api.Skill) (string, error) {
+		mu.Lock()
+		asked[sk.Name]++
+		mu.Unlock()
+		return b.URL + "/" + strings.TrimPrefix(sk.Digest, "sha256:") + "?X-Amz-Signature=secret", nil
+	})
+}
+
+// toolResults returns the content of each tool message, in order.
+func toolResults(msgs []agent.Message) []string {
+	var out []string
+	for _, m := range msgs {
+		if m.Role == agent.RoleTool {
+			out = append(out, m.Content)
+		}
+	}
+	return out
+}
+
+// A turn's skills are listed in the system prompt, and nothing of them is
+// fetched until the model loads one with the skill tool: the runtime asks
+// the caller for a URL, fetches the bundle, and places it read-only under
+// /skills, and the result is its SKILL.md. A skill that needs a missing
+// command is left out; one whose SKILL.md names another skill, and a name
+// the turn does not give, fail to load. The next turn has the skills the
+// history loaded without loading them again, and without asking the
+// caller for a bundle the runtime has.
 func TestSkills(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
 	}
 	report, reportBundle := skillBundle(t, "report", "---\nname: report\ndescription: >\n  Monthly reports.\n  Use for reports.\n---\nRun scripts/run.sh.\n", map[string]string{"scripts/run.sh": "#!/bin/sh\necho report-ok\n"})
-	gone, goneBundle := skillBundle(t, "gone", "---\nname: gone\ndescription: Needs a command.\nmetadata:\n  requires: no-such-command\n---\n", map[string]string{})
-	m := &script{steps: []string{"$ ls /skills && /skills/report/scripts/run.sh && touch /skills/report/x", "ok"}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), MaxSize: 64 << 10}})
+	gone, _ := skillBundle(t, "gone", "---\nname: gone\ndescription: Needs a command.\nmetadata:\n  requires: no-such-command\n---\n", map[string]string{})
+	renamed := api.Skill{Name: "renamed", Digest: report.Digest, When: "Renamed."}
+	b := newBucket(t, reportBundle)
+	m := &script{steps: []string{
+		"skill report", "$ ls /skills && /skills/report/scripts/run.sh && touch /skills/report/x", "skill renamed", "skill nope", "ok",
+		"$ /skills/report/scripts/run.sh", "ok again",
+	}}
+	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
-	turn := func(refs ...api.Skill) api.TurnRequest {
-		return api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Skills: refs}
+	turn := func(history []agent.Message, refs ...api.Skill) api.TurnRequest {
+		return api.TurnRequest{ConversationID: "c", Instructions: "x", History: history, Skills: refs}
 	}
-	renamed := api.Skill{Name: "renamed", Digest: report.Digest}
+	asked := map[string]int{}
 
-	data, _ := json.Marshal(api.Invocation{Turn: new(turn(report, gone))})
-	_, refusal, _ := invoke(t, hs.URL, "application/json", data)
-	if refusal.Code != api.CodeMissingSkills || strings.Join(refusal.MissingSkills, ",") != report.Digest+","+gone.Digest {
-		t.Fatalf("missing: %+v", refusal)
-	}
-	for _, c := range []struct {
-		bundle       []byte
-		digest, code string
-	}{
-		{reportBundle, report.Digest, ""},
-		{goneBundle, gone.Digest, ""},
-		{[]byte("not a bundle"), "", api.CodeBadRequest},
-		{make([]byte, 65<<10), "", api.CodeTooLarge},
-	} {
-		if digest, code := putSkill(t, hs.URL, c.bundle); digest != c.digest || code != c.code {
-			t.Errorf("put %.12q: %q %q, want %q %q", c.bundle, digest, code, c.digest, c.code)
-		}
-	}
-
-	_, events := post(t, hs.URL, turn(report, gone, renamed))
-	var res api.TurnResult
-	json.Unmarshal([]byte(events[len(events)-1].data), &res)
-	if res.Error != "" || len(res.Messages) < 2 {
+	first := []agent.Message{agent.User("go")}
+	_, res := start(t, hs.URL, turn(first, report, gone, renamed), b.urls(asked))
+	if res.Error != "" {
 		t.Fatalf("result %+v", res)
+	}
+	got := toolResults(res.Messages)
+	if len(got) != 4 ||
+		got[0] != "[loaded into /skills/report; the paths in its SKILL.md are relative to it]\n---\nname: report\ndescription: >\n  Monthly reports.\n  Use for reports.\n---\nRun scripts/run.sh." ||
+		got[1] != "report\nreport-ok\ntouch: cannot touch '/skills/report/x': Read-only file system\n[exit code 1]" ||
+		!strings.Contains(got[2], `the skill renamed could not be loaded: skill renamed: its SKILL.md names it "report"`) ||
+		got[3] != `no skill "nope" in this conversation; the skills are the ones <skills> lists` {
+		t.Fatalf("tool results %q", got)
 	}
 	if len(res.SkillErrors) != 2 || !strings.Contains(res.SkillErrors["renamed"], `names it "report"`) || res.SkillErrors["gone"] != "it needs no-such-command, which this image lacks" {
 		t.Fatalf("skill errors %v", res.SkillErrors)
 	}
-	if got := res.Messages[1].Content; got != "report\nreport-ok\ntouch: cannot touch '/skills/report/x': Read-only file system\n[exit code 1]" {
-		t.Fatalf("output %q", got)
-	}
 	sys := m.reqs[0].System
-	if !strings.HasSuffix(sys, "\n\n- report: Monthly reports. Use for reports.\n</skills>") || strings.Contains(sys, "- gone") || strings.Contains(sys, "renamed") {
+	if !strings.HasSuffix(sys, "\n\n- report: Monthly reports. Use for reports.\n- renamed: Renamed.\n</skills>") || strings.Contains(sys, "- gone") {
 		t.Fatalf("system prompt:\n%s", sys)
 	}
+	if asked["report"] != 1 || asked["renamed"] != 0 || b.gets["/"+strings.TrimPrefix(report.Digest, "sha256:")] != 1 {
+		t.Fatalf("asked %v, fetched %v", asked, b.gets)
+	}
 
-	for _, refs := range [][]api.Skill{{report, report}, {{Name: "report", Digest: "sha256:1"}}} {
-		if code, _ := post(t, hs.URL, turn(refs...)); code != api.CodeBadRequest {
+	next := slices.Concat(first, res.Messages, []agent.Message{agent.User("again")})
+	_, res = start(t, hs.URL, turn(next, report, gone, renamed), b.urls(asked))
+	if got := toolResults(res.Messages); res.Error != "" || len(got) != 1 || got[0] != "report-ok\n[exit code 0]" {
+		t.Fatalf("next turn: %q %+v", got, res)
+	}
+	if asked["report"] != 1 {
+		t.Fatalf("asked %v", asked)
+	}
+
+	for _, refs := range [][]api.Skill{{report, report}, {{Name: "report", Digest: "sha256:1", When: "x"}}, {{Name: "report", Digest: report.Digest}}} {
+		if code, _ := post(t, hs.URL, turn(first, refs...)); code != api.CodeBadRequest {
 			t.Errorf("skills %v: code %q", refs, code)
 		}
+	}
+	req := turn(first, report)
+	req.Sources = []api.Source{{Name: api.SkillSource, Tools: []source.Tool{{Name: "x"}}}}
+	if code, _ := post(t, hs.URL, req); code != api.CodeBadRequest {
+		t.Errorf("a source named %s: code %q", api.SkillSource, code)
 	}
 	none, _ := New(Config{Model: m, Store: &dirs{root: t.TempDir()}})
 	hs2 := httptest.NewServer(none)
 	defer hs2.Close()
-	if code, _ := post(t, hs2.URL, turn(report)); code != api.CodeBadRequest {
+	if code, _ := post(t, hs2.URL, turn(first, report)); code != api.CodeBadRequest {
 		t.Errorf("no store: code %q", code)
-	}
-	if _, code := putSkill(t, hs2.URL, reportBundle); code != api.CodeBadRequest {
-		t.Errorf("no store: put %q", code)
 	}
 }
 
-// A skill named group:name is mounted at /skills/group/name, as a
-// <chosen-skills> block names it, and its SKILL.md gives the name without
-// the group. Only a turn with such a skill reads where it is. A skill named
-// as a group of the same turn is refused, since both would be one directory.
+// A load fails, and the model reads why, when the caller gives a URL at an
+// origin the runtime does not fetch from, one the bucket refuses, or an
+// error of its own. The error names a URL without its query, which holds
+// its signature.
+func TestSkillLoadFails(t *testing.T) {
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("no bwrap")
+	}
+	elsewhere, _ := skillBundle(t, "elsewhere", "---\nname: elsewhere\ndescription: A.\n---\n", map[string]string{})
+	expired, _ := skillBundle(t, "expired", "---\nname: expired\ndescription: B.\n---\n", map[string]string{})
+	denied, _ := skillBundle(t, "denied", "---\nname: denied\ndescription: C.\n---\n", map[string]string{})
+	b := newBucket(t)
+	m := &script{steps: []string{"skill elsewhere", "skill expired", "skill denied", "ok"}}
+	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := httptest.NewServer(srv)
+	defer hs.Close()
+	urls := client.SkillURLs(func(_ context.Context, sk api.Skill) (string, error) {
+		switch sk.Name {
+		case "elsewhere":
+			return "https://elsewhere.example.com/x", nil
+		case "expired":
+			return b.URL + "/expired?X-Amz-Signature=secret", nil
+		default:
+			return "", errors.New("no access to this skill")
+		}
+	})
+	_, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Skills: []api.Skill{elsewhere, expired, denied}}, urls)
+	got := toolResults(res.Messages)
+	if len(got) != 3 ||
+		got[0] != "the skill elsewhere could not be loaded: the caller's url for it: https://elsewhere.example.com is not an origin this runtime fetches skills from (SKILLS_ORIGINS)" ||
+		got[1] != "the skill expired could not be loaded: fetch "+b.URL+"/expired: 403 Forbidden" ||
+		got[2] != "the skill denied could not be loaded: the caller could not give its bundle: no access to this skill" {
+		t.Fatalf("tool results %q", got)
+	}
+	if len(res.SkillErrors) != 3 {
+		t.Fatalf("skill errors %v", res.SkillErrors)
+	}
+}
+
+// A skill named group:name is loaded at /skills/group/name, as the skill
+// tool names it, and its SKILL.md gives the name without the group. Only a
+// turn with such a skill reads where it is. A skill named as a group of
+// the same turn is refused, since both would be one directory.
 func TestGroupedSkills(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
 	}
 	docx, docxBundle := skillBundle(t, "office:docx", "---\nname: docx\ndescription: Word documents.\n---\nRun it.\n", map[string]string{"scripts/run.sh": "#!/bin/sh\necho docx-ok\n"})
 	report, reportBundle := skillBundle(t, "report", "---\nname: report\ndescription: Monthly reports.\n---\nRun it.\n", map[string]string{})
-	m := &script{steps: []string{"$ ls /skills /skills/office && /skills/office/docx/scripts/run.sh", "ok", "ok"}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), MaxSize: 64 << 10}})
+	b := newBucket(t, docxBundle, reportBundle)
+	m := &script{steps: []string{"skill office:docx", "$ ls /skills /skills/office && /skills/office/docx/scripts/run.sh", "ok", "ok"}}
+	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
-	for _, b := range [][]byte{docxBundle, reportBundle} {
-		if _, code := putSkill(t, hs.URL, b); code != "" {
-			t.Fatal(code)
-		}
-	}
 	turn := func(refs ...api.Skill) api.TurnRequest {
 		msg := agent.Message{Role: agent.RoleUser, Content: "go", Skills: []string{refs[0].Name}}
 		return api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{msg}, Skills: refs}
 	}
-	_, events := post(t, hs.URL, turn(docx, report))
-	var res api.TurnResult
-	json.Unmarshal([]byte(events[len(events)-1].data), &res)
-	if res.Error != "" || len(res.SkillErrors) != 0 || len(res.Messages) < 2 {
+	_, res := start(t, hs.URL, turn(docx, report), b.urls(map[string]int{}))
+	if res.Error != "" || len(res.SkillErrors) != 0 {
 		t.Fatalf("result %+v", res)
 	}
-	if got := res.Messages[1].Content; got != "/skills:\noffice\nreport\n\n/skills/office:\ndocx\ndocx-ok\n[exit code 0]" {
-		t.Fatalf("output %q", got)
+	got := toolResults(res.Messages)
+	if len(got) != 2 || !strings.HasPrefix(got[0], "[loaded into /skills/office/docx;") || got[1] != "/skills:\noffice\n\n/skills/office:\ndocx\ndocx-ok\n[exit code 0]" {
+		t.Fatalf("tool results %q", got)
 	}
 	req := m.reqs[0]
-	if !strings.Contains(req.System, "for one kind of task. A skill named <group>:<name> is in /skills/<group>/<name>. Before") || !strings.HasSuffix(req.System, "\n\n- office:docx: Word documents.\n- report: Monthly reports.\n</skills>") {
+	if !strings.Contains(req.System, "are in /skills/<name>, or /skills/<group>/<name> for a skill named <group>:<name>, which is read-only.") || !strings.HasSuffix(req.System, "\n\n- office:docx: Word documents.\n- report: Monthly reports.\n</skills>") {
 		t.Fatalf("system prompt:\n%s", req.System)
 	}
-	if got := req.Messages[0].Content; !strings.Contains(got, "\n- /skills/office/docx/SKILL.md\n") {
+	if got := req.Messages[0].Content; !strings.Contains(got, "\n- office:docx\n") {
 		t.Fatalf("chosen: %q", got)
 	}
 
-	post(t, hs.URL, turn(report))
+	start(t, hs.URL, turn(report), b.urls(map[string]int{}))
 	if strings.Contains(m.reqs[len(m.reqs)-1].System, "<group>") {
 		t.Fatal("a turn with no group reads about groups")
 	}
-	office := api.Skill{Name: "office", Digest: report.Digest}
+	office := api.Skill{Name: "office", Digest: report.Digest, When: "x"}
 	if code, _ := post(t, hs.URL, turn(docx, office)); code != api.CodeBadRequest {
 		t.Errorf("a skill named as a group: code %q", code)
 	}
 }
 
-// A skill the runtime lacks is fetched from its URL, with no 424. One
-// whose fetch fails gets the 424 with why, and the client falls back to
-// uploading it. A URL at an origin the runtime does not fetch from is
-// refused.
-func TestSkillURLs(t *testing.T) {
-	if _, err := exec.LookPath("bwrap"); err != nil {
-		t.Skip("no bwrap")
-	}
-	report, reportBundle := skillBundle(t, "report", "---\nname: report\ndescription: Monthly reports.\n---\n", map[string]string{})
-	csv, csvBundle := skillBundle(t, "csv", "---\nname: csv\ndescription: CSV files.\n---\n", map[string]string{})
-	var fetches sync.Map
-	bucket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n, _ := fetches.LoadOrStore(r.URL.Path, new(int))
-		*n.(*int)++
-		if r.URL.Path == "/report" {
-			w.Write(reportBundle)
-			return
-		}
-		w.WriteHeader(http.StatusForbidden) // an expired signature
-	}))
-	defer bucket.Close()
-	m := &script{steps: []string{"ok", "ok"}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{bucket.URL}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	hs := httptest.NewServer(srv)
-	defer hs.Close()
-	turn := func(refs ...api.Skill) api.TurnRequest {
-		return api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Skills: refs}
-	}
-	report.URL = bucket.URL + "/report?X-Amz-Signature=secret"
-	csv.URL = bucket.URL + "/csv?X-Amz-Signature=secret"
-
-	if code, _ := post(t, hs.URL, turn(api.Skill{Name: "report", Digest: report.Digest, URL: "https://elsewhere.example.com/report"})); code != api.CodeBadRequest {
-		t.Errorf("other origin: %q", code)
-	}
-
-	data, _ := json.Marshal(api.Invocation{Turn: new(turn(report, csv))})
-	_, refusal, _ := invoke(t, hs.URL, "application/json", data)
-	if refusal.Code != api.CodeMissingSkills || strings.Join(refusal.MissingSkills, ",") != csv.Digest ||
-		!strings.Contains(refusal.Error, "skill csv: fetch "+bucket.URL+"/csv: 403 Forbidden") || strings.Contains(refusal.Error, "secret") {
-		t.Fatalf("csv not fetched: %+v", refusal)
-	}
-
-	c := &client.Client{URL: hs.URL + "/invocations", Bundle: func(context.Context, api.Skill) (io.ReadCloser, error) {
-		return io.NopCloser(bytes.NewReader(csvBundle)), nil
-	}}
-	stream, err := c.Start(t.Context(), turn(report, csv))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range stream.Events() {
-	}
-	if res, err := stream.Result(); err != nil || res.Error != "" {
-		t.Fatalf("result %+v %v", res, err)
-	}
-	if sys := m.reqs[0].System; !strings.Contains(sys, "- report: Monthly reports.\n- csv: CSV files.\n") {
-		t.Fatalf("system prompt:\n%s", sys)
-	}
-	// The bundle the runtime has is not fetched again.
-	if n, _ := fetches.Load("/report"); *n.(*int) != 1 {
-		t.Errorf("report fetched %d times", *n.(*int))
-	}
-}
-
-// The catalog shows a skill's metadata.when, or its description. A
-// turn whose catalog does not fit in the budget is refused before the
-// stream starts.
+// The catalog shows each skill's when, on one line. A turn whose catalog
+// does not fit in the budget is refused before the stream starts.
 func TestSkillCatalogBudget(t *testing.T) {
-	list := []skills.Skill{
-		{Name: "a", Description: "Does a.", Metadata: map[string]string{"when": "Use when\n  asked for a."}},
-		{Name: "b", Description: "B is\n  long."},
-	}
+	list := []api.Skill{{Name: "a", When: "Use when\n  asked for a."}, {Name: "b", When: "B is\n  long."}}
 	got := skillsSection(list)
 	if !strings.HasSuffix(got, "do not pick one silently.\n\n- a: Use when asked for a.\n- b: B is long.\n</skills>") {
 		t.Fatalf("section:\n%s", got)
@@ -1010,12 +1042,8 @@ func TestSkillCatalogBudget(t *testing.T) {
 // A turn whose skills' catalog is over the budget gets a 400, with no
 // stream.
 func TestSkillsOverBudget(t *testing.T) {
-	report, bundle := skillBundle(t, "report", "---\nname: report\ndescription: Monthly reports, for whenever someone asks for one.\n---\n", map[string]string{})
-	store := &skills.Store{Cache: t.TempDir()}
-	if err := store.Put(t.Context(), report.Digest, bytes.NewReader(bundle)); err != nil {
-		t.Fatal(err)
-	}
-	srv, err := New(Config{Model: &script{}, Store: &dirs{root: t.TempDir()}, Skills: store, MaxCatalogBytes: 20})
+	report := api.Skill{Name: "report", Digest: "sha256:" + strings.Repeat("a", 64), When: "Monthly reports, for whenever someone asks for one."}
+	srv, err := New(Config{Model: &script{}, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir()}, MaxCatalogBytes: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1081,26 +1109,21 @@ func (m *script) requestsSoFar() []agent.Request {
 
 // A user message's chosen skills reach the model as a block before its
 // text, and the turn is refused with no stream when the newest message
-// chooses a skill the turn does not send, one twice, or one that could not
-// be opened. An earlier message's are not checked.
+// chooses a skill the turn does not send, one twice, or one left out. An
+// earlier message's are not checked.
 func TestChosenSkills(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
 	}
-	report, reportBundle := skillBundle(t, "report", "---\nname: report\ndescription: Monthly reports.\n---\nRun it.\n", map[string]string{})
-	gone, goneBundle := skillBundle(t, "gone", "---\nname: gone\ndescription: Needs a command.\nmetadata:\n  requires: no-such-command\n---\n", map[string]string{})
+	report, _ := skillBundle(t, "report", "---\nname: report\ndescription: Monthly reports.\n---\nRun it.\n", map[string]string{})
+	gone, _ := skillBundle(t, "gone", "---\nname: gone\ndescription: Needs a command.\nmetadata:\n  requires: no-such-command\n---\n", map[string]string{})
 	m := &script{steps: []string{"ok", "ok"}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), MaxSize: 64 << 10}})
+	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir()}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
-	for _, b := range [][]byte{reportBundle, goneBundle} {
-		if _, code := putSkill(t, hs.URL, b); code != "" {
-			t.Fatal(code)
-		}
-	}
 	chose := func(content string, names ...string) agent.Message {
 		return agent.Message{Role: agent.RoleUser, Content: content, Skills: names}
 	}
@@ -1124,7 +1147,7 @@ func TestChosenSkills(t *testing.T) {
 		t.Fatalf("refused with %q", code)
 	}
 	msgs := m.reqs[0].Messages
-	want := "<chosen-skills>\nThe user chose these skills for this message. Read each SKILL.md before you start, and follow it:\n- /skills/report/SKILL.md\n</chosen-skills>"
+	want := "<chosen-skills>\nThe user chose these skills for this message. Load each with the skill tool before you start, and follow it:\n- report\n</chosen-skills>"
 	if got := msgs[len(msgs)-1].Content; got != want {
 		t.Fatalf("the newest message: %q", got)
 	}

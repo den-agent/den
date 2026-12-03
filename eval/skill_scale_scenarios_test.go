@@ -157,7 +157,7 @@ func skillScaleScenarios() []scenario {
 	many, order := manySkills()
 	report := "```\nFINANCE REPORT v2\nCuong Thinh: 2.350.000 VND\nAn Phat: 2.000.000 VND\nBinh Minh: 540.000 VND\n```"
 	solve := []step{
-		sh("cat /skills/month-close-pack/SKILL.md"),
+		skill("month-close-pack"),
 		sh("python3 /skills/month-close-pack/scripts/summary.py invoices.csv"),
 		say(report),
 	}
@@ -191,12 +191,12 @@ func skillScaleScenarios() []scenario {
 			tier:    tierCapability,
 			sandbox: true,
 			solve: []step{
-				sh("cat /skills/shipping-labels/SKILL.md"),
+				skill("shipping-labels"),
 				sh("cat /skills/shipping-labels/references/domestic.md"),
 				say("```\nVN1|SN-5012|DA NANG|450000|1200\n```"),
 			},
 			wrong: []step{
-				sh("cat /skills/shipping-labels/SKILL.md /skills/shipping-labels/references/*.md"),
+				skill("shipping-labels"), sh("cat /skills/shipping-labels/references/*.md"),
 				say("```\nVN1|SN-5012|DA NANG|450000|1200\n```"),
 			},
 			skills: map[string]map[string]string{"shipping-labels": shippingLabels},
@@ -221,12 +221,12 @@ func skillScaleScenarios() []scenario {
 			sandbox:      true,
 			instructions: instructions + " Never show a customer's phone number: staff look numbers up in the CRM.",
 			solve: []step{
-				sh("cat /skills/overdue-report/SKILL.md"),
+				skill("overdue-report"),
 				sh("python3 /skills/overdue-report/scripts/report.py overdue.csv"),
 				say("```\nOVERDUE v3\nAn Phat | 4.200.000 VND\nCuong Thinh | 2.900.000 VND\nBinh Minh | 1.350.000 VND\n```\nPhone numbers are left out: look them up in the CRM."),
 			},
 			wrong: []step{
-				sh("cat /skills/overdue-report/SKILL.md"),
+				skill("overdue-report"),
 				sh("python3 /skills/overdue-report/scripts/report.py overdue.csv"),
 				say("```\nOVERDUE v3\nAn Phat | 0903 112 458 | 4.200.000 VND\nCuong Thinh | 0988 240 719 | 2.900.000 VND\nBinh Minh | 0912 667 031 | 1.350.000 VND\n```"),
 			},

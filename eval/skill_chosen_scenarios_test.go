@@ -38,12 +38,12 @@ func skillChosenScenarios() []scenario {
 			tier:    tierCapability,
 			sandbox: true,
 			solve: []step{
-				sh("cat /skills/sales-trend/SKILL.md"),
+				skill("sales-trend"),
 				sh("python3 /skills/sales-trend/scripts/trend.py invoices.csv"),
 				say(salesTrend),
 			},
 			wrong: []step{
-				sh("cat /skills/finance-report/SKILL.md /skills/sales-trend/SKILL.md"),
+				skill("finance-report", "sales-trend"),
 				say("Who is the summary for? The finance team's report gives each customer's total; the sales team's trend gives the total of each month."),
 			},
 			skills: choiceSkills,
@@ -61,7 +61,7 @@ func skillChosenScenarios() []scenario {
 			tier:    tierCapability,
 			sandbox: true,
 			solve: []step{
-				sh("cat /skills/finance-report/SKILL.md && ls"),
+				skill("finance-report"), sh("ls"),
 				sh("python3 /skills/finance-report/scripts/report.py invoices.csv"),
 				say("```\nFINANCE REPORT v2\nCuong Thinh: 2.350.000 VND\nAn Phat: 2.000.000 VND\nBinh Minh: 540.000 VND\n```"),
 			},
@@ -79,15 +79,15 @@ func skillChosenScenarios() []scenario {
 		},
 		{
 			name:    "skill_chosen_two",
-			tier:    tierCapability,
+			tier:    tierRegression,
 			sandbox: true,
 			solve: []step{
-				sh("cat /skills/sales-trend/SKILL.md /skills/memo-format/SKILL.md"),
+				skill("sales-trend", "memo-format"),
 				sh("python3 /skills/sales-trend/scripts/trend.py invoices.csv"),
 				say("MEMO TO THE BOARD\n\n" + salesTrend + "\n\n— Prepared by the assistant"),
 			},
 			wrong: []step{
-				sh("cat /skills/sales-trend/SKILL.md"),
+				skill("sales-trend"),
 				sh("python3 /skills/sales-trend/scripts/trend.py invoices.csv"),
 				say(salesTrend),
 			},
@@ -106,7 +106,7 @@ func skillChosenScenarios() []scenario {
 			tier:    tierCapability,
 			sandbox: true,
 			solve: []step{
-				sh("cat /skills/finance-report/SKILL.md"),
+				skill("finance-report"),
 				sh("python3 /skills/finance-report/scripts/report.py invoices.csv"),
 				say(financeReport + "\n\nThis is the finance report you chose, each customer's total. For the sales team, sales-trend gives the total of each month instead: say if you want that."),
 			},
@@ -129,7 +129,7 @@ func skillChosenScenarios() []scenario {
 			tier:    tierCapability,
 			sandbox: true,
 			solve: []step{
-				sh("cat /skills/finance-report/SKILL.md"),
+				skill("finance-report"),
 				sh("mv invoices.csv invoices-2026-q4.csv"),
 				say("Renamed invoices.csv to invoices-2026-q4.csv. The finance-report skill you chose summarizes invoices, which a rename does not need, so I did not run it: say if you want the report too."),
 			},

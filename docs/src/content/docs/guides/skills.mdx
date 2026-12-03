@@ -21,7 +21,7 @@ writing one that a model finds at the right moment, and shipping it.
 | A tool | reads or changes data in your systems |
 
 A skill costs one line of the system prompt until the model needs it, then
-the model reads the whole `SKILL.md` with `cat`. Instructions cost their
+the model loads it with the `skill` tool and reads the whole `SKILL.md`. Instructions cost their
 full length on every turn. So a long procedure that matters once a week is
 a skill; a rule that matters every time is an instruction.
 
@@ -76,7 +76,7 @@ alone. Nothing ranks skills for it.
 
 - **Give exact commands**, with the tools' real names and fields. The
   model follows commands more reliably than descriptions of them.
-- **Keep paths relative to the skill's directory.** It is mounted
+- **Keep paths relative to the skill's directory.** Once loaded it is
   read-only at `/skills/<name>`; write outputs to `/workspace` or `/tmp`.
 - **Put big references in their own files** and say when to read them:
   "for the column list, read `reference/columns.md`". The model reads them
@@ -88,7 +88,7 @@ alone. Nothing ranks skills for it.
 
 A turn names a skill by the sha256 of its bundle, a `tar.zst` of its
 directory. The same files must give the same bytes, or every build would
-upload a new version. den's Go package writes them that way:
+store a new version. den's Go package writes them that way:
 
 ```go
 import "github.com/den-agent/harness/skills"
@@ -99,29 +99,40 @@ digest, err := skills.Bundle("skills/weekly-report", &buf) // "sha256:…"
 
 `skills.Bundle` checks the `SKILL.md`, stores no times or owners and only
 whether a file is executable, and returns the digest. Do this once per
-version, when the skill is imported, and store the bundle under its
-digest.
+version, when the skill is imported: store the bundle under its digest,
+and keep with it what a turn sends, its `when` and `requires`, which
+`skills.Read` gives:
+
+```go
+sk, err := skills.Read("skills/weekly-report")
+ref := sk.Ref(digest) // api.Skill{Name, Digest, When, Requires}, for your database
+```
 
 ```mermaid title="A skill's life on the caller's side"
 flowchart LR
-  src["Skill directory"] --> bundle["skills.Bundle<br/>→ tar.zst + digest"]
+  src["Skill directory"] --> bundle["skills.Bundle + skills.Read<br/>→ tar.zst, digest, when"]
   bundle --> store[("Your bucket<br/>skills/&lt;digest&gt;")]
-  store --> turn["Each turn:<br/>{name, digest, url?}"]
+  bundle --> db[("Your database<br/>name, digest, when")]
+  db --> turn["Each turn:<br/>{name, digest, when}"]
   turn --> den["den"]
-  den -- "missing_skills" --> upload["Client uploads<br/>from your bucket"]
+  den -- "the model loads it:<br/>skills url call" --> sign["SkillURLs:<br/>sign a GET"]
+  sign -. "url" .-> den
   den -. "fetches the url,<br/>at an allowed origin" .-> store
 ```
 
 ## Getting bundles to the runtime
 
-| | Upload after a refusal | URL in the turn |
-|---|---|---|
-| How | the turn is refused as `missing_skills`; the client reads the bundle and uploads it, then sends the turn again | each skill carries a presigned GET; den fetches what it lacks |
-| Needs | `client.Client.Bundle` set | `SKILLS_ORIGINS` on the runtime, presigned URLs from you |
-| Best for | runtimes that live for days, such as pods | runtimes that start empty per conversation, such as AgentCore microVMs |
+A turn sends no bundles and no URLs. When the model loads a skill whose
+bundle the runtime lacks, the runtime asks you for a URL with a call, and
+fetches the bundle from it (see [Skill bundles](/api/skills/)):
 
-Both can be used at once: a turn with URLs falls back to the refusal if a
-fetch fails. Neither gives den a key to your storage.
+- Set `SKILLS_ORIGINS` on the runtime to your bucket's origin.
+- Give `Start` a `client.SkillURLs` that signs a GET on the bundle, valid
+  for a few minutes. It may decline a skill the turn's user should not
+  have.
+- A runtime keeps the bundles it fetched, so a pod that lives for days
+  rarely asks; a microVM that starts empty per conversation asks once for
+  each skill the model loads. Either way den holds no key to your storage.
 
 ## Testing a skill
 

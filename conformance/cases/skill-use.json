@@ -1,5 +1,5 @@
 {
-  "description": "The turn gives two skills. The system prompt lists them, the model reads one's SKILL.md under /skills and runs its script, and answers.",
+  "description": "The turn gives two skills. The system prompt lists them by their when; nothing of them is fetched until the model loads one with the skill tool, which returns its SKILL.md and places its files read-only under /skills. The model runs its script, and answers.",
   "turn": {
     "instructions": "You are the shop's assistant.",
     "history": [
@@ -29,8 +29,8 @@
       "tool_calls": [
         {
           "id": "call_1",
-          "name": "bash",
-          "input": "{\"command\": \"cat /skills/refunds/SKILL.md\"}"
+          "name": "skill",
+          "input": "{\"name\": \"refunds\"}"
         }
       ]
     },

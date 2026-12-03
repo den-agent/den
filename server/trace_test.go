@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/http/httptest"
 	"os/exec"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/client"
+	"github.com/den-agent/harness/skills"
 	"github.com/den-agent/harness/telemetry"
 	"github.com/den-agent/harness/telemetry/telemetrytest"
 )
@@ -92,4 +94,51 @@ func request(t *testing.T, rec *tracetest.SpanRecorder, kind string) sdktrace.Re
 	}
 	t.Fatalf("no POST /invocations with a %s", kind)
 	return nil
+}
+
+// A skill's load is a span in the tool call that loads it, which holds
+// the call that asks the caller for the bundle's URL, with the caller's
+// handler under it, and the fetch. No span holds the URL's query.
+func TestSkillTrace(t *testing.T) {
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("no bwrap")
+	}
+	rec := telemetrytest.Record(t)
+	report, bundle := skillBundle(t, "report", "---\nname: report\ndescription: Monthly reports.\n---\nRun it.\n", map[string]string{})
+	b := newBucket(t, bundle)
+	m := &script{steps: []string{"skill report", "ok"}}
+	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := httptest.NewServer(srv)
+	defer hs.Close()
+
+	ctx, root := telemetry.Start(t.Context(), "caller")
+	stream, err := (&client.Client{URL: hs.URL + "/invocations"}).Start(ctx,
+		api.TurnRequest{ConversationID: "c", TurnID: "t", Instructions: "x", History: []agent.Message{agent.User("go")}, Skills: []api.Skill{report}},
+		b.urls(map[string]int{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range stream.Events() {
+	}
+	if res, err := stream.Result(); err != nil || res.Error != "" || len(res.SkillErrors) != 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	root.End()
+
+	load := telemetrytest.Find(t, rec, "load skill")
+	telemetrytest.ChildOf(t, load, telemetrytest.Find(t, rec, "execute_tool skill").SpanContext())
+	ask := telemetrytest.Find(t, rec, "call skills url")
+	telemetrytest.ChildOf(t, ask, load.SpanContext())
+	telemetrytest.ChildOf(t, telemetrytest.Find(t, rec, "execute_tool url"), ask.SpanContext())
+	telemetrytest.ChildOf(t, telemetrytest.Find(t, rec, "fetch skill"), load.SpanContext())
+	for _, s := range rec.Ended() {
+		for _, a := range s.Attributes() {
+			if strings.Contains(a.Value.String(), "secret") {
+				t.Errorf("span %q holds the URL's query in %s", s.Name(), a.Key)
+			}
+		}
+	}
 }

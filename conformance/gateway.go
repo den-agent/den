@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -70,9 +71,16 @@ type Request struct {
 
 // Gateway is a fake OpenAI-compatible Chat Completions gateway. It answers
 // each call with the next reply of the script it was given and records
-// what it received. One case runs at a time.
+// what it received. It also serves the cases' skill bundles, at
+// /bundles/<sha256 hex>, so a harness's SKILLS_ORIGINS is the gateway's
+// origin. One case runs at a time.
 type Gateway struct {
+	// URL is the gateway's origin as the harness reaches it, such as
+	// http://localhost:4000: the runner gives it the bundles' URLs there.
+	URL string
+
 	mu       sync.Mutex
+	bundles  map[string][]byte // by sha256 hex
 	replies  []Reply
 	control  func(context.Context, Control) bool // reports whether the runtime took it
 	requests []Request
@@ -102,11 +110,37 @@ func (g *Gateway) recorded() []Request {
 }
 
 // Handler serves the gateway at /v1/chat/completions, so a harness's
-// MODEL_BASE_URL is the gateway's address followed by /v1.
+// MODEL_BASE_URL is the gateway's address followed by /v1, and the
+// skills' bundles at /bundles/.
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/chat/completions", g.complete)
+	mux.HandleFunc("GET /bundles/{sum}", g.bundle)
 	return telemetry.Handler("gateway", mux)
+}
+
+// addBundle serves a bundle, and returns its URL.
+func (g *Gateway) addBundle(digest string, data []byte) string {
+	sum := strings.TrimPrefix(digest, "sha256:")
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.bundles == nil {
+		g.bundles = map[string][]byte{}
+	}
+	g.bundles[sum] = data
+	return strings.TrimSuffix(g.URL, "/") + "/bundles/" + sum
+}
+
+func (g *Gateway) bundle(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	data, ok := g.bundles[r.PathValue("sum")]
+	g.mu.Unlock()
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/zstd")
+	_, _ = w.Write(data)
 }
 
 func (g *Gateway) complete(w http.ResponseWriter, r *http.Request) {

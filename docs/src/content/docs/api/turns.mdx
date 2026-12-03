@@ -38,7 +38,7 @@ curl -N http://localhost:8080/invocations \
     {"name": "listOrders", "summary": "List orders, newest first.", "inputSchema": {}, "outputSchema": {}},
     {"name": "cancelOrder", "summary": "Cancel an order.", "inputSchema": {}}
   ]}],
-  "skills": [{"name": "docx", "digest": "sha256:9f2c…", "url": "https://skills.s3.example.com/9f2c…?X-Amz-Signature=…"}],
+  "skills": [{"name": "docx", "digest": "sha256:9f2c…", "when": "Use when asked to create or edit a Word document.", "requires": ["pandoc"]}],
   "model": "console-agent",
   "model_key": "sk-user-…",
   "deadline": "2026-11-27T10:30:00+07:00"
@@ -52,7 +52,7 @@ curl -N http://localhost:8080/invocations \
 | `instructions` | yes | The caller's part of the system prompt, first in it. |
 | `history` | yes | Every stored message. Must end with a `user` message, or with `tool` results to resume a paused or stopped turn. |
 | `sources` | no | The turn's tool sources. Send only the tools this turn may use. See [Tool sources and calls](/design/tool-calls/). |
-| `skills` | no | Skills by name and digest, each with an optional `url`. A name is a `SKILL.md`'s, or `group:name` for a skill in a group, such as a plugin's. See [Skills](/design/skills/). |
+| `skills` | no | Skills by name, digest and `when`, the catalog's line for it (required), with the commands it `requires` (optional), as the caller kept them from the bundle. A name is a `SKILL.md`'s, or `group:name` for a skill in a group, such as a plugin's. The model loads one with den's `skill` tool; a runtime that lacks its bundle asks for a URL with a call (see [Skill bundles](/api/skills/)). See [Skills](/design/skills/). |
 | `model` | no | The model's name at the gateway. Empty means the runtime's default. |
 | `model_key` | no | The gateway key for this turn, so a per-user budget applies. Empty means the runtime's own. |
 | `deadline` | no | When the turn must end. Capped at the runtime's longest, 30 minutes by default. |
@@ -65,7 +65,7 @@ curl -N http://localhost:8080/invocations \
 | `role` | all | `user`, `assistant` or `tool` |
 | `content` | all | the text |
 | `context` | user | facts about this message (time, user, record), rendered in a `<context>` block before it |
-| `skills` | user | names of the turn's skills the user chose for this message, such as a command typed in a chat, which the caller parses; rendered in a `<chosen-skills>` block after the context. The content may then be empty. Each of the newest user message's must be one of the turn's skills, opened, and named once. See [Skills the user chooses](/design/skills/#skills-the-user-chooses) |
+| `skills` | user | names of the turn's skills the user chose for this message, such as a command typed in a chat, which the caller parses; rendered in a `<chosen-skills>` block after the context. The content may then be empty. Each of the newest user message's must be one of the turn's skills, not left out, and named once. See [Skills the user chooses](/design/skills/#skills-the-user-chooses) |
 | `memory` | user | notes kept from earlier conversations, `[{id, text}]`: an id of at most 16 letters, digits, `_` or `-`, and one line of at most 200 characters, rendered in a `<memory>` block before the context. The whole set as of this message: a later message's set replaces it. The newest user message's notes must fit `MEMORY_MAX_BYTES`. See [Memory](/design/context/#memory) |
 | `notice` | user | den wrote this message, not the user: the end of a [background job](/design/sandbox/#jobs) or the result of a [background call](/design/tool-calls/#background-tools). Show it apart from what the user typed, or not at all |
 | `reasoning` | assistant | the model's thinking, as the turn returned it |
@@ -96,9 +96,8 @@ status 200 (see [Refusals](/api/#refusals)):
 
 | Code | When | What to do |
 |---|---|---|
-| `bad_request` | a field is wrong, a source or skill is malformed, a skill's URL is not at an allowed origin, a skill is named as the group of another, the skills catalog is over its budget, a memory note is empty, more than one line, over 200 characters or without an id, two notes share an id, a source is named `memory` in a turn with `memory_tool`, the newest user message's notes are over their budget, the newest user message chooses a skill the turn does not send, one twice, or one that could not be opened | fix the request |
+| `bad_request` | a field is wrong, a source or skill is malformed, a skill has no `when`, a skill is named as the group of another, the skills catalog is over its budget, a memory note is empty, more than one line, over 200 characters or without an id, two notes share an id, a source is named `memory` in a turn with `memory_tool`, or `skills` in a turn with skills, the newest user message's notes are over their budget, the newest user message chooses a skill the turn does not send, one twice, or one left out | fix the request |
 | `busy` | a turn is already running in this conversation | wait for it, or stop it |
-| `missing_skills` | a skill the runtime lacks and could not fetch; `missing_skills` lists the digests | upload them (see [Skill bundles](/api/skills/)), send the turn again |
 | `unavailable` | the runtime is full, or shutting down | retry, on another replica if there is one |
 
 ## The stream
@@ -131,8 +130,8 @@ data: {"messages":[…],"usage":{"input_tokens":5120,"cached_tokens":4096,"outpu
 | Event | Data |
 |---|---|
 | `text`, `reasoning` | `delta`: a piece of the reply or the thinking, to show as it comes |
-| `tool_call` | the model called `bash`, `write` or `edit`: `tool_call_id`, `tool`, `input` |
-| `call` | the model called one of the turn's tools: run it, post its result (see [Calls](/api/calls/)) |
+| `tool_call` | the model called `bash`, `write`, `edit` or `skill`: `tool_call_id`, `tool`, `input` |
+| `call` | the model called one of the turn's tools, or loaded a skill whose bundle the runtime lacks: run it, post its result (see [Calls](/api/calls/)) |
 | `tool_result` | `output` as the model reads it, `is_error`, `err` with extra detail for logs |
 | `step` | `messages`: what this step added. Store them now. |
 | `step_failed` | `err`: the model call failed; drop the text and reasoning since the last step |
@@ -160,7 +159,7 @@ A line starting with `:` is a keepalive comment, sent every 15 seconds.
 | `stop` | Why the turn ended (below). |
 | `error` | A model call failed, or the workspace or sandbox did not start. |
 | `workspace_error` | The workspace was not saved; the last saved one stays. |
-| `skill_errors` | By skill name, why a skill was left out. |
+| `skill_errors` | By skill name, why a skill was left out before the turn, or why its last load in the turn failed. |
 
 | `stop` | Meaning | Next |
 |---|---|---|

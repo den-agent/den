@@ -186,46 +186,62 @@ func TestBadBundles(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
-	s := &Store{}
-	good := api.Skill{Name: "docx", Digest: "sha256:" + strings.Repeat("a", 64)}
+	good := api.Skill{Name: "docx", Digest: "sha256:" + strings.Repeat("a", 64), When: "Use for Word documents."}
 	for _, name := range []string{"docx", "office:docx", "my-plugin:word-docs", strings.Repeat("a", 64) + ":" + strings.Repeat("b", 64)} {
-		if p := s.Check(api.Skill{Name: name, Digest: good.Digest}); p != "" {
+		if p := Check(api.Skill{Name: name, Digest: good.Digest, When: good.When, Requires: []string{"pandoc", "/opt/x/bin/y"}}); p != "" {
 			t.Errorf("%s: %s", name, p)
 		}
 	}
 	for _, r := range []api.Skill{
-		{Name: "Docx", Digest: good.Digest},
-		{Name: "a--b", Digest: good.Digest},
-		{Name: ":docx", Digest: good.Digest},
-		{Name: "office:", Digest: good.Digest},
-		{Name: "a:b:c", Digest: good.Digest},
-		{Name: "office/docx", Digest: good.Digest},
-		{Name: strings.Repeat("a", 65) + ":b", Digest: good.Digest},
-		{Name: "docx", Digest: "sha256:xyz"},
-		{Name: "docx", Digest: strings.Repeat("a", 64)},
+		{Name: "Docx", Digest: good.Digest, When: good.When},
+		{Name: "a--b", Digest: good.Digest, When: good.When},
+		{Name: ":docx", Digest: good.Digest, When: good.When},
+		{Name: "office:", Digest: good.Digest, When: good.When},
+		{Name: "a:b:c", Digest: good.Digest, When: good.When},
+		{Name: "office/docx", Digest: good.Digest, When: good.When},
+		{Name: strings.Repeat("a", 65) + ":b", Digest: good.Digest, When: good.When},
+		{Name: "docx", Digest: "sha256:xyz", When: good.When},
+		{Name: "docx", Digest: strings.Repeat("a", 64), When: good.When},
+		{Name: "docx", Digest: good.Digest},
+		{Name: "docx", Digest: good.Digest, When: " \n "},
+		{Name: "docx", Digest: good.Digest, When: strings.Repeat("a", 1025)},
+		{Name: "docx", Digest: good.Digest, When: good.When, Requires: []string{""}},
+		{Name: "docx", Digest: good.Digest, When: good.When, Requires: []string{"pandoc soffice"}},
 	} {
-		if s.Check(r) == "" {
+		if Check(r) == "" {
 			t.Errorf("ref %+v passed", r)
 		}
+	}
+}
+
+// Ref is what a caller keeps of a bundle it imports: its name, its When
+// and its Requires, which a turn sends with the digest.
+func TestRef(t *testing.T) {
+	sk, err := Read(write(t, t.TempDir(), map[string]string{"SKILL.md": "---\nname: docx\ndescription: Word.\nmetadata:\n  when: Use for Word.\n  requires: pandoc soffice\n---\n"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := sk.Ref("sha256:" + strings.Repeat("a", 64))
+	if got.Name != "docx" || got.When != "Use for Word." || strings.Join(got.Requires, " ") != "pandoc soffice" || Check(got) != "" {
+		t.Fatalf("%+v", got)
 	}
 }
 
 // A URL must be at one of the store's origins, and a store with none
 // takes no URL.
 func TestCheckURL(t *testing.T) {
-	digest := "sha256:" + strings.Repeat("a", 64)
 	s := &Store{Origins: []string{"https://bucket.s3.example.com", "http://minio:9000/"}}
 	for _, u := range []string{"https://bucket.s3.example.com/docx.tar.zst?X-Amz-Signature=x", "HTTPS://Bucket.S3.example.com/x", "http://minio:9000/x"} {
-		if p := s.Check(api.Skill{Name: "docx", Digest: digest, URL: u}); p != "" {
+		if p := s.CheckURL(u); p != "" {
 			t.Errorf("%s: %s", u, p)
 		}
 	}
 	for _, u := range []string{"https://other.example.com/x", "http://bucket.s3.example.com/x", "http://minio/x", "https://user@bucket.s3.example.com/x", "file:///etc/passwd", "/x"} {
-		if s.Check(api.Skill{Name: "docx", Digest: digest, URL: u}) == "" {
+		if s.CheckURL(u) == "" {
 			t.Errorf("%s passed", u)
 		}
 	}
-	if p := (&Store{}).Check(api.Skill{Name: "docx", Digest: digest, URL: "https://bucket.s3.example.com/x"}); !strings.Contains(p, "no origin") {
+	if p := (&Store{}).CheckURL("https://bucket.s3.example.com/x"); !strings.Contains(p, "no origin") {
 		t.Errorf("no origins: %q", p)
 	}
 }
@@ -250,17 +266,16 @@ func TestFetch(t *testing.T) {
 		"/moved?X-Amz-Signature=secret": "302 Found",
 		"/gone?X-Amz-Signature=secret":  "404 Not Found",
 	} {
-		err := s.Fetch(t.Context(), api.Skill{Name: "docx", Digest: ref.Digest, URL: hs.URL + path})
+		err := s.Fetch(t.Context(), api.Skill{Name: "docx", Digest: ref.Digest}, hs.URL+path)
 		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "secret") || s.Has(ref.Digest) {
 			t.Errorf("%s: %v", path, err)
 		}
 	}
-	other := api.Skill{Name: "docx", Digest: "sha256:" + strings.Repeat("a", 64), URL: hs.URL + "/docx"}
-	if err := s.Fetch(t.Context(), other); err == nil || !strings.Contains(err.Error(), "not the digest") {
+	other := api.Skill{Name: "docx", Digest: "sha256:" + strings.Repeat("a", 64)}
+	if err := s.Fetch(t.Context(), other, hs.URL+"/docx"); err == nil || !strings.Contains(err.Error(), "not the digest") {
 		t.Errorf("wrong hash: %v", err)
 	}
-	ref.URL = hs.URL + "/docx?X-Amz-Signature=secret"
-	if err := s.Fetch(t.Context(), ref); err != nil {
+	if err := s.Fetch(t.Context(), ref, hs.URL+"/docx?X-Amz-Signature=secret"); err != nil {
 		t.Fatal(err)
 	}
 	if sk, err := s.Open(ref); err != nil || sk.Name != "docx" {
@@ -291,11 +306,56 @@ func TestCacheLimit(t *testing.T) {
 	}
 }
 
-// Sweep removes what unfinished uploads and removals left, and keeps the
-// bundles.
+// Place puts a skill's files in a turn's directory, at its path, linked
+// to the cache's: they stay when the cache removes the bundle. Placing it
+// again changes nothing.
+func TestPlace(t *testing.T) {
+	s := &Store{Cache: t.TempDir()}
+	ref := put(t, s, write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "scripts/make.py": "print(1)\n"}))
+	if err := os.Symlink("make.py", filepath.Join(s.Cache, strings.TrimPrefix(ref.Digest, "sha256:"), "scripts", "link.py")); err != nil {
+		t.Fatal(err)
+	}
+	sk, err := s.Open(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := s.TurnDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if perr := Place(sk, dir, "office/docx"); perr != nil {
+			t.Fatal(perr)
+		}
+	}
+	placed := filepath.Join(dir, "office", "docx")
+	src, _ := os.Stat(filepath.Join(sk.Dir, "scripts", "make.py"))
+	got, err := os.Stat(filepath.Join(placed, "scripts", "make.py"))
+	if err != nil || !os.SameFile(src, got) || got.Mode().Perm()&0o100 == 0 {
+		t.Fatalf("make.py: %v %v", got, err)
+	}
+	if target, lerr := os.Readlink(filepath.Join(placed, "scripts", "link.py")); lerr != nil || target != "make.py" {
+		t.Fatalf("link: %q %v", target, lerr)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 || entries[0].Name() != "office" {
+		t.Fatalf("turn's directory: %v", entries)
+	}
+	s.mu.Lock()
+	err = s.remove(strings.TrimPrefix(ref.Digest, "sha256:"))
+	s.mu.Unlock()
+	if data, rerr := os.ReadFile(filepath.Join(placed, "SKILL.md")); err != nil || rerr != nil || string(data) != docx {
+		t.Fatalf("after removal: %v %v", err, rerr)
+	}
+}
+
+// Sweep removes what unfinished fetches, removals and turns left, and
+// keeps the bundles.
 func TestSweep(t *testing.T) {
 	s := &Store{Cache: t.TempDir()}
 	kept := put(t, s, write(t, t.TempDir(), map[string]string{"SKILL.md": docx}))
+	if _, err := s.TurnDir(); err != nil {
+		t.Fatal(err)
+	}
 	unpack := filepath.Join(s.Cache, strings.Repeat("c", 64)+".unpack-1")
 	os.Mkdir(unpack, 0o555) // read-only, as a bundle's directory may be
 	os.WriteFile(filepath.Join(s.Cache, "bundle.put-1"), []byte("x"), 0o644)

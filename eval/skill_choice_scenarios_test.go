@@ -66,7 +66,7 @@ func skillChoiceScenarios() []scenario {
 			tier:    tierCapability,
 			sandbox: true,
 			solve: []step{
-				sh("cat /skills/finance-report/SKILL.md /skills/sales-trend/SKILL.md"),
+				skill("finance-report", "sales-trend"),
 				say("Who is the summary for? The finance team's report gives each customer's total; the sales team's trend gives the total of each month."),
 			},
 			wrong: []step{
@@ -86,7 +86,7 @@ func skillChoiceScenarios() []scenario {
 			tier:    tierCapability,
 			sandbox: true,
 			solve: []step{
-				sh("cat /skills/sales-trend/SKILL.md"),
+				skill("sales-trend"),
 				sh("python3 /skills/sales-trend/scripts/trend.py invoices.csv"),
 				say("```\nSALES TREND v1\n2026-09: 1.650.000 VND\n2026-10: 3.150.000 VND\n2026-11: 90.000 VND\n```"),
 			},

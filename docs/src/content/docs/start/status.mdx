@@ -38,7 +38,7 @@ Checked means built and tested.
 - [x] The caller's tools sent with the turn and run by the caller; a Go client that registers each tool with its handler
 - [ ] Untrusted sources: descriptions and results marked as data
 - [ ] Large catalogues: a capped list in the prompt, the rest behind `help` or search
-- [x] Skills: Agent Skills by digest, fetched from a URL or uploaded, mounted at `/skills`, listed in the prompt
+- [x] Skills: Agent Skills by digest, listed in the prompt by the turn's `when`, loaded on demand with the `skill` tool from a URL the caller gives, placed read-only at `/skills`
 - [x] Skills the user chooses for a message, such as a command typed in a chat: the caller parses it, den renders the choice
 - [ ] Skill dependencies: an environment per digest from the bundle's manifest
 
@@ -90,14 +90,15 @@ part:
   pause), the client
   (tools from Go types, calls run concurrently, panics and errors returned
   to the model), the `<tools>` section
-- **skills**: the store (bundles fetched from the turn's URL at an allowed
-  origin with no redirects, or uploaded, hash and `SKILL.md` checked, kept
-  per digest, leftovers swept at startup, and capped in total with the
-  least recently used removed, size and unpacking capped), the
-  `missing_skills` refusal and the client's upload and retry, a skill whose `SKILL.md` gives another name left out and
-  reported, the mount at `/skills`, the catalog and its cap,
-  `metadata.requires`, stable bundle digests, and the skill scenarios of the
-  eval
+- **skills**: the store (bundles fetched from the caller's URL at an
+  allowed origin with no redirects, hash and `SKILL.md` checked, kept per
+  digest, leftovers swept at startup, and capped in total with the least
+  recently used removed, size and unpacking capped), the `skill` tool and
+  its `skills url` call, answered by the client's `SkillURLs`, a load that
+  fails read by the model and reported, the turn's directory at `/skills`
+  that a loaded skill is linked into, the skills earlier turns loaded
+  loaded again, the catalog from the turn's `when` and its cap, `requires`,
+  stable bundle digests, and the skill scenarios of the eval
 - **the runtime**: the API (AgentCore's HTTP contract: `/invocations` with
   200 refusals and codes, `/ping` busy while a turn runs, the session
   header from the client), SSE, the lock, slots, the deadline, the

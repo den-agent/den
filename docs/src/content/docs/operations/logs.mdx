@@ -27,8 +27,9 @@ has those.
 | `sandbox` | INFO | the workspace is restored and the sandbox is up | `workspace_took`, `took` |
 | `tool` | INFO | a call to one of the turn's tools ends | `source`, `tool`, `pending`, `took`, or `error`, or `declined` |
 | `tool` | WARN | a tool's result broke its output schema | `source`, `tool`, `output_schema`, `took` |
-| `skill not fetched` | WARN | a skill's URL failed | `skill`, `error` |
-| `skill left out` | WARN | a skill could not be opened, or needs a command the image lacks (in `skill_errors`) | `skill`, `error` |
+| `skill left out` | WARN | a skill's `requires` names a command the image lacks, so the turn does not list it (in `skill_errors`) | `skill`, `missing` |
+| `skill not loaded` | WARN | the model's load of a skill failed: the caller's URL, the fetch, the bundle (in `skill_errors`) | `skill`, `error` |
+| `skill not loaded again` | WARN | a skill an earlier turn loaded failed to load again before the turn's commands | `skill`, `error` |
 | `skill evicted` | INFO | the skill cache went over its cap | `digest`, `bytes`, `cache_bytes`, `max_bytes`, `for` |
 | `egress` | WARN | the package proxy could not be reached | `error` |
 | `tool broker` | WARN | the broker's socket failed | `error` |

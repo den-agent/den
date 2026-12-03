@@ -1,6 +1,6 @@
 ---
 title: Skills
-description: How a turn's skills reach the sandbox, by URL or by upload, and how the model finds them.
+description: How a turn lists its skills, how the model loads one on demand, and how its bundle reaches the runtime.
 group: Flows
 groupOrder: 2
 order: 4
@@ -18,63 +18,92 @@ agent has which skill are the caller's. A turn names each skill by the
 sha256 of its bundle, a `tar.zst` of the directory. The same files always
 give the same digest, so the digest says which version it is.
 
+## A turn lists skills; the model loads them
+
+A turn gives each skill as its name, its digest, and the line the system
+prompt lists it by: `when`, its `metadata.when`, or its description when
+there is none. The caller reads these from the bundle once, when it
+imports it, and keeps them with it, so a turn is listed without a bundle
+being fetched.
+
+```text
+turn:    {name: "docx", digest: "sha256:9f2c…", when: "Use when asked to create or edit a Word document.", requires: ["pandoc"]}
+catalog: - docx: Use when asked to create or edit a Word document.
+```
+
+Nothing of a skill reaches the runtime until the model loads it, with
+den's `skill` tool. The result is its `SKILL.md`, and its files are then
+in `/skills/<name>`.
+
+- **Most conversations use no skill, or one.** A runtime that starts
+  empty for each conversation, such as a microVM per session, used to
+  fetch every skill of the catalog on the first turn, up to the 8KB
+  catalog's worth, for the one it might use. Now the first turn costs
+  nothing, and a skill costs one fetch when the model asks for it.
+- **The catalog needs no bundle.** Its lines are the caller's `when`,
+  which the caller took from the same bundle, named by the same digest.
+
 ## Getting a bundle to the runtime
 
-Each runtime keeps its own bundles on local disk. A turn that names a
-digest the runtime lacks gets it one of two ways: den fetches it from the
-skill's URL, or the caller uploads it after the turn is refused as
-`missing_skills`.
-
-```mermaid title="A turn names a skill"
+```mermaid title="The model loads a skill"
 flowchart TD
-  ref["Turn names skill<br/>{name, digest, url?}"] --> has{Runtime has<br/>the digest?}
-  has -- yes --> use[Use it]
-  has -- no --> url{URL given?}
-  url -- no --> missing
-  url -- yes --> origin{"URL at an allowed origin?<br/>(SKILLS_ORIGINS)"}
-  origin -- no --> bad[bad_request before anything else]
+  load["Model: skill {name}"] --> known{"One of the<br/>turn's skills?"}
+  known -- no --> err["Error the model reads"]
+  known -- yes --> has{"Runtime has<br/>the digest?"}
+  has -- yes --> open
+  has -- no --> ask["Call to the caller:<br/>skills url {the skill}"]
+  ask -- "error or declined" --> err
+  ask -- "{url}" --> origin{"URL at an allowed origin?<br/>(SKILLS_ORIGINS)"}
+  origin -- no --> err
   origin -- yes --> fetch["GET, following no redirect,<br/>size capped"]
   fetch --> check{"sha256 matches?<br/>SKILL.md valid?<br/>unpacks within limits?"}
-  check -- yes --> keep[Keep, unpacked] --> use
-  check -- no --> missing["Refused: missing_skills,<br/>with why each fetch failed"]
-  fetch -- "network error" --> missing
-  missing --> upload["Caller uploads each bundle<br/>(POST /invocations, application/zstd),<br/>then sends the turn again"]
-  upload --> has
+  check -- no --> err
+  check -- yes --> keep[Keep, unpacked] --> open
+  open{"SKILL.md names the skill?<br/>metadata.requires present?"} -- no --> err
+  open -- yes --> place["Place it at /skills/&lt;name&gt;"] --> result["Result: its SKILL.md"]
 ```
 
 <Sequence
-  caption="The Go client does the upload and the retry by itself when it has a Bundle function."
+  caption="The Go client answers the call by itself with the function given to client.SkillURLs."
   actors={[
-    { id: "caller", label: "Caller (Go client)" },
+    { id: "model", label: "Model" },
     { id: "rt", label: "den runtime" },
+    { id: "caller", label: "Caller" },
     { id: "bucket", label: "Caller's storage" },
   ]}
   steps={[
-    { from: "caller", to: "rt", label: "turn", detail: "skills: `[{name: docx, digest: sha256:9f2c…}]`" },
-    { from: "rt", to: "caller", label: "refused: missing_skills [sha256:9f2c…]", back: true },
-    { from: "caller", to: "bucket", label: "Bundle(ctx, skill): open the tar.zst" },
-    { from: "caller", to: "rt", label: "POST /invocations, application/zstd", detail: "the bundle as the body, in the conversation's session" },
-    { from: "rt", to: "rt", label: "Check SKILL.md and limits, unpack, make room" },
-    { from: "rt", to: "caller", label: "{digest: sha256:9f2c…}", back: true },
-    { from: "caller", to: "caller", label: "Check the digest is the one it meant" },
-    { from: "caller", to: "rt", label: "turn again" },
-    { from: "rt", to: "caller", label: "the stream", back: true },
+    { from: "model", to: "rt", label: "skill {name: docx}" },
+    { from: "rt", to: "caller", label: "call: skills url", detail: "`{name: docx, digest: sha256:9f2c…, when: …}`, on the turn's stream" },
+    { from: "caller", to: "caller", label: "Sign a GET on the bundle, for a few minutes" },
+    { from: "caller", to: "rt", label: "call_result {url}", back: true },
+    { from: "rt", to: "bucket", label: "GET url" },
+    { from: "bucket", to: "rt", label: "the tar.zst", back: true },
+    { from: "rt", to: "rt", label: "Check sha256, SKILL.md and limits, unpack, place" },
+    { from: "rt", to: "model", label: "[loaded into /skills/docx; …] and its SKILL.md", back: true },
   ]}
 />
 
-**Which to use depends on how long a runtime lives.**
-
-- A runtime that lives for days, such as a pod, rarely lacks a skill. Its
-  caller can send no URL and upload on the rare refusal.
-- A runtime that starts empty for each conversation, such as a microVM per
-  session, lacks every skill on the first turn. A URL (a presigned GET on
-  the caller's bucket) saves that turn a round trip, and the bundle a hop
-  through the caller. Signing a URL is a local computation, so sending one
-  on every turn costs the caller next to nothing.
-
-Either way den holds no key to the caller's storage. A URL reads one
-bundle, for as long as its signature lasts, and den follows no redirect
-from it.
+- **The caller is asked when the bundle is needed, not before.** It
+  decides at that moment whether to give the skill, and signs a URL that
+  lives for minutes: it is used at once, so its life has nothing to do
+  with how long the turn runs. The call is an ordinary call on the turn's
+  stream, so a caller that runs tool calls needs nothing new to answer
+  it.
+- **A URL, not the bytes.** The bundle goes from the caller's storage to
+  the runtime in one hop. Sent through the caller it would take two, use
+  the caller's bandwidth for up to 256MB, and meet the request size limit
+  of a runtime behind a gateway such as AgentCore.
+- **There is one way in.** A caller does not upload bundles, and a turn
+  carries no URLs. A runtime that has the digest asks no one.
+- **den holds no key to the caller's storage.** A URL reads one bundle,
+  for as long as its signature lasts, at an origin the runtime allows, and
+  den follows no redirect from it. The digest, not the URL, says which
+  bundle it is: one whose sha256 differs is refused.
+- **A load that fails is an error the model reads**: the caller's own
+  words, a URL at another origin, a fetch that failed, a `SKILL.md` that
+  names another skill, a command the image lacks. The result's
+  `skill_errors` says which skill and why. The model may ask again, and
+  the load is tried again.
 
 The cache has a total size, and that is the only thing that removes a
 bundle: past it, the bundles used longest ago go (see
@@ -94,65 +123,79 @@ network file system was considered and left out:
   unpack, which a runtime pays once.
 - **Removing is what breaks.** Reading bundles that never change is safe
   to share. Removing them is not: the cache drops bundles past its size
-  and clears unfinished uploads at startup, and on a shared directory that
-  would take a bundle another runtime has mounted, or its upload half way.
-  Sharing would need removal to move out of den, to one owner.
+  and clears unfinished fetches at startup, and on a shared directory that
+  would take a bundle another runtime is unpacking half way. Sharing would
+  need removal to move out of den, to one owner.
 
 A runtime that starts empty for each conversation pays one fetch per skill
-per conversation. With a URL, that fetch is part of the turn's request.
+the model loads, per conversation.
 
-## Opening the skills of a turn
+## Before the turn
 
-Once every digest is present, the runtime opens each skill for the turn.
+The runtime checks the turn's skills before its stream starts, without
+their bundles.
 
 ```mermaid title="Which skills the model gets"
 flowchart LR
-  open["Open each named skill"] --> names{"Its SKILL.md gives<br/>another name than the turn?"}
-  names -- yes --> out1["Left out,<br/>in skill_errors"]
-  names -- no --> req{"metadata.requires:<br/>every command present?"}
-  req -- no --> out1
-  req -- yes --> in[Mounted and listed]
+  ref["Each named skill"] --> req{"requires:<br/>every command present?"}
+  req -- no --> out1["Left out,<br/>in skill_errors"]
+  req -- yes --> in[Listed]
   in --> budget{"Catalog lines fit<br/>8KB?"}
   budget -- no --> refuse["Turn refused, bad_request"]
   budget -- yes --> prompt["&lt;skills&gt; section"]
 ```
 
-- **A skill whose `SKILL.md` gives another name than the turn is left
-  out.** The name is how the model finds it under `/skills`, so the two
-  must agree. The result's `skill_errors` says which skill and why, and the
-  turn runs without it.
-- **A skill that needs a command the image lacks is left out**, when it
-  lists that command in `metadata.requires`, and `skill_errors` names the
+- **A skill that needs a command the image lacks is left out**, when the
+  turn's `requires` lists that command, and `skill_errors` names the
   command. The caller learns that its image is short of something instead
   of seeing a skill that is never used. A product adds what its skills
-  need to its own image (see [Images](/operations/images/)).
+  need to its own image (see [Images](/operations/images/)). The load
+  checks the bundle's own `metadata.requires` again.
 - **The catalog has a budget.** The system prompt lists every skill on one
   line. If the lines do not fit in 8KB (about 90 skills), the turn is
   refused: a skill that is not described in the prompt is a skill the
   model does not look for.
+- **A skill whose `SKILL.md` gives another name than the turn fails to
+  load.** The name is how the model finds it under `/skills`, so the two
+  must agree. This is known only once the bundle is fetched, so it is the
+  load's error, not the turn's.
 
 ## In the sandbox
-
-Each skill is a read-only directory under `/skills/<name>`. The model reads
-it with `cat` and runs its scripts with bash; there is no special tool.
 
 ```text
 - docx: Use when asked to create or edit a Word document.
 - reports: Use when asked for the weekly sales report.
 ```
 
-Each line is the skill's name and when to use it: its `metadata.when`, or
-its description when there is none. The model chooses. Nothing ranks or
-filters skills in front of it, and the harness tells it to read a skill's
-`SKILL.md` before a task that fits, and to name the readings when two
+Each line is the skill's name and when to use it. The model chooses.
+Nothing ranks or filters skills in front of it, and the harness tells it
+to load a skill before a task that fits, and to name the readings when two
 skills fit and nothing says which.
+
+- **A loaded skill is a read-only directory under `/skills/<name>`.** The
+  model runs its scripts and reads its references with bash, by the paths
+  its `SKILL.md` gives, which are relative to that directory.
+- **It is there at once.** The sandbox mounts a directory of the turn's
+  at `/skills`, read-only, when it starts; a loaded skill is placed in it,
+  and a running sandbox sees it. Its files are links to the cache's, so
+  the copy takes no more disk, and the cache removing the bundle does not
+  take it from the turn.
+- **Loaded once a turn.** Two calls that load the same skill share one
+  load, and a second load of a loaded skill returns its `SKILL.md` again.
+- **The next turn has it.** Its `SKILL.md` is in the history, and the
+  model may run its scripts without loading it again. So before any
+  command runs, while the sandbox starts, den loads again the skills that
+  the history's `skill` calls loaded.
+- **The result shows `SKILL.md` whole**, up to 64KB, where `cat` would
+  have shown 4KB and saved the rest. Past 64KB it says where the rest is.
 
 **Trust.** A skill is instructions by nature, so it steers the model. The
 sandbox bounds what its scripts can do, changes still go through the
 caller's tools, and the caller's instructions win where a skill disagrees.
 
 A turn that names no skills reads nothing about them: no `<skills>`
-section, and no word of skills elsewhere in the system prompt.
+section, no `skill` tool, and no word of skills elsewhere in the system
+prompt.
 
 ## Skills in a group
 
@@ -164,7 +207,7 @@ as they were written.
 ```text
 turn:     {name: "office:docx", digest: sha256:…}
 SKILL.md: name: docx
-sandbox:  /skills/office/docx
+loaded:   /skills/office/docx
 catalog:  - office:docx: Use when…
 ```
 
@@ -178,14 +221,15 @@ catalog:  - office:docx: Use when…
   `rsync` and `tar -f`, so a skill's directory has none. A skill may not
   be named as a group of the same turn, since both would be the same
   directory.
-- **Only a turn with a group reads where a grouped skill is**: one
-  sentence in `<skills>`. A turn without one reads the same as before,
-  so nothing changes for a caller that does not use groups. Without
-  the sentence models still found the skills, but most first read the
-  path with the colon and searched for it (E0038-r1); with it they went
-  to the directory first (E0038-r2).
-- A `<chosen-skills>` block names the directory, so a user's
-  `/office:docx` reads as any other choice.
+- **Only a turn with a group reads where a grouped skill is**: a few
+  words in `<skills>`. A turn without one reads the same as before, so
+  nothing changes for a caller that does not use groups. When the model
+  read skills itself, models without those words first read the path
+  with the colon and searched for it (E0038-r1); with them they went to
+  the directory first (E0038-r2). The `skill` tool now takes the name as
+  the catalog gives it, and its result says where the files are.
+- A `<chosen-skills>` block names the skill as the catalog does, so a
+  user's `/office:docx` reads as any other choice.
 
 ## Plugins are the caller's
 
@@ -226,8 +270,8 @@ skills. The model reads a block before the message's text:
 {"role": "user", "skills": ["finance-report"], "content": "summarize this month"}
 
 <chosen-skills>
-The user chose these skills for this message. Read each SKILL.md before you start, and follow it:
-- /skills/finance-report/SKILL.md
+The user chose these skills for this message. Load each with the skill tool before you start, and follow it:
+- finance-report
 </chosen-skills>
 
 summarize this month
@@ -249,13 +293,13 @@ summarize this month
   another (E0023-r2, E0023-r4, E0023-r5).
 - **The block names the skills, not their content.** A stored message
   reads the same on every turn, so the prompt cache holds when a skill
-  changes; the model reads `SKILL.md` itself, as it does for a skill it
+  changes; the model loads the skill itself, as it does for a skill it
   picks.
 - **A message can choose several**, such as a procedure and the form of
   its answer, and its text can be empty: the skill is the request.
 - **Only the newest user message is checked**, as its memory is: each
-  name must be one of the turn's skills, opened, named once, or the turn
-  is refused. A skill the user chose is not left out quietly, as one the
+  name must be one of the turn's skills, not left out, named once, or
+  the turn is refused. A skill the user chose is not left out quietly, as one the
   model only might have used is. An earlier message was checked on its
   own turn, and reads as it did if its skill is no longer sent.
 - A chosen skill is in the catalog with the rest. Two skills that both
@@ -283,8 +327,8 @@ model:   portal createSkill name=weekly-report
 caller:  downloads the directory, packed: the bundle, digest and all
          checks SKILL.md, and that its name is the directory's
          checks the name again; a taken one is an error the model reads
-         keeps the bundle, answers that it is in review
-next conversation: the turn names {weekly-report, digest}
+         keeps the bundle with its name and when, answers that it is in review
+next conversation: the turn names {weekly-report, digest, when}
 ```
 
 - **Check the name first, and again on the save.** The first check spares

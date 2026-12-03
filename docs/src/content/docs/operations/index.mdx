@@ -52,7 +52,7 @@ lift it.
 | `WORKSPACE_MAX_BYTES` | the largest workspace that is saved | 1GB |
 | `WORKSPACE_EXPIRE_DAYS` | what the harness tells the model; match the bucket's rule | 7 |
 | `SKILLS_CACHE` | unpacked skill bundles; the runtime creates it and does not start if it cannot write there | `/var/lib/agent/skills` |
-| `SKILLS_ORIGINS` | where a skill's URL may point: scheme and host, optional port, separated by commas or spaces; unset means a turn whose skill has a URL is refused as `bad_request` | |
+| `SKILLS_ORIGINS` | where the URL a caller gives for a skill's bundle may point: scheme and host, optional port, separated by commas or spaces; unset means no bundle can be fetched, so every load of a skill the runtime lacks fails | |
 | `SKILLS_CACHE_MAX_BYTES` | how much the unpacked bundles may take together; past it the bundles used longest ago go, never the new one, each logged as `skill evicted` | 2GB |
 | `SKILLS_MAX_BYTES`, `SKILLS_MAX_UNPACKED_BYTES`, `SKILLS_MAX_ENTRIES` | a bundle's limits; the unpacked limit must be at most half of `SKILLS_CACHE_MAX_BYTES` | 256MB, 1GB, 10000 |
 | `SKILLS_MAX_CATALOG_BYTES` | the skills' catalog in the system prompt | 8KB |

@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -69,8 +68,8 @@ type Config struct {
 	// must be its base_url, since the proxy writes that address into the
 	// download URLs it returns. "" means no package installs.
 	PackageProxy string
-	// Skills keeps the skills a turn names, fetched from the turn's URLs
-	// or uploaded by the caller. If it is nil, turns cannot use skills. MaxCatalogBytes
+	// Skills keeps the bundles of the skills the model loads, fetched from
+	// URLs the caller gives. If it is nil, turns cannot use skills. MaxCatalogBytes
 	// is how many bytes the skills' catalog may take in the system prompt,
 	// one line per skill; 0 means 8KB. A turn whose skills take more is
 	// refused with api.CodeBadRequest.
@@ -362,12 +361,8 @@ func (s *Server) routes() *http.ServeMux {
 // workspace's directory and object.
 var ConversationID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-// invoke serves POST /invocations: a skill's bundle, or an Invocation.
+// invoke serves POST /invocations: an Invocation.
 func (s *Server) invoke(w http.ResponseWriter, r *http.Request) {
-	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt == "application/zstd" {
-		s.addSkill(w, r)
-		return
-	}
 	ctx := r.Context()
 	var inv api.Invocation
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&inv); err != nil {
@@ -496,7 +491,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	if req.Model != "" {
 		span.SetAttributes(semconv.GenAIRequestModel(req.Model))
 	}
-	skillProblem := cmp.Or(s.checkSkills(req.Skills), chosenProblem(chosen, req.Skills))
+	skillProblem := cmp.Or(s.checkSkills(req.Skills, req.Sources), chosenProblem(chosen, req.Skills))
 	withMemory, sourceProblem := withMemoryTool(req.Sources, req.MemoryTool)
 	var sources []*opened
 	if sourceProblem == "" {
@@ -533,22 +528,9 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("history ends with a %s message; want user or tool", last))
 		return
 	}
-	// The skills the runtime lacks are fetched from their URLs before the
-	// turn takes a slot. One it still lacks gets the turn refused with
-	// api.CodeMissingSkills: the caller uploads it and sends the turn again.
-	// The fetches count against the turn's deadline.
 	deadline := time.Now().Add(s.cfg.MaxDeadline)
 	if !req.Deadline.IsZero() && req.Deadline.Before(deadline) {
 		deadline = req.Deadline
-	}
-	fctx, fcancel := context.WithDeadline(ctx, deadline)
-	missing, why := s.fetchSkills(fctx, s.cfg.Log.With("conversation", req.ConversationID), req.Skills)
-	fcancel()
-	if len(missing) > 0 {
-		msg := "upload these skills, then send the turn again" + why
-		refused(ctx, api.CodeMissingSkills, msg)
-		answer(w, api.Error{Error: msg, Code: api.CodeMissingSkills, MissingSkills: missing})
-		return
 	}
 	select {
 	case s.slots <- struct{}{}:
@@ -568,10 +550,11 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	}
 	defer s.unlock(req.ConversationID)
 	log := s.cfg.Log.With("conversation", req.ConversationID)
-	// The skills are opened before the stream starts, so a turn whose
-	// catalog does not fit is refused rather than streamed.
-	skillList, skillErrors := s.openSkills(ctx, log, req.Skills)
-	if problem := cmp.Or(chosenLeftOut(chosen, skillErrors), overBudget(skillList, s.cfg.MaxCatalogBytes)); problem != "" {
+	// The skills are checked before the stream starts, so a turn whose
+	// catalog does not fit is refused rather than streamed. Nothing of a
+	// skill is fetched until the model loads it.
+	skillList, leftOut := s.keepRunnable(ctx, log, req.Skills)
+	if problem := cmp.Or(chosenLeftOut(chosen, leftOut), overBudget(skillList, s.cfg.MaxCatalogBytes)); problem != "" {
 		refuse(ctx, w, api.CodeBadRequest, problem)
 		return
 	}
@@ -622,7 +605,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	}()
 	start := time.Now()
 	res := s.run(ctx, log, req, sources, skillList, t, send)
-	res.SkillErrors = skillErrors
+	res.SkillErrors = mergeErrors(leftOut, res.SkillErrors)
 	t.close()
 	if res.Messages == nil {
 		res.Messages = []agent.Message{}
@@ -708,7 +691,7 @@ func (s *Server) Drain(ctx context.Context) {
 // The workspace is restored and the sandbox started while the first model
 // call runs, since the model needs neither until it calls a tool; a tool
 // call waits for them. If either fails, the turn ends with its error.
-func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest, sources []*opened, skillList []skills.Skill, t *running, send func(event string, v any)) (res api.TurnResult) {
+func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest, sources []*opened, skillList []api.Skill, t *running, send func(event string, v any)) (res api.TurnResult) {
 	sockets, err := os.MkdirTemp("", "agent-turn-")
 	if err != nil {
 		return api.TurnResult{Error: err.Error()}
@@ -722,6 +705,9 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	}()
 	cfg := s.cfg.Sandbox
 	var b *broker
+	if t != nil && (len(sources) > 0 || len(skillList) > 0) {
+		b = &broker{sources: sources, turn: t, ctx: ctx, span: trace.SpanFromContext(ctx), emit: send, log: log, maxFileBytes: s.cfg.MaxCallFileBytes}
+	}
 	if len(sources) > 0 {
 		// The files calls give the caller are kept apart from the
 		// sockets, which the sandbox sees.
@@ -730,7 +716,10 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 			return api.TurnResult{Error: ferr.Error()}
 		}
 		defer func() { _ = os.RemoveAll(files) }()
-		b = &broker{sources: sources, turn: t, ctx: ctx, span: trace.SpanFromContext(ctx), emit: send, log: log, filesDir: files, maxFileBytes: s.cfg.MaxCallFileBytes}
+		if b == nil { // a test without a caller: serve says so
+			b = &broker{sources: sources, ctx: ctx, span: trace.SpanFromContext(ctx), emit: send, log: log, maxFileBytes: s.cfg.MaxCallFileBytes}
+		}
+		b.filesDir = files
 		c, berr := b.serve(filepath.Join(sockets, toolSocket))
 		if berr != nil {
 			return api.TurnResult{Error: "tool broker: " + berr.Error()}
@@ -753,10 +742,44 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	}
 
 	cfg.Sockets = sockets
-	cfg.Mounts = append(slices.Clip(cfg.Mounts), skillMounts(skillList)...)
+	var loader *skillLoader
+	if len(skillList) > 0 {
+		// The skills the model loads are placed in a directory of the
+		// turn's, which the sandbox mounts read-only: a skill placed there
+		// after the sandbox started is in it at once.
+		dir, derr := s.cfg.Skills.TurnDir()
+		if derr != nil {
+			return api.TurnResult{Error: "skills: " + derr.Error()}
+		}
+		defer func() { _ = os.RemoveAll(dir) }()
+		cfg.Mounts = append(slices.Clip(cfg.Mounts), sandbox.Mount{Host: dir, Path: SkillDir})
+		loader = &skillLoader{
+			store: s.cfg.Skills, refs: map[string]api.Skill{}, dir: dir, b: b, missing: s.missing, log: log,
+			loads: map[string]*skillLoad{}, failed: map[string]string{},
+		}
+		for _, r := range skillList {
+			loader.refs[r.Name] = r
+		}
+		defer func() { res.SkillErrors = loader.skillErrors() }()
+	}
 	ctx, fail := context.WithCancelCause(ctx)
 	defer fail(nil)
 	env := s.startSandbox(ctx, log, req.ConversationID, cfg, fail)
+	get := env.get
+	if loader != nil {
+		// The skills earlier turns loaded are loaded again while the
+		// sandbox starts, and a command waits for them.
+		preloaded := make(chan struct{})
+		go func() { defer close(preloaded); loader.preload(ctx, req.History) }()
+		get = func(ctx context.Context) (*sandbox.Sandbox, error) {
+			select {
+			case <-preloaded:
+			case <-ctx.Done():
+				return nil, context.Cause(ctx)
+			}
+			return env.get(ctx)
+		}
+	}
 	if b != nil {
 		b.workspace = func(ctx context.Context) (string, error) {
 			if _, gerr := env.get(ctx); gerr != nil {
@@ -789,7 +812,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	a, err := agent.New(agent.Config{
 		Model:        model,
 		Instructions: s.systemPrompt(req.Instructions, sources, skillList),
-		Tools:        slices.DeleteFunc(sandbox.ToolsOf(env.get), func(t agent.Tool) bool { return !slices.Contains(s.cfg.Tools, t.Name) }),
+		Tools:        turnTools(slices.DeleteFunc(sandbox.ToolsOf(get), func(t agent.Tool) bool { return !slices.Contains(s.cfg.Tools, t.Name) }), loader),
 	})
 	if err != nil {
 		return api.TurnResult{Error: err.Error()}
@@ -804,6 +827,26 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		res.Error = err.Error()
 	}
 	return res
+}
+
+// turnTools are the sandbox's tools the turn offers, and the skill tool
+// for a turn with skills.
+func turnTools(tools []agent.Tool, loader *skillLoader) []agent.Tool {
+	if loader == nil {
+		return tools
+	}
+	return append(tools, loader.tool())
+}
+
+// mergeErrors returns the skills left out before the turn and those that
+// failed to load in it, by name.
+func mergeErrors(leftOut, failed map[string]string) map[string]string {
+	if len(leftOut) == 0 {
+		return failed
+	}
+	out := maps.Clone(leftOut)
+	maps.Copy(out, failed)
+	return out
 }
 
 // errStart is the cause a turn ends with when its workspace or sandbox
@@ -872,7 +915,7 @@ func (e *turnSandbox) get(ctx context.Context) (*sandbox.Sandbox, error) {
 
 // systemPrompt is a turn's whole system prompt: the caller's instructions,
 // then the harness, tools, skills and memory sections.
-func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []skills.Skill) string {
+func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []api.Skill) string {
 	return strings.TrimSpace(instructions) + "\n\n" + s.system + section(toolsSection(sources)) + section(skillsSection(skillList)) + section(memorySection(sources))
 }
 

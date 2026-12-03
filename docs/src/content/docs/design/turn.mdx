@@ -25,12 +25,11 @@ nothing in memory between turns. The workspace is the only thing that lasts.
   steps={[
     { from: "caller", to: "rt", label: "POST /invocations {turn}", detail: "history, instructions, `sources`, `skills`, deadline" },
     { from: "rt", to: "rt", label: "Check the request", detail: "`bad_request` on a bad field, source or skill reference" },
-    { from: "rt", to: "rt", label: "Get missing skills", detail: "fetch from the skill's URL, or refuse as `missing_skills`" },
     { from: "rt", to: "rt", label: "Take a slot, lock the conversation", detail: "`unavailable` when full, `busy` when a turn already runs here" },
     { from: "rt", to: "caller", label: "200, the stream starts", back: true },
     { from: "rt", to: "model", label: "First model call", detail: "system prompt + history; does not wait for the sandbox" },
     { from: "rt", to: "store", label: "Meanwhile: open the workspace", detail: "local copy if it is the saved version, else download" },
-    { from: "rt", to: "sb", label: "Meanwhile: start bubblewrap", detail: "workspace, `/skills`, broker socket, package forward" },
+    { from: "rt", to: "sb", label: "Meanwhile: start bubblewrap", detail: "workspace, the turn's `/skills`, broker socket, package forward; load again the skills earlier turns loaded" },
     { from: "model", to: "rt", label: "Text and tool calls", back: true },
     { from: "rt", to: "sb", label: "Run bash, write or edit", detail: "the first one waits until the sandbox is up" },
     { from: "sb", to: "rt", label: "A source's command asks the broker", detail: "`shop listOrders status=open`" },
@@ -62,15 +61,12 @@ flowchart TD
   fields -- no --> e400b[bad_request with what is wrong]
   fields -- yes --> last{"History ends with a<br/>user or tool message?"}
   last -- no --> e400c[bad_request]
-  last -- yes --> fetch["Fetch skills the store lacks<br/>from their URLs, in parallel"]
-  fetch --> lacks{Any digest still missing?}
-  lacks -- yes --> e424["missing_skills + why"]
-  lacks -- no --> slot{Free slot?}
+  last -- yes --> slot{Free slot?}
   slot -- no --> e503a["unavailable: too many turns"]
   slot -- yes --> lock{"Runtime draining?<br/>Conversation busy?"}
   lock -- draining --> e503b[unavailable: shutting down]
   lock -- busy --> e409[busy]
-  lock -- free --> open["Open skills, build the catalog"]
+  lock -- free --> open["Leave out skills whose requires<br/>the image lacks, build the catalog"]
   open --> budget{"Catalog fits<br/>its budget?"}
   budget -- no --> e400d[bad_request: over the catalog budget]
   budget -- yes --> ok([SSE stream])
@@ -78,16 +74,18 @@ flowchart TD
 
 A few things this order buys:
 
-- **Skills are fetched before a slot is taken.** A slow bundle download
-  does not hold one of the runtime's turn slots.
+- **No skill is fetched before the stream.** The catalog is the turn's
+  own lines, and a bundle comes only when the model loads the skill, on a
+  call to the caller during the turn (see [Skills](/design/skills/)).
 - **The lock is per conversation and per process.** Two turns on the same
   conversation would write the same workspace, so the second is refused
   as `busy`.
   A lock on one replica is not seen by another, so with several replicas
   the caller keeps its own rule of one turn per conversation.
-- **The catalog check needs the opened skills**, so it runs last. A skill
-  that fails to open, or needs a command the image lacks, is left out and
-  reported in `skill_errors`; it does not refuse the turn.
+- **The catalog check runs last**, on the skills that are left. A skill
+  whose `requires` names a command the image lacks is left out and
+  reported in `skill_errors`; it does not refuse the turn, unless the user
+  chose it.
 
 ## Inside the stream
 
@@ -134,7 +132,7 @@ call. SSE clients skip comments.
 
 ```mermaid title="A turn's states, from the caller's side"
 stateDiagram-v2
-  [*] --> Refused: bad_request, busy,<br/>missing_skills, unavailable
+  [*] --> Refused: bad_request, busy,<br/>unavailable
   [*] --> Running: stream
   Running --> Running: step events
   Running --> Closing: model answered

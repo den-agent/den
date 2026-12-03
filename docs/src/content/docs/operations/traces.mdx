@@ -18,11 +18,13 @@ calls and back into the caller's code.
 flowchart TD
   caller["caller's span<br/>(its request)"] --> req["POST /invocations<br/>den.invocation = turn"]
   req --> turn["invoke_agent<br/>conversation, turn, stop, tokens"]
-  turn --> fetch["fetch skill"] --> get1["GET bucket"]
   turn --> open["open workspace<br/>local / download / new"] --> s3a["GET garage"]
   turn --> sb["start sandbox"]
   turn --> chat["chat model<br/>tokens, finish reason,<br/>first token event"] --> post["POST gateway"]
   turn --> bash["execute_tool bash"]
+  turn --> sk["execute_tool skill"] --> load["load skill"]
+  load --> ask["call skills url"] --> urlh["execute_tool url<br/>(the caller's SkillURLs)"]
+  load --> fetch["fetch skill"] --> get1["GET bucket"]
   turn --> call["call shop listOrders"] --> handler["execute_tool listOrders<br/>(the caller's handler)"]
   turn --> save["save workspace"] --> s3b["PUT garage"]
 ```
@@ -35,13 +37,15 @@ that command's.
 
 | Span | Where | Holds |
 |---|---|---|
-| `POST /invocations` | every invocation | `den.invocation` (turn, control, call_result, call_file, skill), `den.call.file_bytes` on a call_file, `gen_ai.conversation.id`; `den.refusal` and an error status when refused |
+| `POST /invocations` | every invocation | `den.invocation` (turn, control, call_result, call_file), `den.call.file_bytes` on a call_file, `gen_ai.conversation.id`; `den.refusal` and an error status when refused |
 | `invoke_agent` | a turn, from its checks to its result | `gen_ai.conversation.id`, `den.turn.id`, `den.turn.skills`, `den.turn.sources`, `den.turn.memory` (how many notes the newest user message has), `den.turn.chosen_skills` (how many skills it chose), `gen_ai.request.model` if the turn names one, `den.turn.stop`, token counts; an error status with the turn's error, or with the workspace that was not saved |
 | `chat <model>` | each model call, to the end of its stream | `gen_ai.request.model`, `server.address`, `gen_ai.usage.*_tokens`, `gen_ai.response.finish_reasons`; a `first token` event |
 | `execute_tool <tool>` | each tool call the model makes | `gen_ai.tool.name`, `gen_ai.tool.call.id`, `den.tool.failed` when the model read an error |
 | `call <source> <tool>` | each call to the caller's tools | `den.tool.source`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, `den.call.pending`, `den.call.declined`, `den.call.background` (the call returned at once, and the span ends with its result); `den.call.files` and `den.call.file_bytes` (the workspace files its input gives the caller); an error status on a killed command, a broken schema, or a tool that returned an error |
 | `bash job` | a command that went on in the background, until it ends | `den.job.number`, `den.job.moved`, `process.exit.code`, or `den.job.killed` when the turn ended first |
-| `fetch skill`, `add skill` | a bundle fetched from its URL, or uploaded | `den.skill.name`, `den.skill.digest`, `den.skill.bundle_bytes`, `den.skill.unpacked_bytes`; a `skill evicted` event for each bundle the cache dropped |
+| `load skill` | a skill the model loads, in its `execute_tool skill`, until it is placed under `/skills` | `den.skill.name`, `den.skill.digest`, `den.skill.cached` (the runtime had the bundle, so the caller was not asked); an error status when the load failed |
+| `call skills url` | the call that asks the caller for a bundle's URL, in `load skill` | `den.tool.source`, `den.call.declined`; an error status on an error from the caller, which stays out of the span |
+| `fetch skill` | a bundle fetched from the caller's URL, in `load skill` | `den.skill.name`, `den.skill.digest`, `den.skill.bundle_bytes`, `den.skill.unpacked_bytes`; a `skill evicted` event for each bundle the cache dropped |
 | `open workspace`, `save workspace` | the workspace restored, and saved | `den.workspace.restore` (`local`, `download` or `new`), `den.workspace.bytes` |
 | `start sandbox` | the sandbox starting | |
 | `<METHOD> <host>` | each HTTP request den sends: the gateway, the bucket, a skill's URL | `http.request.method`, `server.address`, `url.path`, `http.response.status_code` |

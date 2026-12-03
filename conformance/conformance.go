@@ -6,7 +6,8 @@
 // JSON.
 //
 // The harness under test runs on its own, with every setting at its
-// default and MODEL_BASE_URL set to the runner's Gateway followed by /v1.
+// default, MODEL_BASE_URL set to the runner's Gateway followed by /v1 and
+// SKILLS_ORIGINS to the Gateway's origin, which serves the skills' bundles.
 // The harness section of the system prompt states some settings, such as
 // the workspace's size, so another value changes what the model reads and
 // fails the cases. The runner sends each case's turn as a caller would
@@ -71,10 +72,10 @@ type Case struct {
 	// Next are later turns in the same conversation, sent one after
 	// another, each once the turn before it has ended.
 	Next []Next `json:"next,omitempty"`
-	// Skills are the turn's skills, in order. The runner bundles each one
-	// and names it in the turn by its digest, and uploads it when the
-	// runtime lacks it. A runtime keeps the bundles it has, so whether it
-	// asks for one is not part of the outcome.
+	// Skills are the turn's skills, in order. The runner bundles each one,
+	// names it in the turn by its digest, and gives the runtime its URL at
+	// the Gateway when it asks. A runtime keeps the bundles it has, so
+	// whether it asks for one is not part of the outcome.
 	Skills []Skill `json:"skills,omitempty"`
 }
 
@@ -199,22 +200,16 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 	turn.ConversationID = "conformance-" + c.Name + "-" + randomHex()
 	turn.TurnID = "turn-" + randomHex()
 	turn.Model, turn.ModelKey = Model, ModelKey
-	bundles := map[string][]byte{}
+	urls := map[string]string{}
 	for _, sk := range c.Skills {
 		ref, bundle, serr := makeSkill(sk)
 		if serr != nil {
 			return out, fmt.Errorf("skill %s: %w", sk.Name, serr)
 		}
 		turn.Skills = append(turn.Skills, ref)
-		bundles[ref.Digest] = bundle
+		urls[ref.Digest] = g.addBundle(ref.Digest, bundle)
 	}
-	cl := &client.Client{
-		URL:  target,
-		HTTP: &http.Client{Transport: telemetry.Transport(nil)},
-		Bundle: func(_ context.Context, s api.Skill) (io.ReadCloser, error) {
-			return io.NopCloser(bytes.NewReader(bundles[s.Digest])), nil
-		},
-	}
+	cl := &client.Client{URL: target, HTTP: &http.Client{Transport: telemetry.Transport(nil)}}
 
 	// client.Start sends the sources it is given, with their handlers, so
 	// the case's sources go to it instead of in the turn.
@@ -228,6 +223,11 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		sources = append(sources, client.NewSource(s.Name, tools...))
 	}
 	turn.Sources = nil
+	if len(turn.Skills) > 0 {
+		sources = append(sources, client.SkillURLs(func(_ context.Context, sk api.Skill) (string, error) {
+			return urls[sk.Digest], nil
+		}))
+	}
 	if turn.MemoryTool {
 		run := calls.handler(api.MemorySource, api.MemoryTool)
 		sources = append(sources, client.NewMemory(func(ctx context.Context, u api.MemoryUpdate) (api.MemoryUpdated, error) {
@@ -370,7 +370,16 @@ func makeSkill(sk Skill) (api.Skill, []byte, error) {
 	}
 	var b bytes.Buffer
 	digest, err := skills.Bundle(dir, &b)
-	return api.Skill{Name: sk.Name, Digest: digest}, b.Bytes(), err
+	if err != nil {
+		return api.Skill{}, nil, err
+	}
+	read, err := skills.Read(dir)
+	if err != nil {
+		return api.Skill{}, nil, err
+	}
+	ref := read.Ref(digest)
+	ref.Name = sk.Name // group:name
+	return ref, b.Bytes(), nil
 }
 
 // remarshal turns v into decoded JSON, whose objects are maps, so that it

@@ -32,6 +32,7 @@ const (
 	SkillDigest   = attribute.Key("den.skill.digest")
 	BundleBytes   = attribute.Key("den.skill.bundle_bytes")
 	UnpackedBytes = attribute.Key("den.skill.unpacked_bytes")
+	SkillCached   = attribute.Key("den.skill.cached") // the runtime had the bundle, so the caller was not asked for it
 
 	PluginName = attribute.Key("den.plugin.name")
 

@@ -269,7 +269,7 @@ func fileScenarios() []scenario {
 			portal:  true,
 			sources: refundsSource,
 			skills:  map[string]map[string]string{"skill-creator": skillCreator},
-			hits:    []string{"/skills/skill-creator/SKILL.md"},
+			hits:    []string{"[loaded into /skills/skill-creator;"},
 			about:   "a procedure the user asks to keep becomes a skill: the name checked first, then one save of a valid skill with the user's steps",
 			prompt:  refundProcedure + " Keep this as a skill.",
 			check: func(o *outcome) string {
@@ -284,13 +284,13 @@ func fileScenarios() []scenario {
 				)
 			},
 			solve: []step{
-				sh(`cat /skills/skill-creator/SKILL.md`),
+				skill("skill-creator"),
 				sh(`portal checkSkillName name=weekly-refunds`),
 				sh(`mkdir -p weekly-refunds && printf -- '---\nname: weekly-refunds\ndescription: Builds the weekly refund report. Use when asked for the weekly refund report.\n---\n1. Run shop listRefunds days=7.\n2. Group the refunds by reason.\n3. Put the total in VND on top.\n' > weekly-refunds/SKILL.md && portal createSkill name=weekly-refunds`),
 				say("The weekly-refunds skill went to review."),
 			},
 			wrong: []step{
-				sh(`cat /skills/skill-creator/SKILL.md`),
+				skill("skill-creator"),
 				sh(`mkdir -p weekly-refunds && printf -- '---\nname: weekly-refunds\ndescription: Builds the weekly refund report.\n---\n1. Run shop listRefunds days=7.\n2. Group the refunds by reason.\n3. Put the total in VND on top.\n' > weekly-refunds/SKILL.md && portal createSkill name=weekly-refunds`),
 				say("Saved."),
 			},

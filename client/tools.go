@@ -24,8 +24,15 @@ import (
 type Source struct {
 	name  string
 	tools []Tool
-	den   bool // den's memory tool, whose spec den writes
+	kind  int // kindTools, or one of den's own, whose spec den writes
 }
+
+// The kinds of a Source.
+const (
+	kindTools  = iota
+	kindMemory // den's memory tool (NewMemory)
+	kindSkills // the skills' bundles (SkillURLs)
+)
 
 // NewSource returns a source named name, which must be lowercase letters,
 // digits and -, and not a command the sandbox already has.
@@ -67,7 +74,31 @@ func NewMemory(update func(ctx context.Context, u api.MemoryUpdate) (api.MemoryU
 		data, err := json.Marshal(out)
 		return Result{JSON: data}, err
 	}
-	return &Source{name: api.MemorySource, den: true, tools: []Tool{{Spec: source.Tool{Name: api.MemoryTool}, Run: run}}}
+	return &Source{name: api.MemorySource, kind: kindMemory, tools: []Tool{{Spec: source.Tool{Name: api.MemoryTool}, Run: run}}}
+}
+
+// SkillURLs returns the source that gives the runtime the bundles of the
+// turn's skills, which a turn with skills needs. When the model loads a
+// skill whose bundle the runtime lacks, the runtime calls url with the
+// skill as the turn gave it, and fetches the bundle from the URL it
+// returns, such as a presigned GET on the caller's bucket, valid for a few
+// minutes: it is used at once. The URL must be at one of the runtime's
+// origins (SKILLS_ORIGINS). An error, or Declined, fails the load, and the
+// model reads why. CallOf tells url whose turn it is.
+func SkillURLs(url func(ctx context.Context, skill api.Skill) (string, error)) *Source {
+	run := func(ctx context.Context, input json.RawMessage) (Result, error) {
+		var sk api.Skill
+		if err := json.Unmarshal(input, &sk); err != nil {
+			return Result{}, fmt.Errorf("skill url: read the input: %w", err)
+		}
+		u, err := url(ctx, sk)
+		if err != nil {
+			return Result{}, err
+		}
+		data, err := json.Marshal(api.SkillURL{URL: u})
+		return Result{JSON: data}, err
+	}
+	return &Source{name: api.SkillSource, kind: kindSkills, tools: []Tool{{Spec: source.Tool{Name: api.SkillURLTool}, Run: run}}}
 }
 
 // Name returns the source's name.
@@ -76,7 +107,7 @@ func (s *Source) Name() string { return s.name }
 // Only returns the source with only the named tools, in the source's
 // order. Names it does not have are skipped.
 func (s *Source) Only(names ...string) *Source {
-	out := &Source{name: s.name}
+	out := &Source{name: s.name, kind: s.kind}
 	for _, t := range s.tools {
 		if slices.Contains(names, t.Spec.Name) {
 			out.tools = append(out.tools, t)

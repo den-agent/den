@@ -1,10 +1,10 @@
 // Package skills provides the skills a turn names. These are Agent Skills
 // (https://agentskills.io/specification): each one is a directory with a
 // SKILL.md, sent as a tar.zst bundle named by its sha256. A turn names
-// its skills by digest. A Store gets a bundle it lacks once, from the URL
-// the turn gives or by the caller's upload, checks its hash and its
-// frontmatter, and keeps it unpacked on local disk for the sandbox to mount
-// read-only.
+// its skills by digest. A Store gets a bundle it lacks once, from a URL
+// the caller gives when the model loads the skill, checks its hash and
+// its frontmatter, and keeps it unpacked on local disk; Place puts a copy
+// in a turn's directory, which the sandbox mounts read-only.
 package skills
 
 import (
@@ -28,6 +28,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/trace"
@@ -62,31 +63,50 @@ func (s Skill) When() string {
 	return strings.Join(strings.Fields(s.Description), " ")
 }
 
+// Ref is the skill as a turn names it, given its bundle's digest: what a
+// caller keeps when it imports the bundle.
+func (s Skill) Ref(digest string) api.Skill {
+	return api.Skill{Name: s.Name, Digest: digest, When: s.When(), Requires: s.Requires()}
+}
+
 // CatalogLine is the skill's line in the system prompt's catalog, without
 // its "- ": its name, as the turn gives it, and When.
-func (s Skill) CatalogLine() string { return s.Name + ": " + s.When() }
+func (s Skill) CatalogLine() string { return CatalogLine(api.Skill{Name: s.Name, When: s.When()}) }
 
 // CatalogBytes is what the skill's line takes of the catalog's budget
 // (SKILLS_MAX_CATALOG_BYTES), its "- " and newline included.
-func (s Skill) CatalogBytes() int { return len("- " + s.CatalogLine() + "\n") }
+func (s Skill) CatalogBytes() int { return CatalogBytes(api.Skill{Name: s.Name, When: s.When()}) }
+
+// CatalogLine is a turn's skill's line in the system prompt's catalog,
+// without its "- ": its name and its When, on one line.
+func CatalogLine(r api.Skill) string {
+	return r.Name + ": " + strings.Join(strings.Fields(r.When), " ")
+}
+
+// CatalogBytes is what a turn's skill's line takes of the catalog's
+// budget, its "- " and newline included.
+func CatalogBytes(r api.Skill) int { return len("- " + CatalogLine(r) + "\n") }
 
 // MaxWhen is the most characters metadata.when may have.
 const MaxWhen = 200
 
+// maxDescription is the most characters a description may have, as the
+// spec says. A turn's When, which may be a description, has the same cap.
+const maxDescription = 1024
+
 // Store keeps bundles unpacked in Cache, one directory per digest. A turn
-// names its skills by digest; one the store lacks is fetched from the
-// turn's URL (Fetch) or uploaded by the caller (Put). It is safe for two
-// turns to open the same skill at the same time.
+// names its skills by digest; one the store lacks is fetched from a URL
+// the caller gives (Fetch). It is safe for two turns to open the same
+// skill at the same time.
 type Store struct {
 	Cache string
 	// Origins are where bundles may be fetched from, each a scheme and
 	// host with an optional port (https://bucket.s3.us-east-1.amazonaws.com,
-	// http://minio.storage.svc:9000). A turn whose skill has a URL elsewhere
-	// is refused before anything is fetched, so a turn cannot point the
-	// runtime at another host. With none, a skill with a URL is refused and
-	// bundles come only by upload.
+	// http://minio.storage.svc:9000). A URL elsewhere is refused before
+	// anything is fetched, so a caller cannot point the runtime at another
+	// host. With none, no bundle can be fetched.
 	Origins []string
-	// Limits on a bundle. MaxSize is its size as fetched or uploaded (0
+	// Limits on a bundle. MaxSize is its size as fetched (0
 	// means 256MB). MaxUnpacked is the total size of its files (0 means
 	// 1GB). MaxEntries is the number of files, directories and links (0
 	// means 10000). A bundle that exceeds any limit is refused and not
@@ -96,9 +116,9 @@ type Store struct {
 	MaxEntries  int
 	// MaxTotal is how much the unpacked bundles may take together (0
 	// means 2GB). When a new one takes them over it, the ones used longest
-	// ago are removed, never the new one. A running turn that has one of
-	// those mounted loses it, which can happen only when the skills in use
-	// at once take more than MaxTotal. The disk under Cache needs room
+	// ago are removed, never the new one. A turn keeps the copies Place
+	// gave it, so a removal never takes a skill from a running turn; the
+	// disk holds them until the turn ends. The disk under Cache needs room
 	// beyond MaxTotal for one bundle as sent and one as it is unpacked.
 	MaxTotal int64
 	// Log receives a line for each bundle removed to make room, the sign
@@ -110,7 +130,7 @@ type Store struct {
 }
 
 // ErrMissing means the store does not have a skill's bundle: it is
-// fetched with Fetch or uploaded with Put.
+// fetched with Fetch.
 var ErrMissing = errors.New("the bundle is not on this runtime")
 
 // ErrTooLarge means a bundle is over the store's MaxSize.
@@ -139,19 +159,36 @@ var (
 	nameForm   = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 )
 
-// Check checks a turn's skill: its name, the form of its digest and, if
-// it has a URL, that the URL is at one of the store's origins. It returns
-// what is wrong, or "" if nothing is.
-func (s *Store) Check(r api.Skill) string {
-	if problem := checkRef(r); problem != "" || r.URL == "" {
+// Check checks a turn's skill: its name, the form of its digest, its
+// When and its Requires. It returns what is wrong, or "" if nothing is.
+func Check(r api.Skill) string {
+	if problem := checkRef(r); problem != "" {
 		return problem
 	}
-	if len(s.Origins) == 0 {
-		return fmt.Sprintf("skill %s: url: this runtime fetches skills from no origin; leave url out and upload the bundle", r.Name)
+	when := strings.TrimSpace(r.When)
+	switch {
+	case when == "":
+		return fmt.Sprintf("skill %s: when is empty: give its metadata.when, or its description when it has none", r.Name)
+	case utf8.RuneCountInString(when) > maxDescription:
+		return fmt.Sprintf("skill %s: when is over %d characters", r.Name, maxDescription)
 	}
-	u, err := url.Parse(r.URL)
+	for _, c := range r.Requires {
+		if c == "" || strings.ContainsFunc(c, unicode.IsSpace) {
+			return fmt.Sprintf("skill %s: requires: %q is not a command name", r.Name, c)
+		}
+	}
+	return ""
+}
+
+// CheckURL checks that a URL to fetch a bundle from is at one of the
+// store's origins. It returns what is wrong, or "" if nothing is.
+func (s *Store) CheckURL(raw string) string {
+	if len(s.Origins) == 0 {
+		return "this runtime fetches skills from no origin (SKILLS_ORIGINS)"
+	}
+	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
-		return fmt.Sprintf("skill %s: url: want an http or https URL with a host and no user", r.Name)
+		return "the url is not an http or https URL with a host and no user"
 	}
 	origin := strings.ToLower(u.Scheme + "://" + u.Host)
 	for _, o := range s.Origins {
@@ -159,7 +196,7 @@ func (s *Store) Check(r api.Skill) string {
 			return ""
 		}
 	}
-	return fmt.Sprintf("skill %s: url: %s is not an origin this runtime fetches skills from", r.Name, origin)
+	return origin + " is not an origin this runtime fetches skills from (SKILLS_ORIGINS)"
 }
 
 // Base returns the name a skill's SKILL.md gives, which is the turn's
@@ -249,18 +286,19 @@ func (s *Store) Open(r api.Skill) (Skill, error) {
 	return sk, nil
 }
 
-// Fetch gets a skill's bundle from its URL and keeps it, as Put does, in a
-// span of its own. The skill must have passed Check. Its errors name the
-// URL without its query, which holds a presigned URL's signature.
-func (s *Store) Fetch(ctx context.Context, r api.Skill) (err error) {
+// Fetch gets a skill's bundle from rawURL and keeps it, as Put does, in a
+// span of its own. The skill must have passed Check, and the URL
+// CheckURL. Its errors name the URL without its query, which holds a
+// presigned URL's signature.
+func (s *Store) Fetch(ctx context.Context, r api.Skill, rawURL string) (err error) {
 	ctx, span := telemetry.Start(ctx, "fetch skill", telemetry.SkillName.String(r.Name), telemetry.SkillDigest.String(r.Digest))
 	defer func() { telemetry.End(span, err) }()
-	u, err := url.Parse(r.URL)
+	u, err := url.Parse(rawURL)
 	if err != nil {
 		return errors.New("fetch: the url does not parse")
 	}
 	shown := u.Scheme + "://" + u.Host + u.EscapedPath()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.URL, http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody)
 	if err != nil {
 		return fmt.Errorf("fetch %s: %w", shown, err)
 	}
@@ -297,21 +335,8 @@ func (s *Store) Put(ctx context.Context, digest string, body io.Reader) error {
 	return err
 }
 
-// Add is Put for a bundle whose digest the caller did not give, in a span
-// of its own: it returns the digest, for the caller to check.
-func (s *Store) Add(ctx context.Context, body io.Reader) (digest string, err error) {
-	ctx, span := telemetry.Start(ctx, "add skill")
-	defer func() { telemetry.End(span, err) }()
-	sum, err := s.keep(ctx, "", body)
-	if err != nil {
-		return "", err
-	}
-	span.SetAttributes(telemetry.SkillDigest.String("sha256:" + sum))
-	return "sha256:" + sum, nil
-}
-
-// keep keeps a bundle and returns its sha256 in hex, which must be want
-// unless want is "". Its sizes go on ctx's span.
+// keep keeps a bundle and returns its sha256 in hex, which must be want.
+// Its sizes go on ctx's span.
 func (s *Store) keep(ctx context.Context, want string, body io.Reader) (string, error) {
 	limit := s.MaxBundle()
 	if err := os.MkdirAll(s.Cache, 0o755); err != nil {
@@ -334,7 +359,7 @@ func (s *Store) keep(ctx context.Context, want string, body io.Reader) (string, 
 	span := trace.SpanFromContext(ctx)
 	span.SetAttributes(telemetry.BundleBytes.Int64(n))
 	sum := hex.EncodeToString(h.Sum(nil))
-	if want != "" && sum != want {
+	if sum != want {
 		return "", fmt.Errorf("the bundle's sha256 is %s, not the digest", sum)
 	}
 	dir := filepath.Join(s.Cache, sum)
@@ -368,7 +393,7 @@ func (s *Store) keep(ctx context.Context, want string, body io.Reader) (string, 
 	if err = touch(root); err != nil {
 		return "", err
 	}
-	// Another upload of the same digest may have finished first. Its copy
+	// Another fetch of the same digest may have finished first. Its copy
 	// is identical, so that is fine.
 	if err = os.Rename(root, dir); err != nil && !isDir(dir) {
 		return "", err
@@ -451,6 +476,97 @@ func (s *Store) remove(name string) error {
 	return workspace.RemoveAll(aside)
 }
 
+// TurnDir makes a directory for a turn's skills, which the sandbox mounts
+// read-only at /skills and Place fills as the model loads them. It is in
+// the cache, on the cache's file system, so Place links files instead of
+// copying them. The caller removes it when the turn ends; Sweep removes
+// one that a killed runtime left.
+func (s *Store) TurnDir() (string, error) {
+	if err := os.MkdirAll(s.Cache, 0o755); err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(s.Cache, "turn-")
+}
+
+// Place puts a copy of an opened skill in a turn's directory, at dir/rel.
+// Its files are hard links to the cache's, so the copy takes no more disk
+// and stays whole when the cache removes the bundle; on a file system
+// that cannot link them they are copied. The copy appears whole, or not at
+// all. Placing a skill that is there already is a no-op.
+func Place(sk Skill, dir, rel string) error {
+	dst := filepath.Join(dir, filepath.FromSlash(rel))
+	if isDir(dst) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(dir, ".place-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = workspace.RemoveAll(tmp) }()
+	err = filepath.WalkDir(sk.Dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(sk.Dir, path)
+		if err != nil || rel == "." {
+			return err
+		}
+		to := filepath.Join(tmp, rel)
+		switch {
+		case d.IsDir():
+			return os.Mkdir(to, 0o755)
+		case d.Type()&fs.ModeSymlink != 0: // followed only in the sandbox
+			target, lerr := os.Readlink(path)
+			if lerr != nil {
+				return lerr
+			}
+			return os.Symlink(target, to) //nolint:gosec // the cache is the runtime's own, which only keep writes; the sandbox sees it read-only
+		case d.Type().IsRegular():
+			if os.Link(path, to) == nil { //nolint:gosec // the cache is the runtime's own, as above
+				return nil
+			}
+			return copyFile(path, to)
+		default: // a bundle unpacks to nothing else
+			return nil
+		}
+	})
+	if err != nil {
+		return err
+	}
+	if err = os.Chmod(tmp, 0o755); err != nil {
+		return err
+	}
+	if err = os.Rename(tmp, dst); err != nil && !isDir(dst) {
+		return err
+	}
+	return nil
+}
+
+// copyFile copies a regular file with its mode.
+func copyFile(from, to string) error {
+	info, err := os.Stat(from)
+	if err != nil {
+		return err
+	}
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	if _, err = io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
+}
+
 // dirSize is the total size of the files under dir.
 func dirSize(dir string) (int64, error) {
 	var total int64
@@ -481,8 +597,8 @@ func touch(dir string) error {
 // Sweep readies the cache for startup, before any runs. It creates the
 // cache and checks the runtime can write in it, so a cache on a read-only
 // or foreign directory stops the runtime instead of failing the first
-// fetch or upload. It removes what fetches, uploads and removals that did
-// not finish left behind, such as when the runtime was killed.
+// fetch. It removes what fetches, removals and turns that did not finish
+// left behind, such as when the runtime was killed.
 func (s *Store) Sweep() error {
 	if err := os.MkdirAll(s.Cache, 0o755); err != nil {
 		return err

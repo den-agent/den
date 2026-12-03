@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -172,71 +171,37 @@ func TestNewTool(t *testing.T) {
 	}
 }
 
-// A turn naming a skill the runtime lacks is refused with its digest;
-// Start uploads the bundle, in the same session, and sends the turn
-// again.
-func TestSkillUpload(t *testing.T) {
-	var mu sync.Mutex
-	have := map[string]string{}
-	digests := map[string]string{"pdf bundle": "sha256:aa", "csv bundle": "sha256:bb"}
-	turns := 0
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /invocations", func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		if r.Header.Get("Content-Type") == "application/zstd" {
-			body, _ := io.ReadAll(r.Body)
-			if r.Header.Get(api.SessionHeader) != "c" {
-				fmt.Fprint(w, `{"error":"another session","code":"bad_request"}`)
-				return
-			}
-			have[digests[string(body)]] = string(body)
-			_ = json.NewEncoder(w).Encode(api.Added{Digest: digests[string(body)]})
-			return
+// SkillURLs sends no source, and answers the runtime's call for a skill's
+// bundle with the URL it gives. A turn with skills and no SkillURLs is not
+// sent.
+func TestSkillURLs(t *testing.T) {
+	ref := api.Skill{Name: "pdf", Digest: "sha256:aa", When: "Use for PDFs."}
+	input, _ := json.Marshal(ref)
+	hs, got, sent := runtime(t, api.Call{ID: "call-1", Source: api.SkillSource, Tool: api.SkillURLTool, Input: input})
+	var asked api.Skill
+	urls := SkillURLs(func(ctx context.Context, sk api.Skill) (string, error) {
+		asked = sk
+		if CallOf(ctx).ConversationID != "c" {
+			return "", errors.New("no call")
 		}
-		var inv api.Invocation
-		_ = json.NewDecoder(r.Body).Decode(&inv)
-		req := inv.Turn
-		turns++
-		var missing []string
-		for _, s := range req.Skills {
-			if _, ok := have[s.Digest]; !ok {
-				missing = append(missing, s.Digest)
-			}
-		}
-		if len(missing) > 0 {
-			_ = json.NewEncoder(w).Encode(api.Error{Error: "upload", Code: api.CodeMissingSkills, MissingSkills: missing})
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		data, _ := json.Marshal(api.TurnResult{Stop: "done"})
-		fmt.Fprintf(w, "event: result\ndata: %s\n\n", data)
+		return "https://bucket.example.com/aa?sig=x", nil
 	})
-	hs := httptest.NewServer(mux)
-	t.Cleanup(hs.Close)
-	req := api.TurnRequest{ConversationID: "c", Skills: []api.Skill{{Name: "pdf", Digest: "sha256:aa"}, {Name: "csv", Digest: "sha256:bb"}}}
-
-	_, err := (&Client{URL: hs.URL + "/invocations"}).Start(t.Context(), req)
-	if r, ok := errors.AsType[*RefusalError](err); !ok || r.Code != api.CodeMissingSkills || len(r.MissingSkills) != 2 {
-		t.Fatalf("no Bundle: %v", err)
+	req := api.TurnRequest{ConversationID: "c", TurnID: "t", Skills: []api.Skill{ref}}
+	c := &Client{URL: hs.URL + "/invocations"}
+	if _, err := c.Start(t.Context(), req); err == nil || !strings.Contains(err.Error(), "SkillURLs") {
+		t.Fatalf("no SkillURLs: %v", err)
 	}
-	have["sha256:aa"] = "pdf"
-	c := &Client{URL: hs.URL + "/invocations", Bundle: func(_ context.Context, s api.Skill) (io.ReadCloser, error) {
-		return io.NopCloser(strings.NewReader(s.Name + " bundle")), nil
-	}}
-	turns = 0
-	stream, err := c.Start(t.Context(), req)
+	stream, err := c.Start(t.Context(), req, urls)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for range stream.Events() {
 	}
-	if res, err := stream.Result(); err != nil || res.Stop != "done" || turns != 2 || have["sha256:bb"] != "csv bundle" || have["sha256:aa"] != "pdf" {
-		t.Fatalf("result %+v %v; turns %d; have %v", res, err, turns, have)
+	if len(sent.Sources) != 0 || sent.MemoryTool {
+		t.Fatalf("sources %+v", sent.Sources)
 	}
-	// A bundle whose digest is not the one asked for fails.
-	if err := c.PutSkill(t.Context(), "c", "sha256:cc", strings.NewReader("csv bundle")); err == nil || !strings.Contains(err.Error(), "not sha256:cc") {
-		t.Fatalf("wrong bundle: %v", err)
+	if asked.Name != "pdf" || asked.When != ref.When || string(got["c/call-1"].Output) != `{"url":"https://bucket.example.com/aa?sig=x"}` {
+		t.Fatalf("asked %+v, result %+v", asked, got["c/call-1"])
 	}
 }
 

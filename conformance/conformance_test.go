@@ -57,7 +57,8 @@ func TestDen(t *testing.T) {
 	g := &Gateway{}
 	gw := httptest.NewServer(g.Handler())
 	defer gw.Close()
-	target := den(t, gw.URL+"/v1")
+	g.URL = gw.URL
+	target := den(t, gw.URL)
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
@@ -83,23 +84,23 @@ func TestDen(t *testing.T) {
 	}
 }
 
-// den serves a den runtime whose model gateway is modelURL, built as
-// cmd/agent builds it from an environment with only MODEL_BASE_URL set,
-// and returns its invocation URL. Workspaces stay in a local directory
+// den serves a den runtime whose model gateway is at gateway, built as
+// cmd/agent builds it from an environment with only MODEL_BASE_URL and
+// SKILLS_ORIGINS set, and returns its invocation URL. Workspaces stay in a local directory
 // instead of the object store, and agent-tool is the one built for the
 // test, mounted read-only as the image has it.
-func den(t *testing.T, modelURL string) string {
+func den(t *testing.T, gateway string) string {
 	t.Helper()
 	root := t.TempDir()
 	srv, err := server.New(server.Config{
 		NewModel: func(model, key string) agent.Model {
-			return &openai.Model{BaseURL: modelURL, APIKey: key, Model: model}
+			return &openai.Model{BaseURL: gateway + "/v1", APIKey: key, Model: model}
 		},
 		Store:          localStore(filepath.Join(root, "workspaces")),
 		ToolCommand:    toolCommand,
 		Sandbox:        sandbox.Config{ReadOnly: []string{filepath.Dir(toolCommand)}},
 		WorkspaceLimit: 1 << 30,
-		Skills:         &skills.Store{Cache: filepath.Join(root, "skills")},
+		Skills:         &skills.Store{Cache: filepath.Join(root, "skills"), Origins: []string{gateway}},
 		MaxTurns:       16,
 		MaxDeadline:    30 * time.Minute,
 		ExpireDays:     7,

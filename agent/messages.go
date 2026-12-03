@@ -86,6 +86,10 @@ func MemoryBytes(notes []Note) int {
 // model reads them in a <chosen-skills> block.
 const SkillDir = "/skills"
 
+// SkillTool is the name of the tool that loads one of a turn's skills
+// into SkillDir and returns its SKILL.md.
+const SkillTool = "skill"
+
 // SkillPath is the directory of a turn's skill in the sandbox:
 // SkillDir/name, or SkillDir/group/name for a skill named group:name.
 func SkillPath(name string) string {
@@ -95,13 +99,13 @@ func SkillPath(name string) string {
 // chosenLead is what the model reads in front of the skills a user chose
 // for a message (experiment 0023). It names only the skills, so a stored
 // message reads the same when a skill's files change.
-const chosenLead = "The user chose these skills for this message. Read each SKILL.md before you start, and follow it:"
+const chosenLead = "The user chose these skills for this message. Load each with the " + SkillTool + " tool before you start, and follow it:"
 
 func withSkills(names []string, content string) string {
 	var b strings.Builder
 	b.WriteString("<chosen-skills>\n" + chosenLead + "\n")
 	for _, n := range names {
-		b.WriteString("- " + SkillPath(n) + "/SKILL.md\n")
+		b.WriteString("- " + n + "\n")
 	}
 	b.WriteString("</chosen-skills>")
 	if content != "" {

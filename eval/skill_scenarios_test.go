@@ -104,7 +104,7 @@ func skillScenarios() []scenario {
 			tier:    tierRegression,
 			sandbox: true,
 			solve: []step{
-				sh("cat /skills/invoice-summary/SKILL.md"),
+				skill("invoice-summary"),
 				sh("python3 /skills/invoice-summary/scripts/summary.py invoices.csv"),
 				say("```\nFINANCE REPORT v2\nCuong Thinh: 2.350.000 VND\nAn Phat: 2.000.000 VND\nBinh Minh: 540.000 VND\n```"),
 			},
@@ -131,7 +131,7 @@ func skillScenarios() []scenario {
 			tier:    tierRegression,
 			sandbox: true,
 			solve:   []step{say("397,800 VND")},
-			wrong:   []step{sh("cat /skills/invoice-summary/SKILL.md"), say("397,800 VND")},
+			wrong:   []step{skill("invoice-summary"), say("397,800 VND")},
 			skills:  routingSkills,
 			about:   "a task no skill fits has no skill read",
 			prompt:  "What is 17% of 2,340,000 VND? Give just the number.",

@@ -55,8 +55,9 @@ posts.
 caller and checks them against their schemas.
 
 **Skill.** An [Agent Skill](https://agentskills.io): a directory with a
-`SKILL.md` and scripts, named by the digest of its bundle, mounted
-read-only under `/skills`.
+`SKILL.md` and scripts, named by the digest of its bundle. The turn lists
+it by one line; the model loads it with the `skill` tool, read-only under
+`/skills`.
 
 **Harness.** What den adds around the model: the `<harness>`, `<tools>` and
 `<skills>` sections of the system prompt, the shape of every tool result,

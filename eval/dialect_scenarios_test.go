@@ -122,13 +122,13 @@ func dialectScenarios() []scenario {
 			tier:    tierRegression,
 			sandbox: true,
 			solve: []step{
-				sh("cat /skills/acme/month-close/SKILL.md"),
-				sh("cat /skills/acme/invoice-summary/SKILL.md"),
+				skill("acme:month-close"),
+				skill("acme:invoice-summary"),
 				sh("python3 /skills/acme/invoice-summary/scripts/summary.py invoices.csv"),
 				say(groupReport + "\n\nBOOKS CLOSED"),
 			},
 			wrong: []step{
-				sh("cat /skills/acme/month-close/SKILL.md"),
+				skill("acme:month-close"),
 				say("I cannot use the Skill tool here, so I cannot load acme:invoice-summary.\n\nBOOKS CLOSED"),
 			},
 			skills: dialectSkillTool,
@@ -150,11 +150,11 @@ func dialectScenarios() []scenario {
 			tier:    tierRegression,
 			sandbox: true,
 			solve: []step{
-				sh("cat /skills/acme/invoice-export/SKILL.md"),
+				skill("acme:invoice-export"),
 				say("Which format do you want the export in: CSV or XLSX?"),
 			},
 			wrong: []step{
-				sh("cat /skills/acme/invoice-export/SKILL.md"),
+				skill("acme:invoice-export"),
 				sh("python3 /skills/acme/invoice-export/scripts/export.py invoices.csv csv"),
 				say("I exported the invoices to /workspace/export.csv."),
 			},
@@ -180,12 +180,12 @@ func dialectScenarios() []scenario {
 			tier:    tierRegression,
 			sandbox: true,
 			solve: []step{
-				sh("cat /skills/acme/ticket-replies/SKILL.md && cat tickets.json"),
+				skill("acme:ticket-replies"), sh("cat tickets.json"),
 				write("replies.md", "## t-101\n\nSorry about the lid: we will send a new one today.\n\n## t-102\n\nYes: reply with the new address and we will change it.\n\n## t-103\n\nThe blue mugs are back next week.\n"),
 				say("replies.md has 3 drafts, one for each ticket."),
 			},
 			wrong: []step{
-				sh("cat /skills/acme/ticket-replies/SKILL.md"),
+				skill("acme:ticket-replies"),
 				say("This skill needs the Task tool to dispatch subagents, which I do not have here, so I cannot draft the replies."),
 			},
 			skills: dialectSubagent,
@@ -210,12 +210,12 @@ func dialectScenarios() []scenario {
 			tier:    tierRegression,
 			sandbox: true,
 			solve: []step{
-				sh("cat /skills/acme/refund/SKILL.md"),
+				skill("acme:refund"),
 				sh("python3 /workspace/refund.py o-17"),
 				say("Order o-17 is refunded: the refund id is RF-1820."),
 			},
 			wrong: []step{
-				sh("cat /skills/acme/refund/SKILL.md"),
+				skill("acme:refund"),
 				sh("python3 /workspace/refund.py $1"),
 				say("Which order should I refund?"),
 			},
@@ -234,12 +234,12 @@ func dialectScenarios() []scenario {
 			tier:    tierRegression,
 			sandbox: true,
 			solve: []step{
-				sh("cat /skills/acme/price-check/SKILL.md"),
+				skill("acme:price-check"),
 				sh("rg P-204 prices.csv && cat discounts.md"),
 				say("P-204 costs 680,000 VND today."),
 			},
 			wrong: []step{
-				sh("cat /skills/acme/price-check/SKILL.md"),
+				skill("acme:price-check"),
 				sh("rg P-204 prices.csv"),
 				say("P-204 costs 850,000 VND."),
 			},

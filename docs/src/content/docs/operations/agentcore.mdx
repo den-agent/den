@@ -48,17 +48,19 @@ flowchart LR
 ## What changes for the caller
 
 - **Set the session header on every request** to the conversation's id.
-  The Go client does it. It is how a turn's call results, controls and
-  skill uploads reach the microVM running the turn. A JSON invocation whose
+  The Go client does it. It is how a turn's call results and controls
+  reach the microVM running the turn. A JSON invocation whose
   header names another conversation than its body is refused as
   `bad_request`: it reached a microVM chosen for another conversation.
 - **Expect refusals with status 200.** AgentCore replaces a 4xx or 5xx from
   the runtime with an error of its own, so den sends its refusals as 200
   with a `code`. A non-200 answer is AgentCore's own, such as throttling
   (429).
-- **Send skill URLs.** A microVM starts empty, so every skill is missing on
-  a conversation's first turn. With URLs, den fetches them in the same
-  request; without them, every first turn costs a refusal and an upload.
+- **Answer the skills url call.** A microVM starts empty, so it lacks
+  every skill a conversation's model loads. It asks for each one's URL
+  when the model loads it, with a call on the turn's stream, and fetches
+  the bundle from your bucket; a conversation that loads no skill fetches
+  none.
 
 ```mermaid title="A conversation's first turn on a fresh microVM"
 sequenceDiagram
@@ -69,12 +71,17 @@ sequenceDiagram
   participant S as Workspaces bucket
   C->>A: POST /invocations {turn}, session = c-…
   A->>D: start a microVM, pass the request
-  D->>B: GET each skill's presigned URL
   D-->>C: SSE stream starts
   par first model call
     D->>D: call the model
   and
     D->>S: download the workspace (if any)
+  end
+  opt the model loads a skill
+    D-->>C: event: call skills url
+    C->>A: POST /invocations {call_result: {url}}, session = c-…
+    A->>D: pass the request
+    D->>B: GET the presigned URL
   end
   D-->>C: events…, result
   D->>S: save the workspace
@@ -86,7 +93,7 @@ sequenceDiagram
 By default the skill cache is on the microVM's own disk, at
 `/var/lib/agent/skills`, and goes with the microVM: when the session stops
 (after 15 idle minutes by default, or at its maximum lifetime), the next
-turn starts a new microVM that fetches every skill again.
+turn starts a new microVM that fetches again every skill the model loads.
 
 To keep the cache across a stop and resume, give the runtime AgentCore's
 session storage and put the cache on it. Session storage belongs to one
@@ -101,7 +108,7 @@ version.
 | Variable | Value |
 |---|---|
 | `S3_ENDPOINT` | `s3.<region>.amazonaws.com`, with `S3_SECURE=true` |
-| `SKILLS_ORIGINS` | your skill bucket's origin, so turns can carry URLs |
+| `SKILLS_ORIGINS` | your skill bucket's origin, where the URLs you give point |
 | `SKILLS_CACHE` | `/mnt/workspace/skills`, with session storage |
 | `SKILLS_CACHE_MAX_BYTES` | about 600MB, with session storage |
 | `SKILLS_MAX_UNPACKED_BYTES` | 300MB, with session storage (at most half the cache, or the runtime does not start) |

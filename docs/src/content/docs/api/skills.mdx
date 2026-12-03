@@ -1,34 +1,45 @@
 ---
 title: Skill bundles
-description: Uploading a skill's bundle after a missing_skills refusal, the bundle's format, and the cache's limits.
+description: The call that asks the caller for a skill's bundle, the bundle's format, and the cache's limits.
 group: Endpoints
 groupOrder: 2
 order: 4
 related: [/design/skills/, /api/go-client/]
 ---
 
-Uploads one skill's bundle to the runtime. A caller uploads only after a
-turn was refused as `missing_skills`, naming the digest.
+When the model loads a skill whose bundle the runtime lacks, the runtime
+asks the caller where to fetch it: a [call](/api/calls/) on the turn's
+stream, of source `skills` and tool `url`, whose input is the skill as the
+turn gave it.
 
-```sh
-curl http://localhost:8080/invocations \
-  -H "Content-Type: application/zstd" \
-  -H "X-Amzn-Bedrock-AgentCore-Runtime-Session-Id: c-1" \
-  --data-binary @docx.tar.zst
-# {"digest":"sha256:9f2c…"}
+```text
+event: call
+data: {"id": "call-3", "source": "skills", "tool": "url",
+       "input": {"name": "docx", "digest": "sha256:9f2c…", "when": "Use when asked to create or edit a Word document."}}
 ```
 
-The body is the bundle; the content type is what tells it from a JSON
-invocation. The runtime computes the digest and answers with it, and the
-caller checks that it is the one it meant to send. Send it in the
-conversation's session: on AgentCore that is what puts the bundle on the
-microVM that will run the turn.
+The caller answers with a `call_result` whose output is the URL, such as a
+presigned GET on its bucket:
 
-| Answer | Meaning |
-|---|---|
-| `{"digest": "sha256:…"}` | kept, or already there |
-| `bad_request` | the bundle does not unpack, or its `SKILL.md` is invalid, or the runtime has no skill store |
-| `too_large` | the bundle is over its size limit |
+```json
+{"call_result": {"conversation_id": "c-1", "turn_id": "t-1", "call_id": "call-3",
+  "output": {"url": "https://skills.s3.example.com/9f2c…?X-Amz-Signature=…"}}}
+```
+
+- **Sign it for a few minutes.** The runtime fetches it at once.
+- **The URL must be at one of the runtime's origins**, `SKILLS_ORIGINS`:
+  a scheme and a host, with an optional port. The runtime follows no
+  redirect from it, and its errors name it without its query, which holds
+  the signature.
+- **The digest says which bundle it is.** One whose sha256 differs is
+  refused.
+- **An `error`, or `declined`, fails the load**, and the model reads it.
+  So does an output without a URL.
+- The Go client answers these calls by itself with
+  [`client.SkillURLs`](/api/go-client/#skills).
+
+A turn whose sources include one named `skills` is refused as
+`bad_request` when it has skills: that is the name of this call.
 
 ## The bundle
 
@@ -58,10 +69,15 @@ metadata:
 
 | Field | Meaning in den |
 |---|---|
-| `name` | must equal the name the turn gives, without its group (`docx` for `office:docx`); lowercase letters, digits and single hyphens, at most 64 |
-| `description` | the catalog line, when there is no `metadata.when` |
-| `metadata.when` | the catalog line: when to use the skill |
-| `metadata.requires` | commands the skill needs; it is left out of a turn when the image lacks one, and `skill_errors` names it |
+| `name` | must equal the name the turn gives, without its group (`docx` for `office:docx`), or the load fails; lowercase letters, digits and single hyphens, at most 64 |
+| `description` | the turn's `when`, when there is no `metadata.when` |
+| `metadata.when` | the turn's `when`: when to use the skill |
+| `metadata.requires` | the turn's `requires`: commands the skill needs; a skill is left out of a turn when the image lacks one, and its load fails when the bundle names one the image lacks |
+
+The caller reads `when` and `requires` when it imports a bundle, and keeps
+them with it: the Go package `skills` gives them as
+`skills.Read(dir)` then `.Ref(digest)`, and the package `plugin` as each
+skill's `When` and `Requires`.
 
 ## Limits
 
@@ -87,13 +103,14 @@ flowchart TD
 - **The cap is the only thing that removes a bundle.** There is no expiry:
   a bundle stays until the cache is full and it is the one used longest
   ago. The cap alone bounds the disk.
-- **den does not track which skills are in use.** A running turn can lose a
-  skill it has mounted only when the skills in use at once take more than
-  the cap, which no deployment comes near. Each removal logs
+- **A removal never takes a skill from a running turn.** A loaded skill's
+  files are linked into the turn's own directory, so they stay until the
+  turn ends, though the cache has dropped the bundle. Each removal logs
   `skill evicted`; frequent ones mean the cap is too small for the skills
   in use.
-- **Leftovers are swept at startup.** What a killed upload left behind is
-  removed when the runtime starts.
-- **The disk needs room beyond the cap** for one bundle as sent and one as
-  it is unpacked. `SKILLS_MAX_UNPACKED_BYTES` must be at most half the cap,
+- **Leftovers are swept at startup.** What a killed fetch or turn left
+  behind is removed when the runtime starts.
+- **The disk needs room beyond the cap** for one bundle as fetched and one
+  as it is unpacked, and for the skills of running turns that the cache
+  has dropped. `SKILLS_MAX_UNPACKED_BYTES` must be at most half the cap,
   or the runtime does not start.

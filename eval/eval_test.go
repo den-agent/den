@@ -23,8 +23,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"maps"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -211,6 +211,7 @@ func (o *outcome) commands() []string {
 }
 
 type call struct {
+	id      string
 	name    string
 	input   map[string]any
 	output  string // what the model saw
@@ -445,10 +446,14 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		case agent.EventToolCall:
 			var in map[string]any
 			json.Unmarshal([]byte(e.Input), &in)
-			o.calls = append(o.calls, call{name: e.Tool, input: in})
+			o.calls = append(o.calls, call{id: e.ToolCallID, name: e.Tool, input: in})
 		case agent.EventToolResult:
-			c := &o.calls[len(o.calls)-1]
-			c.output, c.isError = e.Output, e.IsError
+			// Calls made together end in any order.
+			i := slices.IndexFunc(o.calls, func(c call) bool { return c.id == e.ToolCallID })
+			if i < 0 {
+				i = len(o.calls) - 1
+			}
+			o.calls[i].output, o.calls[i].isError = e.Output, e.IsError
 		default:
 		}
 	}
@@ -520,6 +525,17 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	}
 	var refs []api.Skill
 	bundles := map[string][]byte{}
+	// The caller's bucket: the runtime fetches a bundle from it when the
+	// model loads the skill.
+	bucket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, ok := bundles["sha256:"+strings.TrimPrefix(r.URL.Path, "/")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write(data)
+	}))
+	defer bucket.Close()
 	if len(sc.skills) > 0 {
 		order := sc.skillOrder
 		if order == nil {
@@ -533,7 +549,10 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 			refs = append(refs, ref)
 			bundles[ref.Digest] = bundle
 		}
-		cfg.Skills = &skills.Store{Cache: filepath.Join(root, "skills")}
+		cfg.Skills = &skills.Store{Cache: filepath.Join(root, "skills"), Origins: []string{bucket.URL}}
+		sources = append(slices.Clone(sources), client.SkillURLs(func(_ context.Context, sk api.Skill) (string, error) {
+			return bucket.URL + "/" + strings.TrimPrefix(sk.Digest, "sha256:"), nil
+		}))
 	}
 	srv, err := server.New(cfg)
 	if err != nil {
@@ -541,11 +560,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	}
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
-	// The runtime starts without the skills: the client uploads them when
-	// the turn is refused for them.
-	c := &client.Client{URL: hs.URL + "/invocations", Bundle: func(_ context.Context, s api.Skill) (io.ReadCloser, error) {
-		return io.NopCloser(bytes.NewReader(bundles[s.Digest])), nil
-	}}
+	c := &client.Client{URL: hs.URL + "/invocations"}
 	stream, err := c.Start(ctx, api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs}, sources...)
 	if err != nil {
 		return agent.Result{}, nil, nil, err
@@ -650,7 +665,16 @@ func makeSkill(dir, name string, files map[string]string) (ref api.Skill, bundle
 	}
 	var buf bytes.Buffer
 	digest, err := skills.Bundle(dir, &buf)
-	return api.Skill{Name: name, Digest: digest}, buf.Bytes(), err
+	if err != nil {
+		return api.Skill{}, nil, err
+	}
+	sk, err := skills.Read(dir)
+	if err != nil {
+		return api.Skill{}, nil, err
+	}
+	ref = sk.Ref(digest)
+	ref.Name = name
+	return ref, buf.Bytes(), nil
 }
 
 // localStore keeps workspaces in a local directory.

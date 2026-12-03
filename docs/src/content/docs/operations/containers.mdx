@@ -150,10 +150,11 @@ Both caches are only caches:
 
 - `WORKSPACE_CACHE` holds the local copies of workspaces. An `emptyDir` is
   enough: a new pod downloads what it needs.
-- `SKILLS_CACHE` holds unpacked bundles. A new pod starts empty, and its
-  callers upload again on `missing_skills`, or den fetches from the skill's
-  URL. Its total is capped by `SKILLS_CACHE_MAX_BYTES`; give the volume room
-  beyond that for one bundle as sent and one as unpacked. With a read-only
+- `SKILLS_CACHE` holds unpacked bundles, and the skills each running turn
+  loaded. A new pod starts empty, and asks its callers for a URL as the
+  model loads each skill. Its total is capped by `SKILLS_CACHE_MAX_BYTES`;
+  give the volume room beyond that for one bundle as fetched and one as
+  unpacked. With a read-only
   root filesystem it needs a volume of its own, or the runtime does not
   start.
 

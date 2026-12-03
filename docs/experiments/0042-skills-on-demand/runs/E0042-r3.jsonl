@@ -1,0 +1,10 @@
+{"model":"claude-haiku-5-5","scenario":"dialect_file_tools","tier":"regression","trial":1,"pass":true,"calls":3,"failed_calls":0,"input_tokens":13180,"uncached_tokens":469,"output_tokens":503,"seconds":5.994670853}
+{"model":"claude-haiku-5-5","scenario":"dialect_file_tools","tier":"regression","trial":2,"pass":true,"calls":3,"failed_calls":0,"input_tokens":13115,"uncached_tokens":436,"output_tokens":486,"seconds":5.725759719}
+{"model":"claude-haiku-5-5","scenario":"dialect_file_tools","tier":"regression","trial":3,"pass":true,"calls":3,"failed_calls":0,"input_tokens":12963,"uncached_tokens":360,"output_tokens":490,"seconds":5.616456357}
+{"model":"claude-haiku-5-5","scenario":"dialect_file_tools","tier":"regression","trial":4,"pass":true,"calls":3,"failed_calls":0,"input_tokens":13324,"uncached_tokens":552,"output_tokens":578,"seconds":6.390881055}
+{"model":"claude-haiku-5-5","scenario":"dialect_file_tools","tier":"regression","trial":5,"pass":true,"calls":3,"failed_calls":0,"input_tokens":12870,"uncached_tokens":333,"output_tokens":544,"seconds":5.9470485570000005}
+{"model":"claude-haiku-5-5","scenario":"dialect_file_tools","tier":"regression","trial":6,"pass":true,"calls":3,"failed_calls":0,"input_tokens":12909,"uncached_tokens":352,"output_tokens":559,"seconds":5.709176505}
+{"model":"claude-haiku-5-5","scenario":"dialect_file_tools","tier":"regression","trial":7,"pass":true,"calls":3,"failed_calls":0,"input_tokens":13181,"uncached_tokens":478,"output_tokens":494,"seconds":5.84939044}
+{"model":"claude-haiku-5-5","scenario":"dialect_file_tools","tier":"regression","trial":8,"pass":true,"calls":4,"failed_calls":0,"input_tokens":17413,"uncached_tokens":868,"output_tokens":614,"seconds":6.467754927}
+{"model":"claude-haiku-5-5","scenario":"dialect_file_tools","tier":"regression","trial":9,"pass":true,"calls":3,"failed_calls":0,"input_tokens":13365,"uncached_tokens":686,"output_tokens":555,"seconds":5.777725772}
+{"model":"claude-haiku-5-5","scenario":"dialect_file_tools","tier":"regression","trial":10,"pass":true,"calls":3,"failed_calls":0,"input_tokens":12964,"uncached_tokens":385,"output_tokens":592,"seconds":5.974150535}

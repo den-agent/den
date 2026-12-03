@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/den-agent/harness/skills"
+	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/source"
 )
 
@@ -34,10 +34,10 @@ func TestSystemPromptGolden(t *testing.T) {
 		mk("listOrders", "List orders.", `{"type":"object","properties":{"status":{"type":"string","enum":["open","paid"]},"limit":{"type":"integer","minimum":1,"maximum":50}}}`),
 		mk("cancelOrder", "Cancel a pending order.", `{"type":"object","properties":{"id":{"type":"string"},"reason":{"type":"string"}},"required":["id"]}`),
 	)
-	skillList := []skills.Skill{
-		{Name: "refunds", Description: "How to refund an order:\n  check, then ask."},
-		{Name: "reports", Description: "Build the weekly sales report.", Metadata: map[string]string{"when": "Use when asked for the weekly sales report."}},
-		{Name: "returns", Description: "Handle a return."},
+	skillList := []api.Skill{
+		{Name: "refunds", When: "How to refund an order:\n  check, then ask."},
+		{Name: "reports", When: "Use when asked for the weekly sales report."},
+		{Name: "returns", When: "Handle a return."},
 	}
 	withMem, _ := withMemoryTool(nil, true)
 	mem, problem := openSources(withMem)
@@ -48,7 +48,7 @@ func TestSystemPromptGolden(t *testing.T) {
 		name    string
 		cfg     Config
 		sources []*opened
-		skills  []skills.Skill
+		skills  []api.Skill
 	}{
 		{"prompt-bare", Config{}, nil, nil},
 		{"prompt-bash-only", Config{Tools: []string{"bash"}}, []*opened{list}, nil},

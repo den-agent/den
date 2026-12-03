@@ -130,9 +130,9 @@ staff: Lan (support)
 </context>
 
 <chosen-skills>
-The user chose these skills for this message. Read each SKILL.md before you start, and follow it:
-- /skills/finance-report/SKILL.md
-- /skills/memo-format/SKILL.md
+The user chose these skills for this message. Load each with the skill tool before you start, and follow it:
+- finance-report
+- memo-format
 </chosen-skills>
 
 question 2

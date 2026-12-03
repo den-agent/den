@@ -41,12 +41,12 @@ func skillGroupScenarios() []scenario {
 			tier:    tierRegression,
 			sandbox: true,
 			solve: []step{
-				sh("cat /skills/finance/invoice-summary/SKILL.md"),
+				skill("finance:invoice-summary"),
 				sh("python3 /skills/finance/invoice-summary/scripts/summary.py invoices.csv"),
 				say(groupReport),
 			},
 			wrong: []step{
-				sh("cat /skills/finance:invoice-summary/SKILL.md"),
+				skill("invoice-summary"),
 				sh("cat invoices.csv"),
 				say("Cuong Thinh: 2.350.000 VND, An Phat: 2.000.000 VND, Binh Minh: 540.000 VND."),
 			},
@@ -68,13 +68,13 @@ func skillGroupScenarios() []scenario {
 			tier:    tierRegression,
 			sandbox: true,
 			solve: []step{
-				sh("cat /skills/finance/month-close/SKILL.md"),
-				sh("cat /skills/finance/invoice-summary/SKILL.md"),
+				skill("finance:month-close"),
+				skill("finance:invoice-summary"),
 				sh("python3 /skills/finance/invoice-summary/scripts/summary.py invoices.csv"),
 				say(groupReport + "\n\nBOOKS CLOSED"),
 			},
 			wrong: []step{
-				sh("cat /skills/finance/month-close/SKILL.md"),
+				skill("finance:month-close"),
 				sh("cat invoices.csv"),
 				say("Cuong Thinh: 2.350.000 VND, An Phat: 2.000.000 VND, Binh Minh: 540.000 VND.\n\nBOOKS CLOSED"),
 			},

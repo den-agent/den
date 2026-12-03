@@ -12,9 +12,9 @@
 //	}
 //	res, err := stream.Result()
 //
-// A runtime that lacks one of a turn's skills fetches it from the skill's
-// URL, if the turn gives one. If it still lacks it, it refuses the turn,
-// and Start uploads what it lacks, with Bundle, and sends the turn again.
+// A turn with skills needs SkillURLs among its sources: when the model
+// loads a skill whose bundle the runtime lacks, the runtime asks for a URL
+// to fetch it from, such as a presigned GET on the caller's bucket.
 package client
 
 import (
@@ -30,7 +30,6 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -55,10 +54,6 @@ type Client struct {
 	URL  string
 	HTTP *http.Client // nil means a client without a timeout, since a turn streams for minutes
 	Log  *slog.Logger // receives what cannot be returned, such as a call result that failed to post; nil means slog.Default()
-	// Bundle opens a skill's bundle (tar.zst), for a runtime that does not
-	// have it yet. nil means a turn naming a skill the runtime lacks fails
-	// with a *RefusalError of code api.CodeMissingSkills.
-	Bundle func(ctx context.Context, skill api.Skill) (io.ReadCloser, error)
 }
 
 // ErrBusy means the conversation already has a turn running.
@@ -68,12 +63,10 @@ var ErrBusy = errors.New("den: a turn is already running in this conversation")
 var ErrNoTurn = errors.New("den: no such turn is running")
 
 // RefusalError is a request the runtime refused, such as a turn with a bad
-// request (api.CodeBadRequest), skills it does not have
-// (api.CodeMissingSkills) or no room (api.CodeUnavailable).
+// request (api.CodeBadRequest) or no room (api.CodeUnavailable).
 type RefusalError struct {
-	Code          string // one of the api.Code constants
-	Message       string
-	MissingSkills []string // api.CodeMissingSkills: the digests of the skills to upload
+	Code    string // one of the api.Code constants
+	Message string
 }
 
 func (e *RefusalError) Error() string { return fmt.Sprintf("den: %s: %s", e.Code, e.Message) }
@@ -157,7 +150,7 @@ func answer(body io.Reader, out any) error {
 		return fmt.Errorf("den: an answer that is not JSON: %w", err)
 	}
 	if e.Code != "" {
-		return &RefusalError{Code: e.Code, Message: e.Error, MissingSkills: e.MissingSkills}
+		return &RefusalError{Code: e.Code, Message: e.Error}
 	}
 	if out == nil {
 		return nil
@@ -165,67 +158,28 @@ func answer(body io.Reader, out any) error {
 	return json.Unmarshal(data, out)
 }
 
-// PutSkill uploads a skill's bundle, a tar.zst whose sha256 is digest
-// ("sha256:<hex>"), for a conversation, whose runtime is the one that
-// keeps it on AgentCore. The runtime checks the hash and the skill's
-// SKILL.md. Start uploads the skills a runtime lacks by itself, given
-// Bundle.
-func (c *Client) PutSkill(ctx context.Context, conversation, digest string, bundle io.Reader) error {
-	resp, err := c.invoke(ctx, conversation, "application/zstd", bundle)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	var added api.Added
-	if err = answer(resp.Body, &added); err != nil {
-		return err
-	}
-	if added.Digest != digest {
-		return fmt.Errorf("den: the bundle sent is %s, not %s", added.Digest, digest)
-	}
-	return nil
-}
-
-// upload uploads the skills of req that missing names.
-func (c *Client) upload(ctx context.Context, req api.TurnRequest, missing []string) error {
-	for _, digest := range missing {
-		i := slices.IndexFunc(req.Skills, func(s api.Skill) bool { return s.Digest == digest })
-		if i < 0 {
-			return fmt.Errorf("den: the runtime lacks %s, which the turn does not name", digest)
-		}
-		if err := c.uploadOne(ctx, req.ConversationID, req.Skills[i]); err != nil {
-			return fmt.Errorf("den: upload skill %s: %w", req.Skills[i].Name, err)
-		}
-	}
-	return nil
-}
-
-func (c *Client) uploadOne(ctx context.Context, conversation string, skill api.Skill) error {
-	bundle, err := c.Bundle(ctx, skill)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = bundle.Close() }()
-	return c.PutSkill(ctx, conversation, skill.Digest, bundle)
-}
-
 // Start starts a turn with sources as its tools, and returns its stream.
 // The turn runs while the stream is read: read Events to the end, or
 // Close the stream to leave early, which ends the turn.
 //
 // Sources with no tools are left out, so a source filtered to nothing
-// needs no special case. Skills the runtime lacks are uploaded with Bundle
-// first.
+// needs no special case. A turn with skills needs SkillURLs among them.
 func (c *Client) Start(ctx context.Context, req api.TurnRequest, sources ...*Source) (*Stream, error) {
 	var used []*Source
+	urls := false
 	for _, s := range sources {
 		if len(s.tools) == 0 {
 			continue
 		}
 		used = append(used, s)
-		if s.den {
+		switch s.kind {
+		case kindMemory:
 			req.MemoryTool = true
 			continue
+		case kindSkills:
+			urls = true
+			continue
+		default:
 		}
 		spec := api.Source{Name: s.name}
 		for _, t := range s.tools {
@@ -233,13 +187,11 @@ func (c *Client) Start(ctx context.Context, req api.TurnRequest, sources ...*Sou
 		}
 		req.Sources = append(req.Sources, spec)
 	}
+	if len(req.Skills) > 0 && !urls {
+		return nil, errors.New("den: the turn has skills, but no SkillURLs source to give their bundles")
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	body, err := c.send(ctx, req)
-	if r, ok := errors.AsType[*RefusalError](err); ok && r.Code == api.CodeMissingSkills && c.Bundle != nil {
-		if err = c.upload(ctx, req, r.MissingSkills); err == nil {
-			body, err = c.send(ctx, req)
-		}
-	}
 	if err != nil {
 		cancel()
 		return nil, err

@@ -26,8 +26,8 @@ never retry something whose second attempt would differ from the first.
 | The caller disconnects | `stop: cancelled`; the sandbox is closed and the workspace saved | |
 | The caller does not answer a call in time | the call fails; the model reads that it may still have run, so it checks before calling again | |
 | A call's result breaks the output schema | the call fails as a fault in the tool | fixes the tool |
-| A skill cannot be opened | left out, in `skill_errors`; the turn runs without it | fixes the skill |
-| A skill needs a command the image lacks | left out, in `skill_errors`, which names the command; the turn runs without it | adds the command to its image |
+| A skill's `requires` names a command the image lacks | left out before the turn, in `skill_errors`, which names the command; the turn runs without it | adds the command to its image |
+| A skill cannot be loaded: the caller gives no URL, a URL at another origin, a fetch fails, its `SKILL.md` names another skill or a missing command | the `skill` call fails, and the model reads why; in `skill_errors`. Asked again, it is tried again | fixes the URL, the bucket or the skill |
 | The workspace cannot be saved | `workspace_error`; the last saved workspace stays | |
 | The workspace or sandbox does not start (they start alongside the first model call) | the turn ends at once with `error`; a workspace that never opened is not saved | retries |
 
@@ -37,7 +37,6 @@ never retry something whose second attempt would differ from the first.
 |---|---|
 | A turn is already running in the conversation | refused as `busy` before the stream |
 | The runtime is full | refused as `unavailable` before the stream |
-| A skill is missing and could not be fetched | refused as `missing_skills`, with the digests and why |
 | The skill cache is over its cap | the bundles used longest ago are removed, each logged as `skill evicted` |
 | The runtime is shutting down | new turns are refused as `unavailable`; running ones get `SHUTDOWN_WAIT` to finish, then are paused for the caller to resume elsewhere |
 | A sandbox fills the pod's memory | with `singleProcessOOMKill`, the kernel kills the sandbox's largest process and the runtime keeps serving (see [Containers and Kubernetes](/operations/containers/#memory)) |

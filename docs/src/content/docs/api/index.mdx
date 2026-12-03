@@ -18,7 +18,6 @@ AgentCore runtime, where every session is a microVM of its own.
 | `POST /invocations` | `{"call_result": {...}}` | `{}`, see [Calls](/api/calls/) |
 | `POST /invocations` | `{"call_file": {...}}` | a file a call's input gives, see [Calls](/api/calls/#the-call-event) |
 | `POST /invocations` | `{"control": {...}}` | `{}`, see [Controls](/api/controls/) |
-| `POST /invocations` | a skill's bundle, `Content-Type: application/zstd` | `{"digest": "sha256:…"}`, see [Skill bundles](/api/skills/) |
 | `GET /ping` | | `{"status": "Healthy"}`, or `"HealthyBusy"` while a turn runs |
 | `GET /healthz` | | `ok`, for a cluster's probes |
 
@@ -30,7 +29,7 @@ and `call_file`.
 | Header | Value |
 |---|---|
 | `traceparent`, `tracestate` | optional: the W3C trace context of the caller's span, which den's spans join (see [Traces](/operations/traces/)) |
-| `X-Amzn-Bedrock-AgentCore-Runtime-Session-Id` | the conversation's id, on every request. AgentCore sends all requests of a session to the same microVM, so a turn's controls, call results, call files and missing bundles reach the runtime that runs it. The body's conversation is the one that counts: a JSON invocation whose header names another conversation reached a microVM chosen for another one, and is refused as `bad_request`. In a cluster the header may be left out. |
+| `X-Amzn-Bedrock-AgentCore-Runtime-Session-Id` | the conversation's id, on every request. AgentCore sends all requests of a session to the same microVM, so a turn's controls, call results and call files reach the runtime that runs it. The body's conversation is the one that counts: a JSON invocation whose header names another conversation reached a microVM chosen for another one, and is refused as `bad_request`. In a cluster the header may be left out. |
 
 A conversation id is 1 to 128 letters, digits, `_` and `-`. On AgentCore a
 session id must be at least 33 characters, so there it is 33 to 128.
@@ -55,10 +54,8 @@ reach it; on AgentCore, AWS checks the caller's signature
 | `bad_request` | the request is wrong; `error` says how | fix it |
 | `busy` | the conversation already has a turn running | wait for it, or stop it |
 | `unavailable` | the runtime is full or shutting down | retry, elsewhere if you can |
-| `missing_skills` | the turn names bundles the runtime lacks; `missing_skills` lists them | upload them, send the turn again |
 | `no_turn` | the turn a control or call result names is not running, or is ending | |
 | `no_call` | the call is not waiting: it timed out, or already has a result | |
-| `too_large` | a bundle over the runtime's limit | |
 
 A turn's answer is either a refusal (`Content-Type: application/json`) or a
 stream (`text/event-stream`); the content type tells them apart.
@@ -106,4 +103,5 @@ sequenceDiagram
   so a control or a result can never reach the wrong turn.
 
 For Go there is a [client](/api/go-client/) that does all of this,
-including running the calls and uploading missing skills.
+including running the calls and giving skills' bundles (see
+[Skill bundles](/api/skills/)).

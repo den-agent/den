@@ -70,6 +70,13 @@ Call ids are unique within a turn, not across turns. Run calls as they
 come and in parallel: the model can start several at once, in a pipeline
 or in the background.
 
+Two calls come from den rather than from a source the turn sent:
+`memory update`, for a turn with the
+[memory tool](/design/context/#the-memory-tool), and `skills url`, when the
+model loads a skill whose bundle the runtime lacks. The latter's input is
+the skill as the turn gave it, and its output `{"url": "…"}`, where the
+runtime fetches the bundle (see [Skill bundles](/api/skills/)).
+
 ## The result
 
 `POST /invocations`:

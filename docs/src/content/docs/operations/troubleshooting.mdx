@@ -67,19 +67,30 @@ stop it with a `stop` control. The lock is per runtime: with several
 replicas, keep your own rule of one turn per conversation.
 
 </Accordion>
-<Accordion title="Every turn is refused as missing_skills">
+<Accordion title="Start fails: the turn has skills, but no SkillURLs source">
 
-The runtime starts empty and the caller never uploads. Set `Bundle` on the
-Go client, or upload each digest in `missing_skills` and send the turn
-again. On runtimes that start empty per conversation, send skill URLs
-instead.
+The Go client sends no turn with skills unless it can answer the
+runtime's calls for their bundles. Give `Start` a `client.SkillURLs`
+that signs a GET on each bundle.
 
 </Accordion>
-<Accordion title="bad_request: this runtime fetches skills from no origin">
+<Accordion title="A skill could not be loaded">
 
-The turn gives a skill a `url`, but `SKILLS_ORIGINS` is not set, or the
-URL's scheme and host are not in it. Add the bucket's origin, or leave the
-URL out and upload.
+The `skill` call failed, the model read why, and `skill_errors` says it
+too; the runtime logs `skill not loaded`. The usual causes:
+
+- *not an origin this runtime fetches skills from*: `SKILLS_ORIGINS` is
+  not set, or the URL's scheme and host are not in it. Add the bucket's
+  origin as the runtime reaches it.
+- *fetch …: 403 Forbidden*: the signature expired or does not match.
+  Sign the URL when asked, for a few minutes, with the host the runtime
+  uses.
+- *the caller could not give its bundle*: your `SkillURLs` function
+  returned an error, which follows.
+- *its SKILL.md names it …*: the turn gives the skill another name than
+  its `SKILL.md`, without a group.
+- *it needs …, which this image lacks*: add the command to the image, and
+  list it in the turn's `requires` so the skill is left out until then.
 
 </Accordion>
 <Accordion title="bad_request: the session header names another conversation">

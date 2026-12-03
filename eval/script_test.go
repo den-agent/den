@@ -27,6 +27,16 @@ func sh(cmd string) step {
 	return use("bash", string(input))
 }
 
+// skill is a step that loads skills with the skill tool, one call each.
+func skill(names ...string) step {
+	var st step
+	for _, n := range names {
+		input, _ := json.Marshal(map[string]string{"name": n})
+		st.calls = append(st.calls, agent.ToolCall{Name: agent.SkillTool, Input: string(input)})
+	}
+	return st
+}
+
 // edit is a step that calls the edit tool with one replacement.
 func edit(path, old, repl string) step {
 	input, _ := json.Marshal(map[string]string{"path": path, "old_text": old, "new_text": repl})
