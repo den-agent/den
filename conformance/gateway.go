@@ -48,6 +48,8 @@ type Control struct {
 	// Attachments, for a steer, are the files the user attached, served
 	// at the Gateway as a turn's are.
 	Attachments []File `json:"attachments,omitempty"`
+	// Meta, for a steer, is the caller's data on its message.
+	Meta json.RawMessage `json:"meta,omitempty"`
 	// OtherTurn names a turn that is not the one running.
 	OtherTurn bool `json:"other_turn,omitempty"`
 }

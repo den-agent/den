@@ -486,7 +486,7 @@ func (s *Server) control(ctx context.Context, w http.ResponseWriter, req api.Con
 		// A steer's skills are checked as the newest user message's are.
 		if problem = cmp.Or(chosenProblem(req.Skills, t.skills), chosenLeftOut(req.Skills, t.leftOut)); problem == "" {
 			t.steers = append(t.steers, steer{
-				msg:         agent.Message{Role: agent.RoleUser, Content: req.Content, Context: req.Context, Skills: req.Skills},
+				msg:         agent.Message{Role: agent.RoleUser, Content: req.Content, Context: req.Context, Skills: req.Skills, Meta: req.Meta},
 				attachments: req.Attachments,
 			})
 		}

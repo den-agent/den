@@ -69,10 +69,11 @@ curl -N http://localhost:8080/invocations \
 | `context` | user | facts about this message (time, user, record), rendered in a `<context>` block before it |
 | `skills` | user | names of the turn's skills the user chose for this message, such as a command typed in a chat, which the caller parses; rendered in a `<chosen-skills>` block after the context. The content may then be empty. Each of the newest user message's must be one of the turn's skills, not left out, and named once. See [Skills the user chooses](/design/skills/#skills-the-user-chooses) |
 | `memory` | user | notes kept from earlier conversations, `[{id, text}]`: an id of at most 16 letters, digits, `_` or `-`, and one line of at most 200 characters, rendered in a `<memory>` block before the context. The whole set as of this message: a later message's set replaces it. The newest user message's notes must fit `MEMORY_MAX_BYTES`. See [Memory](/design/context/#memory) |
-| `notice` | user | den wrote this message, not the user: the end of a [background job](/design/sandbox/#jobs) or the result of a [background call](/design/tool-calls/#background-tools). Show it apart from what the user typed, or not at all |
+| `notice` | user | den wrote this message, not the user: the end of a [background job](/design/sandbox/#jobs), the result of a [background call](/design/tool-calls/#background-tools), or where a message's [attachments](#request) are. Show it apart from what the user typed, or not at all |
 | `reasoning` | assistant | the model's thinking, as the turn returned it |
 | `tool_calls` | assistant | `[{id, name, input}]`, `input` a JSON object as a string |
 | `tool_call_id`, `is_error` | tool | the call this answers, and whether it failed |
+| `meta` | all | the caller's own data on the message, any JSON, such as the ids of the files a user attached, so it can show the message as it was sent. Stored and sent back as it is; the model never sees it. A steer's comes from the control's `meta` |
 | `images` | tool | what the model was shown after the content, such as by `view`: `[{path, media_type, width, height, data}]`, `data` base64, downscaled. A model that does not see images reads a line for each |
 
 Store the messages exactly as den returns them and send them back

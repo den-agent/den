@@ -241,6 +241,9 @@ type ControlRequest struct {
 	// a turn's (TurnRequest.Attachments): fetched before the steer is
 	// added, with a notice after it that says where they are.
 	Attachments []Attachment `json:"attachments,omitempty"`
+	// Meta, for a steer, is the caller's data on the user message, as a
+	// message's (agent.Message.Meta).
+	Meta json.RawMessage `json:"meta,omitempty"`
 }
 
 // The actions of a control. A pause takes effect once the running tool

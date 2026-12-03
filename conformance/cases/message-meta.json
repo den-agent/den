@@ -1,0 +1,32 @@
+{
+  "description": "The caller's meta on a message in the history and on a steer is never shown to the model, and the steer's is on its message in the step and the stored history.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "How much is the blue tee?",
+        "meta": {"files": ["f-1"]}
+      }
+    ]
+  },
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "bash",
+          "input": "{\"command\": \"ls /workspace\"}"
+        }
+      ],
+      "control": {
+        "action": "steer",
+        "content": "The one in size M.",
+        "meta": {"files": ["f-2"]}
+      }
+    },
+    {
+      "content": "The blue tee in size M is 189,000 VND."
+    }
+  ]
+}

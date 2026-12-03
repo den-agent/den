@@ -1,6 +1,9 @@
 package agent
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+)
 
 // Role is who wrote a message.
 type Role string
@@ -50,6 +53,11 @@ type Message struct {
 	// image file it was shown, or a user's. They stay in the history as
 	// they are, so the model sees them on every later call.
 	Images []Image `json:"images,omitempty"`
+	// Meta is the caller's own data on the message, such as the ids of
+	// the files a user attached, so it can show the message as the user
+	// sent it. It is stored and sent back as it is; the model never sees
+	// it.
+	Meta json.RawMessage `json:"meta,omitempty"`
 }
 
 // Image is an image the model sees. It is stored whole, downscaled to

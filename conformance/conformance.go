@@ -273,7 +273,7 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 			cerr = cl.Stop(ctx, turn.ConversationID, id)
 		case api.ActionSteer:
 			cerr = cl.Steer(ctx, turn.ConversationID, id, client.Message{
-				Content: ctl.Content, Context: ctl.Context, Skills: ctl.Skills, Attachments: g.attach(ctl.Attachments),
+				Content: ctl.Content, Context: ctl.Context, Skills: ctl.Skills, Attachments: g.attach(ctl.Attachments), Meta: ctl.Meta,
 			})
 		case "turn":
 			again := turn

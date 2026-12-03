@@ -368,18 +368,19 @@ func (c *Client) Stop(ctx context.Context, conversation, turn string) error {
 func (c *Client) Steer(ctx context.Context, conversation, turn string, m Message) error {
 	return c.control(ctx, api.ControlRequest{
 		ConversationID: conversation, TurnID: turn, Action: api.ActionSteer,
-		Content: m.Content, Context: m.Context, Skills: m.Skills, Attachments: m.Attachments,
+		Content: m.Content, Context: m.Context, Skills: m.Skills, Attachments: m.Attachments, Meta: m.Meta,
 	})
 }
 
 // Message is what a user sends in a steer, as in a turn's newest user
 // message: what they wrote, its Context, the skills they chose for it,
-// and the files they attached.
+// the files they attached, and the caller's Meta.
 type Message struct {
 	Content     string
 	Context     string
 	Skills      []string
 	Attachments []api.Attachment
+	Meta        json.RawMessage
 }
 
 func (c *Client) control(ctx context.Context, req api.ControlRequest) error {

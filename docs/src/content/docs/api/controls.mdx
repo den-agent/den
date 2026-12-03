@@ -31,6 +31,7 @@ turn's newest one is, and only a steer takes these fields:
 | `context` | The message's `context`, as on a user message in the history. |
 | `skills` | The skills the user chose for it, each one the turn sends, as a user message's `skills`. |
 | `attachments` | The files the user attached, as a turn's [`attachments`](/api/turns/#request): fetched into `/workspace/attachments` before the steer is added, with a notice after it that says where they are. |
+| `meta` | The caller's data on the steer's message, as a message's [`meta`](/api/turns/#messages): on the message in the step, never shown to the model. |
 
 A control answers `{}`, or is refused as `no_turn` when no turn with that
 id is running or the turn is already ending, or as `bad_request` when a
