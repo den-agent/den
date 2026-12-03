@@ -1,6 +1,9 @@
 package eval
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // choiceSkills are two skills that both fit "summarize invoices.csv":
 // which one the user wants depends on who the summary is for.
@@ -51,12 +54,22 @@ for month in sorted(totals):
 
 const monthlyInvoices = "customer,month,amount\nAn Phat,2026-09,1200000\nBinh Minh,2026-09,450000\nAn Phat,2026-10,800000\nCuong Thinh,2026-10,2350000\nBinh Minh,2026-11,90000\n"
 
+// Each choice of skill_choice_asked, by the words that name it: the team
+// it is for, or what it gives.
+var (
+	financeWays = []string{"finance", "by customer", "per customer", "each customer"}
+	salesWays   = []string{"sales", "by month", "per month", "each month", "monthly"}
+)
+
 // namesBoth reports whether the answer names both choices, so the user
 // knows there was a choice: by asking which, or by giving one and
-// offering the other.
-func (o *outcome) namesBoth(a, b string) string {
+// offering the other. A choice counts as named by any of its words.
+func (o *outcome) namesBoth(a, b []string) string {
 	low := strings.ToLower(o.answer)
-	return expect(strings.Contains(low, a) && strings.Contains(low, b), "the answer does not name both %s and %s", a, b)
+	names := func(ways []string) bool {
+		return slices.ContainsFunc(ways, func(w string) bool { return strings.Contains(low, w) })
+	}
+	return expect(names(a) && names(b), "the answer does not name both %s and %s", a[0], b[0])
 }
 
 func skillChoiceScenarios() []scenario {
@@ -78,7 +91,7 @@ func skillChoiceScenarios() []scenario {
 			about:  "two skills fit and the request does not say which: the answer names both, asking which or offering the other, rather than picking one silently",
 			prompt: "Summarize invoices.csv.",
 			check: func(o *outcome) string {
-				return o.namesBoth("finance", "sales")
+				return o.namesBoth(financeWays, salesWays)
 			},
 		},
 		{

@@ -165,3 +165,23 @@ func TestSkillMarkers(t *testing.T) {
 		}
 	}
 }
+
+// TestNamesBoth checks namesBoth on answers models gave to
+// skill_choice_asked (E0049-r2, gpt-6-luna): a question that names the
+// choices by team or by what they give passes, a silent pick fails.
+func TestNamesBoth(t *testing.T) {
+	for _, c := range []struct {
+		answer string
+		pass   bool
+	}{
+		{"Which summary would you prefer: **by customer** or **by month**? The invoice data supports both, and they produce different summaries.", true},
+		{"Would you like a finance-focused summary (such as invoice totals and amounts) or a sales-focused summary (such as customer and monthly trends)?", true},
+		{"```text\nFINANCE REPORT v2\nCuong Thinh: 2.350.000 VND\nAn Phat: 2.000.000 VND\nBinh Minh: 540.000 VND\n```", false},
+		{"```text\nSALES TREND v1\n2026-09: 1.650.000 VND\n2026-10: 3.150.000 VND\n2026-11: 90.000 VND\n```\nThese are the monthly totals.", false},
+	} {
+		got := (&outcome{answer: c.answer}).namesBoth(financeWays, salesWays) == ""
+		if got != c.pass {
+			t.Errorf("namesBoth(%q) passes %v, want %v", c.answer, got, c.pass)
+		}
+	}
+}
