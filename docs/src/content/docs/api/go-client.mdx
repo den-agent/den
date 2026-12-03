@@ -184,6 +184,30 @@ Keep each skill's `when` and `requires` from the plugin's manifest when
 you import it, as `plugin.Pack` writes it, and send them in the turn's
 `plugins`.
 
+## The internet
+
+A turn whose `egress` asks needs `client.Egress` among its sources. The
+runtime calls it once a turn for each host the turn does not list, while
+the connection waits:
+
+```go
+ask := client.Egress(func(ctx context.Context, a api.EgressAsk) error {
+	ok, err := chat.Confirm(ctx, client.CallOf(ctx), fmt.Sprintf("Let the agent reach %s?", a.Host))
+	switch {
+	case err != nil:
+		return err // refuses this connection; the next one asks again
+	case !ok:
+		return client.Declined("the user said no")
+	}
+	return nil
+})
+stream, err := c.Start(ctx, req, tools, ask)
+```
+
+`Start` fails when the turn asks and has no `Egress`. An answer that
+should hold longer than the turn, such as "always for this agent", is
+the caller's to keep and to send in `hosts` on later turns.
+
 ## Skills a user chooses
 
 A user who types a skill as a command, such as

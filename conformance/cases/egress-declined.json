@@ -1,0 +1,16 @@
+{
+  "description": "The caller declines a host it is asked about, with a reason. The command fails, and its bash result ends with a line that names the host and the reason. A later connection to the host in the same turn is declined without asking again.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [{"role": "user", "content": "Get today's rates."}],
+    "egress": {"ask": true}
+  },
+  "replies": [
+    {"tool_calls": [{"id": "call_1", "name": "bash", "input": "{\"command\": \"curl -sSp http://rates.example.net/egress/today\"}"}]},
+    {"tool_calls": [{"id": "call_2", "name": "bash", "input": "{\"command\": \"curl -sSp http://rates.example.net/egress/yesterday\"}"}]},
+    {"content": "I could not get the rates: the host was declined."}
+  ],
+  "results": [
+    {"declined": {"reason": "use the rates on file"}}
+  ]
+}

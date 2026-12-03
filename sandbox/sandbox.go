@@ -314,8 +314,13 @@ func (s *Sandbox) do(ctx context.Context, req request) (reply, error) {
 		return reply{}, err // the turn is over: do not start anything more
 	}
 	s.jmu.Lock()
-	s.serving = served{ctx: ctx, req: req}
+	s.serving = served{ctx: ctx, req: req, busy: true}
 	s.jmu.Unlock()
+	defer func() {
+		s.jmu.Lock()
+		s.serving.busy = false
+		s.jmu.Unlock()
+	}()
 	data, _ := json.Marshal(req)
 	if _, err := s.stdin.Write(append(data, '\n')); err != nil {
 		return reply{}, errClosed
@@ -377,8 +382,9 @@ func (s *Sandbox) Close() error {
 
 // served is a request and the context of the tool call that made it.
 type served struct {
-	ctx context.Context //nolint:containedctx // held only while its request is served, for the span of the job it starts
-	req request
+	ctx  context.Context //nolint:containedctx // held only while its request is served, for the span of the job it starts
+	req  request
+	busy bool // the request has no reply yet
 }
 
 // job is a command that went on in the background.
@@ -466,6 +472,21 @@ func (s *Sandbox) Running(ctx context.Context) []string {
 		if j := s.jobs[p.Job]; j != nil { // nil: it ended meanwhile, and its notice says so
 			out = append(out, msgJobRunning(p.Job, j.command, p.Tail, p.Cut))
 		}
+	}
+	return out
+}
+
+// Commands returns what the model sees of each command running now: the
+// one a bash call waits for, then the jobs.
+func (s *Sandbox) Commands() []string {
+	s.jmu.Lock()
+	defer s.jmu.Unlock()
+	var out []string
+	if s.serving.busy && s.serving.req.Op == opRun {
+		out = append(out, summary(s.serving.req.Command))
+	}
+	for _, n := range slices.Sorted(maps.Keys(s.jobs)) {
+		out = append(out, s.jobs[n].command)
 	}
 	return out
 }

@@ -1,0 +1,16 @@
+{
+  "description": "The turn asks for hosts it does not list. A command connects to one: the runtime asks the caller with a call of egress ask, naming the host, the port and the commands running, and the connection waits for the answer. The caller allows it; a second connection to the same host is not asked about again.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [{"role": "user", "content": "Get today's rates."}],
+    "egress": {"ask": true}
+  },
+  "replies": [
+    {"tool_calls": [{"id": "call_1", "name": "bash", "input": "{\"command\": \"curl -sS http://api.example.org/egress/rates\"}"}]},
+    {"tool_calls": [{"id": "call_2", "name": "bash", "input": "{\"command\": \"curl -sSp http://api.example.org/egress/more\"}"}]},
+    {"content": "Today's rates are in."}
+  ],
+  "results": [
+    {"output": {}}
+  ]
+}

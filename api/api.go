@@ -111,7 +111,54 @@ type TurnRequest struct {
 	// of History. Before the first model call, the runtime fetches them
 	// into the workspace and adds a notice that says where they are.
 	Attachments []Attachment `json:"attachments,omitempty"`
-	Deadline    time.Time    `json:"deadline,omitzero"` // capped at the runtime's longest
+	// Egress lets the turn's commands reach hosts on the internet, through
+	// a proxy in the runtime. nil means no internet. A runtime without
+	// egress (EGRESS) refuses a turn that sets it.
+	Egress   *Egress   `json:"egress,omitempty"`
+	Deadline time.Time `json:"deadline,omitzero"` // capped at the runtime's longest
+}
+
+// Egress is which hosts a turn's commands may reach. A connection goes
+// through the runtime's proxy, which resolves the host itself and refuses
+// a private address (the runtime's network, its cluster's, the cloud's
+// metadata service) whatever the turn allows.
+type Egress struct {
+	// Hosts are reached without asking: a name such as api.example.com,
+	// "*." and a name for any of its subdomains, or an IP address, with
+	// ":port" for a port other than 443 and 80.
+	Hosts []string `json:"hosts,omitempty"`
+	// Ask says a host not in Hosts is asked of the caller, with a Call of
+	// EgressSource and EgressAskTool, rather than refused at once. The
+	// caller's answer holds for the rest of the turn.
+	Ask bool `json:"ask,omitempty"`
+}
+
+// The source and tool of the Call that asks the caller whether a turn's
+// commands may reach a host (Egress.Ask). Its input is an EgressAsk; the
+// caller answers with any output to allow it, or declines it. The
+// connection waits for the answer, and so does the command that made it.
+const (
+	EgressSource  = "egress"
+	EgressAskTool = "ask"
+)
+
+// EgressAsk is the input of a call to EgressAskTool: the host and port a
+// command connects to, and the bash commands running when it did, as the
+// model sees them, since any of them may be the one.
+type EgressAsk struct {
+	Host     string   `json:"host"`
+	Port     int      `json:"port"`
+	Commands []string `json:"commands,omitempty"`
+}
+
+// EgressUse is a host a turn's commands connected to, or tried to.
+type EgressUse struct {
+	Host        string `json:"host"`
+	Port        int    `json:"port"`
+	Verdict     string `json:"verdict"`     // the last: listed, asked, declined or refused
+	Connections int    `json:"connections"` // let through or not
+	Sent        int64  `json:"sent"`        // bytes to the host
+	Received    int64  `json:"received"`    // bytes from it
 }
 
 // Attachment is a file the caller gives the model: a user's attachment,
@@ -281,6 +328,9 @@ type TurnResult struct {
 	// loaded when the model asked for it, such as a URL the runtime could
 	// not fetch or a SKILL.md that names another skill.
 	SkillErrors map[string]string `json:"skill_errors,omitempty"`
+	// Egress lists the hosts the turn's commands connected to, or tried
+	// to, by host and port.
+	Egress []EgressUse `json:"egress,omitempty"`
 }
 
 // ControlRequest pauses, stops or steers a running turn:

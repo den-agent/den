@@ -1,0 +1,21 @@
+== msgPrivate
+a private address, which the sandbox may not reach
+
+== msgResolvesTo
+it resolves to 10.0.0.7, a private address, which the sandbox may not reach
+
+== msgRefusal(declined)
+rates.example.net was declined: use the rates on file
+
+== msgRefusal(refused)
+169.254.169.254 was refused: a private address, which the sandbox may not reach
+
+== msgConnectTarget(target)
+want host:port with a port of 1 to 65535, not "example.com"
+
+== msgNotProxyRequest
+this is a proxy: send CONNECT, or a request with an http:// URL
+
+== msgUnreachable(host, err)
+could not reach api.example.com: dial tcp 93.184.216.34:443: i/o timeout
+

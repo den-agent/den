@@ -1,0 +1,12 @@
+{
+  "description": "A command connects to a private address, the cloud's metadata service. It is refused before the caller is asked, though the turn asks for hosts, and the bash result ends with a line that says so.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [{"role": "user", "content": "Which machine is this?"}],
+    "egress": {"ask": true}
+  },
+  "replies": [
+    {"tool_calls": [{"id": "call_1", "name": "bash", "input": "{\"command\": \"curl -sSp http://169.254.169.254/latest/meta-data/\"}"}]},
+    {"content": "I cannot reach the machine's metadata."}
+  ]
+}

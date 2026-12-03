@@ -124,6 +124,7 @@ func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/chat/completions", g.complete)
 	mux.HandleFunc("GET /bundles/{sum}", g.bundle)
+	mux.HandleFunc("GET /egress/{path...}", egressHost)
 	return telemetry.Handler("gateway", mux)
 }
 
@@ -152,6 +153,14 @@ func (g *Gateway) attach(files []File) []api.Attachment {
 		return nil
 	}
 	return out
+}
+
+// egressHost answers as every host a turn reaches through the harness's
+// egress proxy, which dials the Gateway for each: it names the host and
+// the path it was asked for.
+func egressHost(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(w, "hello from "+r.Host+"/"+r.PathValue("path")+"\n") //nolint:gosec // plain text, to a test's curl
 }
 
 func (g *Gateway) bundle(w http.ResponseWriter, r *http.Request) {

@@ -4,10 +4,12 @@ import (
 	"context"
 	"flag"
 	"log/slog"
+	"net"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,8 +87,8 @@ func TestDen(t *testing.T) {
 }
 
 // den serves a den runtime whose model gateway is at gateway, built as
-// cmd/agent builds it from an environment with only MODEL_BASE_URL and
-// SKILLS_ORIGINS set, and returns its invocation URL. Workspaces stay in a local directory
+// cmd/agent builds it from an environment with only MODEL_BASE_URL,
+// SKILLS_ORIGINS, ATTACHMENT_ORIGINS, EGRESS and EGRESS_UPSTREAM set, and returns its invocation URL. Workspaces stay in a local directory
 // instead of the object store, and agent-tool is the one built for the
 // test, mounted read-only as the image has it.
 func den(t *testing.T, gateway string) string {
@@ -102,10 +104,14 @@ func den(t *testing.T, gateway string) string {
 		WorkspaceLimit:    1 << 30,
 		Skills:            &skills.Store{Cache: filepath.Join(root, "skills"), Origins: []string{gateway}},
 		AttachmentOrigins: []string{gateway},
-		MaxTurns:          16,
-		MaxDeadline:       30 * time.Minute,
-		ExpireDays:        7,
-		Log:               slog.New(slog.DiscardHandler),
+		Egress:            true,
+		EgressDial: func(ctx context.Context, _ string, _ int) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", strings.TrimPrefix(gateway, "http://"))
+		},
+		MaxTurns:    16,
+		MaxDeadline: 30 * time.Minute,
+		ExpireDays:  7,
+		Log:         slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatal(err)

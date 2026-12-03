@@ -90,7 +90,7 @@ func ToolsOf(get func(ctx context.Context) (*Sandbox, error)) []agent.Tool {
 			if in.Timeout > 0 {
 				timeout = min(time.Duration(in.Timeout)*time.Second, MaxTimeout)
 			}
-			r, err := do(ctx, request{Op: "run", Name: agent.CallID(ctx), Command: in.Command, Timeout: timeout.Milliseconds(), Background: in.RunInBackground})
+			r, err := do(ctx, request{Op: opRun, Name: agent.CallID(ctx), Command: in.Command, Timeout: timeout.Milliseconds(), Background: in.RunInBackground})
 			if ctx.Err() != nil {
 				if errors.Is(context.Cause(ctx), agent.ErrStopped) {
 					return msgStopped, nil

@@ -51,6 +51,13 @@ const (
 	PluginDigest = attribute.Key("den.plugin.digest")
 	PluginCached = attribute.Key("den.plugin.cached") // the runtime had the bundle, so the caller was not asked for it
 
+	EgressHost     = attribute.Key("den.egress.host")
+	EgressPort     = attribute.Key("den.egress.port")
+	EgressVerdict  = attribute.Key("den.egress.verdict") // listed, asked, declined or refused
+	EgressSent     = attribute.Key("den.egress.bytes_sent")
+	EgressReceived = attribute.Key("den.egress.bytes_received")
+	EgressHosts    = attribute.Key("den.turn.egress_hosts") // how many hosts the turn allows
+
 	Restore        = attribute.Key("den.workspace.restore") // local, download or new
 	WorkspaceBytes = attribute.Key("den.workspace.bytes")   // as stored, compressed
 )

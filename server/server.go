@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/codes"
@@ -80,6 +81,13 @@ type Config struct {
 	// must be its base_url, since the proxy writes that address into the
 	// download URLs it returns. "" means no package installs.
 	PackageProxy string
+	// Egress lets a turn reach hosts on the internet, those it allows
+	// (api.TurnRequest.Egress), through a proxy in the runtime. Without it,
+	// a turn that asks for egress is refused. EgressDial, if set, dials
+	// every host the proxy lets through, for tests; nil means the
+	// internet's public addresses.
+	Egress     bool
+	EgressDial func(ctx context.Context, host string, port int) (net.Conn, error)
 	// Skills keeps the bundles of the skills the model loads, fetched from
 	// URLs the caller gives. If it is nil, turns cannot use skills. MaxCatalogBytes
 	// is how many bytes the skills' catalog may take in the system prompt,
@@ -371,7 +379,7 @@ func New(cfg Config) (*Server, error) {
 		cfg.Log = slog.Default()
 	}
 	if cfg.Tools == nil {
-		cfg.Tools = []string{"bash", "write", "edit", toolView}
+		cfg.Tools = []string{toolBash, "write", "edit", toolView}
 	}
 	if !slices.Contains(cfg.Tools, "bash") || slices.ContainsFunc(cfg.Tools, func(n string) bool { return n != "bash" && n != "write" && n != "edit" && n != toolView }) {
 		return nil, fmt.Errorf("server: tools %v: want bash, and optionally write, edit and view", cfg.Tools)
@@ -399,7 +407,7 @@ func New(cfg Config) (*Server, error) {
 	env[toolSocketEnv] = sandbox.SocketDir + "/" + toolSocket
 	s.cfg.Sandbox.Env, s.cfg.Sandbox.Forwards = env, forwards
 	s.mux = s.routes()
-	s.system, s.systemVision = harnessSection(&s.cfg, false), harnessSection(&s.cfg, true)
+	s.system, s.systemVision = harnessSection(&s.cfg, false, nil), harnessSection(&s.cfg, true, nil)
 	return s, nil
 }
 
@@ -575,6 +583,10 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	}
 	skillProblem := cmp.Or(s.checkPlugins(req.Plugins, req.Skills, req.Sources), s.checkSkills(refs, req.Sources), chosenProblem(chosen, refs))
 	withMemory, sourceProblem := withMemoryTool(req.Sources, req.MemoryTool)
+	egressProblem := s.checkEgress(req.Egress, req.Sources)
+	if req.Egress != nil {
+		span.SetAttributes(telemetry.EgressHosts.Int(len(req.Egress.Hosts)))
+	}
 	var sources []*opened
 	if sourceProblem == "" {
 		sources, sourceProblem = openSources(withMemory)
@@ -606,6 +618,9 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 		return
 	case attachProblem != "":
 		refuse(ctx, w, api.CodeBadRequest, attachProblem)
+		return
+	case egressProblem != "":
+		refuse(ctx, w, api.CodeBadRequest, egressProblem)
 		return
 	case s.cfg.Model == nil && req.Model == "":
 		refuse(ctx, w, api.CodeBadRequest, "model is empty, and the runtime has no default")
@@ -798,7 +813,8 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	}()
 	cfg := s.cfg.Sandbox
 	var b *broker
-	if t != nil && (len(sources) > 0 || len(skillList) > 0) {
+	asks := req.Egress != nil && req.Egress.Ask
+	if t != nil && (len(sources) > 0 || len(skillList) > 0 || asks) {
 		b = &broker{sources: sources, turn: t, ctx: ctx, span: trace.SpanFromContext(ctx), emit: send, log: log, maxFileBytes: s.cfg.MaxCallFileBytes, origins: s.cfg.AttachmentOrigins}
 	}
 	if len(sources) > 0 {
@@ -827,7 +843,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		}
 	}
 	if s.cfg.PackageProxy != "" {
-		c, eerr := egress(filepath.Join(sockets, packageSocket), s.cfg.PackageProxy, log.With("egress", "packages"))
+		c, eerr := tunnel(filepath.Join(sockets, packageSocket), s.cfg.PackageProxy, log.With("egress", "packages"))
 		if eerr != nil {
 			return api.TurnResult{Error: "package proxy: " + eerr.Error()}
 		}
@@ -835,6 +851,25 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	}
 
 	cfg.Sockets = sockets
+	var started atomic.Pointer[turnSandbox] // the proxy asks it what runs
+	var eg *egressTurn
+	if req.Egress != nil {
+		eg = newEgressTurn(req.Egress, b, func() []string {
+			if env := started.Load(); env != nil {
+				if sb := env.started(); sb != nil {
+					return sb.Commands()
+				}
+			}
+			return nil
+		}, log)
+		c, eerr := eg.serve(ctx, sockets, s.cfg.EgressDial)
+		if eerr != nil {
+			return api.TurnResult{Error: "egress proxy: " + eerr.Error()}
+		}
+		closers = append(closers, c)
+		defer func() { res.Egress = eg.used() }()
+		cfg = sandboxConfig(cfg)
+	}
 	var loader *skillLoader
 	if len(skillList) > 0 {
 		// The skills the model loads are placed in a directory of the
@@ -865,6 +900,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	ctx, fail := context.WithCancelCause(ctx)
 	defer fail(nil)
 	env := s.startSandbox(ctx, log, req.ConversationID, cfg, fail)
+	started.Store(env)
 	get := env.get
 	if loader != nil {
 		// The skills earlier turns loaded are loaded again while the
@@ -915,8 +951,8 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	tools := slices.DeleteFunc(sandbox.ToolsOf(get), func(t agent.Tool) bool { return !s.offers(t.Name, vision) })
 	a, err := agent.New(agent.Config{
 		Model:        model,
-		Instructions: s.systemPrompt(req.Instructions, sources, skillList, req.Plugins, vision),
-		Tools:        turnTools(tools, loader),
+		Instructions: s.systemPrompt(req.Instructions, sources, skillList, req.Plugins, vision, req.Egress),
+		Tools:        turnTools(withEgressLines(tools, eg), loader),
 		Vision:       vision,
 		CompactAt:    s.cfg.CompactAt,
 		Window:       window,
@@ -928,7 +964,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	attachments := attacher(env, s.cfg.AttachmentOrigins, s.cfg.MaxCallFileBytes)
 	turn := agent.Turn{
 		History:    req.History,
-		Between:    withAttachments(between(t, env, attachments), attachments, req.Attachments),
+		Between:    withEgressNotices(withAttachments(between(t, env, attachments), attachments, req.Attachments), eg),
 		Transcript: transcript(env),
 		Running:    stillRunning(t, env),
 	}
@@ -1029,10 +1065,14 @@ func (e *turnSandbox) get(ctx context.Context) (*sandbox.Sandbox, error) {
 
 // systemPrompt is a turn's whole system prompt: the caller's instructions,
 // then the harness, tools, skills and memory sections.
-func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []api.Skill, plugins []api.Plugin, vision bool) string {
+func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []api.Skill, plugins []api.Plugin, vision bool, eg *api.Egress) string {
 	system := s.system
-	if vision {
+	switch {
+	case eg != nil:
+		system = harnessSection(&s.cfg, vision, eg)
+	case vision:
 		system = s.systemVision
+	default:
 	}
 	return strings.TrimSpace(instructions) + "\n\n" + system + section(toolsSection(sources)) + section(skillsSection(skillList, hasPluginSkill(skillList, plugins))) +
 		section(contextSection(plugins)) + section(memorySection(sources))
@@ -1053,9 +1093,9 @@ func section(text string) string {
 	return "\n\n" + text
 }
 
-// egress passes each connection on a unix socket on to upstream. This is
+// tunnel passes each connection on a unix socket on to upstream. This is
 // how the sandbox reaches one registry mirror.
-func egress(path, upstream string, log *slog.Logger) (func(), error) {
+func tunnel(path, upstream string, log *slog.Logger) (func(), error) {
 	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", path)
 	if err != nil {
 		return nil, err

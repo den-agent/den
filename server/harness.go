@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/sandbox"
 )
 
@@ -15,7 +16,12 @@ import (
 // toolView is the sandbox's tool that shows the model an image.
 const toolView = "view"
 
-func harnessSection(c *Config, vision bool) string {
+// toolBash is the sandbox's tool that runs a command.
+const toolBash = "bash"
+
+// With egress, which depends on the turn, it is the same on every turn
+// with the same Ask.
+func harnessSection(c *Config, vision bool, eg *api.Egress) string {
 	tools := slices.DeleteFunc(slices.Clone(c.Tools), func(n string) bool { return n == toolView && !vision })
 	return render("harness.tmpl", map[string]any{
 		"Tools":          tools,
@@ -25,6 +31,8 @@ func harnessSection(c *Config, vision bool) string {
 		"OutDir":         "/workspace/.agent/out",
 		"DefaultTimeout": int(sandbox.DefaultTimeout.Seconds()),
 		"PackageProxy":   c.PackageProxy != "",
+		"Egress":         eg != nil,
+		"Ask":            eg != nil && eg.Ask,
 	})
 }
 

@@ -52,24 +52,27 @@ func TestSystemPromptGolden(t *testing.T) {
 		skills  []api.Skill
 		plugins []api.Plugin
 		vision  bool
+		egress  *api.Egress
 	}{
-		{"prompt-bare", Config{}, nil, nil, nil, false},
-		{"prompt-bash-only", Config{Tools: []string{"bash"}}, []*opened{list}, nil, nil, false},
-		{"prompt-full", Config{PackageProxy: "http://proxy:4873"}, []*opened{full}, skillList, nil, false},
-		{"prompt-memory", Config{}, append([]*opened{list}, mem...), nil, nil, false},
-		{"prompt-vision", Config{}, nil, nil, nil, true},
-		{"prompt-plugin", Config{}, nil, append(slices.Clip(skillList), api.Skill{Name: "shop:pricing", When: "Use when asked what an item costs."}), []api.Plugin{{Name: "shop"}}, false},
+		{"prompt-bare", Config{}, nil, nil, nil, false, nil},
+		{"prompt-bash-only", Config{Tools: []string{"bash"}}, []*opened{list}, nil, nil, false, nil},
+		{"prompt-full", Config{PackageProxy: "http://proxy:4873"}, []*opened{full}, skillList, nil, false, nil},
+		{"prompt-memory", Config{}, append([]*opened{list}, mem...), nil, nil, false, nil},
+		{"prompt-vision", Config{}, nil, nil, nil, true, nil},
+		{"prompt-plugin", Config{}, nil, append(slices.Clip(skillList), api.Skill{Name: "shop:pricing", When: "Use when asked what an item costs."}), []api.Plugin{{Name: "shop"}}, false, nil},
 		{"prompt-plugin-context", Config{}, []*opened{list, mem[0]}, skillList, []api.Plugin{
 			{Name: "explain", Context: []api.PluginContext{{Name: "Explanatory", Text: "Explain your choices.\n\nKeep it short.\n"}}},
 			{Name: "tone", Context: []api.PluginContext{{Name: "formal", Text: "Write formally."}}},
-		}, false},
+		}, false, nil},
+		{"prompt-egress", Config{Egress: true}, nil, nil, nil, false, &api.Egress{Hosts: []string{"api.example.com"}}},
+		{"prompt-egress-ask", Config{Egress: true, PackageProxy: "http://proxy:4873"}, nil, nil, nil, false, &api.Egress{Ask: true}},
 	} {
 		c.cfg.Model, c.cfg.Store = &script{}, &dirs{}
 		s, err := New(c.cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
-		golden(t, c.name, s.systemPrompt("You are the shop's assistant.", c.sources, c.skills, c.plugins, c.vision))
+		golden(t, c.name, s.systemPrompt("You are the shop's assistant.", c.sources, c.skills, c.plugins, c.vision, c.egress))
 	}
 }
 

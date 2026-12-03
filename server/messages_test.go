@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/den-agent/harness/egress"
 	"github.com/den-agent/harness/harnesstest"
 )
 
@@ -42,5 +43,9 @@ func TestMessagesGolden(t *testing.T) {
 		{name: "b.pdf", err: errors.New("404 Not Found")},
 	}))
 	s.Add("msgBackgroundRunning(id, call)", msgBackgroundRunning("call 1", "shop exportOrders"))
+	s.Add("msgEgress(declined)", msgEgress(egress.Conn{Host: "rates.example.net", Port: 443, Verdict: egress.Declined, Reason: "use the rates on file"}))
+	s.Add("msgEgress(refused, port)", msgEgress(egress.Conn{Host: "db.example.com", Port: 5432, Verdict: egress.Refused, Reason: msgEgressNotListed}))
+	s.Add("msgEgressTurnEnded", msgEgressTurnEnded)
+	s.Add("msgEgressNotAsked(err)", msgEgressNotAsked("the console is offline"))
 	s.Check(t, "testdata/messages.golden", *update)
 }

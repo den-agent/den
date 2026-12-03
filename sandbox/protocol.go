@@ -6,6 +6,9 @@ package sandbox
 // job that ends, with ended set; the runtime tells the two apart by it.
 
 // Paths inside the sandbox.
+// opRun is the request that runs a command.
+const opRun = "run"
+
 const (
 	Workspace      = "/workspace"
 	OutDir         = "/workspace/.agent/out" // saved long outputs; kept with the workspace

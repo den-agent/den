@@ -83,3 +83,15 @@ b.pdf, which could not be fetched: 404 Not Found]
 == msgBackgroundRunning(id, call)
 [background call 1 has not ended: shop exportOrders]
 
+== msgEgress(declined)
+[egress: rates.example.net was declined: use the rates on file]
+
+== msgEgress(refused, port)
+[egress: db.example.com:5432 was refused: not one of the hosts this conversation may reach]
+
+== msgEgressTurnEnded
+the turn ended
+
+== msgEgressNotAsked(err)
+the user could not be asked: the console is offline
+

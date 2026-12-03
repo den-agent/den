@@ -13,8 +13,15 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /agent ./cmd/agent \
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
       bubblewrap bash coreutils findutils procps ripgrep jq fzf git curl ca-certificates \
-      python3 python3-pip python3-venv nodejs npm \
+      python3 python3-pip python3-venv \
     && rm -rf /var/lib/apt/lists/*
+# Node 24, not Debian's 20: from 24, fetch and http use HTTPS_PROXY when
+# NODE_USE_ENV_PROXY is set, which is how a turn with egress reaches the
+# internet.
+COPY --from=node:24.21.0-trixie-slim /usr/local/bin/node /usr/local/bin/node
+COPY --from=node:24.21.0-trixie-slim /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 COPY --from=build /usr/local/go /usr/local/go
 COPY --from=build /agent /usr/local/bin/agent
 # agent-tool, the command of every tool source in the sandbox (linked under

@@ -26,7 +26,14 @@ Keeping the context small
 - When you run a command again and already know its output, filter it to what you need, and keep errors and warnings in: `... | rg -i 'error|warn|fail|<what you need>'`.
 
 Tools in the sandbox: bash, coreutils, rg, jq, fzf, git, curl, python3, node, npm, go.
+{{if .Egress -}}
+Commands reach the internet through a proxy that is already set up (HTTPS_PROXY and HTTP_PROXY), which lets through only the hosts this conversation may reach.{{if .Ask}} A host not allowed yet is asked of the user, and the command waits for the answer.{{end}} There is no other way out: DNS lookups and `ping` fail even for an allowed host. When the proxy does not let a connection through, the command fails, and a line {{if .Ask}}`[egress: <host> was declined: <reason>]` (the user said no) or {{end}}`[egress: <host> was refused: <reason>]` says why.
 {{if .PackageProxy -}}
+pip, npm and go install packages from a package proxy that is already set up. It carries no version published in the last 7 days, so a recent version failing to install is not a problem in your code: use an older one.
+{{- else -}}
+There is no package registry.
+{{- end}}
+{{- else if .PackageProxy -}}
 There is no internet. pip, npm and go install packages from a package proxy that is already set up. It carries no version published in the last 7 days, so a recent version failing to install is not a problem in your code: use an older one.
 {{- else -}}
 There is no internet, and no package registry.

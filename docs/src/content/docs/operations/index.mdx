@@ -63,6 +63,8 @@ lift it.
 | `ATTACHMENT_ORIGINS` | where the URL of a file a caller attaches, to a turn or a call result, may point: as `SKILLS_ORIGINS`; unset means a turn that attaches a file is refused, and a result's files do not come | |
 | `MEMORY_MAX_BYTES` | the newest user message's memory notes, each counted as the line the model reads; more is refused as `bad_request` | 4KB |
 | `PACKAGE_PROXY` | `host:port` of package-proxy; unset means no package installs | |
+| `EGRESS` | `on` lets a turn's commands reach the hosts it allows, through a proxy in the runtime; the runtime's pod then needs outbound internet. Otherwise a turn with `egress` is refused | off |
+| `EGRESS_UPSTREAM` | for tests only: `host:port` the proxy dials for every host it lets through, such as a conformance runner's | |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER` | traces over OTLP/HTTP, and the standard OpenTelemetry settings (see [Traces](/operations/traces/)) | no export; service `den` |
 | `SANDBOX_CGROUP` | a writable cgroup v2 directory for per-sandbox limits | |
 | `SANDBOX_MEMORY_BYTES`, `SANDBOX_PIDS`, `SANDBOX_CPUS` | per-sandbox limits, with a cgroup | 2GB, 512, 2 |

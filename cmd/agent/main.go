@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -206,6 +207,8 @@ func run(log *slog.Logger) error {
 		WorkspaceLimit:    maxBytes,
 		Sandbox:           sb,
 		PackageProxy:      os.Getenv("PACKAGE_PROXY"),
+		Egress:            os.Getenv("EGRESS") == "on",
+		EgressDial:        egressUpstream(os.Getenv("EGRESS_UPSTREAM")),
 		Skills:            skillStore,
 		MaxCatalogBytes:   maxCatalog,
 		MaxMemoryBytes:    maxMemory,
@@ -241,7 +244,7 @@ func run(log *slog.Logger) error {
 		srv.Drain(drain)
 		_ = hs.Shutdown(context.Background()) // Drain has ended every turn
 	}()
-	log.Info("agent", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"), "skill_origins", skillStore.Origins)
+	log.Info("agent", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"), "egress", os.Getenv("EGRESS") == "on", "skill_origins", skillStore.Origins)
 	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
@@ -252,4 +255,16 @@ func run(log *slog.Logger) error {
 // origins reads a list of origins, split by spaces or commas.
 func origins(name string) []string {
 	return strings.Fields(strings.ReplaceAll(os.Getenv(name), ",", " "))
+}
+
+// egressUpstream is, for tests, a dial of every host the egress proxy lets
+// through to one host:port, such as a conformance runner's gateway. ""
+// means the hosts themselves.
+func egressUpstream(addr string) func(ctx context.Context, host string, port int) (net.Conn, error) {
+	if addr == "" {
+		return nil
+	}
+	return func(ctx context.Context, _ string, _ int) (net.Conn, error) {
+		return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", addr)
+	}
 }
