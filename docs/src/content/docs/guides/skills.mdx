@@ -48,7 +48,7 @@ Ask before including cancelled orders; the finance team counts them apart.
 
 | Field | Rule | Advice |
 |---|---|---|
-| `name` | lowercase letters, digits and single hyphens, at most 64; must equal the name the turn sends | the directory's name |
+| `name` | lowercase letters, digits and single hyphens, at most 64; must equal the name the turn sends, without its group | the directory's name |
 | `description` | required, at most 1024 characters | what the skill does |
 | `metadata.when` | at most 200 characters | **the line the model chooses by**: when to use it, in the words a user would say |
 | `metadata.requires` | commands, separated by spaces | every command the skill needs that is not in den's base image |

@@ -867,6 +867,59 @@ func TestSkills(t *testing.T) {
 	}
 }
 
+// A skill named group:name is mounted at /skills/group/name, as a
+// <chosen-skills> block names it, and its SKILL.md gives the name without
+// the group. Only a turn with such a skill reads where it is. A skill named
+// as a group of the same turn is refused, since both would be one directory.
+func TestGroupedSkills(t *testing.T) {
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("no bwrap")
+	}
+	docx, docxBundle := skillBundle(t, "office:docx", "---\nname: docx\ndescription: Word documents.\n---\nRun it.\n", map[string]string{"scripts/run.sh": "#!/bin/sh\necho docx-ok\n"})
+	report, reportBundle := skillBundle(t, "report", "---\nname: report\ndescription: Monthly reports.\n---\nRun it.\n", map[string]string{})
+	m := &script{steps: []string{"$ ls /skills /skills/office && /skills/office/docx/scripts/run.sh", "ok", "ok"}}
+	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), MaxSize: 64 << 10}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := httptest.NewServer(srv)
+	defer hs.Close()
+	for _, b := range [][]byte{docxBundle, reportBundle} {
+		if _, code := putSkill(t, hs.URL, b); code != "" {
+			t.Fatal(code)
+		}
+	}
+	turn := func(refs ...api.Skill) api.TurnRequest {
+		msg := agent.Message{Role: agent.RoleUser, Content: "go", Skills: []string{refs[0].Name}}
+		return api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{msg}, Skills: refs}
+	}
+	_, events := post(t, hs.URL, turn(docx, report))
+	var res api.TurnResult
+	json.Unmarshal([]byte(events[len(events)-1].data), &res)
+	if res.Error != "" || len(res.SkillErrors) != 0 || len(res.Messages) < 2 {
+		t.Fatalf("result %+v", res)
+	}
+	if got := res.Messages[1].Content; got != "/skills:\noffice\nreport\n\n/skills/office:\ndocx\ndocx-ok\n[exit code 0]" {
+		t.Fatalf("output %q", got)
+	}
+	req := m.reqs[0]
+	if !strings.Contains(req.System, "for one kind of task. A skill named <group>:<name> is in /skills/<group>/<name>. Before") || !strings.HasSuffix(req.System, "\n\n- office:docx: Word documents.\n- report: Monthly reports.\n</skills>") {
+		t.Fatalf("system prompt:\n%s", req.System)
+	}
+	if got := req.Messages[0].Content; !strings.Contains(got, "\n- /skills/office/docx/SKILL.md\n") {
+		t.Fatalf("chosen: %q", got)
+	}
+
+	post(t, hs.URL, turn(report))
+	if strings.Contains(m.reqs[len(m.reqs)-1].System, "<group>") {
+		t.Fatal("a turn with no group reads about groups")
+	}
+	office := api.Skill{Name: "office", Digest: report.Digest}
+	if code, _ := post(t, hs.URL, turn(docx, office)); code != api.CodeBadRequest {
+		t.Errorf("a skill named as a group: code %q", code)
+	}
+}
+
 // A skill the runtime lacks is fetched from its URL, with no 424. One
 // whose fetch fails gets the 424 with why, and the client falls back to
 // uploading it. A URL at an origin the runtime does not fetch from is

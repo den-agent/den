@@ -22,7 +22,7 @@ import (
 )
 
 // SkillDir is where the turn's skills are mounted in the sandbox, one
-// directory per skill.
+// directory per skill, or per group (agent.SkillPath).
 const SkillDir = agent.SkillDir
 
 // checkSkills checks a turn's skills. It returns what is wrong, or "" if
@@ -40,6 +40,13 @@ func (s *Server) checkSkills(refs []api.Skill) string {
 			return fmt.Sprintf("two skills named %q", r.Name)
 		}
 		seen[r.Name] = true
+	}
+	// A group's skills are mounted in SkillDir/group, so no skill may be
+	// mounted there itself.
+	for _, r := range refs {
+		if group := skills.Group(r.Name); seen[group] {
+			return fmt.Sprintf("skill %q and the group of skill %q are both %s", group, r.Name, agent.SkillPath(group))
+		}
 	}
 	return ""
 }
@@ -184,11 +191,11 @@ func (s *Server) missing(cmds []string) string {
 	return ""
 }
 
-// skillMounts mounts each skill at SkillDir/<name>.
+// skillMounts mounts each skill at its agent.SkillPath.
 func skillMounts(list []skills.Skill) []sandbox.Mount {
 	out := make([]sandbox.Mount, 0, len(list))
 	for _, sk := range list {
-		out = append(out, sandbox.Mount{Host: sk.Dir, Path: SkillDir + "/" + sk.Name})
+		out = append(out, sandbox.Mount{Host: sk.Dir, Path: agent.SkillPath(sk.Name)})
 	}
 	return out
 }
@@ -224,5 +231,6 @@ func skillsSection(list []skills.Skill) string {
 		return ""
 	}
 	lines, _ := catalog(list)
-	return render("skills.tmpl", map[string]any{"Dir": SkillDir, "Lines": lines})
+	grouped := slices.ContainsFunc(list, func(sk skills.Skill) bool { return skills.Group(sk.Name) != "" })
+	return render("skills.tmpl", map[string]any{"Dir": SkillDir, "Lines": lines, "Grouped": grouped})
 }

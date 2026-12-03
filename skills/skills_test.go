@@ -116,6 +116,14 @@ func TestOpen(t *testing.T) {
 	if _, err := s.Open(api.Skill{Name: "pdf", Digest: ref.Digest}); err == nil || !strings.Contains(err.Error(), `names it "docx"`) {
 		t.Fatalf("other name: %v", err)
 	}
+	// In a group, SKILL.md gives the name without the group, and the
+	// skill keeps the turn's name.
+	if sk, err := s.Open(api.Skill{Name: "office:docx", Digest: ref.Digest}); err != nil || sk.Name != "office:docx" {
+		t.Fatalf("in a group: %+v %v", sk, err)
+	}
+	if _, err := s.Open(api.Skill{Name: "docx:pdf", Digest: ref.Digest}); err == nil || !strings.Contains(err.Error(), `names it "docx"`) {
+		t.Fatalf("other name in a group: %v", err)
+	}
 }
 
 // A bundle that contains the skill's directory itself, as
@@ -180,12 +188,19 @@ func TestBadBundles(t *testing.T) {
 func TestCheck(t *testing.T) {
 	s := &Store{}
 	good := api.Skill{Name: "docx", Digest: "sha256:" + strings.Repeat("a", 64)}
-	if p := s.Check(good); p != "" {
-		t.Fatal(p)
+	for _, name := range []string{"docx", "office:docx", "my-plugin:word-docs", strings.Repeat("a", 64) + ":" + strings.Repeat("b", 64)} {
+		if p := s.Check(api.Skill{Name: name, Digest: good.Digest}); p != "" {
+			t.Errorf("%s: %s", name, p)
+		}
 	}
 	for _, r := range []api.Skill{
 		{Name: "Docx", Digest: good.Digest},
 		{Name: "a--b", Digest: good.Digest},
+		{Name: ":docx", Digest: good.Digest},
+		{Name: "office:", Digest: good.Digest},
+		{Name: "a:b:c", Digest: good.Digest},
+		{Name: "office/docx", Digest: good.Digest},
+		{Name: strings.Repeat("a", 65) + ":b", Digest: good.Digest},
 		{Name: "docx", Digest: "sha256:xyz"},
 		{Name: "docx", Digest: strings.Repeat("a", 64)},
 	} {

@@ -154,6 +154,39 @@ caller's tools, and the caller's instructions win where a skill disagrees.
 A turn that names no skills reads nothing about them: no `<skills>`
 section, and no word of skills elsewhere in the system prompt.
 
+## Skills in a group
+
+Skills published together, such as a plugin's, name each other by a
+group and a name: "for the slides, follow `office:pptx`".
+A turn can give a skill that name, `group:name`, so those words work
+as they were written.
+
+```text
+turn:     {name: "office:docx", digest: sha256:…}
+SKILL.md: name: docx
+sandbox:  /skills/office/docx
+catalog:  - office:docx: Use when…
+```
+
+- **`SKILL.md` keeps the name without the group.** The group is the
+  caller's, given when it imports the skills; the files stay as they
+  were published. Their digest is then the published bundle's, and a
+  person who reviews a new version reads the publisher's change, not a
+  rename.
+- **The group is a directory, not part of one.** `:` separates paths in
+  `PATH` and `PYTHONPATH`, and `host:path` is a remote path to `scp`,
+  `rsync` and `tar -f`, so a skill's directory has none. A skill may not
+  be named as a group of the same turn, since both would be the same
+  directory.
+- **Only a turn with a group reads where a grouped skill is**: one
+  sentence in `<skills>`. A turn without one reads the same as before,
+  so nothing changes for a caller that does not use groups. Without
+  the sentence models still found the skills, but most first read the
+  path with the colon and searched for it (E0038-r1); with it they went
+  to the directory first (E0038-r2).
+- A `<chosen-skills>` block names the directory, so a user's
+  `/office:docx` reads as any other choice.
+
 ## Skills the user chooses
 
 A user who knows which skill they want, such as one who types

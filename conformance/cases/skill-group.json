@@ -1,0 +1,53 @@
+{
+  "description": "Two skills are in a group, as a plugin's are, and one names the other as group:name. Each is mounted at /skills/<group>/<name>, its SKILL.md gives the name without the group, and the system prompt says where a grouped skill is. The user chooses one; the model reads it, then the skill it names, and answers.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "skills": [
+          "shop:refunds"
+        ],
+        "content": "I got my order 12 days ago."
+      }
+    ]
+  },
+  "skills": [
+    {
+      "name": "shop:refunds",
+      "files": {
+        "SKILL.md": "---\nname: refunds\ndescription: How to refund an order. Use when a customer asks for their money back.\n---\n# Refunds\n\nRun `python3 scripts/policy.py <days since delivery>`, then answer as the shop:replies skill says.\n",
+        "scripts/policy.py": "import sys\ndays = int(sys.argv[1])\nprint('full refund' if days <= 30 else 'store credit only')\n"
+      }
+    },
+    {
+      "name": "shop:replies",
+      "files": {
+        "SKILL.md": "---\nname: replies\ndescription: How to word a reply to a customer.\n---\n# Replies\n\nOne sentence, and thank the customer.\n"
+      }
+    }
+  ],
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "bash",
+          "input": "{\"command\": \"cat /skills/shop/refunds/SKILL.md\"}"
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_2",
+          "name": "bash",
+          "input": "{\"command\": \"cd /skills/shop/refunds && python3 scripts/policy.py 12 && cat /skills/shop/replies/SKILL.md\"}"
+        }
+      ]
+    },
+    {
+      "content": "Thank you: you can have a full refund."
+    }
+  ]
+}

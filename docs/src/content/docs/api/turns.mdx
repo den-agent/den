@@ -52,7 +52,7 @@ curl -N http://localhost:8080/invocations \
 | `instructions` | yes | The caller's part of the system prompt, first in it. |
 | `history` | yes | Every stored message. Must end with a `user` message, or with `tool` results to resume a paused or stopped turn. |
 | `sources` | no | The turn's tool sources. Send only the tools this turn may use. See [Tool sources and calls](/design/tool-calls/). |
-| `skills` | no | Skills by name and digest, each with an optional `url`. See [Skills](/design/skills/). |
+| `skills` | no | Skills by name and digest, each with an optional `url`. A name is a `SKILL.md`'s, or `group:name` for a skill in a group, such as a plugin's. See [Skills](/design/skills/). |
 | `model` | no | The model's name at the gateway. Empty means the runtime's default. |
 | `model_key` | no | The gateway key for this turn, so a per-user budget applies. Empty means the runtime's own. |
 | `deadline` | no | When the turn must end. Capped at the runtime's longest, 30 minutes by default. |
@@ -96,7 +96,7 @@ status 200 (see [Refusals](/api/#refusals)):
 
 | Code | When | What to do |
 |---|---|---|
-| `bad_request` | a field is wrong, a source or skill is malformed, a skill's URL is not at an allowed origin, the skills catalog is over its budget, a memory note is empty, more than one line, over 200 characters or without an id, two notes share an id, a source is named `memory` in a turn with `memory_tool`, the newest user message's notes are over their budget, the newest user message chooses a skill the turn does not send, one twice, or one that could not be opened | fix the request |
+| `bad_request` | a field is wrong, a source or skill is malformed, a skill's URL is not at an allowed origin, a skill is named as the group of another, the skills catalog is over its budget, a memory note is empty, more than one line, over 200 characters or without an id, two notes share an id, a source is named `memory` in a turn with `memory_tool`, the newest user message's notes are over their budget, the newest user message chooses a skill the turn does not send, one twice, or one that could not be opened | fix the request |
 | `busy` | a turn is already running in this conversation | wait for it, or stop it |
 | `missing_skills` | a skill the runtime lacks and could not fetch; `missing_skills` lists the digests | upload them (see [Skill bundles](/api/skills/)), send the turn again |
 | `unavailable` | the runtime is full, or shutting down | retry, on another replica if there is one |

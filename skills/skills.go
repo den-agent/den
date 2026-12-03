@@ -40,7 +40,7 @@ import (
 
 // Skill is a skill that has been unpacked and checked.
 type Skill struct {
-	Name        string
+	Name        string // as the turn gives it, group:name for a skill in a group; Read gives SKILL.md's
 	Description string
 	Metadata    map[string]string
 	Dir         string // the skill's directory on local disk, which holds SKILL.md
@@ -154,11 +154,41 @@ func (s *Store) Check(r api.Skill) string {
 	return fmt.Sprintf("skill %s: url: %s is not an origin this runtime fetches skills from", r.Name, origin)
 }
 
+// Base returns the name a skill's SKILL.md gives, which is the turn's
+// name without its group: "docx" for "office:docx".
+func Base(name string) string {
+	if _, base, ok := strings.Cut(name, ":"); ok {
+		return base
+	}
+	return name
+}
+
+// Group returns the group of a turn's skill name, "office" for
+// "office:docx", or "" for a name without one. A group keeps
+// the names that a set of skills, such as a plugin's, use for each other.
+func Group(name string) string {
+	if group, _, ok := strings.Cut(name, ":"); ok {
+		return group
+	}
+	return ""
+}
+
+// validName reports whether a turn's skill name is a name as the spec
+// says, at most 64 lowercase letters, digits and single hyphens, or two of
+// them joined by a colon: group:name.
+func validName(name string) bool {
+	one := func(s string) bool { return nameForm.MatchString(s) && len(s) <= 64 }
+	if group, base, ok := strings.Cut(name, ":"); ok {
+		return one(group) && one(base)
+	}
+	return one(name)
+}
+
 // checkRef checks a skill's name and the form of its digest.
 func checkRef(r api.Skill) string {
 	switch {
-	case !nameForm.MatchString(r.Name) || len(r.Name) > 64:
-		return fmt.Sprintf("skill name %q: want at most 64 lowercase letters, digits and single hyphens, as the spec says", r.Name)
+	case !validName(r.Name):
+		return fmt.Sprintf("skill name %q: want at most 64 lowercase letters, digits and single hyphens, as the spec says, or group:name, two of them joined by a colon", r.Name)
 	case !digestForm.MatchString(r.Digest):
 		return fmt.Sprintf("skill %s: digest %q: want sha256:<64 hex digits>", r.Name, r.Digest)
 	default:
@@ -204,9 +234,10 @@ func (s *Store) Open(r api.Skill) (Skill, error) {
 	if err != nil {
 		return Skill{}, fmt.Errorf("skill %s: %w", r.Name, err)
 	}
-	if sk.Name != r.Name {
+	if sk.Name != Base(r.Name) {
 		return Skill{}, fmt.Errorf("skill %s: its SKILL.md names it %q", r.Name, sk.Name)
 	}
+	sk.Name = r.Name
 	return sk, nil
 }
 
