@@ -108,14 +108,25 @@ type TurnRequest struct {
 	// into the workspace and adds a notice that says where they are.
 	Attachments []Attachment `json:"attachments,omitempty"`
 	Deadline    time.Time    `json:"deadline,omitzero"` // capped at the runtime's longest
-	// Compact asks for a compaction now, whatever the history's size, as
-	// when a person asks to free the context: the model writes the
-	// summary, the turn adds the marker and ends with stop "done", with
-	// no answer. History may end with any message but a marker, and the
-	// turn takes no Attachments, steer or pause; a stop ends it. A
+	// Compact, if set, asks for a compaction now, whatever the history's
+	// size, as when a person asks to free the context: the model writes
+	// the summary, the turn adds the marker and ends with stop "done",
+	// with no answer. History may end with any message but a marker, and
+	// the turn takes no Attachments, steer or pause; a stop ends it. A
 	// summary that fails ends it with Error and adds nothing.
-	Compact bool `json:"compact,omitempty"`
+	Compact *Compact `json:"compact,omitempty"`
 }
+
+// Compact is a compaction a turn asks for: TurnRequest.Compact.
+type Compact struct {
+	// Focus is what the summary is to keep in full, as a person asked,
+	// such as "the stock count": the rest is summed up as usual. At most
+	// MaxCompactFocus bytes.
+	Focus string `json:"focus,omitempty"`
+}
+
+// MaxCompactFocus is the longest Compact.Focus, in bytes.
+const MaxCompactFocus = 2000
 
 // Attachment is a file the caller gives the model: a user's attachment,
 // or a file that comes with a call's result, such as an image a tool

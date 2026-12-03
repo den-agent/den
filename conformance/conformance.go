@@ -99,7 +99,7 @@ type Next struct {
 	Add     []agent.Message `json:"add"`
 	Replies []Reply         `json:"replies"`
 	Results []CallResult    `json:"results,omitempty"`
-	Compact bool            `json:"compact,omitempty"` // the turn's api.TurnRequest.Compact, which is not the turn before's
+	Compact *api.Compact    `json:"compact,omitempty"` // the turn's api.TurnRequest.Compact, which is not the turn before's
 }
 
 // Skill is a skill's files, by path in its directory.

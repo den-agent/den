@@ -66,7 +66,7 @@ func TestCompaction(t *testing.T) {
 	// so the provider's cache holds.
 	before := a.View(Turn{History: history}).Messages
 	ask := m.reqs[0].Messages
-	if !reflect.DeepEqual(ask[:len(before)], before) || ask[len(ask)-1].Content != msgCompactAsk(true, false) {
+	if !reflect.DeepEqual(ask[:len(before)], before) || ask[len(ask)-1].Content != msgCompactAsk(true, false, "") {
 		t.Errorf("the summary call is not the request plus the ask:\n%s", RenderMessages(ask))
 	}
 	marker := res.Messages[0]
@@ -200,7 +200,7 @@ func TestCompactNow(t *testing.T) {
 		t.Errorf("events %v, want %v", events, want)
 	}
 	ask := m.reqs[0].Messages
-	if got := ask[len(ask)-1].Content; got != msgCompactAsk(false, true) {
+	if got := ask[len(ask)-1].Content; got != msgCompactAsk(false, true, "") {
 		t.Errorf("the ask: %q", got)
 	}
 	if len(res.Messages) != 1 || res.Messages[0].Compaction == nil {
@@ -215,6 +215,16 @@ func TestCompactNow(t *testing.T) {
 	run(t, b, next...)
 	if got := RenderMessages(m2.reqs[0].Messages); !strings.Contains(got, "<summary>") || strings.Contains(got, "Round every amount") {
 		t.Errorf("the next turn does not start from the marker:\n%s", got)
+	}
+
+	// A focus goes at the end of the ask.
+	f, mf := newAgent(t, Config{}, summary)
+	if _, err := f.Run(context.Background(), Turn{History: history, Compact: true, Focus: " the open orders "}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := mf.reqs[0].Messages; got[len(got)-1].Content != msgCompactAsk(false, true, "the open orders") ||
+		!strings.HasSuffix(got[len(got)-1].Content, "<focus>\nthe open orders\n</focus>") {
+		t.Errorf("the ask with a focus: %q", got[len(got)-1].Content)
 	}
 
 	// Nothing to compact, and a summary that fails, end the turn with an

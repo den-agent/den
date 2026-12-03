@@ -2,7 +2,7 @@
   "description": "A turn with compact set compacts a history that ends with an answer, far below any size limit: the model is asked for a summary after the request as it is, in the words for a compaction the turn asked for, and the turn adds the marker and ends with stop done, with no other model call. A history this short fits the kept tail whole, so the marker keeps none of it. The next turn, a plain one, starts from the marker.",
   "turn": {
     "instructions": "You are the shop's assistant.",
-    "compact": true,
+    "compact": {},
     "history": [
       {
         "role": "user",

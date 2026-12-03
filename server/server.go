@@ -593,13 +593,16 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	case len(req.History) == 0:
 		refuse(ctx, w, api.CodeBadRequest, "history is empty")
 		return
-	case req.Compact && req.History[len(req.History)-1].Compaction != nil:
+	case req.Compact != nil && req.History[len(req.History)-1].Compaction != nil:
 		refuse(ctx, w, api.CodeBadRequest, "nothing to compact: the history ends with a compaction")
 		return
-	case req.Compact && len(req.Attachments) > 0:
+	case req.Compact != nil && len(req.Attachments) > 0:
 		refuse(ctx, w, api.CodeBadRequest, "a turn that compacts takes no attachments")
 		return
-	case !req.Compact && !endsTurn(req.History):
+	case req.Compact != nil && len(req.Compact.Focus) > api.MaxCompactFocus:
+		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("the compaction's focus is %d bytes, more than %d", len(req.Compact.Focus), api.MaxCompactFocus))
+		return
+	case req.Compact == nil && !endsTurn(req.History):
 		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("history ends with a %s message; want user or tool", req.History[len(req.History)-1].Role))
 		return
 	case sourceProblem != "":
@@ -637,7 +640,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	ctx, stop := context.WithCancelCause(dctx)
 	defer stop(nil)
 	t := newRunning(req.TurnID, req.Skills, stop)
-	t.compact = req.Compact
+	t.compact = req.Compact != nil
 	if code, msg := s.lock(req.ConversationID, t); code != "" {
 		refuse(ctx, w, code, msg)
 		return
@@ -935,7 +938,9 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		Between:    withAttachments(between(t, env, attachments), attachments, req.Attachments),
 		Transcript: transcript(env),
 		Running:    stillRunning(t, env),
-		Compact:    req.Compact,
+	}
+	if req.Compact != nil {
+		turn.Compact, turn.Focus = true, req.Compact.Focus
 	}
 	out, err := a.Run(ctx, turn, func(e agent.Event) { send(e.Type, e) })
 	res = api.TurnResult{Messages: out.Messages, Usage: out.Usage, Stop: out.Stop}

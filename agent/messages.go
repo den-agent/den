@@ -201,9 +201,10 @@ var compactHeadings = []string{
 
 // msgCompactAsk is the notice that asks the model for a compaction's
 // summary, after the request as it is; saved says the full text is kept
-// in a file, and asked that the caller asked for the compaction rather
-// than the history reaching its size limit.
-func msgCompactAsk(saved, asked bool) string {
+// in a file, asked that the caller asked for the compaction rather than
+// the history reaching its size limit, and focus is what it asked the
+// summary to keep in full (experiment 0060).
+func msgCompactAsk(saved, asked bool, focus string) string {
 	var b strings.Builder
 	if asked {
 		b.WriteString("[the conversation is being compacted:")
@@ -219,6 +220,9 @@ func msgCompactAsk(saved, asked bool) string {
 	b.WriteString("If an earlier summary is above, carry what it holds forward and update it. " +
 		"Do not call a tool. Use these headings:\n\n" + strings.Join(compactHeadings, "\n") + "\n\n" +
 		"Keep paths, names, commands, numbers and error text exactly as they were.")
+	if focus = strings.TrimSpace(focus); focus != "" {
+		b.WriteString("\n\nThe compaction was asked for with a focus: keep what it names in full, and the rest as usual.\n<focus>\n" + focus + "\n</focus>")
+	}
 	return b.String()
 }
 

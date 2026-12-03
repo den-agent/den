@@ -143,6 +143,27 @@ Write the summary for yourself, to go on with the work from it with nothing else
 
 Keep paths, names, commands, numbers and error text exactly as they were.
 
+== msgCompactAsk(true, true, focus)
+[the conversation is being compacted: the messages so far will be replaced by a summary you write now, and the work goes on from it]
+Write the summary for yourself, to go on with the work from it with nothing else of the conversation. The last steps are kept as they are. The full text of what the summary replaces is saved to a file you can search later, so a detail left out is not lost. If an earlier summary is above, carry what it holds forward and update it. Do not call a tool. Use these headings:
+
+## Goal
+## Constraints and preferences
+## Progress
+### Done
+### In progress
+### Blocked
+## Decisions
+## Next steps
+## Critical context
+
+Keep paths, names, commands, numbers and error text exactly as they were.
+
+The compaction was asked for with a focus: keep what it names in full, and the rest as usual.
+<focus>
+the stock count: every bin and its units
+</focus>
+
 == msgCompactAgain("## Next steps")
 [the summary has no "## Next steps" heading; write it again with every heading]
 

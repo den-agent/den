@@ -116,8 +116,11 @@ type Turn struct {
 	// model writes the summary, the marker is added, and the turn ends
 	// with StopDone, with no other model call. The history may then end
 	// with any message but a marker. A compaction that fails ends the
-	// turn with its error, and adds nothing.
+	// turn with its error, and adds nothing. Focus, if set, is what the
+	// summary is to keep in full, in the words of whoever asked, such as
+	// "the stock count".
 	Compact bool
+	Focus   string
 }
 
 // View returns the request that the turn's first model call would send.

@@ -98,7 +98,7 @@ func TestCompactNow(t *testing.T) {
 	history := []agent.Message{agent.User("first request"), {Role: agent.RoleAssistant, Content: "the answer"}}
 	done := make(chan []event)
 	go func() {
-		_, events := post(t, hs.URL, api.TurnRequest{ConversationID: "c", TurnID: "t1", Instructions: "You help.", History: history, Compact: true})
+		_, events := post(t, hs.URL, api.TurnRequest{ConversationID: "c", TurnID: "t1", Instructions: "You help.", History: history, Compact: &api.Compact{Focus: "the answer"}})
 		done <- events
 	}()
 	time.Sleep(300 * time.Millisecond) // the summary call waits
@@ -117,16 +117,20 @@ func TestCompactNow(t *testing.T) {
 	if c := res.Messages[0].Compaction; len(c.Transcripts) != 1 {
 		t.Errorf("transcripts %v", c.Transcripts)
 	}
+	if ask := m.reqs[0].Messages; !strings.Contains(ask[len(ask)-1].Content, "<focus>\nthe answer\n</focus>") {
+		t.Errorf("the ask has no focus: %q", ask[len(ask)-1].Content)
+	}
 	if data, err := os.ReadFile(filepath.Join(ws.root, "c", ".agent", "history", "0001.md")); err != nil || !strings.Contains(string(data), "first request") {
 		t.Errorf("transcript %q, %v", data, err)
 	}
 
 	stored := append(history, res.Messages...)
 	for want, req := range map[string]api.TurnRequest{
-		"nothing to compact":   {History: stored},
-		"takes no attachments": {History: history, Attachments: []api.Attachment{{Name: "a.txt", URL: "http://x/a"}}},
+		"nothing to compact":   {History: stored, Compact: &api.Compact{}},
+		"takes no attachments": {History: history, Compact: &api.Compact{}, Attachments: []api.Attachment{{Name: "a.txt", URL: "http://x/a"}}},
+		"more than 2000":       {History: history, Compact: &api.Compact{Focus: strings.Repeat("x", 2001)}},
 	} {
-		req.ConversationID, req.Instructions, req.Compact = "c", "You help.", true
+		req.ConversationID, req.Instructions = "c", "You help."
 		data, _ := json.Marshal(api.Invocation{Turn: &req})
 		if _, refusal := invoke(t, hs.URL, data); refusal.Code != api.CodeBadRequest || !strings.Contains(refusal.Error, want) {
 			t.Errorf("refusal %+v, want one that says %q", refusal, want)

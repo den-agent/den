@@ -175,11 +175,11 @@ func messageTokens(m Message) int {
 // compactSummary asks the model for the summary: the request as it is,
 // with the instruction after it, so the provider's cache holds. It asks
 // once more if a heading is missing. saved says the caller keeps the
-// full text, and asked that the turn asked for the compaction, which the
-// ask then says.
-func (a *Agent) compactSummary(ctx context.Context, msgs []Message, saved, asked bool) (string, Usage, error) {
+// full text, asked that the turn asked for the compaction, and focus what
+// the turn asked it to keep in full, which the ask then says.
+func (a *Agent) compactSummary(ctx context.Context, msgs []Message, saved, asked bool, focus string) (string, Usage, error) {
 	var used Usage
-	ask := append(slices.Clip(msgs), Message{Role: RoleUser, Notice: true, Content: msgCompactAsk(saved, asked)})
+	ask := append(slices.Clip(msgs), Message{Role: RoleUser, Notice: true, Content: msgCompactAsk(saved, asked, focus)})
 	quiet := func(Delta) {}
 	for try := 0; ; try++ {
 		resp, err := a.cfg.Model.Stream(ctx, a.request(ask), quiet)
@@ -210,9 +210,14 @@ func missingHeading(text string) string {
 }
 
 // compact makes the marker for msgs: the summary, and what den keeps.
-// asked says the turn asked for it (Turn.Compact).
+// asked says the turn asked for it (Turn.Compact), with t.Focus.
 func (a *Agent) compact(ctx context.Context, t Turn, msgs []Message, size int, asked bool, emit func(Event)) (marker Message, used Usage, err error) {
-	ctx, span := telemetry.Start(ctx, "compact", telemetry.CompactTokens.Int(size), telemetry.CompactAsked.Bool(asked))
+	focus := ""
+	if asked {
+		focus = t.Focus
+	}
+	ctx, span := telemetry.Start(ctx, "compact", telemetry.CompactTokens.Int(size), telemetry.CompactAsked.Bool(asked),
+		telemetry.CompactFocusBytes.Int(len(focus)))
 	defer func() { telemetry.End(span, err) }()
 	emit(Event{Type: EventCompacting})
 	defer func() {
@@ -222,7 +227,7 @@ func (a *Agent) compact(ctx context.Context, t Turn, msgs []Message, size int, a
 		}
 		emit(e)
 	}()
-	summary, used, err := a.compactSummary(ctx, msgs, t.Transcript != nil, asked)
+	summary, used, err := a.compactSummary(ctx, msgs, t.Transcript != nil, asked, focus)
 	if err != nil {
 		return Message{}, used, err
 	}
