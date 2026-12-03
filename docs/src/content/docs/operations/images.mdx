@@ -21,7 +21,9 @@ flowchart LR
 
 What den itself relies on: bash, coreutils, `rg`, `jq`, `fzf`, git, curl,
 python, node, npm, go, bubblewrap, and den's own binaries (`agent`, which
-is the runtime and the sandbox supervisor, and `agent-tool`). The harness
+is the runtime and the sandbox supervisor, `agent-tool`, and `fetch`,
+which prints a web page's main text as Markdown on a turn that allows the
+internet). The harness
 section names these tools to the model, so a product image must keep them.
 
 ## A product's image

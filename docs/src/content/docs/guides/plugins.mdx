@@ -64,10 +64,14 @@ with Grep or takes the user's words as `$ARGUMENTS` is followed in den
 with bash and the answer: the model reads the other skill, does the
 subagent's work itself, asks in its answer. The report notes such a skill
 under "works differently" so a reviewer knows: a review a skill wanted
-from a second agent is done by the same one. Two things do not carry
-over: tools that need the network (WebFetch, WebSearch), which the
-sandbox does not have, and files a skill reaches through
-`${CLAUDE_PLUGIN_ROOT}` outside its own directory, which are not mounted.
+from a second agent is done by the same one.
+
+A skill that reads the web works on a turn that allows its hosts (see
+[The internet](/api/go-client/#the-internet)): the model reads a page
+WebFetch would with `fetch`, which prints its main text as Markdown, and
+calls an API with curl. WebSearch needs a search provider, which den
+does not have: give the turn a search tool of your own as a source, and
+a skill that says "Use WebSearch" is followed with it.
 
 ## A copy, when den needs one
 

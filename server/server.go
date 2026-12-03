@@ -88,6 +88,10 @@ type Config struct {
 	// internet's public addresses.
 	Egress     bool
 	EgressDial func(ctx context.Context, host string, port int) (net.Conn, error)
+	// Fetch says the sandbox has fetch on its PATH (cmd/fetch, in the
+	// image), which gets a web page as Markdown; the harness section names
+	// it on a turn with egress.
+	Fetch bool
 	// Skills keeps the bundles of the skills the model loads, fetched from
 	// URLs the caller gives. If it is nil, turns cannot use skills. MaxCatalogBytes
 	// is how many bytes the skills' catalog may take in the system prompt,

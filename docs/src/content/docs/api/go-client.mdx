@@ -208,6 +208,36 @@ stream, err := c.Start(ctx, req, tools, ask)
 should hold longer than the turn, such as "always for this agent", is
 the caller's to keep and to send in `hosts` on later turns.
 
+The model reads a page with `fetch`, a command in the image. Search is
+yours to give, with your provider and its key, as a source like any
+other; a skill written for a harness with a web search tool is followed
+with it:
+
+```go
+search := client.NewSource("web", client.Tool{
+	Spec: source.Tool{
+		Name:        "search",
+		Summary:     "Search the web. Returns the top results, each with its title, URL and a snippet.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}`),
+	},
+	Run: func(ctx context.Context, in json.RawMessage) (client.Result, error) {
+		var q struct{ Query string }
+		if err := json.Unmarshal(in, &q); err != nil {
+			return client.Result{}, err
+		}
+		results, err := provider.Search(ctx, q.Query) // title, url, snippet each
+		if err != nil {
+			return client.Result{}, err
+		}
+		out, err := json.Marshal(results)
+		return client.Result{JSON: out}, err
+	},
+})
+```
+
+The hosts of the results it returns still need the turn's `egress`: list
+the ones you trust, and let the rest be asked.
+
 ## Skills a user chooses
 
 A user who types a skill as a command, such as

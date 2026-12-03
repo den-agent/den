@@ -65,6 +65,7 @@ func TestSystemPromptGolden(t *testing.T) {
 			{Name: "tone", Context: []api.PluginContext{{Name: "formal", Text: "Write formally."}}},
 		}, false, nil},
 		{"prompt-egress", Config{Egress: true}, nil, nil, nil, false, &api.Egress{Hosts: []string{"api.example.com"}}},
+		{"prompt-egress-fetch", Config{Egress: true, Fetch: true}, nil, nil, nil, false, &api.Egress{Hosts: []string{"api.example.com"}}},
 		{"prompt-egress-ask", Config{Egress: true, PackageProxy: "http://proxy:4873"}, nil, nil, nil, false, &api.Egress{Ask: true}},
 	} {
 		c.cfg.Model, c.cfg.Store = &script{}, &dirs{}

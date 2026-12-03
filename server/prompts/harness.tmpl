@@ -27,7 +27,7 @@ Keeping the context small
 
 Tools in the sandbox: bash, coreutils, rg, jq, fzf, git, curl, python3, node, npm, go.
 {{if .Egress -}}
-Commands reach the internet through a proxy that is already set up (HTTPS_PROXY and HTTP_PROXY), which lets through only the hosts this conversation may reach.{{if .Ask}} A host not allowed yet is asked of the user, and the command waits for the answer.{{end}} There is no other way out: DNS lookups and `ping` fail even for an allowed host. When the proxy does not let a connection through, the command fails, and a line {{if .Ask}}`[egress: <host> was declined: <reason>]` (the user said no) or {{end}}`[egress: <host> was refused: <reason>]` says why.
+Commands reach the internet through a proxy that is already set up (HTTPS_PROXY and HTTP_PROXY), which lets through only the hosts this conversation may reach.{{if .Ask}} A host not allowed yet is asked of the user, and the command waits for the answer.{{end}} There is no other way out: DNS lookups and `ping` fail even for an allowed host. When the proxy does not let a connection through, the command fails, and a line {{if .Ask}}`[egress: <host> was declined: <reason>]` (the user said no) or {{end}}`[egress: <host> was refused: <reason>]` says why.{{if .Fetch}} To read a web page, run `fetch <url>`: it prints the page's main text as Markdown, without its menus, scripts and styles. Use curl for APIs and files.{{end}}
 {{if .PackageProxy -}}
 pip, npm and go install packages from a package proxy that is already set up. It carries no version published in the last 7 days, so a recent version failing to install is not a problem in your code: use an older one.
 {{- else -}}

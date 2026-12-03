@@ -85,7 +85,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -185,6 +185,10 @@ type scenario struct {
 	egress  *api.Egress
 	web     map[string]string
 	decline map[string]string
+	// noFetch leaves fetch out of a turn with egress, which otherwise has
+	// it on PATH and named in the harness section, as the image does
+	// (experiment 0061).
+	noFetch bool
 	// solve is the reference solution: the replies of a model that does
 	// the task right. go test ./eval plays it through the real harness,
 	// and the check must pass it. wrong, if set, is a plausible wrong
@@ -624,6 +628,15 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		defer closeWeb()
 		cfg.Egress, cfg.EgressDial, cfg.Sandbox.Env = true, dial, env
 		cfg.Sandbox.ReadOnly = append(cfg.Sandbox.ReadOnly, filepath.Dir(env["SSL_CERT_FILE"]))
+		if !sc.noFetch {
+			path, ferr := fetchTool()
+			if ferr != nil {
+				return agent.Result{}, nil, nil, ferr
+			}
+			cfg.Fetch = true
+			cfg.Sandbox.ReadOnly = append(cfg.Sandbox.ReadOnly, filepath.Dir(path))
+			cfg.Sandbox.Path = append(cfg.Sandbox.Path, filepath.Dir(path))
+		}
 		if sc.egress.Ask {
 			sources = append(slices.Clone(sources), web.ask(sc))
 		}
