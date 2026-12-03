@@ -30,6 +30,8 @@ type record struct {
 	Output   int     `json:"output_tokens"`
 	Loose    int     `json:"loose_edits,omitempty"`
 	Hinted   int     `json:"hinted_edits,omitempty"`
+	Words    int     `json:"answer_words,omitempty"`
+	Flags    int     `json:"reader_flags,omitempty"`
 	Seconds  float64 `json:"seconds"`
 }
 

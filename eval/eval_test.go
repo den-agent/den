@@ -84,7 +84,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), answerScenarios(), explainScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -122,6 +122,9 @@ type scenario struct {
 	// sources are the turn's tool sources, each one a command in the
 	// sandbox.
 	sources []*client.Source
+	// newSources, if set, makes the turn's sources for each trial, for
+	// sources that keep state, such as a change a later call reads back.
+	newSources func() []*client.Source
 	// skills are the turn's skills. Each maps a name to the files in its
 	// directory, including SKILL.md. The turn lists them in skillOrder,
 	// or by name if it is nil.
@@ -164,6 +167,10 @@ type scenario struct {
 	compact      bool
 	compactAfter int
 	compactAt    int // set for each trial from compactAfter
+	// reader, if set, reads the answer as the person who sent the
+	// request and checks what they got from it (experiment 0055), after
+	// check passes.
+	reader *reader
 	// solve is the reference solution: the replies of a model that does
 	// the task right. go test ./eval plays it through the real harness,
 	// and the check must pass it. wrong, if set, is a plausible wrong
@@ -221,6 +228,9 @@ type outcome struct {
 	messages []agent.Message
 	// compactOn says the trial ran with compaction on.
 	compactOn bool
+	// flags is how many things the reader's open questions listed, for
+	// an answer scenario (experiment 0056).
+	flags int
 }
 
 // commands returns the bash commands the model ran, including the forced
@@ -358,10 +368,14 @@ func TestReference(t *testing.T) {
 			if reason, transcript, _ := runOnce(&script{steps: sc.solve}, sc); reason != "" {
 				t.Errorf("the reference fails: %s\n%s", reason, transcript)
 			}
-			if sc.wrong != nil {
-				if reason, transcript, _ := runOnce(&script{steps: sc.wrong}, sc); reason == "" {
+			if sc.wrong != nil && sc.reader != nil && *readerModel == "" {
+				t.Log("the wrong solution is checked only with -reader")
+			} else if sc.wrong != nil {
+				reason, transcript, _ := runOnce(&script{steps: sc.wrong}, sc)
+				if reason == "" {
 					t.Errorf("a wrong solution passes\n%s", transcript)
 				}
+				t.Logf("the wrong solution fails: %s", reason)
 			}
 		})
 	}
@@ -408,6 +422,8 @@ func measure(o *outcome) record {
 	r.Input = o.usage.InputTokens
 	r.Uncached = o.usage.InputTokens - o.usage.CachedTokens
 	r.Output = o.usage.OutputTokens
+	r.Words = len(strings.Fields(o.answer))
+	r.Flags = o.flags
 	for _, c := range o.calls {
 		if c.name != "edit" {
 			continue
@@ -528,7 +544,13 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 			return fmt.Sprintf("did not measure the scenario: the model never read %q", h), transcript, o
 		}
 	}
-	return sc.check(o), transcript, o
+	reason = sc.check(o)
+	if sc.reader != nil && reason == "" {
+		var log string
+		reason, log, o.flags = readAnswer(context.Background(), sc, o.answer)
+		transcript += "=== reader\n" + log
+	}
+	return reason, transcript, o
 }
 
 // answers reports whether a step's messages end in an answer: assistant
@@ -560,6 +582,9 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		AttachmentOrigins: []string{attachments().URL}, CompactAt: sc.compactAt,
 	}
 	sources := sc.sources
+	if sc.newSources != nil {
+		sources = sc.newSources()
+	}
 	if sc.memoryTool {
 		sources = append(slices.Clone(sources), client.NewMemory(mem.update))
 	}
