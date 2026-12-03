@@ -239,6 +239,58 @@ the type the field's schema gives, so `limit=10` is a number and
 `tags='["a"]'` a list. A value that does not fit goes as a string, and the
 broker reports the problem in the same words as any bad input.
 
+## Files from the caller
+
+Files come the other way too: a user attaches a file to their message, or
+a tool's result comes with one, such as an image a tool made or an
+export. Both come in the same way, as a file in the workspace; the model
+reads it with commands, or looks at an image with `view`.
+
+```mermaid title="A file, from the caller to the workspace"
+sequenceDiagram
+  participant C as Caller
+  participant R as Runtime
+  participant M as Model
+  C->>R: turn, attachments [{name, url, digest?}]
+  R->>R: checks each URL against ATTACHMENT_ORIGINS
+  R->>C: GET url (presigned, on the caller's bucket)
+  R->>R: /workspace/attachments/name, through a root of the workspace
+  R->>M: the user's message, then a notice: the paths and sizes
+```
+
+- **By URL, as a skill's bundle.** The caller gives a URL, such as a
+  presigned GET on its bucket, and the runtime fetches it: the bytes are
+  not in the request, and the URL must be at one of the runtime's
+  origins, with no redirect followed, so a caller cannot point the runtime
+  at its own network. A turn whose attachment is not allowed is refused
+  before it starts.
+- **In one directory, by name.** Files go to `/workspace/attachments`
+  under the name the caller gives, cut to its last part. A name that is
+  taken gets a number (`receipt-2.png`): the history names the earlier
+  file by its path, so it stays as it was. The directory is opened
+  through a root of the workspace, so a link the model left there does
+  not lead out of it.
+- **The model is told where.** A user's attachments are fetched before the
+  first model call, or, for a steer's, before the steer is added, and a
+  notice after the user's message gives each path and size; it is stored with the turn's messages, so later turns
+  read the same. A result's attachments are fetched before the command
+  that made the call ends, and the paths follow the result on stderr, so
+  stdout stays the result's JSON.
+- **A file that does not come is said, not dropped.** An expired URL, a
+  digest that differs or a file over the limit leaves that file out, and
+  the model reads why in the notice, but not the URL: the sandbox cannot
+  reach it, and a model given one tried to download it (E0047-r1, then
+  E0047-r2). A call result is not refused for a bad attachment, since the
+  command that made the call waits for it.
+- **An image is not shown until the model looks.** The notice gives the
+  path, and the model views an image when the task needs it, as for any
+  file in the workspace: one way in for every file, and an image costs
+  tokens on every later call only when the model chose to see it. Every
+  model looked at an attached image it was asked about, and read a file
+  at the numbered path the notice gave (E0047-r1).
+- **The same limit as files out.** One message's files take at most
+  `MAX_CALL_FILE_BYTES` in all, and number at most 10.
+
 ## MCP servers
 
 An MCP server's tools come to a turn as a source, like any other: the
@@ -255,7 +307,10 @@ opened. den has no MCP of its own.
   cannot compile, is left out, and the caller is told which and why.
 - **What den cannot show is named, not dropped.** An image, audio or a
   binary resource in a result becomes a line that says what it was and
-  its size: the model knows something came back that it cannot see.
+  its size: the model knows something came back that it cannot see. A
+  caller that can store files uploads them instead, and they come as the
+  result's attachments, files in the workspace (see
+  [Files from the caller](#files-from-the-caller)).
 - **The approval is the caller's, as for any tool.** A tool's annotations
   say whether it only reads or may destroy; the caller's gate holds a
   call for a person on them, and a decline reads as one.

@@ -168,7 +168,7 @@ func run(log *slog.Logger) error {
 	}
 	skillStore := &skills.Store{
 		Cache:       env("SKILLS_CACHE", "/var/lib/agent/skills"),
-		Origins:     strings.Fields(strings.ReplaceAll(os.Getenv("SKILLS_ORIGINS"), ",", " ")),
+		Origins:     origins("SKILLS_ORIGINS"),
 		MaxSize:     skillBytes,
 		MaxUnpacked: skillUnpacked,
 		MaxEntries:  skillEntries,
@@ -193,21 +193,22 @@ func run(log *slog.Logger) error {
 		model = newModel("", "")
 	}
 	srv, err := server.New(server.Config{
-		Model:            model,
-		NewModel:         newModel,
-		Vision:           os.Getenv("MODEL_VISION") == "true",
-		Store:            store,
-		WorkspaceLimit:   maxBytes,
-		Sandbox:          sb,
-		PackageProxy:     os.Getenv("PACKAGE_PROXY"),
-		Skills:           skillStore,
-		MaxCatalogBytes:  maxCatalog,
-		MaxMemoryBytes:   maxMemory,
-		MaxCallFileBytes: maxCallFile,
-		MaxTurns:         maxTurns,
-		MaxDeadline:      deadline,
-		ExpireDays:       expireDays,
-		Log:              log,
+		Model:             model,
+		NewModel:          newModel,
+		Vision:            os.Getenv("MODEL_VISION") == "true",
+		Store:             store,
+		WorkspaceLimit:    maxBytes,
+		Sandbox:           sb,
+		PackageProxy:      os.Getenv("PACKAGE_PROXY"),
+		Skills:            skillStore,
+		MaxCatalogBytes:   maxCatalog,
+		MaxMemoryBytes:    maxMemory,
+		MaxCallFileBytes:  maxCallFile,
+		AttachmentOrigins: origins("ATTACHMENT_ORIGINS"),
+		MaxTurns:          maxTurns,
+		MaxDeadline:       deadline,
+		ExpireDays:        expireDays,
+		Log:               log,
 	})
 	if err != nil {
 		return err
@@ -240,4 +241,9 @@ func run(log *slog.Logger) error {
 	}
 	<-stopped // ListenAndServe returns as soon as Shutdown starts
 	return nil
+}
+
+// origins reads a list of origins, split by spaces or commas.
+func origins(name string) []string {
+	return strings.Fields(strings.ReplaceAll(os.Getenv(name), ",", " "))
 }

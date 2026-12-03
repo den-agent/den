@@ -768,9 +768,9 @@ func TestControls(t *testing.T) {
 	// The turn is closed as soon as the model answers with no steer
 	// waiting, even though its stream has not ended yet.
 	t.Run("closed", func(t *testing.T) {
-		r := newRunning("t1", nil)
+		r := newRunning("t1", nil, nil)
 		env := &turnSandbox{done: make(chan struct{})}
-		if add, _ := between(r, env)(t.Context(), true); len(add) != 0 || !r.closed {
+		if add, _ := between(r, env, attacher(env, nil, 0))(t.Context(), true); len(add) != 0 || !r.closed {
 			t.Fatalf("closed %v after an answer", r.closed)
 		}
 	})

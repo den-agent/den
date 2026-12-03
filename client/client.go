@@ -322,7 +322,7 @@ func (s *Stream) runCall(c api.Call) {
 		telemetry.Fail(span, errToolFailed)
 		out.Error = err.Error()
 	default:
-		out.Output, out.Pending = res.JSON, res.Pending
+		out.Output, out.Pending, out.Attachments = res.JSON, res.Pending, res.Attachments
 	}
 	pctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 	defer cancel()
@@ -365,8 +365,21 @@ func (c *Client) Stop(ctx context.Context, conversation, turn string) error {
 }
 
 // Steer adds a user message to a running turn before its next model call.
-func (c *Client) Steer(ctx context.Context, conversation, turn, content, turnContext string) error {
-	return c.control(ctx, api.ControlRequest{ConversationID: conversation, TurnID: turn, Action: api.ActionSteer, Content: content, Context: turnContext})
+func (c *Client) Steer(ctx context.Context, conversation, turn string, m Message) error {
+	return c.control(ctx, api.ControlRequest{
+		ConversationID: conversation, TurnID: turn, Action: api.ActionSteer,
+		Content: m.Content, Context: m.Context, Skills: m.Skills, Attachments: m.Attachments,
+	})
+}
+
+// Message is what a user sends in a steer, as in a turn's newest user
+// message: what they wrote, its Context, the skills they chose for it,
+// and the files they attached.
+type Message struct {
+	Content     string
+	Context     string
+	Skills      []string
+	Attachments []api.Attachment
 }
 
 func (c *Client) control(ctx context.Context, req api.ControlRequest) error {

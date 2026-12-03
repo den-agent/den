@@ -56,6 +56,7 @@ curl -N http://localhost:8080/invocations \
 | `model` | no | The model's name at the gateway. Empty means the runtime's default. |
 | `model_key` | no | The gateway key for this turn, so a per-user budget applies. Empty means the runtime's own. |
 | `vision` | no | The turn's `model` sees images, so the turn offers `view`. Counts only with `model`: for the runtime's default model, its `MODEL_VISION` says. See [Images](/design/sandbox/#images). |
+| `attachments` | no | The files the user attached to the newest message: `[{name, url, digest?}]`, at most 10, at most `MAX_CALL_FILE_BYTES` in all. The runtime fetches each from `url`, which must be at one of its `ATTACHMENT_ORIGINS`, into `/workspace/attachments/<name>` (numbered when the name is taken), checks `digest` (`sha256:<hex>`) if given, and adds a notice after the user's message with the paths. A file that cannot be fetched is named in the notice with why. See [Files from the caller](/design/tool-calls/#files-from-the-caller). |
 | `deadline` | no | When the turn must end. Capped at the runtime's longest, 30 minutes by default. |
 | `memory_tool` | no | Offer den's memory tool, `memory update`, whose calls come as calls of source `memory`, tool `update`, input `{delete?: [id], add?: [text]}`, in the background; answer with `{added: [id]}`. See [The memory tool](/design/context/#the-memory-tool). |
 

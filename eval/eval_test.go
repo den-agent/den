@@ -82,7 +82,7 @@ func trials(sc scenario) int {
 
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -145,6 +145,11 @@ type scenario struct {
 	steer string
 	// tier is tierRegression or tierCapability.
 	tier string
+	// steerAttach are the files the user attaches to the steer, by name.
+	steerAttach map[string]string
+	// attach are the files the user attaches to the prompt, by name. One
+	// whose content is attachGone cannot be fetched, as an expired URL.
+	attach map[string]string
 	// vision marks a scenario that needs a model that sees images: it
 	// runs only with -vision, and its turn offers view.
 	vision bool
@@ -524,7 +529,10 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 			return agent.Result{}, nil, nil, err
 		}
 	}
-	cfg := server.Config{Model: model, Store: localStore(root), Tools: sc.sandboxTools, Vision: *vision || sc.vision}
+	cfg := server.Config{
+		Model: model, Store: localStore(root), Tools: sc.sandboxTools, Vision: *vision || sc.vision,
+		AttachmentOrigins: []string{attachments().URL},
+	}
 	sources := sc.sources
 	if sc.memoryTool {
 		sources = append(slices.Clone(sources), client.NewMemory(mem.update))
@@ -579,6 +587,9 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	defer hs.Close()
 	c := &client.Client{URL: hs.URL + "/invocations"}
 	req := api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs}
+	for _, name := range slices.Sorted(maps.Keys(sc.attach)) {
+		req.Attachments = append(req.Attachments, attachment(name, sc.attach[name]))
+	}
 	if sc.steer != "" {
 		req.TurnID = "turn"
 	}
@@ -592,7 +603,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		events = append(events, e)
 		if !steered && e.Type == agent.EventStep && answers(e.Messages) {
 			steered = true
-			steerErr = c.Steer(ctx, "conv", req.TurnID, sc.steer, "")
+			steerErr = c.Steer(ctx, "conv", req.TurnID, steerMessage(sc))
 		}
 	}
 	if steerErr != nil {

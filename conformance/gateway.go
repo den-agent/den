@@ -3,6 +3,8 @@ package conformance
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -39,9 +41,13 @@ type Reply struct {
 // Control is a control the runner sends a running turn, or, with action
 // "turn", another turn it sends the conversation while the turn runs.
 type Control struct {
-	Action  string `json:"action"`            // pause, stop, steer or turn
-	Content string `json:"content,omitempty"` // steer: what the user wrote
-	Context string `json:"context,omitempty"` // steer: the user message's Context
+	Action  string   `json:"action"`            // pause, stop, steer or turn
+	Content string   `json:"content,omitempty"` // steer: what the user wrote
+	Context string   `json:"context,omitempty"` // steer: the user message's Context
+	Skills  []string `json:"skills,omitempty"`  // steer: the skills the user chose
+	// Attachments, for a steer, are the files the user attached, served
+	// at the Gateway as a turn's are.
+	Attachments []File `json:"attachments,omitempty"`
 	// OtherTurn names a turn that is not the one running.
 	OtherTurn bool `json:"other_turn,omitempty"`
 }
@@ -71,9 +77,9 @@ type Request struct {
 
 // Gateway is a fake OpenAI-compatible Chat Completions gateway. It answers
 // each call with the next reply of the script it was given and records
-// what it received. It also serves the cases' skill bundles, at
-// /bundles/<sha256 hex>, so a harness's SKILLS_ORIGINS is the gateway's
-// origin. One case runs at a time.
+// what it received. It also serves the cases' skill bundles and
+// attachments, at /bundles/<sha256 hex>, so a harness's SKILLS_ORIGINS and
+// ATTACHMENT_ORIGINS are the gateway's origin. One case runs at a time.
 type Gateway struct {
 	// URL is the gateway's origin as the harness reaches it, such as
 	// http://localhost:4000: the runner gives it the bundles' URLs there.
@@ -129,6 +135,21 @@ func (g *Gateway) addBundle(digest string, data []byte) string {
 	}
 	g.bundles[sum] = data
 	return strings.TrimSuffix(g.URL, "/") + "/bundles/" + sum
+}
+
+// attach serves files as a caller's attachments, and returns them with
+// their URLs and digests.
+func (g *Gateway) attach(files []File) []api.Attachment {
+	out := make([]api.Attachment, 0, len(files))
+	for _, f := range files {
+		sum := sha256.Sum256([]byte(f.Content))
+		digest := "sha256:" + hex.EncodeToString(sum[:])
+		out = append(out, api.Attachment{Name: f.Name, URL: g.addBundle(digest, []byte(f.Content)), Digest: digest})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func (g *Gateway) bundle(w http.ResponseWriter, r *http.Request) {

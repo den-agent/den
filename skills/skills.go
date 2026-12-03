@@ -18,8 +18,6 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -35,6 +33,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/den-agent/harness/api"
+	"github.com/den-agent/harness/fetch"
 	"github.com/den-agent/harness/telemetry"
 	"github.com/den-agent/harness/workspace"
 )
@@ -145,14 +144,6 @@ func (s *Store) CheckLimits() error {
 	return nil
 }
 
-// client fetches bundles. It follows no redirects, so a URL cannot lead it
-// to an origin that is not allowed. How long a fetch may take is the
-// caller's context.
-var client = &http.Client{
-	Transport:     telemetry.Transport(nil),
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
-
 var (
 	digestForm = regexp.MustCompile(`^sha256:([0-9a-f]{64})$`)
 	digestHex  = regexp.MustCompile(`^[0-9a-f]{64}$`) // a cached bundle's directory
@@ -183,20 +174,7 @@ func Check(r api.Skill) string {
 // CheckURL checks that a URL to fetch a bundle from is at one of the
 // store's origins. It returns what is wrong, or "" if nothing is.
 func (s *Store) CheckURL(raw string) string {
-	if len(s.Origins) == 0 {
-		return "this runtime fetches skills from no origin (SKILLS_ORIGINS)"
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
-		return "the url is not an http or https URL with a host and no user"
-	}
-	origin := strings.ToLower(u.Scheme + "://" + u.Host)
-	for _, o := range s.Origins {
-		if strings.ToLower(strings.TrimSuffix(o, "/")) == origin {
-			return ""
-		}
-	}
-	return origin + " is not an origin this runtime fetches skills from (SKILLS_ORIGINS)"
+	return fetch.Check(s.Origins, raw, "skills", "SKILLS_ORIGINS")
 }
 
 // Base returns the name a skill's SKILL.md gives, which is the turn's
@@ -293,28 +271,13 @@ func (s *Store) Open(r api.Skill) (Skill, error) {
 func (s *Store) Fetch(ctx context.Context, r api.Skill, rawURL string) (err error) {
 	ctx, span := telemetry.Start(ctx, "fetch skill", telemetry.SkillName.String(r.Name), telemetry.SkillDigest.String(r.Digest))
 	defer func() { telemetry.End(span, err) }()
-	u, err := url.Parse(rawURL)
+	body, err := fetch.Get(ctx, rawURL)
 	if err != nil {
-		return errors.New("fetch: the url does not parse")
+		return err
 	}
-	shown := u.Scheme + "://" + u.Host + u.EscapedPath()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody)
-	if err != nil {
-		return fmt.Errorf("fetch %s: %w", shown, err)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		if ue, ok := errors.AsType[*url.Error](err); ok {
-			err = ue.Err
-		}
-		return fmt.Errorf("fetch %s: %w", shown, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("fetch %s: %s", shown, resp.Status)
-	}
-	if err = s.Put(ctx, r.Digest, resp.Body); err != nil {
-		return fmt.Errorf("fetch %s: %w", shown, err)
+	defer func() { _ = body.Close() }()
+	if err = s.Put(ctx, r.Digest, body); err != nil {
+		return fmt.Errorf("fetch %s: %w", fetch.Shown(rawURL), err)
 	}
 	return nil
 }

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -117,6 +118,10 @@ func compileTool(t source.Tool) (tool, error) {
 	return out, nil
 }
 
+// attachedHeader holds, path-escaped, what agent-tool prints after a
+// result to say where its attachments are.
+const attachedHeader = "Agent-Attached"
+
 // broker serves agent-tool on a unix socket, for one turn:
 //
 //	GET  /v1/sources/{source}               returns {"tools": [...]}
@@ -126,7 +131,8 @@ func compileTool(t source.Tool) (tool, error) {
 // the caller (a "call" event, answered by a CallResult), and checks the
 // result against the output schema. An error is returned as text/plain,
 // which agent-tool prints for the model; so is a declined call, as 403. A
-// pending result has the header Agent-Pending: true. Each call is a span, a
+// pending result has the header Agent-Pending: true, and one with
+// attachments the header Agent-Attached. Each call is a span, a
 // child of the turn's.
 type broker struct {
 	sources []*opened
@@ -141,6 +147,7 @@ type broker struct {
 	workspace    func(ctx context.Context) (string, error)
 	filesDir     string
 	maxFileBytes int64
+	origins      []string // where a result's attachments may be fetched from
 }
 
 func (b *broker) serve(path string) (func(), error) {
@@ -243,6 +250,9 @@ func (b *broker) serve(path string) (func(), error) {
 		if out.pending {
 			w.Header().Set("Agent-Pending", "true")
 		}
+		if out.attached != "" {
+			w.Header().Set(attachedHeader, url.PathEscape(out.attached))
+		}
 		_, _ = w.Write(out.output)
 	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
@@ -307,10 +317,11 @@ func (b *broker) wait(ctx context.Context, id string, wait chan api.CallResult) 
 // error with the status agent-tool gets it with. It logs the call, and
 // marks its span.
 type outcome struct {
-	output  []byte
-	pending bool
-	status  int    // http.StatusOK, or the status of an error
-	text    string // the error, when status is not OK
+	output   []byte
+	pending  bool
+	status   int    // http.StatusOK, or the status of an error
+	text     string // the error, when status is not OK
+	attached string // where the result's attachments are, for the model
 }
 
 func (b *broker) outcome(ctx context.Context, src string, t tool, res api.CallResult, err error, took time.Duration) outcome {
@@ -343,7 +354,25 @@ func (b *broker) outcome(ctx context.Context, src string, t tool, res api.CallRe
 	}
 	span.SetAttributes(telemetry.Pending.Bool(res.Pending))
 	b.log.InfoContext(ctx, "tool", "source", src, "tool", name, "pending", res.Pending, "took", dur)
-	return outcome{output: res.Output, pending: res.Pending, status: http.StatusOK}
+	return outcome{output: res.Output, pending: res.Pending, status: http.StatusOK, attached: b.attach(ctx, res.Attachments)}
+}
+
+// attach fetches a result's attachments into the workspace, and returns
+// what tells the model where they are.
+func (b *broker) attach(ctx context.Context, list []api.Attachment) string {
+	if len(list) == 0 {
+		return ""
+	}
+	trace.SpanFromContext(ctx).SetAttributes(telemetry.Attachments.Int(len(list)))
+	dir, err := b.workspace(ctx)
+	if err != nil {
+		out := make([]attached, len(list))
+		for i, a := range list {
+			out[i] = attached{name: a.Name, err: err}
+		}
+		return msgAttached(false, out)
+	}
+	return msgAttached(false, attach(ctx, dir, b.origins, list, b.maxFileBytes))
 }
 
 // callResult takes a call's result from the caller. It is refused if no
@@ -452,15 +481,18 @@ func msgDeclined(src, tool, reason string) string {
 // msgBackgroundEnded is the notice of a background call that got its
 // result: what the command would have shown, the output or the error.
 func msgBackgroundEnded(id, src, tool string, out outcome) string {
+	if out.attached != "" {
+		out.attached = "\n" + out.attached
+	}
 	switch {
 	case out.status != http.StatusOK:
 		return fmt.Sprintf("[background %s failed: %s %s]\n%s", id, src, tool, strings.TrimSpace(out.text))
 	case out.pending:
-		return fmt.Sprintf("[background %s ended: %s %s, accepted, not finished yet]\n%s", id, src, tool, strings.TrimSpace(string(out.output)))
+		return fmt.Sprintf("[background %s ended: %s %s, accepted, not finished yet]\n%s%s", id, src, tool, strings.TrimSpace(string(out.output)), out.attached)
 	case strings.TrimSpace(string(out.output)) == "":
-		return fmt.Sprintf("[background %s ended: %s %s]\nok", id, src, tool)
+		return fmt.Sprintf("[background %s ended: %s %s]\nok%s", id, src, tool, out.attached)
 	}
-	return fmt.Sprintf("[background %s ended: %s %s]\n%s", id, src, tool, strings.TrimSpace(string(out.output)))
+	return fmt.Sprintf("[background %s ended: %s %s]\n%s%s", id, src, tool, strings.TrimSpace(string(out.output)), out.attached)
 }
 
 // msgBackgroundPaused is the notice of a background call a pause left

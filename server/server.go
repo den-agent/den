@@ -80,8 +80,14 @@ type Config struct {
 	Skills          *skills.Store
 	MaxCatalogBytes int
 	// MaxCallFileBytes is how many bytes the files one call gives a
-	// caller's tool may take (api.WorkspacePath); 0 means 64MB.
+	// caller's tool may take (api.WorkspacePath), and the files the caller
+	// attaches to one turn or one call result (api.Attachment); 0 means
+	// 64MB.
 	MaxCallFileBytes int64
+	// AttachmentOrigins are where attachments may be fetched from, as
+	// skills.Store.Origins are for bundles. With none, a turn or a call
+	// result that attaches a file is refused.
+	AttachmentOrigins []string
 	// MaxMemoryBytes is how many bytes the newest user message's memory
 	// notes may take, one line each; 0 means 4KB. A turn whose notes take
 	// more is refused with api.CodeBadRequest: choosing which notes to send
@@ -133,8 +139,13 @@ type running struct {
 	stop   context.CancelCauseFunc
 	wake   chan struct{} // receives when a control comes, for a turn that waits for a job
 
+	// skills are the turn's, which a steer's chosen skills must be among;
+	// leftOut are those left out, by name, once known.
+	skills  []api.Skill
+	leftOut map[string]string
+
 	mu     sync.Mutex
-	steers []agent.Message
+	steers []steer
 	pause  bool
 	closed bool                           // the turn is ending and accepts no more controls
 	calls  map[string]chan api.CallResult // the calls waiting for their result, by ID
@@ -150,8 +161,15 @@ type running struct {
 	nextFile int
 }
 
-func newRunning(turnID string, stop context.CancelCauseFunc) *running {
-	return &running{turnID: turnID, stop: stop, wake: make(chan struct{}, 1), calls: map[string]chan api.CallResult{}, background: map[string]bool{}, files: map[string]map[string]callFile{}}
+// steer is a steer that waits for the next model call: the user's
+// message, and the files they attached to it.
+type steer struct {
+	msg         agent.Message
+	attachments []api.Attachment
+}
+
+func newRunning(turnID string, refs []api.Skill, stop context.CancelCauseFunc) *running {
+	return &running{turnID: turnID, skills: refs, stop: stop, wake: make(chan struct{}, 1), calls: map[string]chan api.CallResult{}, background: map[string]bool{}, files: map[string]map[string]callFile{}}
 }
 
 // startBackground records a background call the turn waits for.
@@ -206,7 +224,7 @@ func (t *running) pausedBackground() []string {
 // take returns the steers that arrived since the last call and whether to
 // pause. If closing is set and no steer is waiting, the turn closes in the
 // same step, so a late steer is refused instead of silently lost.
-func (t *running) take(closing bool) ([]agent.Message, bool) {
+func (t *running) take(closing bool) ([]steer, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	add := t.steers
@@ -230,7 +248,10 @@ func (t *running) poke() {
 // the sandbox's jobs that ended. Once the model has answered, it waits
 // while a job the model waits for is still running, and closes the turn
 // when there is nothing left to add.
-func between(t *running, env *turnSandbox) func(ctx context.Context, answered bool) ([]agent.Message, bool) {
+//
+// A steer's attachments are fetched with attachments before the steer is
+// added, and their notice follows it.
+func between(t *running, env *turnSandbox, attachments func(context.Context, []api.Attachment) []agent.Message) func(ctx context.Context, answered bool) ([]agent.Message, bool) {
 	var wake chan struct{}
 	if t != nil {
 		wake = t.wake
@@ -253,7 +274,7 @@ func between(t *running, env *turnSandbox) func(ctx context.Context, answered bo
 			if t != nil && answered {
 				notices = append(notices, t.takeEnded()...)
 			}
-			var steers []agent.Message
+			var steers []steer
 			pause := false
 			if t != nil {
 				steers, pause = t.take(answered && !waiting && len(notices) == 0)
@@ -265,8 +286,11 @@ func between(t *running, env *turnSandbox) func(ctx context.Context, answered bo
 				notices = append(notices, t.takeEnded()...)
 				notices = append(notices, t.pausedBackground()...)
 			}
-			add := make([]agent.Message, 0, len(steers)+len(notices))
-			add = append(add, steers...)
+			add := make([]agent.Message, 0, 2*len(steers)+len(notices))
+			for _, st := range steers {
+				add = append(add, st.msg)
+				add = append(add, attachments(ctx, st.attachments)...)
+			}
 			for _, n := range notices {
 				add = append(add, agent.Message{Role: agent.RoleUser, Content: n, Notice: true})
 			}
@@ -431,6 +455,13 @@ func (s *Server) control(ctx context.Context, w http.ResponseWriter, req api.Con
 	case req.Action == api.ActionSteer && strings.TrimSpace(req.Content) == "":
 		refuse(ctx, w, api.CodeBadRequest, "content is empty")
 		return
+	case req.Action == api.ActionSteer && len(req.Attachments) > 0:
+		trace.SpanFromContext(ctx).SetAttributes(telemetry.Attachments.Int(len(req.Attachments)))
+		if problem := checkAttachments(s.cfg.AttachmentOrigins, req.Attachments); problem != "" {
+			refuse(ctx, w, api.CodeBadRequest, problem)
+			return
+		}
+	default:
 	}
 	s.mu.Lock()
 	t := s.busy[req.ConversationID]
@@ -441,15 +472,26 @@ func (s *Server) control(ctx context.Context, w http.ResponseWriter, req api.Con
 	}
 	t.mu.Lock()
 	closed := t.closed
+	var problem string
 	switch {
 	case closed:
 	case req.Action == api.ActionPause:
 		t.pause = true
 	case req.Action == api.ActionSteer:
-		t.steers = append(t.steers, agent.Message{Role: agent.RoleUser, Content: req.Content, Context: req.Context})
+		// A steer's skills are checked as the newest user message's are.
+		if problem = cmp.Or(chosenProblem(req.Skills, t.skills), chosenLeftOut(req.Skills, t.leftOut)); problem == "" {
+			t.steers = append(t.steers, steer{
+				msg:         agent.Message{Role: agent.RoleUser, Content: req.Content, Context: req.Context, Skills: req.Skills},
+				attachments: req.Attachments,
+			})
+		}
 	default: // a stop is sent once t.mu is free
 	}
 	t.mu.Unlock()
+	if problem != "" {
+		refuse(ctx, w, api.CodeBadRequest, problem)
+		return
+	}
 	if closed {
 		refuse(ctx, w, api.CodeNoTurn, "the turn is ending")
 		return
@@ -503,6 +545,11 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 		sources, sourceProblem = openSources(withMemory)
 	}
 	memProblem := memoryProblem(notes, s.cfg.MaxMemoryBytes)
+	var attachProblem string
+	if len(req.Attachments) > 0 {
+		span.SetAttributes(telemetry.Attachments.Int(len(req.Attachments)))
+		attachProblem = checkAttachments(s.cfg.AttachmentOrigins, req.Attachments)
+	}
 	switch {
 	case !ConversationID.MatchString(req.ConversationID):
 		refuse(ctx, w, api.CodeBadRequest, "conversation_id must be 1 to 128 letters, digits, _ or -")
@@ -521,6 +568,9 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 		return
 	case memProblem != "":
 		refuse(ctx, w, api.CodeBadRequest, memProblem)
+		return
+	case attachProblem != "":
+		refuse(ctx, w, api.CodeBadRequest, attachProblem)
 		return
 	case s.cfg.Model == nil && req.Model == "":
 		refuse(ctx, w, api.CodeBadRequest, "model is empty, and the runtime has no default")
@@ -548,7 +598,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	defer cancel()
 	ctx, stop := context.WithCancelCause(dctx)
 	defer stop(nil)
-	t := newRunning(req.TurnID, stop)
+	t := newRunning(req.TurnID, req.Skills, stop)
 	if code, msg := s.lock(req.ConversationID, t); code != "" {
 		refuse(ctx, w, code, msg)
 		return
@@ -559,6 +609,9 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	// catalog does not fit is refused rather than streamed. Nothing of a
 	// skill is fetched until the model loads it.
 	skillList, leftOut := s.keepRunnable(ctx, log, req.Skills)
+	t.mu.Lock()
+	t.leftOut = leftOut
+	t.mu.Unlock()
 	if problem := cmp.Or(chosenLeftOut(chosen, leftOut), overBudget(skillList, s.cfg.MaxCatalogBytes)); problem != "" {
 		refuse(ctx, w, api.CodeBadRequest, problem)
 		return
@@ -711,7 +764,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	cfg := s.cfg.Sandbox
 	var b *broker
 	if t != nil && (len(sources) > 0 || len(skillList) > 0) {
-		b = &broker{sources: sources, turn: t, ctx: ctx, span: trace.SpanFromContext(ctx), emit: send, log: log, maxFileBytes: s.cfg.MaxCallFileBytes}
+		b = &broker{sources: sources, turn: t, ctx: ctx, span: trace.SpanFromContext(ctx), emit: send, log: log, maxFileBytes: s.cfg.MaxCallFileBytes, origins: s.cfg.AttachmentOrigins}
 	}
 	if len(sources) > 0 {
 		// The files calls give the caller are kept apart from the
@@ -722,7 +775,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		}
 		defer func() { _ = os.RemoveAll(files) }()
 		if b == nil { // a test without a caller: serve says so
-			b = &broker{sources: sources, ctx: ctx, span: trace.SpanFromContext(ctx), emit: send, log: log, maxFileBytes: s.cfg.MaxCallFileBytes}
+			b = &broker{sources: sources, ctx: ctx, span: trace.SpanFromContext(ctx), emit: send, log: log, maxFileBytes: s.cfg.MaxCallFileBytes, origins: s.cfg.AttachmentOrigins}
 		}
 		b.filesDir = files
 		c, berr := b.serve(filepath.Join(sockets, toolSocket))
@@ -827,7 +880,8 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	if err != nil {
 		return api.TurnResult{Error: err.Error()}
 	}
-	turn := agent.Turn{History: req.History, Between: between(t, env)}
+	attachments := attacher(env, s.cfg.AttachmentOrigins, s.cfg.MaxCallFileBytes)
+	turn := agent.Turn{History: req.History, Between: withAttachments(between(t, env, attachments), attachments, req.Attachments)}
 	out, err := a.Run(ctx, turn, func(e agent.Event) { send(e.Type, e) })
 	res = api.TurnResult{Messages: out.Messages, Usage: out.Usage, Stop: out.Stop}
 	if errors.Is(context.Cause(ctx), errStart) {

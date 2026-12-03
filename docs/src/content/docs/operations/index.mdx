@@ -28,7 +28,7 @@ flowchart LR
   den -- "MODEL_BASE_URL" --> gw["Model gateway<br/>OpenAI-compatible"]
   den -- "S3_ENDPOINT" --> s3[("Bucket: WORKSPACE_BUCKET<br/>7-day lifecycle rule")]
   den -- "PACKAGE_PROXY" --> pp["package-proxy<br/>7-day cooldown"]
-  den -. "SKILLS_ORIGINS" .-> bucket[("Caller's skill bucket")]
+  den -. "SKILLS_ORIGINS, ATTACHMENT_ORIGINS" .-> bucket[("Caller's bucket:<br/>skills, attachments")]
 ```
 
 The bucket's lifecycle rule (delete objects 7 days after their last write)
@@ -57,7 +57,8 @@ lift it.
 | `SKILLS_CACHE_MAX_BYTES` | how much the unpacked bundles may take together; past it the bundles used longest ago go, never the new one, each logged as `skill evicted` | 2GB |
 | `SKILLS_MAX_BYTES`, `SKILLS_MAX_UNPACKED_BYTES`, `SKILLS_MAX_ENTRIES` | a bundle's limits; the unpacked limit must be at most half of `SKILLS_CACHE_MAX_BYTES` | 256MB, 1GB, 10000 |
 | `SKILLS_MAX_CATALOG_BYTES` | the skills' catalog in the system prompt | 8KB |
-| `MAX_CALL_FILE_BYTES` | the workspace files one call gives a caller's tool, together; a larger one is the model's to read | 64MB |
+| `MAX_CALL_FILE_BYTES` | the workspace files one call gives a caller's tool, together, and the files a caller attaches to one turn or one call result; a larger one is the model's to read | 64MB |
+| `ATTACHMENT_ORIGINS` | where the URL of a file a caller attaches, to a turn or a call result, may point: as `SKILLS_ORIGINS`; unset means a turn that attaches a file is refused, and a result's files do not come | |
 | `MEMORY_MAX_BYTES` | the newest user message's memory notes, each counted as the line the model reads; more is refused as `bad_request` | 4KB |
 | `PACKAGE_PROXY` | `host:port` of package-proxy; unset means no package installs | |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER` | traces over OTLP/HTTP, and the standard OpenTelemetry settings (see [Traces](/operations/traces/)) | no export; service `den` |

@@ -143,6 +143,10 @@ type Result struct {
 	// Pending means the call was accepted but has not finished, such as a
 	// job the tool queued: what it asked for may still fail.
 	Pending bool
+	// Attachments are files that come with the result, such as an image
+	// the tool made, each at a URL the runtime fetches it from into the
+	// workspace (api.Attachment).
+	Attachments []api.Attachment
 }
 
 // Declined returns the error for a call that a person reviewed and said

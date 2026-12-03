@@ -24,6 +24,9 @@ const (
 	Files      = attribute.Key("den.call.files")      // how many workspace files the call's input gives the caller
 	FileBytes  = attribute.Key("den.call.file_bytes") // their bytes, as the caller downloads them
 
+	Attachments     = attribute.Key("den.attachments")      // how many files a turn or a call result attaches
+	AttachmentBytes = attribute.Key("den.attachment.bytes") // the bytes of one, as fetched
+
 	JobNumber = attribute.Key("den.job.number") // a bash job's number in its turn
 	JobMoved  = attribute.Key("den.job.moved")  // the command outlasted its timeout, rather than being started in the background
 	JobKilled = attribute.Key("den.job.killed") // the turn ended before the job did

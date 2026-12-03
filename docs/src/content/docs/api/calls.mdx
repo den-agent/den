@@ -97,6 +97,7 @@ runtime fetches the bundle (see [Skill bundles](/api/skills/)).
 | `output` | The result, checked against the tool's output schema. Empty means the tool returns nothing, which the model reads as `<source> <tool>: ok, no result`. |
 | `error` | The call failed. The model reads it as is, with secrets removed, so say what failed and why. |
 | `pending` | Accepted but not finished, such as a job the source queued. The model reads `<source> <tool>: accepted, not finished yet`. |
+| `attachments` | Files that come with `output`, such as an image the tool made: `[{name, url, digest?}]`, as a turn's [attachments](/api/turns/#request). The runtime fetches them into `/workspace/attachments` before the command ends, and the model reads their paths after the result. One that is not allowed or cannot be fetched is named there with why; the result is not refused. Ignored with `error` or `declined`. |
 | `declined` | `{"reason": "…"}`, reason optional: a person reviewed the call and said no, so it did not run. The model reads that, the reason, and that it must not run the call again or do the same another way, with exit code 1. |
 
 Write `error` for the model, not for a log. `409 Conflict: order is in

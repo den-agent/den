@@ -17,9 +17,15 @@ package mcpsource
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
+	"net/url"
+	"path"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -27,6 +33,7 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
 
 	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/client"
 	"github.com/den-agent/harness/source"
 	"github.com/den-agent/harness/telemetry"
@@ -42,7 +49,21 @@ type Skipped struct {
 type Option func(*options)
 
 type options struct {
-	gate func(ctx context.Context, t *mcp.Tool, input json.RawMessage) error
+	gate   func(ctx context.Context, t *mcp.Tool, input json.RawMessage) error
+	upload UploadFunc
+}
+
+// UploadFunc saves a file of a result where the runtime can fetch it, such
+// as the caller's bucket, and returns a URL at one of the runtime's
+// ATTACHMENT_ORIGINS, such as a presigned GET. ctx is the call's.
+type UploadFunc func(ctx context.Context, name, mediaType string, data []byte) (url string, err error)
+
+// Upload makes the images, audio and blobs of a result files in the
+// workspace, saved with upload and fetched by the runtime
+// (api.Attachment), rather than a line that says what was not shown. A
+// file upload fails for stays such a line.
+func Upload(upload UploadFunc) Option {
+	return func(o *options) { o.upload = upload }
 }
 
 // Gate runs gate before each call, with the server's tool, whose
@@ -81,7 +102,7 @@ func list(ctx context.Context, name string, session *mcp.ClientSession, opts ...
 			skipped = append(skipped, Skipped{Tool: t.Name, Why: why})
 			continue
 		}
-		tool.Run = runner(name, session, t, o.gate)
+		tool.Run = runner(name, session, t, o)
 		tools = append(tools, tool)
 	}
 	return tools, skipped, nil
@@ -165,10 +186,10 @@ var (
 )
 
 // runner returns the handler of an MCP tool's calls.
-func runner(name string, session *mcp.ClientSession, t *mcp.Tool, gate func(context.Context, *mcp.Tool, json.RawMessage) error) func(context.Context, json.RawMessage) (client.Result, error) {
+func runner(name string, session *mcp.ClientSession, t *mcp.Tool, o options) func(context.Context, json.RawMessage) (client.Result, error) {
 	return func(ctx context.Context, input json.RawMessage) (client.Result, error) {
-		if gate != nil {
-			if err := gate(ctx, t, input); err != nil {
+		if o.gate != nil {
+			if err := o.gate(ctx, t, input); err != nil {
 				return client.Result{}, err
 			}
 		}
@@ -190,10 +211,15 @@ func runner(name string, session *mcp.ClientSession, t *mcp.Tool, gate func(cont
 			telemetry.Fail(span, errMCPCall)
 			return client.Result{}, fmt.Errorf("%s %s: %w", name, t.Name, err)
 		}
+		var files []api.Attachment
+		if o.upload != nil && !res.IsError {
+			res.Content, files = uploadParts(ctx, t.Name, res.Content, o.upload)
+		}
 		out, err := result(res)
 		if err != nil {
 			telemetry.Fail(span, errMCPFailed)
 		}
+		out.Attachments = files
 		return out, err
 	}
 }
@@ -201,7 +227,8 @@ func runner(name string, session *mcp.ClientSession, t *mcp.Tool, gate func(cont
 // result turns a call's result into den's: the structured content if
 // there is one, else the content as one JSON value if it is one, else
 // its text, as a JSON string. Content den cannot show the model, such as
-// an image, becomes a line that says what it was. A result the tool marks
+// an image, becomes a line that says what it was, unless Upload took it
+// out first. A result the tool marks
 // as an error is the call's error, its text what the model reads.
 func result(res *mcp.CallToolResult) (client.Result, error) {
 	if res.IsError {
@@ -262,4 +289,93 @@ func part(c mcp.Content) string {
 	default:
 		return fmt.Sprintf("[content of type %T, not shown]", c)
 	}
+}
+
+// uploadParts saves the images, audio and blobs of a result's content
+// with upload, at most api.MaxAttachments, and returns the content
+// without them and their attachments. A part upload fails for stays. The
+// files are named for the tool: screenshot.png, or screenshot-1.png,
+// screenshot-2.png when there are several; a blob keeps the name its URI
+// ends with.
+func uploadParts(ctx context.Context, tool string, content []mcp.Content, upload UploadFunc) ([]mcp.Content, []api.Attachment) {
+	type file struct {
+		name, mediaType string
+		data            []byte
+	}
+	var found []int
+	files := map[int]file{}
+	for i, c := range content {
+		var f file
+		switch c := c.(type) {
+		case *mcp.ImageContent:
+			f = file{mediaType: c.MIMEType, data: c.Data}
+		case *mcp.AudioContent:
+			f = file{mediaType: c.MIMEType, data: c.Data}
+		case *mcp.EmbeddedResource:
+			if c.Resource == nil || c.Resource.Blob == nil {
+				continue
+			}
+			f = file{mediaType: c.Resource.MIMEType, data: c.Resource.Blob}
+			if u, err := url.Parse(c.Resource.URI); err == nil && path.Ext(u.Path) != "" {
+				f.name = path.Base(u.Path)
+			}
+		default:
+			continue
+		}
+		if len(found) == api.MaxAttachments {
+			break
+		}
+		found = append(found, i)
+		files[i] = f
+	}
+	var out []api.Attachment
+	kept := make([]mcp.Content, 0, len(content))
+	for i, c := range content {
+		f, ok := files[i]
+		if !ok {
+			kept = append(kept, c)
+			continue
+		}
+		if f.name == "" {
+			f.name = tool
+			if len(found) > 1 {
+				f.name += "-" + strconv.Itoa(len(out)+1)
+			}
+			f.name += extension(f.mediaType)
+		}
+		u, err := upload(ctx, f.name, f.mediaType, f.data)
+		if err != nil {
+			kept = append(kept, c)
+			continue
+		}
+		sum := sha256.Sum256(f.data)
+		out = append(out, api.Attachment{Name: f.name, URL: u, Digest: "sha256:" + hex.EncodeToString(sum[:])})
+	}
+	return kept, out
+}
+
+// extension is a file's extension for a media type: the usual one for
+// the types a tool most often returns, ".bin" when none is known.
+func extension(mediaType string) string {
+	base, _, _ := mime.ParseMediaType(mediaType)
+	switch base {
+	case "image/png":
+		return ".png"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/gif":
+		return ".gif"
+	case "image/webp":
+		return ".webp"
+	case "audio/mpeg":
+		return ".mp3"
+	case "audio/wav", "audio/x-wav":
+		return ".wav"
+	case "application/pdf":
+		return ".pdf"
+	}
+	if exts, err := mime.ExtensionsByType(base); err == nil && len(exts) > 0 {
+		return exts[0]
+	}
+	return ".bin"
 }

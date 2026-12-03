@@ -5,8 +5,8 @@
 //
 // Start the harness with every setting at its default, MODEL_BASE_URL set
 // to the gateway's address followed by /v1, here http://localhost:4000/v1,
-// and SKILLS_ORIGINS to the gateway's origin, here http://localhost:4000,
-// which serves the skills' bundles. A harness that reaches the gateway at
+// and SKILLS_ORIGINS and ATTACHMENT_ORIGINS to the gateway's origin, here
+// http://localhost:4000, which serves the skills' bundles and attachments. A harness that reaches the gateway at
 // another address, such as from a container, names it with -gateway-url.
 // See package conformance.
 package main
@@ -70,7 +70,7 @@ func run(ctx context.Context, o options) error {
 	hs := &http.Server{Handler: g.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = hs.Serve(ln) }()
 	defer func() { _ = hs.Close() }()
-	fmt.Printf("gateway at %s: the harness's MODEL_BASE_URL is %s/v1, and its SKILLS_ORIGINS %s\n", ln.Addr(), g.URL, g.URL)
+	fmt.Printf("gateway at %s: the harness's MODEL_BASE_URL is %s/v1, and its SKILLS_ORIGINS and ATTACHMENT_ORIGINS %s\n", ln.Addr(), g.URL, g.URL)
 
 	var failed, ran int
 	for i := range cases {

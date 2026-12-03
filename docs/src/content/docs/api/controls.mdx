@@ -22,9 +22,20 @@ meant for a turn that already ended never reaches the next one.
 }}
 ```
 
-`action` is `pause`, `stop` or `steer`; `content` and `context` are for
-`steer` only. A control answers `{}`, or is refused as `no_turn` when no
-turn with that id is running or the turn is already ending.
+`action` is `pause`, `stop` or `steer`. A steer is a user message as a
+turn's newest one is, and only a steer takes these fields:
+
+| Field | Meaning |
+|---|---|
+| `content` | What the user wrote. Required. |
+| `context` | The message's `context`, as on a user message in the history. |
+| `skills` | The skills the user chose for it, each one the turn sends, as a user message's `skills`. |
+| `attachments` | The files the user attached, as a turn's [`attachments`](/api/turns/#request): fetched into `/workspace/attachments` before the steer is added, with a notice after it that says where they are. |
+
+A control answers `{}`, or is refused as `no_turn` when no turn with that
+id is running or the turn is already ending, or as `bad_request` when a
+steer's content is empty, a skill it chooses is not one the turn sends,
+or an attachment is not allowed.
 
 | Control | Takes effect | The turn |
 |---|---|---|

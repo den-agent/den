@@ -96,15 +96,16 @@ func den(t *testing.T, gateway string) string {
 		NewModel: func(model, key string) agent.Model {
 			return &openai.Model{BaseURL: gateway + "/v1", APIKey: key, Model: model}
 		},
-		Store:          localStore(filepath.Join(root, "workspaces")),
-		ToolCommand:    toolCommand,
-		Sandbox:        sandbox.Config{ReadOnly: []string{filepath.Dir(toolCommand)}},
-		WorkspaceLimit: 1 << 30,
-		Skills:         &skills.Store{Cache: filepath.Join(root, "skills"), Origins: []string{gateway}},
-		MaxTurns:       16,
-		MaxDeadline:    30 * time.Minute,
-		ExpireDays:     7,
-		Log:            slog.New(slog.DiscardHandler),
+		Store:             localStore(filepath.Join(root, "workspaces")),
+		ToolCommand:       toolCommand,
+		Sandbox:           sandbox.Config{ReadOnly: []string{filepath.Dir(toolCommand)}},
+		WorkspaceLimit:    1 << 30,
+		Skills:            &skills.Store{Cache: filepath.Join(root, "skills"), Origins: []string{gateway}},
+		AttachmentOrigins: []string{gateway},
+		MaxTurns:          16,
+		MaxDeadline:       30 * time.Minute,
+		ExpireDays:        7,
+		Log:               slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -16,7 +16,8 @@
 // "accepted, not finished yet", so that stdout stays JSON for jq and the
 // model still sees what happened (experiment 0009). A call to a
 // background tool writes only that it was accepted, on stderr: its
-// result comes later (experiment 0020).
+// result comes later (experiment 0020). Where the files that came with a
+// result were saved is written to stderr after it.
 package main
 
 import (
@@ -99,7 +100,7 @@ func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *ht
 	if err != nil {
 		return err
 	}
-	result, pending, background, err := b.call(args[0], input)
+	result, pending, background, attached, err := b.call(args[0], input)
 	if err != nil {
 		return err
 	}
@@ -118,6 +119,9 @@ func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *ht
 	case len(result) == 0:
 		_, err = fmt.Fprintf(notes, msgDone+"\n", b.source, args[0])
 	default:
+	}
+	if err == nil && attached != "" {
+		_, err = fmt.Fprintln(notes, attached)
 	}
 	return err
 }
@@ -290,9 +294,14 @@ func (b broker) tool(name string) (source.Tool, error) {
 	return source.Tool{}, fmt.Errorf("%s has no tool %q; run %s to list its tools", b.source, name, b.source)
 }
 
-func (b broker) call(tool string, input []byte) (result []byte, pending bool, background string, err error) {
+// call makes a call. attached says where the result's attachments are.
+func (b broker) call(tool string, input []byte) (result []byte, pending bool, background, attached string, err error) {
 	data, h, err := b.send(http.MethodPost, b.url(tool), input)
-	return data, h.Get("Agent-Pending") == "true", h.Get("Agent-Background"), err
+	if err != nil {
+		return nil, false, "", "", err
+	}
+	attached, _ = url.PathUnescape(h.Get("Agent-Attached"))
+	return data, h.Get("Agent-Pending") == "true", h.Get("Agent-Background"), attached, nil
 }
 
 func (b broker) send(method, u string, body []byte) ([]byte, http.Header, error) {

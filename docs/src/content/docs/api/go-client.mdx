@@ -223,6 +223,20 @@ stream, err := c.Start(ctx, req, tickets, urls)
   audio or a binary resource becomes a line that says what it was: the
   model does not see it. A result the server marks as an error is the
   call's error.
+- **`Upload` keeps those files**: with it, each image, audio or blob of a
+  result is saved with your function, which returns a URL at the
+  runtime's `ATTACHMENT_ORIGINS`, and comes as an attachment, a file in
+  the workspace named for the tool (`screenshot.png`). A file your
+  function fails for stays a line.
+
+```go
+tickets, skipped, err := mcpsource.New(ctx, "tickets", session,
+	mcpsource.Upload(func(ctx context.Context, name, mediaType string, data []byte) (string, error) {
+		return putAndPresign(ctx, name, mediaType, data) // a short GET on your bucket
+	}))
+```
+
+A tool of your own attaches files with `client.Result.Attachments`.
 
 `mcpsource.Transport` builds the transport of a server a plugin names
 (`plugin.MCPServer`): `Vars` fills each `${VAR}` (the user's settings and
@@ -316,8 +330,15 @@ res, err := stream.Result()
 ```go
 c.Pause(ctx, conv.ID, turn.ID)
 c.Stop(ctx, conv.ID, turn.ID)
-c.Steer(ctx, conv.ID, turn.ID, "Only today's orders", "now: 2026-11-27 10:05")
+c.Steer(ctx, conv.ID, turn.ID, client.Message{
+	Content:     "Use this price list",
+	Context:     "now: 2026-11-27 10:05",
+	Attachments: []api.Attachment{{Name: "prices.csv", URL: signedGet}},
+})
 ```
+
+A steer is a user message as the turn's is: its content, context, the
+skills the user chose and the files they attached.
 
 `client.ErrNoTurn` means the turn is not running or is already ending. See
 [Controls](/api/controls/).

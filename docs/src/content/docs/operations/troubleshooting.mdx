@@ -74,6 +74,19 @@ runtime's calls for their bundles. Give `Start` a `client.SkillURLs`
 that signs a GET on each bundle.
 
 </Accordion>
+<Accordion title="A turn with attachments is refused, or a file did not come">
+
+A turn whose attachment is not allowed is refused with `bad_request`
+before it starts: *not an origin this runtime fetches attachments from*
+means `ATTACHMENT_ORIGINS` is not set, or the URL's scheme and host are
+not in it. A file that is allowed but does not come, such as *fetch …:
+403 Forbidden* for an expired signature, leaves the turn running: the
+notice after the user's message names the file and why, the model reads
+it, and the `fetch attachment` span has the error. A call result's
+attachments are never refused; the model reads the same line after the
+result.
+
+</Accordion>
 <Accordion title="A skill could not be loaded">
 
 The `skill` call failed, the model read why, and `skill_errors` says it

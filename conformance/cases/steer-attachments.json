@@ -1,0 +1,45 @@
+{
+  "description": "A steer with an attachment arrives while the model asks for a tool call. The call runs; the steer is added after its result, then a notice that says where its file is, in the workspace before the next model call.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "How much is the blue tee?"
+      }
+    ]
+  },
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "bash",
+          "input": "{\"command\": \"ls /workspace\"}"
+        }
+      ],
+      "control": {
+        "action": "steer",
+        "content": "Use this price list.",
+        "attachments": [
+          {
+            "name": "prices.csv",
+            "content": "sku,price_vnd\nTS-07,189000\n"
+          }
+        ]
+      }
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_2",
+          "name": "bash",
+          "input": "{\"command\": \"cat /workspace/attachments/prices.csv\"}"
+        }
+      ]
+    },
+    {
+      "content": "The blue tee (TS-07) is 189,000 VND."
+    }
+  ]
+}

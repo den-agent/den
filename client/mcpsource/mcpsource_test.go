@@ -106,6 +106,51 @@ func TestNew(t *testing.T) {
 	}
 }
 
+// With Upload, a result's images and blobs are files the runtime
+// fetches, named for the tool, and the rest of the result is as it would
+// be without them. A file upload fails for stays a line.
+func TestUpload(t *testing.T) {
+	blob := &mcp.EmbeddedResource{Resource: &mcp.ResourceContents{URI: "file:///exports/sales.xlsx", MIMEType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", Blob: []byte("xlsx")}}
+	cs := Connect(t, map[*mcp.Tool]mcp.ToolHandler{
+		{Name: "shot", Description: "A screenshot.", InputSchema: object}:    text(&mcp.TextContent{Text: `{"url":"/home"}`}, &mcp.ImageContent{MIMEType: "image/png", Data: []byte("png")}),
+		{Name: "pages", Description: "Two pages.", InputSchema: object}:      text(&mcp.ImageContent{MIMEType: "image/jpeg", Data: []byte("1")}, &mcp.ImageContent{MIMEType: "image/jpeg", Data: []byte("2")}),
+		{Name: "export", Description: "An export.", InputSchema: object}:     text(blob),
+		{Name: "broken", Description: "Fails to save.", InputSchema: object}: text(&mcp.ImageContent{MIMEType: "image/gif", Data: []byte("gif")}),
+	})
+	var saved []string
+	tools, _, err := list(t.Context(), "tickets", cs, Upload(func(_ context.Context, name, mediaType string, data []byte) (string, error) {
+		if mediaType == "image/gif" {
+			return "", errors.New("the bucket is down")
+		}
+		saved = append(saved, name+" "+mediaType+" "+string(data))
+		return "https://bucket.example/" + name + "?sig=x", nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ tool, json, files string }{
+		{"shot", `{"url":"/home"}`, "shot.png"},
+		{"pages", "", "pages-1.jpg pages-2.jpg"},
+		{"export", "", "sales.xlsx"},
+		{"broken", `"[an image, image/gif, 3 bytes, not shown]"`, ""},
+	} {
+		res, err := find(t, tools, c.tool).Run(t.Context(), json.RawMessage(`{}`))
+		var names []string
+		for _, a := range res.Attachments {
+			if a.URL != "https://bucket.example/"+a.Name+"?sig=x" || !strings.HasPrefix(a.Digest, "sha256:") {
+				t.Errorf("%s: attachment %+v", c.tool, a)
+			}
+			names = append(names, a.Name)
+		}
+		if err != nil || string(res.JSON) != c.json || strings.Join(names, " ") != c.files {
+			t.Errorf("%s: %s, %v, %v; want %s, %s", c.tool, res.JSON, names, err, c.json, c.files)
+		}
+	}
+	if len(saved) != 4 || saved[0] != "shot.png image/png png" {
+		t.Errorf("saved %v", saved)
+	}
+}
+
 func TestGate(t *testing.T) {
 	ran := false
 	cs := Connect(t, map[*mcp.Tool]mcp.ToolHandler{

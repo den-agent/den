@@ -1,0 +1,77 @@
+{
+  "description": "The user attaches a file: before the first model call, it is in the workspace's attachments directory, and a notice after the user's message says its path and size. A source's result comes with a file, which is in the same directory before the command ends; its path follows the result on stderr.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Is the total on this receipt the same as the one on file?"
+      }
+    ],
+    "sources": [
+      {
+        "name": "shop",
+        "tools": [
+          {
+            "name": "exportOrder",
+            "summary": "Export an order as a CSV file.",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "attachments": [
+    {
+      "name": "receipt.txt",
+      "content": "Order SN-4821\nTotal 1,250,000 VND\n"
+    }
+  ],
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "bash",
+          "input": "{\"command\": \"cat /workspace/attachments/receipt.txt && shop exportOrder id=SN-4821\"}"
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_2",
+          "name": "bash",
+          "input": "{\"command\": \"cat /workspace/attachments/SN-4821.csv\"}"
+        }
+      ]
+    },
+    {
+      "content": "Yes: both say 1,250,000 VND for order SN-4821."
+    }
+  ],
+  "results": [
+    {
+      "output": {
+        "id": "SN-4821"
+      },
+      "attachments": [
+        {
+          "name": "SN-4821.csv",
+          "content": "order,total\nSN-4821,1250000\n"
+        }
+      ]
+    }
+  ]
+}

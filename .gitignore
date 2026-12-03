@@ -12,6 +12,7 @@
 !/conformance/
 !/docs/
 !/eval/
+!/fetch/
 !/openai/
 !/plugin/
 !/sandbox/

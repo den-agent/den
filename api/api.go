@@ -97,9 +97,35 @@ type TurnRequest struct {
 	// Model: for the runtime's default model, the runtime's MODEL_VISION
 	// says. The images in the history reach a model that does not see
 	// them as a line each.
-	Vision   bool      `json:"vision,omitempty"`
-	Deadline time.Time `json:"deadline,omitzero"` // capped at the runtime's longest
+	Vision bool `json:"vision,omitempty"`
+	// Attachments are the files the user attached to the newest message
+	// of History. Before the first model call, the runtime fetches them
+	// into the workspace and adds a notice that says where they are.
+	Attachments []Attachment `json:"attachments,omitempty"`
+	Deadline    time.Time    `json:"deadline,omitzero"` // capped at the runtime's longest
 }
+
+// Attachment is a file the caller gives the model: a user's attachment,
+// or a file that comes with a call's result, such as an image a tool
+// made. The runtime fetches it from URL, which must be at one of its
+// origins (ATTACHMENT_ORIGINS), into AttachmentDir in the workspace,
+// under Name, or under a numbered name when one by that name is there,
+// and tells the model the path. The model reads it with commands, or
+// looks at an image with view. The files of one turn request or one call
+// result take at most the runtime's MAX_CALL_FILE_BYTES in all, and are
+// at most MaxAttachments.
+type Attachment struct {
+	Name   string `json:"name"`             // the file's name, such as receipt.png; a path is cut to its last part
+	URL    string `json:"url"`              // such as a presigned GET on the caller's bucket
+	Digest string `json:"digest,omitempty"` // sha256:<hex> of the bytes; if set, other bytes are refused
+}
+
+// AttachmentDir is where attachments are put in the workspace.
+const AttachmentDir = "/workspace/attachments"
+
+// MaxAttachments is how many files a turn request or a call result may
+// attach.
+const MaxAttachments = 10
 
 // The source and tool of den's memory tool (TurnRequest.MemoryTool).
 const (
@@ -208,6 +234,13 @@ type ControlRequest struct {
 	Action         string `json:"action"`            // one of the Action constants
 	Content        string `json:"content,omitempty"` // steer: what the user wrote
 	Context        string `json:"context,omitempty"` // steer: used as the user message's Context
+	// Skills, for a steer, are the skills the user chose for it, as a
+	// user message's (agent.Message.Skills): each one the turn sends.
+	Skills []string `json:"skills,omitempty"`
+	// Attachments, for a steer, are the files the user attached to it, as
+	// a turn's (TurnRequest.Attachments): fetched before the steer is
+	// added, with a notice after it that says where they are.
+	Attachments []Attachment `json:"attachments,omitempty"`
 }
 
 // The actions of a control. A pause takes effect once the running tool
@@ -288,6 +321,12 @@ type CallResult struct {
 	// it did not run. The model reads that, the reason, and that it must
 	// not do the same another way.
 	Declined *Declined `json:"declined,omitempty"`
+	// Attachments are files that come with Output, which the runtime
+	// fetches into the workspace before the command that made the call
+	// ends; the model reads where they are after the output. One that is
+	// not allowed or cannot be fetched is not refused: the model reads
+	// why. They are ignored with an Error or Declined.
+	Attachments []Attachment `json:"attachments,omitempty"`
 }
 
 // Declined is a call a person said no to.

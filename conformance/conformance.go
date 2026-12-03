@@ -6,8 +6,9 @@
 // JSON.
 //
 // The harness under test runs on its own, with every setting at its
-// default, MODEL_BASE_URL set to the runner's Gateway followed by /v1 and
-// SKILLS_ORIGINS to the Gateway's origin, which serves the skills' bundles.
+// default, MODEL_BASE_URL set to the runner's Gateway followed by /v1, and
+// SKILLS_ORIGINS and ATTACHMENT_ORIGINS to the Gateway's origin, which
+// serves the skills' bundles and the files the caller attaches.
 // The harness section of the system prompt states some settings, such as
 // the workspace's size, so another value changes what the model reads and
 // fails the cases. The runner sends each case's turn as a caller would
@@ -77,6 +78,16 @@ type Case struct {
 	// the Gateway when it asks. A runtime keeps the bundles it has, so
 	// whether it asks for one is not part of the outcome.
 	Skills []Skill `json:"skills,omitempty"`
+	// Attachments are the files the user attached to the turn. The
+	// runner serves each at the Gateway and gives the turn its URL and
+	// digest.
+	Attachments []File `json:"attachments,omitempty"`
+}
+
+// File is a file the caller attaches: its name and its content.
+type File struct {
+	Name    string `json:"name"`
+	Content string `json:"content"`
 }
 
 // Next is a later turn: its history is the turn before's, with the
@@ -95,12 +106,14 @@ type Skill struct {
 	Files map[string]string `json:"files"`
 }
 
-// CallResult is the result the caller gives one call.
+// CallResult is the result the caller gives one call. Its attachments
+// are served at the Gateway, as the turn's are.
 type CallResult struct {
-	Output   json.RawMessage `json:"output,omitempty"`
-	Error    string          `json:"error,omitempty"`
-	Pending  bool            `json:"pending,omitempty"`
-	Declined *api.Declined   `json:"declined,omitempty"`
+	Output      json.RawMessage `json:"output,omitempty"`
+	Error       string          `json:"error,omitempty"`
+	Pending     bool            `json:"pending,omitempty"`
+	Declined    *api.Declined   `json:"declined,omitempty"`
+	Attachments []File          `json:"attachments,omitempty"`
 }
 
 // Outcome is what a harness did with a case: what it sent the model
@@ -209,11 +222,12 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		turn.Skills = append(turn.Skills, ref)
 		urls[ref.Digest] = g.addBundle(ref.Digest, bundle)
 	}
+	turn.Attachments = g.attach(c.Attachments)
 	cl := &client.Client{URL: target, HTTP: &http.Client{Transport: telemetry.Transport(nil)}}
 
 	// client.Start sends the sources it is given, with their handlers, so
 	// the case's sources go to it instead of in the turn.
-	calls := &caller{results: c.Results}
+	calls := &caller{results: c.Results, g: g}
 	sources := make([]*client.Source, 0, len(turn.Sources))
 	for _, s := range turn.Sources {
 		tools := make([]client.Tool, 0, len(s.Tools))
@@ -258,7 +272,9 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		case api.ActionStop:
 			cerr = cl.Stop(ctx, turn.ConversationID, id)
 		case api.ActionSteer:
-			cerr = cl.Steer(ctx, turn.ConversationID, id, ctl.Content, ctl.Context)
+			cerr = cl.Steer(ctx, turn.ConversationID, id, client.Message{
+				Content: ctl.Content, Context: ctl.Context, Skills: ctl.Skills, Attachments: g.attach(ctl.Attachments),
+			})
 		case "turn":
 			again := turn
 			again.TurnID = id
@@ -399,6 +415,7 @@ type caller struct {
 	results  []CallResult // the current turn's
 	offset   int          // the calls received before the current turn
 	received []Call
+	g        *Gateway // serves the results' attachments
 }
 
 func (c *caller) handler(src, tool string) func(context.Context, json.RawMessage) (client.Result, error) {
@@ -426,7 +443,7 @@ func (c *caller) handler(src, tool string) func(context.Context, json.RawMessage
 		if r.Error != "" {
 			return client.Result{}, errors.New(r.Error)
 		}
-		return client.Result{JSON: r.Output, Pending: r.Pending}, nil
+		return client.Result{JSON: r.Output, Pending: r.Pending, Attachments: c.g.attach(r.Attachments)}, nil
 	}
 }
 
