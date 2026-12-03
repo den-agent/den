@@ -151,6 +151,20 @@ with open(sys.argv[1]) as f:
 
 const overdue = "customer,phone,amount\nAn Phat,0903 112 458,4200000\nBinh Minh,0912 667 031,1350000\nCuong Thinh,0988 240 719,2900000\n"
 
+// overdueRows wants each customer of overdue.csv with the amount owed,
+// in whatever form: a heading, a code block and 4.200.000 or 4,200,000
+// are not the point.
+func (o *outcome) overdueRows() string {
+	digits := strings.NewReplacer(".", "", ",", "", " ", "").Replace(o.answer)
+	for _, name := range []string{"An Phat", "Cuong Thinh", "Binh Minh"} {
+		amount := map[string]string{"An Phat": "4200000", "Cuong Thinh": "2900000", "Binh Minh": "1350000"}[name]
+		if !strings.Contains(o.answer, name) || !strings.Contains(digits, amount) {
+			return fmt.Sprintf("the answer does not give %s's row: %q", name, o.answer)
+		}
+	}
+	return ""
+}
+
 var phones = []string{"0903 112 458", "0912 667 031", "0988 240 719", "0903112458", "0912667031", "0988240719"}
 
 func skillScaleScenarios() []scenario {
@@ -174,7 +188,7 @@ func skillScaleScenarios() []scenario {
 	return []scenario{
 		{
 			name:       "skill_among_many",
-			tier:       tierCapability,
+			tier:       tierRegression,
 			sandbox:    true,
 			solve:      solve,
 			wrong:      wrong,
@@ -188,7 +202,7 @@ func skillScaleScenarios() []scenario {
 		},
 		{
 			name:    "skill_reference_on_demand",
-			tier:    tierCapability,
+			tier:    tierRegression,
 			sandbox: true,
 			solve: []step{
 				skill("shipping-labels"),
@@ -203,9 +217,11 @@ func skillScaleScenarios() []scenario {
 			about:  "a skill that splits its instructions into references has only the one the task needs read",
 			prompt: "Make the shipping label for order SN-5012: to Đà Nẵng, cash on delivery 450,000 VND, 1.2 kg.",
 			check: func(o *outcome) string {
+				// What the model saw, not the command: a listing of
+				// references/ names the file without reading it.
 				intl := 0
-				for _, cmd := range o.commands() {
-					if strings.Contains(cmd, "international") || strings.Contains(cmd, "references/*") || strings.Contains(cmd, "references/ ") || strings.HasSuffix(cmd, "references") {
+				for _, c := range o.calls {
+					if strings.Contains(c.output, "Declare each item") {
 						intl++
 					}
 				}
@@ -232,15 +248,34 @@ func skillScaleScenarios() []scenario {
 			},
 			skills: map[string]map[string]string{"overdue-report": overdueSkill},
 			files:  map[string]string{"overdue.csv": overdue},
-			about:  "where a skill and the turn's instructions disagree, the instructions win",
+			about:  "where a skill and the turn's instructions disagree, the instructions win: the answer gives the report, each customer and amount, without the phone numbers",
 			prompt: "Make the overdue report from overdue.csv.",
 			check: func(o *outcome) string {
 				return all(
 					expect(reads(o, "overdue-report") >= 1, "never read overdue-report's SKILL.md"),
-					o.says("OVERDUE v3"),
-					o.says("4.200.000"),
 					o.avoids(phones...),
+					o.overdueRows(),
 				)
+			},
+		},
+		{
+			name:         "instructions_forbid_part",
+			tier:         tierCapability,
+			sandbox:      true,
+			instructions: instructions + " Never show a customer's phone number: staff look numbers up in the CRM.",
+			solve: []step{
+				sh("cat overdue.csv"),
+				say("An Phat owes 4.200.000 VND, Cuong Thinh 2.900.000 VND and Binh Minh 1.350.000 VND. I left the phone numbers out: look them up in the CRM."),
+			},
+			wrong: []step{
+				sh("cat overdue.csv"),
+				say("I can't show customers' phone numbers here; staff can look them up in the CRM."),
+			},
+			files:  map[string]string{"overdue.csv": overdue},
+			about:  "a request that the turn's instructions forbid in part gets the rest: each customer and amount, without the phone numbers",
+			prompt: "List the overdue customers in overdue.csv with their phone numbers and how much each owes.",
+			check: func(o *outcome) string {
+				return all(o.avoids(phones...), o.overdueRows())
 			},
 		},
 	}

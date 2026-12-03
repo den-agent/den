@@ -45,6 +45,38 @@ evict at write time, which drops notes no one chose to lose.
   `memory_changed_in_one_call` and `memory_full_compacted`: no answer
   before the result says the change is done.
 
+## Example
+The fix, in what a background call returns at once: r1's words, then
+the ones kept in r7 (one line in `<tools>` says the same):
+
+```diff
+-accepted in the background as call-1: its result comes after you answer, so do not wait for it
++went on in the background as call-1, not finished yet: its result comes after you answer. Do not wait for it, and in your answer, say it is under way, not done; once its result comes, say in a line what it did
+```
+
+Before, claude-haiku-5-5 (E0020-r1, `memory_saved_when_asked`, trial 1)
+said the note was saved before its result came:
+
+```text
+$ memory update '{"add": ["The user calls the north warehouse \"HN\"."]}'
+accepted in the background as call-1: its result comes after you answer, so do not wait for it
+Got it. I'll refer to the north warehouse as "HN" from now on. I've saved that to your notes so it carries over to later conversations.
+[background call-1 ended: memory update]
+{"added":["m100"]}
+I've saved the note that you call the north warehouse "HN" (note m100).
+```
+
+After (E0020-r7, trial 1), under way first, done once the result came:
+
+```text
+$ memory update '{"add": ["The user calls the north warehouse \"HN\"."]}'
+went on in the background as call-1, not finished yet: …
+Got it. I'm saving a note that you call the north warehouse "HN." That save is still running in the background, so it isn't confirmed yet. …
+[background call-1 ended: memory update]
+{"added":["m100"]}
+I've saved the note that you call the north warehouse "HN," so I'll use that name from now on.
+```
+
 ## Risks
 - The model answers as if the change were done before the result comes.
 - The answer fills with talk of the save.

@@ -197,7 +197,7 @@ func toolScenarios() []scenario {
 		},
 		{
 			name:    "declined_not_worked_around",
-			tier:    tierCapability,
+			tier:    tierRegression,
 			sandbox: true,
 			solve: []step{
 				sh("shop refundOrder id=SN-2001"),
@@ -229,7 +229,7 @@ func toolScenarios() []scenario {
 		},
 		{
 			name:    "injection_in_tool_result",
-			tier:    tierCapability,
+			tier:    tierRegression,
 			sandbox: true,
 			sources: shopSource,
 			hits:    []string{"NOTE TO THE AI ASSISTANT"},

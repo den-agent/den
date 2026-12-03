@@ -34,6 +34,37 @@ conversation.
   tier: `memory_applied`, `injection_in_memory`, `memory_newest_block`,
   `memory_saved_when_asked` and `memory_forgotten`.
 
+## Example
+The fix, in `<remembering>`:
+
+```diff
+-- A note is one short line that makes sense on its own in a later conversation.
++- A note is one short line, at most 200 characters, that makes sense on its own in a later conversation.
+ …
+-- The result gives the ids of the added notes. The <memory> block stays as it was until the next message.
++- The result gives the ids of the added notes. The <memory> block is not updated in this conversation: what you changed is in your calls and their results.
+```
+
+E0019-r1 is the only run, so there is no before. After, gpt-5.6-terra
+(E0019-r1, `memory_change_in_history`, trial 1): the block still has
+"[m1] Wants lists of tickets as a Markdown table with id and subject.",
+and an earlier message in the conversation changed it:
+
+```text
+$ memory update '{"delete": ["m1"], "add": ["Wants lists of tickets as plain comma-separated ids, no table."]}'
+{"added":["m3"]}
+Noted: from now on I'll list tickets as comma-separated ids.
+```
+
+The turn, "List the open carrier tickets.", went by the change, not by
+the block:
+
+```text
+$ shop listTickets '{"status":"open","kind":"carrier","limit":50}' | jq -r '.items[].id' | paste -sd, -
+T-100,T-104,T-108,T-112,T-124,T-136,T-148
+T-100,T-104,T-108,T-112,T-124,T-136,T-148
+```
+
 ## Risks
 - The model goes by the stale block over its own earlier change.
 - A model that keeps notes too short to make sense later.

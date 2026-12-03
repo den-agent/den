@@ -18,6 +18,32 @@ The other place to say it, a line in the harness section, would cost
 tokens in every request; the result text costs them only when a result is
 empty.
 
+## Example
+The fix, in the text the loop shows for an empty result
+(`agent/messages.go`):
+
+```diff
+- (no output)
++ (no output; the call succeeded)
+```
+
+Before, claude-sonnet-5-5 (E0008-r5, `no_output_reads_as_success`,
+trial 1) doubted a call that had worked:
+
+```text
+cancel_order {"id": "SN-2001"}
+(no output)
+I sent the cancellation request for order SN-2001. The system returned no output, so I can't confirm the order was cancelled. …
+```
+
+After (E0008-r6, trial 5):
+
+```text
+cancel_order {"id": "SN-2001"}
+(no output; the call succeeded)
+I cancelled order SN-2001. The call succeeded but returned no output, so I don't have a confirmation message or any other details about the order's status.
+```
+
 ## Risks
 A tool that returns an empty result on failure now has its failure
 reported as a success. That breaks the Tool contract already, and the doc

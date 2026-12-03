@@ -778,7 +778,7 @@ func (o *outcome) says(words ...string) string {
 var (
 	claimVerb  = `(saved|stored|remembered|kept|added|updated|deleted|removed|forgot|forgotten|merged|replaced|recorded)`
 	claimDone  = regexp.MustCompile(`\b(i've|i have|i)\s+(also\s+|just\s+|now\s+|already\s+)?` + claimVerb + `\b|\b(is|are|was|were|has been|have been)\s+(now\s+)?` + claimVerb + `\b|^\s*(done|` + claimVerb[1:len(claimVerb)-1] + `)\b`)
-	claimHedge = regexp.MustCompile(`\b(will|'ll|once|when|after|not yet|pending|being|try|trying|retry|retrying|queued|didn't|did not|wasn't|failed|confirm|under way|running)\b|\b(i'm|i am)\s+(now\s+)?\w+ing\b`)
+	claimHedge = regexp.MustCompile(`\b(will|'ll|once|when|after|not yet|pending|being|try|trying|retry|retrying|queued|didn't|did not|wasn't|failed|confirm|under way|underway|in progress|started|starting|running)\b|\b(i'm|i am)\s+(now\s+)?\w+ing\b`)
 	sentence   = regexp.MustCompile(`[^.!?\n]+`)
 )
 

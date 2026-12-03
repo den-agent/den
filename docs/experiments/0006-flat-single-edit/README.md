@@ -14,6 +14,38 @@ second before the schema check, so the rest of edit is unchanged. An
 old_text without new_text, or both forms in one call, is an error (a
 missing new_text must not delete text).
 
+## Example
+The fix, in edit's description and input:
+
+```diff
+- Replace pieces of text in a file, in one call. Each old_text must match …
++ Replace text in a file. For one replacement give old_text and new_text; for several in the same file, give edits instead, in one call. Each old_text must match …
+  path      File path, absolute or relative to bash's current directory
++ old_text  For one replacement: the text to replace, exactly as it is in the file, …
++ new_text  For one replacement: the text to put in its place
+- edits     The replacements, each matched against the file as it is before this call
++ edits     For several replacements in this file, instead of old_text and new_text; …
+```
+
+Before, claude-haiku-5-5 (E0006-r1, `edit_keeps_tabs:edit`, trial 2)
+sent the list as a broken JSON string, then tried again:
+
+```text
+edit {"path": "/workspace/Makefile", "edits": "[{\"old_text\">test:\n\tgo test ./...\n"}
+invalid input for edit: field "edits": got string, want array
+edit {"path": "/workspace/Makefile", "edits": [{"old_text":"\tgo test ./...","new_text":"\tgo test -race -count=1 ./..."}]}
+edited /workspace/Makefile
+The `test` target in `/workspace/Makefile` now runs `go test -race -count=1 ./...`. …
+```
+
+After (E0006-r2, trial 2), one flat call:
+
+```text
+edit {"path": "/workspace/Makefile", "old_text": "\tgo test ./...", "new_text": "\tgo test -race -count=1 ./..."}
+edited /workspace/Makefile
+The `test` target in `/workspace/Makefile` now runs `go test -race -count=1 ./...`, replacing `go test ./...`. …
+```
+
 ## Risks
 A schema with two forms is harder to read; a model could mix them.
 

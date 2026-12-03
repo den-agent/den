@@ -73,3 +73,6 @@ Accepted. One sentence, about any question for an input, and the
 question that the rule on ways asks for is still asked. Uncertain: one
 scenario where the answer was in the workspace; none where a file only
 looks like the one meant.
+Later, E-suite-r20 (in the suite's results.md) measured the risk on a
+new scenario where the input is nowhere: on five models, every trial
+looked, found nothing, and asked; none made the input up.

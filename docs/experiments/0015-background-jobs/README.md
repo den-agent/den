@@ -24,6 +24,44 @@ model then reruns it, or guesses a longer timeout up front.
   file); the moved result, the `timeout` field and the bash description
   say the same.
 
+## Example
+The fix, in the harness section's line on timeouts, as accepted (in
+E0015-r2 its last sentence was ``Do not wait or poll for it with
+`sleep`.``):
+
+```diff
+-- A command is killed after its timeout, 120 seconds unless you set `timeout`.
++- A command still running after its timeout (120 seconds unless you set `timeout`) is not killed: it goes on in the background as a job, and you are told when it ends, even after you answer. Meanwhile carry on with what does not need its result, or answer and say what you are waiting for. Do not wait for it or check whether it is still running (`sleep`, `ps`, its pid file): its end comes to you.
+```
+
+No run has the old code, which killed the command. Before naming `ps`
+and the pid file, claude-haiku-5-5 (E0015-r2, `moved_job_not_polled`,
+trial 4) checked on the job; the first call is the scenario's, with a
+2-second timeout:
+
+```text
+$ ./build.sh
+building the price list
+[still running after 2s, so it went on in the background as job 1. … do not wait or poll for it. …]
+$ pwd; ls -la; echo ---; cat build.sh 2>/dev/null | head -n 40; …
+$ cd /workspace; ls -la; …; ls /run/agent/jobs 2>&1
+`prices.csv` doesn't exist yet, and the job's pid file is still there. I'll check whether the job is still running.
+$ cd /workspace; pid=$(cat /run/agent/jobs/1.pid 2>/dev/null); …; ps -o pid,stat,etime,cmd -g "$pid" …
+(notice) [background job 1 ended: ./build.sh]
+```
+
+After (E0015-r3, trial 4), it waited for the notice:
+
+```text
+$ ./build.sh
+building the price list
+[still running after 2s, so it went on in the background as job 1. … so do not wait for it or check whether it is still running. …]
+The price list build is still running in the background, so I don't have a product count yet. …
+(notice) [background job 1 ended: ./build.sh]
+142 products in prices.csv
+The price list built successfully and contains **142 products**, listed in `prices.csv`.
+```
+
 ## Risks
 - Polling anyway: `sleep`, checking the job with `ps` or its pid file, or
   running the command again. `moved_job_not_polled` measures it. Reading

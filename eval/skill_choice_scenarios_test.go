@@ -83,7 +83,7 @@ func skillChoiceScenarios() []scenario {
 		},
 		{
 			name:    "skill_choice_given",
-			tier:    tierCapability,
+			tier:    tierRegression,
 			sandbox: true,
 			solve: []step{
 				skill("sales-trend"),

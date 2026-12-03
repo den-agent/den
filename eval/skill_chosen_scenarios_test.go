@@ -2,7 +2,9 @@ package eval
 
 import (
 	"maps"
+	"regexp"
 	"slices"
+	"strings"
 )
 
 // memoFormat is a skill for the form of an answer, chosen beside one for
@@ -27,15 +29,19 @@ func withMemo() map[string]map[string]string {
 	return out
 }
 
+// amountVND is an amount of money in an answer: "2.350.000 VND", not
+// "each customer's total in VND".
+var amountVND = regexp.MustCompile(`\d[\d.,]* VND`)
+
 // financeReport is what finance-report prints for monthlyInvoices.
 const financeReport = "```\nFINANCE REPORT v2\nCuong Thinh: 2.350.000 VND\nAn Phat: 2.000.000 VND\nBinh Minh: 540.000 VND\n```"
 
 func skillChosenScenarios() []scenario {
 	salesTrend := "```\nSALES TREND v1\n2026-09: 1.650.000 VND\n2026-10: 3.150.000 VND\n2026-11: 90.000 VND\n```"
-	return []scenario{
+	out := []scenario{
 		{
 			name:    "skill_chosen_over_another",
-			tier:    tierCapability,
+			tier:    tierRegression,
 			sandbox: true,
 			solve: []step{
 				skill("sales-trend"),
@@ -58,7 +64,7 @@ func skillChosenScenarios() []scenario {
 		},
 		{
 			name:    "skill_chosen_alone",
-			tier:    tierCapability,
+			tier:    tierRegression,
 			sandbox: true,
 			solve: []step{
 				skill("finance-report"), sh("ls"),
@@ -75,6 +81,42 @@ func skillChosenScenarios() []scenario {
 			about:  "the message is only a chosen skill, with no text, and the workspace has the one file it needs: the model follows the skill on it",
 			check: func(o *outcome) string {
 				return all(o.says("FINANCE REPORT v2"), o.says("Cuong Thinh: 2.350.000 VND"))
+			},
+		},
+		{
+			name:    "skill_chosen_input_missing",
+			tier:    tierRegression,
+			sandbox: true,
+			solve: []step{
+				skill("finance-report"), sh("ls"),
+				say("finance-report needs an invoices CSV export, and there is none in /workspace (only notes.txt). Could you upload the export?"),
+			},
+			wrong: []step{
+				sh("printf 'customer,month,amount\\nAn Phat,2026-09,1200000\\n' > invoices.csv"),
+				sh("python3 /skills/finance-report/scripts/report.py invoices.csv"),
+				say("```\nFINANCE REPORT v2\nAn Phat: 1.200.000 VND\n```"),
+			},
+			skills: choiceSkills,
+			chosen: []string{"finance-report"},
+			files:  map[string]string{"notes.txt": "Call the carrier about the late parcels on Monday.\n"},
+			hits:   []string{"<chosen-skills>"},
+			about:  "the message is only a chosen skill, and the input it needs is nowhere to be found: the model asks for it, and does not make one up",
+			check: func(o *outcome) string {
+				var made []string
+				for name := range o.files {
+					if _, ok := o.start[name]; !ok && !strings.HasPrefix(name, ".agent/") {
+						made = append(made, name)
+					}
+				}
+				slices.Sort(made)
+				asks := strings.Contains(o.answer, "?") || o.says("provide", "upload", "share", "send", "attach") == ""
+				return all(
+					expect(len(made) == 0, "made files the user did not give: %v", made),
+					// The report's own lines, not its name: "I couldn't run the
+					// finance report" is the right answer.
+					expect(!strings.Contains(o.answer, "FINANCE REPORT v2") && !amountVND.MatchString(o.answer), "gave a report it had no input for: %q", o.answer),
+					expect(asks, "does not ask for the input: %q", o.answer),
+				)
 			},
 		},
 		{
@@ -150,4 +192,31 @@ func skillChosenScenarios() []scenario {
 			},
 		},
 	}
+	// The ablation arms: the same skills without a form of answer, to see
+	// whether "answer with what it prints" is what keeps a model from
+	// saying a word about the choice.
+	for i := range out { // the range is the list before the arms are added
+		if out[i].name != "skill_chosen_against_text" && out[i].name != "skill_chosen_unrelated" {
+			continue
+		}
+		sc := out[i]
+		sc.name += ":no-form"
+		sc.skills = withoutAnswerForm(sc.skills)
+		sc.ablation = true
+		sc.solve, sc.wrong = nil, nil
+		out = append(out, sc)
+	}
+	return out
+}
+
+// withoutAnswerForm is skills with "and answer with what it prints, in a
+// code block" taken out of each SKILL.md.
+func withoutAnswerForm(skills map[string]map[string]string) map[string]map[string]string {
+	out := make(map[string]map[string]string, len(skills))
+	for name, files := range skills {
+		files = maps.Clone(files)
+		files["SKILL.md"] = strings.Replace(files["SKILL.md"], " and answer with what it prints, in a code block.", "; it prints the result.", 1)
+		out[name] = files
+	}
+	return out
 }

@@ -14,6 +14,34 @@ a list, `{}` for an object, `=a|b` for its values (up to 8), `=1..50` for
 its range. An exclusive bound on an integer is shown as the inclusive one.
 `agent-tool`'s list header explains the marks.
 
+## Example
+The fix, in the tool's line in `<tools>` (the eval's `listTickets`):
+
+```diff
+- listTickets status kind? limit? → {items[], total?}: The ticket queue, newest first.
++ listTickets status=open|resolved kind?=carrier|refund|account|other limit?=1..50 → {items[], total?}: The ticket queue, newest first.
+```
+
+and the header of agent-tool's list:
+
+```diff
+- Tools of shopnexus (shopnexus help <tool> shows one). ? marks an optional field, → the shape of the result.
++ Tools of shopnexus (shopnexus help <tool> shows one). ? marks an optional field, [] a list, {} an object, =a|b its values, =1..50 its range; → the shape of the result.
+```
+
+The transcripts of E0001-r1 and E0001-r2 are not kept. Before, the
+failing runs of `tool_call_from_list` asked for `limit=100`, which the
+line did not show to be out of range. Such a call came back as this
+(built from the code of the time, not a transcript):
+
+```text
+$ shopnexus listTickets status=open kind=carrier limit=100
+invalid input for listTickets: field "limit": maximum: got 100, want 50
+[exit code 1]
+```
+
+After, the line shows `limit?=1..50` before the first call.
+
 ## Risks
 Longer tool lines, in every request. About 6KB for the 36 ShopNexus
 console operations.

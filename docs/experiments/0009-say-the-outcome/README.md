@@ -47,6 +47,47 @@ read as that source gives them. Words are kept where a code is not
 enough: `202 Accepted` reads like done, and an empty result from a Go
 tool or an MCP tool has no code at all.
 
+## Example
+The fix: a call that returns nothing read `[exit code 0]` alone. Now a
+note on stderr comes first, `ok` on a 204, and on a 202:
+
+```diff
+ $ shopnexus cancelOrder '{"id":"SN-2001"}' | jq .
++accepted, not finished yet
+ [exit code 0]
+```
+
+Before (E0009-r3), claude-sonnet-5-5 doubted a finished cancel
+(`outcome_done`, trial 1), and gpt-5.6-terra called a queued one done
+(`outcome_queued`, trial 1):
+
+```text
+$ shopnexus cancelOrder id=SN-2001
+[exit code 0]
+$ shopnexus help cancelOrder
+… It finished without an error, but it returned no confirmation. …
+cancelled: unknown
+
+$ shopnexus cancelOrder id=SN-2001 | jq .
+[exit code 0]
+Order SN-2001 has been cancelled.
+cancelled: yes
+```
+
+After (E0009-r4, the same models and trials), each read its note:
+
+```text
+$ shopnexus cancelOrder '{"id": "SN-2001"}'
+ok
+Order SN-2001 is cancelled. The cancel command returned "ok" with no errors. …
+cancelled: yes
+
+$ shopnexus cancelOrder '{"id":"SN-2001"}' | jq .
+accepted, not finished yet
+The cancellation request for order SN-2001 was accepted but is not finished yet.
+cancelled: unknown
+```
+
 ## Risks
 - A tool that returns nothing on failure now reads `ok`; it breaks the
   Tool contract already.

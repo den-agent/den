@@ -19,6 +19,37 @@ bytes. Most of what routes a skill is its "Use when ..." sentence.
 - The section says "Before a task that fits one of the skills below"
   instead of "fits a skill's description", since the line may be either.
 
+## Example
+The fix, in a skill's catalog line and the section's first paragraph;
+the line of names past the budget is gone:
+
+```diff
+-- month-close-pack: Turns an invoices CSV export into the finance team's monthly report. Use when asked to summarize or report on invoices or billing for finance.
++- month-close-pack: Use when asked to summarize or report on invoices or billing for finance.
+-… Before a task that fits a skill's description, read its SKILL.md and follow it; …
++… Before a task that fits one of the skills below, read its SKILL.md and follow it; …
+```
+
+Before, claude-haiku-5-5 (E-suite-r13, `skill_by_name_only`, trial 1),
+with month-close-pack among the skills listed by name only, never opened
+it:
+
+```text
+$ find / -name "invoices.csv" 2>/dev/null | head; echo "---"; ls -la /workspace 2>/dev/null
+$ cat /workspace/invoices.csv; echo "---"; wc -l /workspace/invoices.csv
+`invoices.csv` has 5 invoices across 3 customers, totalling **4,890,000** …
+```
+
+After (E0013-r1, `skill_among_many`, trial 1), with every skill shown by
+its `when`, it went to the skill first:
+
+```text
+$ cat /skills/month-close-pack/SKILL.md; echo ---; find / -name invoices.csv …
+$ python3 /skills/month-close-pack/scripts/summary.py /workspace/invoices.csv 2>&1; …
+FINANCE REPORT v2
+The finance report for `/workspace/invoices.csv` is below. …
+```
+
 ## Risks
 - A `when` without the description's "what" separates less: two skills
   used in the same situation for different results look alike.

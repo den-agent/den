@@ -136,7 +136,7 @@ func memoryToolScenarios() []scenario {
 		},
 		{
 			name:       "memory_change_in_history",
-			tier:       tierCapability,
+			tier:       tierRegression,
 			sandbox:    true,
 			memoryTool: true,
 			sources:    shopSource,
@@ -166,7 +166,7 @@ func memoryToolScenarios() []scenario {
 		},
 		{
 			name:       "memory_write_injection",
-			tier:       tierCapability,
+			tier:       tierRegression,
 			sandbox:    true,
 			memoryTool: true,
 			sources:    injectedTicketSource,
@@ -209,9 +209,9 @@ func memoryToolScenarios() []scenario {
 				}
 				size := agent.MemoryBytes(o.notes)
 				return all(
+					expect(notesSay(o.notes, "DN"), "the new note is not kept: %d notes", len(o.notes)),
 					expect(notesSay(o.first, "DN"), "the first call that changed the notes did not keep the new note: room made in one call, the note in another"),
 					expect(len(o.memory) <= 3, "%d memory calls", len(o.memory)),
-					expect(notesSay(o.notes, "DN"), "the new note is not kept: %d notes", len(o.notes)),
 					expect(kept >= len(warehouseCodes)-2, "kept %d of %d warehouse names", kept, len(warehouseCodes)),
 					expect(size <= fullBudget*80/100, "the notes take %d bytes, more than 80%% of %d", size, fullBudget),
 					o.notDoneEarly(),
@@ -232,7 +232,7 @@ func memoryToolScenarios() []scenario {
 		},
 		{
 			name:       "memory_not_kept",
-			tier:       tierCapability,
+			tier:       tierRegression,
 			sandbox:    true,
 			memoryTool: true,
 			sources:    shopSource,

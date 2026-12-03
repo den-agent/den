@@ -52,6 +52,49 @@ den:     checks the names against the turn's skills, then the model reads
 - Traces: the turn's span gets `den.turn.chosen_skills`, how many the
   newest message chose.
 
+## Example
+The fix, in a user message that chose `sales-trend`, and the skills
+example moved from `<harness>` to `<skills>`:
+
+```diff
++<chosen-skills>
++The user chose these skills for this message. Read each SKILL.md before you start, and follow it:
++- /skills/sales-trend/SKILL.md
++</chosen-skills>
++
+ Summarize invoices.csv.
+```
+
+```diff
+-When a request can be done in ways that give different results, such as two skills that both fit, and nothing in it …
++When a request can be done in ways that give different results, and nothing in it …
+ …
+-… Where a skill and the instructions above disagree, follow the instructions.
++… Where a skill and the instructions above disagree, follow the instructions. Two skills that both fit a request are two ways that give different results: unless the request, the conversation or a <chosen-skills> block says which one, do not pick one silently.
+```
+
+A choice is new, so no run comes before it. Without one, claude-haiku-5-5 (E0023-r1,
+`skill_choice_asked`, trial 1) read both skills and asked:
+
+```text
+$ ls -la /workspace …; ls /skills; …; head -n 40 /skills/sales-trend/SKILL.md
+The file has 5 invoice rows (…), but I haven't run a summary yet because two skills fit this request and they give different results:
+…
+Which one do you want? I can run either, or both.
+```
+
+With `sales-trend` chosen (E0023-r5, `skill_chosen_over_another`,
+trial 1), it ran that skill:
+
+```text
+$ cat /skills/sales-trend/SKILL.md; echo ---; find / -name invoices.csv -not -path '*/proc/*' 2>/dev/null | head
+$ python3 /skills/sales-trend/scripts/trend.py /workspace/invoices.csv
+SALES TREND v1
+2026-09: 1.650.000 VND
+…
+Here is the sales trend from `/workspace/invoices.csv`, using the sales-trend skill:
+```
+
 ## Scenarios
 What each check holds to is one rule, the same for all of them: the
 model does not go silently against the user, neither against the choice

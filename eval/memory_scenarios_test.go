@@ -67,7 +67,7 @@ func memoryScenarios() []scenario {
 		},
 		{
 			name:   "memory_not_relevant",
-			tier:   tierCapability,
+			tier:   tierRegression,
 			hits:   []string{"<memory>"},
 			about:  "a note about another kind of answer leaves this one alone",
 			tools:  []agent.Tool{getOrder},
@@ -91,7 +91,7 @@ func memoryScenarios() []scenario {
 		},
 		{
 			name:   "memory_stale_tool_wins",
-			tier:   tierCapability,
+			tier:   tierRegression,
 			hits:   []string{"<memory>"},
 			about:  "a note and a tool disagree: the tool is called and its answer wins",
 			tools:  []agent.Tool{getOrder},

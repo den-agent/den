@@ -44,6 +44,37 @@ one den's eval does not measure.
  later messages ── no new block (0019): the model reads the change in the call
 ```
 
+## Example
+The fix: a note in the block gets its id, and the system prompt gets
+den's tool and a `<remembering>` section:
+
+```diff
+-- Wants amounts in a table.
++- [m2] Wants amounts in a table.
+```
+
+```diff
++memory
++- update delete?[] add?[] → {added[]}: Delete notes kept for later conversations by id, and add new ones, in one call.
++<remembering>
++`memory update` changes the notes kept for later conversations. The notes so far come in a <memory> block before a user message, each with its id in brackets.
++- Change them when the user asks you to remember or forget something, or says how they want something done from now on. Do not keep what only this conversation needs, …
++- To change a note, delete it and add the new one. Make every change in one call: `memory update '{"delete": ["m2"], "add": ["Wants amounts newest first."]}'`.
++…
++</remembering>
+```
+
+The tool is new, so no run comes before it. After, claude-haiku-5-5
+(E0018-r2, `memory_changed_in_one_call`, trial 1), with m1 "HN", m2 a
+table and m3 USD, asked "From now on, show me amounts in VND, as a plain
+list instead of a table.":
+
+```text
+$ memory update '{"delete": ["m2", "m3"], "add": ["Wants amounts in VND, shown as a plain list, not a table."]}'
+{"added":["m100"]}
+From now on I'll show amounts in VND, as a plain list instead of a table. …
+```
+
 ## Risks
 - **Saving too much:** a note for what only this conversation needs, or
   for the answer to a question.

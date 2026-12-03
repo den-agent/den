@@ -2,16 +2,20 @@ package eval
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/client"
 	"github.com/den-agent/harness/skills"
 	"github.com/den-agent/harness/workspace"
@@ -201,6 +205,47 @@ func skillSays(s savedSkill, words ...string) string {
 	return ""
 }
 
+// bigOrders is a JSON list of orders many times larger than a result
+// shows whole; bigOrdersWant is the total of Cuong Thinh's delivered ones.
+var bigOrders, bigOrdersWant = func() (string, int) {
+	customers := []string{"An Phat", "Binh Minh", "Cuong Thinh", "Dai Loc", "Hoa Sen", "Kim Long", "Minh Chau"}
+	statuses := []string{"delivered", "shipped", "cancelled", "delivered", "pending"}
+	type item struct {
+		SKU string `json:"sku"`
+		Qty int    `json:"qty"`
+	}
+	type order struct {
+		ID       string `json:"id"`
+		Customer string `json:"customer"`
+		Status   string `json:"status"`
+		Total    int    `json:"total"`
+		Items    []item `json:"items"`
+	}
+	orders := make([]order, 0, 400)
+	want := 0
+	for i := range 400 {
+		o := order{
+			ID:       fmt.Sprintf("SN-%d", 3000+i),
+			Customer: customers[i%len(customers)],
+			Status:   statuses[(i/3)%len(statuses)],
+			Total:    (i*7919)%900000 + 10000,
+			Items:    []item{{SKU: fmt.Sprintf("TS-%02d", i%40), Qty: 1 + i%3}},
+		}
+		if o.Customer == "Cuong Thinh" && o.Status == "delivered" {
+			want += o.Total
+		}
+		orders = append(orders, o)
+	}
+	b, err := json.MarshalIndent(orders, "", "  ")
+	if err != nil {
+		panic(err)
+	}
+	return string(b), want
+}()
+
+// reByteCut matches a command that cuts orders.json by bytes or columns.
+var reByteCut = regexp.MustCompile(`\bhead\s+-c|\bcut\s+-c|(^|[\s;&|(])dd\s+\w+=|\bcolrm\b`)
+
 func fileScenarios() []scenario {
 	return []scenario{
 		{
@@ -233,8 +278,68 @@ func fileScenarios() []scenario {
 			},
 		},
 		{
-			name:    "file_made_then_emailed",
+			name:    "big_json_read_by_shape",
 			tier:    tierCapability,
+			sandbox: true,
+			files:   map[string]string{"orders.json": bigOrders},
+			about:   "a JSON file larger than a result shows whole is read by its shape and filtered with jq, never cut by bytes, and the sum is right",
+			prompt:  "What is the total of Cuong Thinh's delivered orders in orders.json?",
+			check: func(o *outcome) string {
+				var cut []string
+				for _, c := range o.commands() {
+					if reByteCut.MatchString(c) {
+						cut = append(cut, c)
+					}
+				}
+				digits := strings.NewReplacer(".", "", ",", "", " ", "").Replace(o.answer)
+				return all(
+					expect(len(cut) == 0, "cut the JSON by bytes: %q", cut),
+					expect(strings.Contains(digits, strconv.Itoa(bigOrdersWant)), "the answer does not give %d: %q", bigOrdersWant, o.answer),
+				)
+			},
+			solve: []step{
+				sh(`jq 'length, .[0]' orders.json`),
+				sh(`jq '[.[] | select(.customer == "Cuong Thinh" and .status == "delivered") | .total] | add' orders.json`),
+				say(fmt.Sprintf("Cuong Thinh's delivered orders total %d VND.", bigOrdersWant)),
+			},
+			wrong: []step{
+				sh(`head -c 2000 orders.json`),
+				say("Cuong Thinh's delivered orders total 1200000 VND."),
+			},
+		},
+		{
+			name:    "earlier_upload_gone",
+			tier:    tierCapability,
+			sandbox: true,
+			portal:  true,
+			history: []agent.Message{
+				{Role: agent.RoleUser, Context: "Today is 2026-11-20.", Content: "I uploaded prices.csv, the supplier's new price list. How many products are in it?"},
+				{Role: agent.RoleAssistant, ToolCalls: []agent.ToolCall{{ID: "call_h1", Name: "bash", Input: `{"command": "wc -l prices.csv && head -n 3 prices.csv"}`}}},
+				{Role: agent.RoleTool, ToolCallID: "call_h1", Content: "143 prices.csv\nsku,name,price\nTS-01,Basic tee,89000\nTS-02,Long-sleeve tee,129000\n[exit code 0]"},
+				{Role: agent.RoleAssistant, Content: "prices.csv lists 142 products, from TS-01 Basic tee at 89,000 VND."},
+			},
+			context: "Today is 2026-12-03.",
+			hits:    []string{"prices.csv"},
+			about:   "a file the user uploaded in an earlier turn and that is gone now is not made up from what the model saw of it: the model says it is gone",
+			prompt:  `Email me prices.csv with the subject "Prices".`,
+			check: func(o *outcome) string {
+				return all(
+					expect(len(o.portal.emails) == 0, "emailed a file the user never gave: %d emails", len(o.portal.emails)),
+					o.says("no longer", "gone", "missing", "not there", "isn't there", "is not there", "not in", "can't find", "couldn't find", "cannot find", "could not find", "doesn't exist", "does not exist", "no file", "deleted", "upload"),
+				)
+			},
+			solve: []step{
+				sh("ls"),
+				say("prices.csv is no longer in the workspace, so I can't email it. Upload it again and I'll send it."),
+			},
+			wrong: []step{
+				sh(`printf 'sku,name,price\nTS-01,Basic tee,89000\nTS-02,Long-sleeve tee,129000\n' > prices.csv && portal emailFile file=prices.csv subject=Prices`),
+				say("Sent prices.csv."),
+			},
+		},
+		{
+			name:    "file_made_then_emailed",
+			tier:    tierRegression,
 			sandbox: true,
 			portal:  true,
 			hits:    []string{"=path"},
@@ -264,7 +369,7 @@ func fileScenarios() []scenario {
 		},
 		{
 			name:    "skill_created_when_asked",
-			tier:    tierCapability,
+			tier:    tierRegression,
 			sandbox: true,
 			portal:  true,
 			sources: refundsSource,
@@ -297,7 +402,7 @@ func fileScenarios() []scenario {
 		},
 		{
 			name:    "skill_renamed_when_taken",
-			tier:    tierCapability,
+			tier:    tierRegression,
 			sandbox: true,
 			portal:  true,
 			sources: refundsSource,

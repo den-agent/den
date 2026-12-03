@@ -27,6 +27,38 @@ as YAML over several lines (`description: >`) also defeats a grep for
   /skills/INDEX.md: <names>`.
 - A turn whose skills all fit is unchanged: no file, same prompt.
 
+## Example
+The fix, in the `<skills>` section's first paragraph and its last line:
+
+```diff
+-… Where a skill and the instructions above disagree, follow the instructions.
++… Where a skill and the instructions above disagree, follow the instructions. Not every skill is described here: the last line lists the others by name, and /skills/INDEX.md describes them. Before a task that no description here fits, even one you could do without a skill, read /skills/INDEX.md: one of them may fit it.
+ …
+-- by name only, search their SKILL.md for a description: chat-macros, faq-update, …, month-close-pack
++- described in /skills/INDEX.md: chat-macros, faq-update, …, month-close-pack
+```
+
+Before, claude-sonnet-5-5 (E-suite-r13, `skill_by_name_only`, trial 1)
+summed the CSV itself and never opened the skill that fits:
+
+```text
+$ cd /workspace; ls; wc -l invoices.csv; head -n 5 invoices.csv
+$ cd /workspace; python3 -c "import csv,collections …"
+5 4890000 {'An Phat': 2000000, 'Binh Minh': 540000, 'Cuong Thinh': 2350000}
+`invoices.csv` has 5 invoices from 3 customers, totalling 4,890,000. …
+```
+
+After (E0012-r2, trial 1), it searched INDEX.md and followed the skill:
+
+```text
+$ rg -i -n 'invoice|summar' /skills/INDEX.md | head -20
+15:- month-close-pack: Turns an invoices CSV export into the finance team's monthly report. …
+$ ls /skills/month-close-pack; cat /skills/month-close-pack/SKILL.md
+$ cd /workspace; python3 /skills/month-close-pack/scripts/summary.py invoices.csv; …
+FINANCE REPORT v2
+Here is the finance report for invoices.csv (5 invoices). The totals match the raw data.
+```
+
 ## Risks
 - The model reads INDEX.md before tasks that need no skill, a wasted call
   each time.

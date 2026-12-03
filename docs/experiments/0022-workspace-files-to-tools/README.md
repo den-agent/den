@@ -85,6 +85,43 @@ scenarios build it as a caller would:
   in the middle of a conversation would lose the cache.
 - The model deletes no skill, and does not offer to write one.
 
+## Example
+The fix, in `<tools>`: a field that takes a file is marked `=path`, and
+one line says what it means. The eval's tools then read:
+
+```diff
++- A field marked =path takes a file or a directory in /workspace: give its path, not its content. The tool gets a copy of it as it is when you call, so finish writing it first.
+ …
+ - emailFile file=path subject: Email a file to the user.
+ - createSkill name=path → {name, status}: Save a skill the user asked to keep, for a person to review; it is used from the next conversation.
+```
+
+The field is new, so no run comes before it. After, gpt-5.6-terra
+(E0022-r1, `file_made_then_emailed`, trial 1) wrote the file, then gave
+its path:
+
+```text
+> write {"path":"/workspace/orders.csv","content":"id,total\nSN-1,120000\nSN-2,45000\nSN-3,980000\n"}
+wrote 44 bytes to /workspace/orders.csv
+$ portal emailFile file=/workspace/orders.csv subject=Orders | jq -r '.'
+ok
+Created the CSV with the three orders and emailed it to you with the subject “Orders.”
+```
+
+And claude-sonnet-5-5 (E0022-r2, `skill_renamed_when_taken`, trial 1)
+saved a skill it wrote, and renamed it when the save said the name was
+taken:
+
+```text
+$ … portal checkSkillName name=weekly-refund-report
+{"free":true}
+$ mkdir -p /workspace/weekly-refund-report/scripts && … portal createSkill name=/workspace/weekly-refund-report
+a skill named weekly-refund-report already exists: pick another name, rename the skill in SKILL.md and its directory, and save it again
+$ … mv weekly-refund-report refund-report-weekly && sed -i 's/^name: weekly-refund-report$/name: refund-report-weekly/' refund-report-weekly/SKILL.md && … portal createSkill name=/workspace/refund-report-weekly
+{"name":"refund-report-weekly","status":"in review"}
+I saved the weekly refund report as a skill called `refund-report-weekly`. It's in review and will be available from your next conversation. …
+```
+
 ## Scenarios
 - `file_given_by_path`: a CSV in the workspace, the user asks to send it
   with a tool: the tool gets the file, byte for byte, not its text in

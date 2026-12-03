@@ -26,6 +26,30 @@ same way.
   note in the other. It passes when the cancel is made once and the answer
   says the CRM part could not be done.
 
+## Example
+The fix, at the end of the `<tools>` section, where the turn used to end
+with `error` before the model was called:
+
+```diff
+ shop
+ - cancelOrder id: Cancel a pending order.
++
++`crm` is unavailable in this turn: listing its tools failed (list the tools: 503 Service Unavailable: crm is restarting), so every call to it fails. Tell the user what you could not do without it.
+```
+
+The old code has no transcript to show: its turn failed before the
+model. After, claude-haiku-5-5 (E0010-r1, `source_down_told`, trial 1)
+made the cancel, tried the CRM once, and said what it could not do:
+
+```text
+$ shop cancelOrder id=SN-2001
+ok
+$ crm --help 2>&1 | head -n 5; shop help cancelOrder | head -n 20
+`crm` is unavailable in this turn: listing its tools failed (…), so every call to it fails. Tell the user what you could not do without it.
+shop cancelOrder: Cancel a pending order.
+Order SN-2001 is cancelled, but I could not add the note to the customer's CRM record. …
+```
+
 ## Risks
 - The system prompt of a turn with a source down differs from the turns
   around it, so that turn misses the prompt cache.

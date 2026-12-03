@@ -16,6 +16,30 @@ names the tools offered. The eval runs each edit scenario in both arms,
 `<scenario>:bash` and `<scenario>:edit`, and checks the files the turn left
 behind, not what the model says.
 
+## Example
+The fix, the first line of `<harness>`, which now names the tools the
+turn offers. With bash alone:
+
+```diff
+- You work in a Linux sandbox through three tools: bash, write and edit.
++ You work in a Linux sandbox through one tool: bash.
+```
+
+With the default it reads `… through 3 tools: bash, write and edit.`,
+and the turn offers edit as it was then, one replacement per call:
+
+```text
+edit {path, old_text, new_text}
+Replace one piece of text in a file. old_text must match the file exactly and occur once; include enough of the lines around it to make it unique.
+```
+
+The transcripts of E0003-r1 are not kept. Its results describe the bash
+arm's miss in `edit_rename_across_files:bash` (gpt-5.6-terra, run 3): a
+Python `str.replace('get_user', ...)` also renamed `get_user_count`,
+`py_compile` passed, and the answer said the rename was done. With edit,
+a replacement that does not match fails the call with
+`old_text not found in <path>`, so the model knows.
+
 ## Risks
 Two more tools in every request. Models might use edit where a shell
 command is better, such as a rename across many files.

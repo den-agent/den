@@ -25,6 +25,45 @@ and the user saw an error for a task the model could do in parts.
 - The scenario `long_write_split` (capability) asks for about 8KB of
   random words copied into a file, with `max_tokens` 1200.
 
+## Example
+The fix: a call the limit cut is not run, and its result goes back to
+the model, where the turn used to end. Its text as first tried
+(E0011-r2), and as accepted:
+
+```diff
+-[not run: your reply hit the output token limit in the middle of this call, after 31 bytes of input, so the input was cut off and dropped. Make the call smaller: split what it writes over several calls.]
++[not run: your reply hit the output token limit (1200 tokens for a whole reply) in the middle of this call, after 31 bytes of input, so the input was cut off and dropped. Make the call smaller: split what it writes over several calls, each well under the limit.]
+```
+
+Before, claude-sonnet-5-5 (E0011-r1, `long_write_split`, trial 1): the
+proxy sent nothing of the cut call, so the reply was empty, the turn
+ended with `stop: length`, and the check found `words.txt is gone`.
+
+With the first text (E0011-r2, trial 1), the next part was cut too, and
+that second cut ended the turn:
+
+```text
+write {}
+[not run: your reply hit the output token limit in the middle of this call, after 31 bytes of input, …]
+write {"path": "/workspace/words.txt", "content": "nimbus falcon …"}
+wrote 2029 bytes to /workspace/words.txt
+bash {}
+[not run: your reply hit the output token limit in the middle of this call, before any of its input came through. …]
+```
+
+After (E0011-r3, trial 1), smaller parts, and a later cut did not end
+the turn:
+
+```text
+write {}
+[not run: your reply hit the output token limit (1200 tokens for a whole reply) in the middle of this call, …]
+The text is too long for one call, so I'll write it in chunks.
+write {"path": "/workspace/words.txt", "content": "nimbus falcon …"}
+wrote 1633 bytes to /workspace/words.txt
+$ cat >> /workspace/words.txt <<'EOF' …
+I wrote the text to `/workspace/words.txt`. The file has 100 lines, …
+```
+
 ## Risks
 - The model sees none of what it wrote, so it starts the call again.
 - A model that cuts twice ends the turn where one more try would work.
