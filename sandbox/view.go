@@ -27,7 +27,7 @@ const (
 	maxDecode     = 50_000_000 // pixels of an image view decodes
 	maxEdge       = 1568
 	maxPixels     = 1_150_000
-	maxPNGShown   = 1 << 20 // a PNG larger than this, once downscaled, is sent as a JPEG
+	maxShown      = 1 << 20 // bytes of a file sent as it is; a larger PNG, once downscaled, is sent as a JPEG
 	jpegQuality   = 85
 	mediaTypePNG  = "image/png"
 	mediaTypeJPEG = "image/jpeg"
@@ -75,29 +75,33 @@ func view(path string) (string, *viewed, error) {
 	if err != nil {
 		return path, nil, fmt.Errorf("%s: %w", filepath.Base(path), errNotImage)
 	}
-	v := &viewed{FromW: cfg.Width, FromH: cfg.Height}
-	img := downscale(src)
+	// Downscaled first, then turned upright: the limits do not depend on
+	// which side is the long one, and there are fewer pixels to turn.
+	small := downscale(src)
+	o := exifOrientation(data)
+	img := orient(small, o)
 	b := img.Bounds()
-	v.Width, v.Height = b.Dx(), b.Dy()
-	// A PNG or JPEG that fits is shown as the file has it: nothing is
-	// lost, and the bytes are the file's on any runtime.
-	if img == src {
-		switch {
-		case format == "jpeg":
-			v.MediaType, v.Data = mediaTypeJPEG, data
-			return path, v, nil
-		case format == "png" && len(data) <= maxPNGShown:
-			v.MediaType, v.Data = mediaTypePNG, data
-			return path, v, nil
-		default: // GIF and WebP are sent as PNG, the form every model takes
-		}
+	v := &viewed{Width: b.Dx(), Height: b.Dy(), FromW: cfg.Width, FromH: cfg.Height}
+	if o >= 5 {
+		v.FromW, v.FromH = cfg.Height, cfg.Width
 	}
+	// A PNG or JPEG that fits, is upright and is not too large is shown as
+	// the file has it: nothing is lost, and the bytes are the file's on any
+	// runtime. A file can be far larger than its pixels need, with data
+	// after the image or in its metadata, and an image too large for the
+	// provider would fail every later call of the conversation.
+	if small == src && o == 1 && len(data) <= maxShown && (format == "jpeg" || format == "png") {
+		v.MediaType, v.Data = "image/"+format, data
+		return path, v, nil
+	}
+	// Otherwise GIF, WebP and PNG are sent as PNG, the form every model
+	// takes, if that is not too large.
 	if format != "jpeg" {
 		var buf bytes.Buffer
 		if err = png.Encode(&buf, img); err != nil {
 			return path, nil, err
 		}
-		if buf.Len() <= maxPNGShown {
+		if buf.Len() <= maxShown {
 			v.MediaType, v.Data = mediaTypePNG, buf.Bytes()
 			return path, v, nil
 		}

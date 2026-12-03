@@ -94,3 +94,137 @@ func TestView(t *testing.T) {
 		t.Errorf("100 megapixels: %v", err)
 	}
 }
+
+// withOrientation is a JPEG with an EXIF segment that holds orientation o,
+// big-endian if mm, put right after the start of image.
+func withOrientation(file []byte, o uint16, mm bool) []byte {
+	var order binary.AppendByteOrder = binary.LittleEndian
+	tiff := []byte("II*\x00\x08\x00\x00\x00")
+	if mm {
+		order, tiff = binary.BigEndian, []byte("MM\x00*\x00\x00\x00\x08")
+	}
+	tiff = order.AppendUint16(tiff, 1)      // one entry
+	tiff = order.AppendUint16(tiff, 0x0112) // orientation
+	tiff = order.AppendUint16(tiff, 3)      // SHORT
+	tiff = order.AppendUint32(tiff, 1)
+	tiff = order.AppendUint16(tiff, o)
+	tiff = append(tiff, 0, 0, 0, 0, 0, 0) // padding, then no next IFD
+	seg := append([]byte("Exif\x00\x00"), tiff...)
+	out := append([]byte{0xff, 0xd8, 0xff, 0xe1}, byte((len(seg)+2)>>8), byte(len(seg)+2))
+	out = append(out, seg...)
+	return append(out, file[2:]...)
+}
+
+func TestViewOrientation(t *testing.T) {
+	// 40x20: red on the left half, blue on the right.
+	img := image.NewRGBA(image.Rect(0, 0, 40, 20))
+	for y := range 20 {
+		for x := range 40 {
+			c := color.RGBA{255, 0, 0, 255}
+			if x >= 20 {
+				c = color.RGBA{0, 0, 255, 255}
+			}
+			img.Set(x, y, c)
+		}
+	}
+	var buf bytes.Buffer
+	jpeg.Encode(&buf, img, &jpeg.Options{Quality: 95})
+	red := func(c color.Color) bool { r, _, b, _ := c.RGBA(); return r > 0xc000 && b < 0x4000 }
+	blue := func(c color.Color) bool { r, _, b, _ := c.RGBA(); return b > 0xc000 && r < 0x4000 }
+	for _, c := range []struct {
+		o                         uint16
+		w, h                      int
+		topLeftRed, bottomEndBlue bool // the pixel at (2,2) and the one at the far corner
+	}{
+		{1, 40, 20, true, true},
+		{3, 40, 20, false, false}, // turned 180°: blue on the left
+		{6, 20, 40, true, true},   // turned clockwise: red on top
+		{8, 20, 40, false, false}, // turned counterclockwise: blue on top
+	} {
+		for _, mm := range []bool{false, true} {
+			path := filepath.Join(t.TempDir(), "photo.jpg")
+			os.WriteFile(path, withOrientation(buf.Bytes(), c.o, mm), 0o644)
+			_, v, err := view(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.Width != c.w || v.Height != c.h || v.FromW != c.w || v.FromH != c.h {
+				t.Errorf("orientation %d: %dx%d from %dx%d, want %dx%d", c.o, v.Width, v.Height, v.FromW, v.FromH, c.w, c.h)
+				continue
+			}
+			got, _, err := image.Decode(bytes.NewReader(v.Data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if red(got.At(2, 2)) != c.topLeftRed || blue(got.At(c.w-3, c.h-3)) != c.bottomEndBlue {
+				t.Errorf("orientation %d (MM %v): top left %v, far corner %v", c.o, mm, got.At(2, 2), got.At(c.w-3, c.h-3))
+			}
+			if file, _ := os.ReadFile(path); (c.o == 1) != bytes.Equal(file, v.Data) {
+				t.Errorf("orientation %d: the file's bytes are shown %v, want only when upright", c.o, bytes.Equal(file, v.Data))
+			}
+		}
+	}
+}
+
+func TestOrientEveryWay(t *testing.T) {
+	// 3x2, each pixel its own value: where each lands, per orientation.
+	src := image.NewRGBA(image.Rect(0, 0, 3, 2))
+	for i := range 6 {
+		src.Set(i%3, i/3, color.RGBA{uint8(i), 0, 0, 255})
+	}
+	want := map[int][]uint8{ // the dst's pixels in row order
+		2: {2, 1, 0, 5, 4, 3},
+		3: {5, 4, 3, 2, 1, 0},
+		4: {3, 4, 5, 0, 1, 2},
+		5: {0, 3, 1, 4, 2, 5},
+		6: {3, 0, 4, 1, 5, 2},
+		7: {5, 2, 4, 1, 3, 0},
+		8: {2, 5, 1, 4, 0, 3},
+	}
+	for o, w := range want {
+		dst, ok := orient(src, o).(*image.RGBA)
+		if !ok {
+			t.Fatalf("orientation %d: not an RGBA", o)
+		}
+		var got []uint8
+		for i := 0; i < len(dst.Pix); i += 4 {
+			got = append(got, dst.Pix[i])
+		}
+		if !bytes.Equal(got, w) {
+			t.Errorf("orientation %d: %v, want %v", o, got, w)
+		}
+	}
+	if orient(src, 1) != image.Image(src) {
+		t.Error("orientation 1 copied the image")
+	}
+}
+
+func TestViewLargeFileSmallImage(t *testing.T) {
+	// A JPEG that fits but is mostly data after its end, as a motion photo
+	// or a file with a payload appended has.
+	path := writeImage(t, "padded.jpg", 300, 200, jpegEnc)
+	file, _ := os.ReadFile(path)
+	os.WriteFile(path, append(file, make([]byte, 2<<20)...), 0o644)
+	_, v, err := view(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Data) > maxShown || v.MediaType != mediaTypeJPEG || v.Width != 300 {
+		t.Errorf("%d bytes as %s at %d wide, want a JPEG of at most %d", len(v.Data), v.MediaType, v.Width, maxShown)
+	}
+}
+
+func TestExifOrientationMalformed(t *testing.T) {
+	for _, data := range [][]byte{
+		nil,
+		{0xff, 0xd8},
+		{0xff, 0xd8, 0xff, 0xe1, 0xff, 0xff, 'E'},                // a length past the end
+		{0xff, 0xd8, 0xff, 0xe1, 0x00, 0x0a, 'E', 'x', 'i', 'f'}, // cut
+		[]byte("RIFF\x00\x00\x00\x00WEBPEXIF\xff\xff\xff\xff"),
+		withOrientation([]byte{0xff, 0xd8}, 9, false),
+	} {
+		if o := exifOrientation(data); o != 1 {
+			t.Errorf("%q: %d, want 1", data, o)
+		}
+	}
+}

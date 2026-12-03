@@ -37,9 +37,15 @@ one first, with a command.
   the sandbox, not the runtime.
 - **Downscaled to what a model takes.** At most 1568 pixels on the long
   side and about 1.15 megapixels in all, the size past which the models'
-  own APIs downscale anyway. An image that fits, as a PNG or a JPEG, is
-  sent as the file has it: nothing is lost, and the bytes are the same on
-  any runtime.
+  own APIs downscale anyway. An image that fits, as a PNG or a JPEG of at
+  most 1MB, is sent as the file has it: nothing is lost, and the bytes are
+  the same on any runtime. A larger file is encoded again, however few its
+  pixels: data after the image or in its metadata would make an image the
+  provider refuses, and the image stays in every later call.
+- **Turned upright.** A phone saves a photo as its sensor read it, with a
+  note (EXIF orientation) on how to turn it, which image decoders ignore.
+  `view` turns the image as the note says, so the model does not see a
+  photo on its side.
 - **Kept in the history.** The image is stored with the tool's result,
   so the model sees it on every later call and the caller can show it.
   It is not dropped later: an image stays in the conversation, which the
