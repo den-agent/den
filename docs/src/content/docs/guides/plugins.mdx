@@ -96,10 +96,44 @@ places with no manifest) is the one there is. A plugin made for several
 harnesses ships a manifest for each; the report names the others, and a
 reader for one of them is a `plugin.Reader` added to the list.
 
+## The plugin's bundle
+
+`plugin.Pack` writes the plugin as one bundle, in the form a turn will
+take a plugin in, whatever harness it was written for, and returns its
+digest:
+
+```go
+var buf bytes.Buffer
+digest, err := plugin.Pack(ctx, p, &buf) // before work is removed
+```
+
+- **The files stay where the plugin has them**, so a skill that runs
+  `../../scripts/x` or reads another skill's file still finds it. A
+  `.git` directory is left out.
+- **The reader's fixes are made in the bundle.** A `SKILL.md` den
+  fixed (see [A copy, when den needs one](#a-copy-when-den-needs-one)) is
+  the fixed one, and a command is a skill under `.agent-plugin/skills/`.
+- **Variables get the bundle's names.** In a `SKILL.md`,
+  `${CLAUDE_PLUGIN_ROOT}` becomes `${PLUGIN_ROOT}` and
+  `${CLAUDE_SKILL_DIR}` becomes `${SKILL_DIR}`. These are for a runtime
+  to fill in when it gives the model the skill: where the plugin is
+  depends on the name a turn gives it.
+- **`.agent-plugin/plugin.json` is the manifest**: the plugin's name and
+  version, each skill's name, path, catalog line and commands, and each
+  context's file. A plugin that already has an `.agent-plugin` is
+  refused.
+- **The same plugin packs to the same bytes**, as a skill bundle does,
+  so an import that changed nothing has the digest it had. A bundle holds
+  at most 256MB of files.
+
+A turn does not take a plugin yet ([Status](/start/status/)): until it
+does, send its skills by their own digests, as below.
+
 ## What a caller does with it
 
-1. **Import**: read the plugin, store each skill's bundle under its
-   digest, and keep the version, its report and its source.
+1. **Import**: read the plugin, store each skill's bundle and the
+   plugin's bundle under their digests, and keep the version, its report
+   and its source.
 2. **Review**: a person reads the report, the skills and the context, and
    what changed from the version before, before anyone has it.
 3. **Enable**: per organisation, role, user or agent. Check there, not on

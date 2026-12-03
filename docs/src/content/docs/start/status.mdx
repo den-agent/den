@@ -42,6 +42,8 @@ Checked means built and tested.
 - [ ] Large catalogues: a capped list in the prompt, the rest behind `help` or search
 - [x] Skills: Agent Skills by digest, listed in the prompt by the turn's `when`, loaded on demand with the `skill` tool from a URL the caller gives, placed read-only at `/skills`
 - [x] Skills the user chooses for a message, such as a command typed in a chat: the caller parses it, den renders the choice
+- [x] A plugin read into one bundle (`plugin.Pack`): its files as published, the reader's fixes, a manifest
+- [ ] Plugins on the turn: a plugin's bundle mounted, its skills in the catalog, its variables filled in, its `bin` on the path
 - [ ] Skill dependencies: an environment per digest from the bundle's manifest
 
 ## Security

@@ -1,0 +1,25 @@
+files:
+.agent-plugin/
+.agent-plugin/plugin.json -rw-r--r-- 06a98d1d30ac
+SKILL.md -rw-r--r-- 415ee8c09209
+
+manifest:
+{
+  "format": 1,
+  "name": "bare",
+  "skills": [
+    {
+      "name": "bare",
+      "path": ".",
+      "when": "A plugin that is one skill at its root."
+    }
+  ]
+}
+
+SKILL.md not as published:
+--- SKILL.md
+---
+description: A plugin that is one skill at its root.
+name: bare
+---
+Do the one thing.

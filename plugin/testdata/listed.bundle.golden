@@ -1,0 +1,70 @@
+files:
+.agent-plugin/
+.agent-plugin/plugin.json -rw-r--r-- 31c22c21dd9f
+.agent-plugin/skills/
+.agent-plugin/skills/one/
+.agent-plugin/skills/one/SKILL.md -rw-r--r-- 6216d20fa9cd
+.agent-plugin/skills/two/
+.agent-plugin/skills/two/SKILL.md -rw-r--r-- 18640c0a6d1b
+.claude-plugin/
+.claude-plugin/plugin.json -rw-r--r-- fcc3dae62185
+cmds/
+cmds/two.md -rw-r--r-- 9572f83e7a04
+extra/
+extra/one.md -rw-r--r-- 5be2cf9a09a2
+skills/
+skills/eng/
+skills/eng/tdd/
+skills/eng/tdd/SKILL.md -rw-r--r-- abc26efb49ce
+skills/ops/
+skills/ops/oncall/
+skills/ops/oncall/SKILL.md -rw-r--r-- 4749c661f397
+skills/plain/
+skills/plain/SKILL.md -rw-r--r-- 519efccabfc2
+
+manifest:
+{
+  "format": 1,
+  "name": "listed",
+  "skills": [
+    {
+      "name": "tdd",
+      "path": "skills/eng/tdd",
+      "when": "Test first."
+    },
+    {
+      "name": "oncall",
+      "path": "skills/ops/oncall",
+      "when": "The on-call runbook."
+    },
+    {
+      "name": "plain",
+      "path": "skills/plain",
+      "when": "Found by the default scan."
+    },
+    {
+      "name": "two",
+      "path": ".agent-plugin/skills/two",
+      "when": "From a listed directory."
+    },
+    {
+      "name": "one",
+      "path": ".agent-plugin/skills/one",
+      "when": "One, with no frontmatter at all."
+    }
+  ]
+}
+
+SKILL.md not as published:
+--- .agent-plugin/skills/one/SKILL.md
+---
+name: one
+description: One, with no frontmatter at all.
+---
+One, with no frontmatter at all.
+--- .agent-plugin/skills/two/SKILL.md
+---
+description: From a listed directory.
+name: two
+---
+Two.

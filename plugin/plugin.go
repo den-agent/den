@@ -49,6 +49,13 @@ type Plugin struct {
 	// plugin's own harness. Unsupported are parts den leaves out.
 	Notes       []Note        `json:"notes,omitempty"`
 	Unsupported []Unsupported `json:"unsupported,omitempty"`
+
+	// Dir is the plugin's directory, which Pack reads.
+	Dir string `json:"-"`
+	// Vars are the variables of the plugin's harness that Pack turns into
+	// a bundle's (VarPluginRoot, VarSkillDir), as they are written, such
+	// as "${CLAUDE_PLUGIN_ROOT}".
+	Vars map[string]string `json:"-"`
 }
 
 // Skill is one of a plugin's skills, or a command turned into one.
@@ -176,6 +183,7 @@ func Read(ctx context.Context, dir, work string) (p Plugin, err error) {
 		if err = ctx.Err(); err != nil {
 			return Plugin{}, err
 		}
+		p.Dir = dir
 		finish(&p)
 		return p, nil
 	}

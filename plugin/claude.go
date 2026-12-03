@@ -92,7 +92,7 @@ func (Claude) Read(_ context.Context, dir, work string) (Plugin, error) {
 	if m.Name == "" {
 		m.Name = filepath.Base(dir) // a plugin without a manifest is named by its directory
 	}
-	r := &claudeRead{dir: dir, work: work, m: m, p: Plugin{Name: m.Name, Version: m.Version, Description: m.Description, Dialect: "claude-code"}}
+	r := &claudeRead{dir: dir, work: work, m: m, p: Plugin{Name: m.Name, Version: m.Version, Description: m.Description, Dialect: "claude-code", Vars: claudeVars}}
 	steps := []func() error{r.skills, r.commands, r.agents, r.hooks, r.mcp, r.lsp, r.outputStyles, r.rest}
 	for _, step := range steps {
 		if err := step(); err != nil {
@@ -731,6 +731,10 @@ func (r *claudeRead) rest() error {
 	}
 	return nil
 }
+
+// claudeVars are the variables Claude Code fills in within a skill, as a
+// bundle names them.
+var claudeVars = map[string]string{"${CLAUDE_PLUGIN_ROOT}": VarPluginRoot, "${CLAUDE_SKILL_DIR}": VarSkillDir}
 
 var (
 	// claudeTool is a Claude Code tool named as one: in backticks, or

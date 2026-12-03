@@ -1,0 +1,134 @@
+files:
+.agent-plugin/
+.agent-plugin/plugin.json -rw-r--r-- c2f177e905ac
+.agent-plugin/skills/
+.agent-plugin/skills/broken-yaml/
+.agent-plugin/skills/broken-yaml/SKILL.md -rw-r--r-- 492e6a90f51d
+.agent-plugin/skills/db-migrate/
+.agent-plugin/skills/db-migrate/SKILL.md -rw-r--r-- fa9aa659f619
+.agent-plugin/skills/refund/
+.agent-plugin/skills/refund/SKILL.md -rw-r--r-- f1c3e3e2e432
+.claude-plugin/
+.claude-plugin/plugin.json -rw-r--r-- ec9d34ebadf5
+.codex-plugin/
+.codex-plugin/plugin.json -rw-r--r-- ca3d163bab05
+.mcp.json -rw-r--r-- e370905323d7
+agents/
+agents/reviewer.md -rw-r--r-- 58e5dfb74ba6
+bin/
+bin/shoptool -rwxr-xr-x a8076d3d28d2
+commands/
+commands/broken_yaml.md -rw-r--r-- a34b899371f4
+commands/db/
+commands/db/migrate.md -rw-r--r-- dddd78a40353
+commands/refund.md -rw-r--r-- 5eb2215d75a0
+hooks/
+hooks/hooks.json -rw-r--r-- df4545fe794b
+lsp.json -rw-r--r-- ca3d163bab05
+output-styles/
+output-styles/terse.md -rw-r--r-- cd54eae57a83
+skills/
+skills/Bad_Name/
+skills/Bad_Name/SKILL.md -rw-r--r-- 4c41b62dbec5
+skills/no-name/
+skills/no-name/SKILL.md -rw-r--r-- f540513eacf9
+skills/report/
+skills/report/SKILL.md -rw-r--r-- ad96e1fc1976
+skills/report/scripts/
+skills/report/scripts/report.py -rw-r--r-- 3a66aebdedba
+
+manifest:
+{
+  "format": 1,
+  "name": "shoptools",
+  "version": "1.2.0",
+  "description": "Reports, tickets and a design CLI for the shop.",
+  "skills": [
+    {
+      "name": "bad-name",
+      "path": "skills/Bad_Name",
+      "when": "A name den refuses."
+    },
+    {
+      "name": "no-name",
+      "path": "skills/no-name",
+      "when": "Look up the order and say where it is. Use when a customer asks where their order is."
+    },
+    {
+      "name": "report",
+      "path": "skills/report",
+      "when": "Use when asked for the weekly sales report."
+    },
+    {
+      "name": "broken-yaml",
+      "path": ".agent-plugin/skills/broken-yaml",
+      "when": "Start here: say what you want"
+    },
+    {
+      "name": "db-migrate",
+      "path": ".agent-plugin/skills/db-migrate",
+      "when": "Run the database migrations"
+    },
+    {
+      "name": "refund",
+      "path": ".agent-plugin/skills/refund",
+      "when": "Refund an order"
+    }
+  ],
+  "context": [
+    {
+      "name": "Terse",
+      "path": "output-styles/terse.md"
+    }
+  ]
+}
+
+SKILL.md not as published:
+--- .agent-plugin/skills/broken-yaml/SKILL.md
+---
+description: 'Start here: say what you want'
+argument-hint: '[system] [--source <path>]'
+name: broken-yaml
+---
+Ask the user what they want, then do it.
+--- .agent-plugin/skills/db-migrate/SKILL.md
+---
+description: Run the database migrations
+name: db-migrate
+---
+Run the migrations with the Bash tool.
+--- .agent-plugin/skills/refund/SKILL.md
+---
+description: Refund an order
+argument-hint: [order-id]
+disable-model-invocation: true
+name: refund
+---
+Refund order $ARGUMENTS. Current branch: !`git branch --show-current`
+--- skills/Bad_Name/SKILL.md
+---
+name: bad-name
+description: A name den refuses.
+---
+Body.
+--- skills/no-name/SKILL.md
+---
+when_to_use: Use when a customer asks where their order is.
+name: no-name
+description: Look up the order and say where it is. Use when a customer asks where their order is.
+---
+# Order status
+
+Look up the order and say where it is.
+--- skills/report/SKILL.md
+---
+name: report
+description: Builds the weekly sales report.
+allowed-tools: Bash(python3:*)
+metadata:
+  when: Use when asked for the weekly sales report.
+---
+# Report
+
+Run `python3 ${SKILL_DIR}/scripts/report.py`, and keep a checklist with `TodoWrite`.
+For a chart, run `npx --yes @acme/charts@2 render`.
