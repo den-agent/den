@@ -293,9 +293,9 @@ func between(t *running, env *turnSandbox, attachments func(context.Context, []a
 				notices = append(notices, t.pausedBackground()...)
 			}
 			add := make([]agent.Message, 0, 2*len(steers)+len(notices))
-			for _, st := range steers {
-				add = append(add, st.msg)
-				add = append(add, attachments(ctx, st.attachments)...)
+			for i := range steers {
+				add = append(add, steers[i].msg)
+				add = append(add, attachments(ctx, steers[i].attachments)...)
 			}
 			for _, n := range notices {
 				add = append(add, agent.Message{Role: agent.RoleUser, Content: n, Notice: true})

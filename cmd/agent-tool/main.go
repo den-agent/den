@@ -60,7 +60,7 @@ func client() *http.Client {
 		Timeout: 10 * time.Minute,
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			if sock == "" {
-				return nil, errors.New("AGENT_TOOLS_SOCKET is not set: this conversation has no tool sources")
+				return nil, errors.New(msgNoSocket)
 			}
 			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 		}},
@@ -69,7 +69,7 @@ func client() *http.Client {
 
 func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *http.Client) error {
 	if cmd == "agent-tool" {
-		return errors.New("agent-tool runs as the command of a tool source, under the source's name")
+		return errors.New(msgNotASource)
 	}
 	b := broker{c: c, source: cmd}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || (args[0] == "help" && len(args) == 1) {
@@ -77,23 +77,18 @@ func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *ht
 		if err != nil {
 			return err
 		}
-		var sb strings.Builder
-		fmt.Fprintf(&sb, "Tools of %s (%s help <tool> shows one). ? marks an optional field, [] a list, {} an object, =a|b its values, =1..50 its range; → the shape of the result.\n", cmd, cmd)
-		for _, t := range list {
-			fmt.Fprintln(&sb, source.Line(t))
-		}
-		_, err = io.WriteString(out, sb.String())
+		_, err = io.WriteString(out, msgToolList(cmd, list))
 		return err
 	}
 	if args[0] == "help" {
 		if len(args) != 2 {
-			return fmt.Errorf("usage: %s help <tool>", cmd)
+			return fmt.Errorf(msgHelpUsage, cmd)
 		}
 		t, err := b.tool(args[1])
 		if err != nil {
 			return err
 		}
-		_, err = io.WriteString(out, help(cmd, t))
+		_, err = io.WriteString(out, msgHelp(cmd, t))
 		return err
 	}
 	input, err := b.input(args[0], args[1:], stdin)
@@ -140,7 +135,37 @@ const (
 	msgEmptyStdin = "%s %s got no input on stdin, so it was not called: the command before it in the pipe printed nothing"
 )
 
-func help(cmd string, t source.Tool) string {
+// What agent-tool says about how it was run and how the input was given.
+const (
+	msgNoSocket     = "AGENT_TOOLS_SOCKET is not set: this conversation has no tool sources"
+	msgNotASource   = "agent-tool runs as the command of a tool source, under the source's name"
+	msgHelpUsage    = "usage: %s help <tool>"
+	msgReadStdin    = "read the input from stdin"
+	msgListTools    = "list the tools"
+	msgNoOption     = "%s %s takes no option %q: give the input as one JSON object, or its fields as name=value"
+	msgBothForms    = "give the input either as one JSON object or as name=value fields, not both"
+	msgNotNameValue = "%q is not name=value: give the input as one JSON object, or its fields as name=value"
+	msgFieldTwice   = "field %s is given twice"
+	msgNoTool       = "%s has no tool %q; run %s to list its tools"
+)
+
+func msgFieldAsJSON(name, typ string) string {
+	return fmt.Sprintf("field %s is a %s: give it as JSON (%s='[...]'), or give the whole input as one JSON object", name, map[string]string{"array": "list", "object": "JSON object"}[typ], name)
+}
+
+// msgToolList is what a source's command prints with no arguments: a line
+// for each tool.
+func msgToolList(cmd string, list []source.Tool) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Tools of %s (%s help <tool> shows one). ? marks an optional field, [] a list, {} an object, =a|b its values, =1..50 its range; → the shape of the result.\n", cmd, cmd)
+	for _, t := range list {
+		fmt.Fprintln(&sb, source.Line(t))
+	}
+	return sb.String()
+}
+
+// msgHelp is what help <tool> prints.
+func msgHelp(cmd string, t source.Tool) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "%s %s: %s\n", cmd, t.Name, strings.TrimSpace(t.Summary))
 	if d := strings.TrimSpace(t.Description); d != "" {
@@ -183,7 +208,7 @@ func (b broker) input(tool string, args []string, stdin io.Reader) ([]byte, erro
 		}
 		data, err := io.ReadAll(stdin)
 		if err != nil {
-			return nil, fmt.Errorf("read the input from stdin: %w", err)
+			return nil, fmt.Errorf(msgReadStdin+": %w", err)
 		}
 		if len(bytes.TrimSpace(data)) == 0 {
 			return nil, fmt.Errorf(msgEmptyStdin, b.source, tool)
@@ -194,11 +219,11 @@ func (b broker) input(tool string, args []string, stdin io.Reader) ([]byte, erro
 		name, _, ok := strings.Cut(a, "=")
 		switch {
 		case strings.HasPrefix(a, "-"):
-			return nil, fmt.Errorf("%s %s takes no option %q: give the input as one JSON object, or its fields as name=value", b.source, tool, a)
+			return nil, fmt.Errorf(msgNoOption, b.source, tool, a)
 		case strings.HasPrefix(strings.TrimSpace(a), "{"):
-			return nil, errors.New("give the input either as one JSON object or as name=value fields, not both")
+			return nil, errors.New(msgBothForms)
 		case !ok || name == "":
-			return nil, fmt.Errorf("%q is not name=value: give the input as one JSON object, or its fields as name=value", a)
+			return nil, fmt.Errorf(msgNotNameValue, a)
 		}
 	}
 	t, err := b.tool(tool)
@@ -215,7 +240,7 @@ func (b broker) input(tool string, args []string, stdin io.Reader) ([]byte, erro
 	for i, a := range args {
 		name, value, _ := strings.Cut(a, "=")
 		if seen[name] {
-			return nil, fmt.Errorf("field %s is given twice", name)
+			return nil, fmt.Errorf(msgFieldTwice, name)
 		}
 		seen[name] = true
 		v, err := coerce(name, value, types[name])
@@ -251,7 +276,7 @@ func coerce(name, value, typ string) ([]byte, error) {
 	case "array", "object":
 		var v any
 		if json.Unmarshal([]byte(value), &v) != nil {
-			return nil, fmt.Errorf("field %s is a %s: give it as JSON (%s='[...]'), or give the whole input as one JSON object", name, map[string]string{"array": "list", "object": "JSON object"}[typ], name)
+			return nil, errors.New(msgFieldAsJSON(name, typ))
 		}
 		return []byte(value), nil
 	default:
@@ -276,7 +301,7 @@ func (b broker) tools() ([]source.Tool, error) {
 		Tools []source.Tool `json:"tools"`
 	}
 	if err := json.Unmarshal(data, &v); err != nil {
-		return nil, fmt.Errorf("list the tools: %w", err)
+		return nil, fmt.Errorf(msgListTools+": %w", err)
 	}
 	return v.Tools, nil
 }
@@ -291,7 +316,7 @@ func (b broker) tool(name string) (source.Tool, error) {
 			return t, nil
 		}
 	}
-	return source.Tool{}, fmt.Errorf("%s has no tool %q; run %s to list its tools", b.source, name, b.source)
+	return source.Tool{}, fmt.Errorf(msgNoTool, b.source, name, b.source)
 }
 
 // call makes a call. attached says where the result's attachments are.

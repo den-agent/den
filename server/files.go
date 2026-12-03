@@ -70,7 +70,7 @@ func (b *broker) takeFiles(ctx context.Context, t tool, input, cwd string) (out 
 	}
 	members, err := orderedMembers([]byte(input))
 	if err != nil {
-		return "", nil, "the input is not a JSON object: " + err.Error()
+		return "", nil, msgNotObject(err)
 	}
 	var dir string
 	left := b.maxFileBytes
@@ -158,7 +158,7 @@ func (b *broker) takeFile(dir, field, p, cwd string, left int64) (f callFile, pr
 		if errors.Is(err, errTooLarge) || errors.Is(err, workspace.ErrTooLarge) {
 			return callFile{}, msgPathTooLarge(field, p, b.maxFileBytes)
 		}
-		return callFile{}, fmt.Sprintf("field %s: could not read %s: %v", field, p, err)
+		return callFile{}, msgUnreadable(field, p, err)
 	}
 	f.Size, f.Digest = w.n, "sha256:"+hex.EncodeToString(h.Sum(nil))
 	return f, ""
@@ -284,6 +284,12 @@ func encodeMembers(members []member) string {
 	}
 	b.WriteByte('}')
 	return b.String()
+}
+
+func msgNotObject(err error) string { return "the input is not a JSON object: " + err.Error() }
+
+func msgUnreadable(field, p string, err error) string {
+	return fmt.Sprintf("field %s: could not read %s: %v", field, p, err)
 }
 
 func msgNoPath(field string) string {

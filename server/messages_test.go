@@ -1,0 +1,45 @@
+package server
+
+import (
+	"errors"
+	"net/http"
+	"testing"
+
+	"github.com/den-agent/harness/harnesstest"
+)
+
+// TestMessagesGolden renders every piece of text this package shows the
+// model outside the system prompt (prompt_test.go), with sample arguments,
+// into testdata/messages.golden: a change to one is a change to what the
+// model reads (CONTRIBUTING.md), and to the harness's version. Every msg
+// name in the package must be here (the module's root test checks it).
+func TestMessagesGolden(t *testing.T) {
+	var s harnesstest.Shown
+	s.Add("msgNotObject(err)", msgNotObject(errors.New("invalid character 'x' looking for beginning of value")))
+	s.Add("msgUnreadable(field, p, err)", msgUnreadable("file", "/workspace/a.pdf", errors.New("permission denied")))
+	s.Add("msgNoPath(field)", msgNoPath("file"))
+	s.Add("msgPathOutside(field, p)", msgPathOutside("file", "/etc/passwd"))
+	s.Add("msgPathMissing(field, p)", msgPathMissing("file", "/workspace/a.pdf"))
+	s.Add("msgPathKind(field, p)", msgPathKind("file", "/workspace/fifo"))
+	s.Add("msgPathTooLarge(field, p, 32MB)", msgPathTooLarge("file", "/workspace/a.pdf", 32<<20))
+	s.Add("msgNoSkill(name)", msgNoSkill("refund"))
+	s.Add("msgSkillNotLoaded(name, err)", msgSkillNotLoaded("refunds", errors.New("the caller gave no URL")))
+	s.Add("msgSkillLoaded(dir, content)", msgSkillLoaded("/skills/refunds", "---\nname: refunds\n---\nCheck, then ask.\n"))
+	s.Add("msgNoSource(name)", msgNoSource("shp"))
+	s.Add("msgNoTool(src, tool)", msgNoTool("shop", "listOrder"))
+	s.Add(`msgDeclined(src, tool, "")`, msgDeclined("shop", "cancelOrder", ""))
+	s.Add("msgDeclined(src, tool, reason)", msgDeclined("shop", "cancelOrder", "the order already shipped"))
+	s.Add("msgBackgroundEnded(output)", msgBackgroundEnded("call 1", "shop", "exportOrders", outcome{status: http.StatusOK, output: []byte(`{"rows":120}`)}))
+	s.Add("msgBackgroundEnded(empty)", msgBackgroundEnded("call 1", "shop", "exportOrders", outcome{status: http.StatusOK}))
+	s.Add("msgBackgroundEnded(pending, attached)", msgBackgroundEnded("call 1", "shop", "exportOrders", outcome{status: http.StatusOK, pending: true, output: []byte(`{"job":"j7"}`), attached: msgAttached(false, []attached{{name: "orders.csv", path: "attachments/orders.csv", size: 2400}})}))
+	s.Add("msgBackgroundEnded(failed)", msgBackgroundEnded("call 1", "shop", "exportOrders", outcome{status: http.StatusBadGateway, text: "the export service is down"}))
+	s.Add("msgBackgroundPaused(id)", msgBackgroundPaused("call 1"))
+	s.Add("msgBadOutput(src, tool, problem)", msgBadOutput("shop", "listOrders", `field "id": got number, want string`))
+	s.Add("msgAttached(true, none)", msgAttached(true, nil))
+	s.Add("msgAttached(true, one)", msgAttached(true, []attached{{name: "photo.jpg", path: "attachments/photo.jpg", size: 1 << 20}}))
+	s.Add("msgAttached(false, two, one failed)", msgAttached(false, []attached{
+		{name: "a.pdf", path: "attachments/a.pdf", size: 300 << 10},
+		{name: "b.pdf", err: errors.New("404 Not Found")},
+	}))
+	s.Check(t, "testdata/messages.golden", *update)
+}

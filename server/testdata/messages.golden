@@ -1,0 +1,82 @@
+== msgNotObject(err)
+the input is not a JSON object: invalid character 'x' looking for beginning of value
+
+== msgUnreadable(field, p, err)
+field file: could not read /workspace/a.pdf: permission denied
+
+== msgNoPath(field)
+field file takes the path of a file or a directory in /workspace, and is empty
+
+== msgPathOutside(field, p)
+field file: /etc/passwd is not in /workspace: give the path of a file or a directory in /workspace
+
+== msgPathMissing(field, p)
+field file: there is no file or directory at /workspace/a.pdf: write it first, then call
+
+== msgPathKind(field, p)
+field file: /workspace/fifo is not a file or a directory
+
+== msgPathTooLarge(field, p, 32MB)
+field file: /workspace/a.pdf is over 32MB, the most one call can send
+
+== msgNoSkill(name)
+no skill "refund" in this conversation; the skills are the ones <skills> lists
+
+== msgSkillNotLoaded(name, err)
+the skill refunds could not be loaded: the caller gave no URL
+
+== msgSkillLoaded(dir, content)
+[loaded into /skills/refunds; the paths in its SKILL.md are relative to it]
+---
+name: refunds
+---
+Check, then ask.
+
+== msgNoSource(name)
+no tool source "shp" in this conversation
+
+== msgNoTool(src, tool)
+shop has no tool "listOrder"; run shop to list its tools
+
+== msgDeclined(src, tool, "")
+shop cancelOrder was declined: a person reviewed it and said no, so it did not run. Do not run it again or do the same another way; tell the user it was declined.
+
+== msgDeclined(src, tool, reason)
+shop cancelOrder was declined: a person reviewed it and said no, so it did not run. Their reason: "the order already shipped". Do not run it again or do the same another way; tell the user it was declined.
+
+== msgBackgroundEnded(output)
+[background call 1 ended: shop exportOrders]
+{"rows":120}
+
+== msgBackgroundEnded(empty)
+[background call 1 ended: shop exportOrders]
+ok
+
+== msgBackgroundEnded(pending, attached)
+[background call 1 ended: shop exportOrders, accepted, not finished yet]
+{"job":"j7"}
+[the result came with a file:
+attachments/orders.csv, 2KB]
+
+== msgBackgroundEnded(failed)
+[background call 1 failed: shop exportOrders]
+the export service is down
+
+== msgBackgroundPaused(id)
+[background call 1 has no result: the turn was paused before it came, so it may or may not have been done]
+
+== msgBadOutput(src, tool, problem)
+shop listOrders answered with a result that breaks its output schema, a fault in the tool rather than in your call: field "id": got number, want string
+
+== msgAttached(true, none)
+
+
+== msgAttached(true, one)
+[the user attached a file:
+attachments/photo.jpg, 1.0MB]
+
+== msgAttached(false, two, one failed)
+[the result came with 2 files:
+attachments/a.pdf, 300KB
+b.pdf, which could not be fetched: 404 Not Found]
+

@@ -29,6 +29,7 @@
 !/go.sum
 !/harness.go
 !/harness_test.go
+!/harnesstest/
 
 # Build and test output inside the tracked directories
 *.test
