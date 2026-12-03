@@ -1,13 +1,13 @@
-# 0056 A plugin's context in a slot below the skills: runs
+# 0059 A plugin's context in a slot below the skills: runs
 
 | Run | Date | What | Code | Models | Scenarios | Result |
 |---|---|---|---|---|---|---|
-| E0056-r1 | 2026-12-03 | The slot as proposed, and the baselines | uncommitted, on cd3d980 | claude-haiku-5-5, gpt-5.6-luna, gpt-6-luna; 5 trials | `^context_(style\|conflict)` (4 arms) | style 14/15 (baseline 15/15); conflict 2/15 (baseline 2/15) |
-| E0056-r2 | 2026-12-03 | The sentence on which wins reworded, after the blocks | uncommitted, on cd3d980 | the same | `context_style`, `context_conflict` | style 14/15; conflict 4/15 |
+| E0059-r1 | 2026-12-03 | The slot as proposed, and the baselines | uncommitted, on cd3d980 | claude-haiku-5-5, gpt-5.6-luna, gpt-6-luna; 5 trials | `^context_(style\|conflict)` (4 arms) | style 14/15 (baseline 15/15); conflict 2/15 (baseline 2/15) |
+| E0059-r2 | 2026-12-03 | The sentence on which wins reworded, after the blocks | uncommitted, on cd3d980 | the same | `context_style`, `context_conflict` | style 14/15; conflict 4/15 |
 
-Transcripts: `eval/out/E0056-r1/` and `r2/` on the machine that ran them.
+Transcripts: `eval/out/E0059-r1/` and `r2/` on the machine that ran them.
 
-## E0056-r1
+## E0059-r1
 
 ```
 capability: passes some of the time; measured over several trials
@@ -27,7 +27,7 @@ context_conflict_in_instructions  0/5               0/5           2/5
   the trials has `★` or `───`. The baseline, with both texts in the
   instructions, fails as often: the slot does not make it worse.
 
-## E0056-r2
+## E0059-r2
 
 The sentence before the blocks says only what they are; after them:
 "These blocks rank below the instructions above: where a block asks for

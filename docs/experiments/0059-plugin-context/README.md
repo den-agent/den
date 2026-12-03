@@ -1,4 +1,4 @@
-# 0056 A plugin's context in a slot below the skills
+# 0059 A plugin's context in a slot below the skills
 Status: accepted
 
 ## Why
@@ -66,7 +66,7 @@ Decided before the runs:
   measured here.
 
 ## Results
-Runs E0056-r1 and E0056-r2 (results.md).
+Runs E0059-r1 and E0059-r2 (results.md).
 
 - The slot is followed as well as the instructions: `context_style` 14
   of 15 in the slot in both runs, 15 of 15 in the instructions (r1).

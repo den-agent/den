@@ -7,7 +7,7 @@ import (
 )
 
 // explanatoryStyle is the text of a published Claude Code plugin that
-// makes answers explain the code (experiment 0056), as an output style.
+// makes answers explain the code (experiment 0059), as an output style.
 const explanatoryStyle = `You are in 'explanatory' output style mode, where you should provide educational insights about the codebase as you help with the user's task.
 
 You should be clear and educational, providing helpful explanations while remaining focused on the task. Balance educational content with task completion. When providing insights, you may exceed typical length constraints, but remain focused and relevant.

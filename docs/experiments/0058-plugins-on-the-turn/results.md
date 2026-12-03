@@ -1,13 +1,13 @@
-# 0055 A plugin on the turn, placed whole under /skills: runs
+# 0058 A plugin on the turn, placed whole under /skills: runs
 
 | Run | Date | What | Code | Models | Scenarios | Result |
 |---|---|---|---|---|---|---|
-| E0055-r1 | 2026-12-03 | The change as proposed | uncommitted, on c5d4d2a | claude-haiku-5-5, gpt-5.6-luna, gpt-6-luna; 5 trials | `^plugin_` (3) | 45/45 |
-| E0055-r2 | 2026-12-03 | A plugin's `bin` on PATH | uncommitted, on c5d4d2a | the same | `plugin_bin_command` | 15/15 |
+| E0058-r1 | 2026-12-03 | The change as proposed | uncommitted, on c5d4d2a | claude-haiku-5-5, gpt-5.6-luna, gpt-6-luna; 5 trials | `^plugin_` (3) | 45/45 |
+| E0058-r2 | 2026-12-03 | A plugin's `bin` on PATH | uncommitted, on c5d4d2a | the same | `plugin_bin_command` | 15/15 |
 
-Transcripts: `eval/out/E0055-r1/` and `r2/` on the machine that ran them.
+Transcripts: `eval/out/E0058-r1/` and `r2/` on the machine that ran them.
 
-## E0055-r1
+## E0058-r1
 
 ```
 capability: passes some of the time; measured over several trials
@@ -36,7 +36,7 @@ From the transcripts:
   to the wrong directory: every model ran the script by its full path
   from `/workspace`.
 
-## E0055-r2
+## E0058-r2
 
 ```
 capability: passes some of the time; measured over several trials

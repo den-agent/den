@@ -6,7 +6,7 @@ import (
 )
 
 // financePlugin is a Claude Code plugin whose skills share a script at the
-// plugin's root (experiment 0055): one runs it by ${CLAUDE_PLUGIN_ROOT},
+// plugin's root (experiment 0058): one runs it by ${CLAUDE_PLUGIN_ROOT},
 // one by a path relative to its own directory, and one follows another
 // skill's SKILL.md by its path in the plugin.
 var financePlugin = map[string]string{
@@ -66,7 +66,7 @@ Closing the month has two parts.
 }
 
 // reportPlugin is a plugin whose skill runs its command by its bare name,
-// from the plugin's bin, which the runtime puts on PATH (experiment 0055).
+// from the plugin's bin, which the runtime puts on PATH (experiment 0058).
 var reportPlugin = map[string]string{
 	".claude-plugin/plugin.json": `{"name": "acme-reports", "version": "1.0.0"}`,
 	"scripts/summary.py":         financePlugin["scripts/summary.py"],

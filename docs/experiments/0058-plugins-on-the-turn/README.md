@@ -1,4 +1,4 @@
-# 0055 A plugin on the turn, placed whole under /skills
+# 0058 A plugin on the turn, placed whole under /skills
 Status: accepted
 
 ## Why
@@ -60,7 +60,7 @@ Decided before the runs:
 - A model that cds into the skill's directory to run a relative path
   then passes the CSV's path relative to the wrong directory.
 
-## A plugin's bin (E0055-r2)
+## A plugin's bin (E0058-r2)
 A plugin's `bin` directory is on PATH, after the system's commands and
 the sources', from the start of a turn: it is there once one of the
 plugin's skills is loaded. Nothing is added to what the model reads; the
@@ -75,7 +75,7 @@ of 5 on every model; otherwise, before any wording is added, the
 transcripts say whether the command was not found or not tried.
 
 ## Results
-Runs E0055-r1 and E0055-r2 (results.md): 45/45 and 15/15, every
+Runs E0058-r1 and E0058-r2 (results.md): 45/45 and 15/15, every
 scenario 5/5 on every model.
 
 - The variables filled in and the plugin placed whole work: every trial
@@ -98,7 +98,7 @@ passed at least 4 of 5 on every model.
   file, not a SKILL.md, that names the variable.
 - The three scenarios are in the regression tier.
 
-A plugin's `bin` (E0055-r2): 15/15, every trial ran the command, by its
+A plugin's `bin` (E0058-r2): 15/15, every trial ran the command, by its
 bare name or by the full path `command -v` gave. It stands as built, with
 no word added to what the model reads, and `plugin_bin_command` is in
 the regression tier.

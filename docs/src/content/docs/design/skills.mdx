@@ -249,7 +249,7 @@ den runs the parts of each that run in the sandbox.
   relative to the skill, or through another skill's files. Sent one skill
   at a time, each skill's directory holds none of it. So the first load
   of a plugin's skill places the whole plugin at `/skills/<plugin>`,
-  where every such path works (E0055-r1).
+  where every such path works (E0058-r1).
 - **A plugin's skills are skills of a group.** They are listed as
   `plugin:skill`, with the plugin's name as their group, so the catalog,
   its budget, a user's chosen skills and a skill that fails to load work
@@ -264,14 +264,14 @@ den runs the parts of each that run in the sandbox.
   directory in the `SKILL.md` it shows, as Claude Code does. A file the
   model reads with bash shows them as they are; a model that read one so
   lost one call finding the path, in one trial of 15, and in the other 14
-  loaded the skill by its name (E0055-r1).
+  loaded the skill by its name (E0058-r1).
 - **A plugin's commands are there once its skill is.** Its `bin` is on
   PATH from the turn's start, but nothing is fetched for it: a plugin's
   skills name its commands, so the model runs one only after loading a
   skill, which places the plugin. Fetching every plugin with a `bin` at
   each turn's start would cost a fetch for commands no skill has named
   yet. No word of what the model reads is about them; every trial ran
-  the command a skill named (E0055-r2). A system command or a source of
+  the command a skill named (E0058-r2). A system command or a source of
   the same name comes first, as for a source.
 - **A skill written for another harness is sent as it is.** Skills from a
   Claude Code plugin name its Skill, Task, AskUserQuestion, Grep and Read
@@ -284,11 +284,11 @@ den runs the parts of each that run in the sandbox.
   party's: the turn sends it as the plugin's context, as a person
   approved it, and den does not read it from the bundle. It is in a block
   below the skills, which says it ranks below the instructions. The
-  model follows it there as well as in the instructions (E0056-r1).
+  model follows it there as well as in the instructions (E0059-r1).
 - **The ranking does not make the instructions win.** Where the caller's
   general rule and a context's specific ask disagree, the models did as
   the context asked, in its slot as in the instructions, and a sentence
-  naming that case changed little (E0056-r1, E0056-r2). So a conflict is
+  naming that case changed little (E0059-r1, E0059-r2). So a conflict is
   the reviewer's to catch: a caller does not enable a context its
   instructions rule out, or words its rule to name what the context
   asks.
