@@ -39,8 +39,9 @@ func TestMessagesGolden(t *testing.T) {
 	s.Add("SavedOutput(whole)", SavedOutput("/workspace/.agent/out/1.txt", 90000, 90000, 3000, "first\n", "last\n"))
 	s.Add("SavedOutput(kept less)", SavedOutput("/workspace/.agent/out/1.txt", 900<<20, 64<<20, 30000, "first\n", ""))
 	s.Add("SavedOutput(small)", SavedOutput("/workspace/.agent/out/1.txt", 900, 900, 3, "", ""))
-	s.Add("msgCompactAsk(true)", msgCompactAsk(true))
-	s.Add("msgCompactAsk(false)", msgCompactAsk(false))
+	s.Add("msgCompactAsk(true, false)", msgCompactAsk(true, false))
+	s.Add("msgCompactAsk(false, false)", msgCompactAsk(false, false))
+	s.Add("msgCompactAsk(true, true)", msgCompactAsk(true, true))
 	s.Add(`msgCompactAgain("## Next steps")`, msgCompactAgain("## Next steps"))
 	s.Add("markerText(summary only)", markerText(&Compaction{Number: 1, Summary: "## Goal\nRefund order 7."}))
 	s.Add("markerText(full)", markerText(&Compaction{

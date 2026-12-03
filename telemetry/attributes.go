@@ -31,6 +31,7 @@ const (
 	CompactTokens = attribute.Key("den.compact.tokens") // how large the request was estimated when it was compacted
 	CompactKeep   = attribute.Key("den.compact.keep")   // how many messages the compaction kept as they were
 	CompactSkills = attribute.Key("den.compact.skills") // how many loaded skills it names
+	CompactAsked  = attribute.Key("den.compact.asked")  // the turn asked for the compaction, rather than the history reaching its limit
 
 	JobNumber = attribute.Key("den.job.number") // a bash job's number in its turn
 	JobMoved  = attribute.Key("den.job.moved")  // the command outlasted its timeout, rather than being started in the background

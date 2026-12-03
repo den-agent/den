@@ -99,6 +99,7 @@ type Next struct {
 	Add     []agent.Message `json:"add"`
 	Replies []Reply         `json:"replies"`
 	Results []CallResult    `json:"results,omitempty"`
+	Compact bool            `json:"compact,omitempty"` // the turn's api.TurnRequest.Compact, which is not the turn before's
 }
 
 // Skill is a skill's files, by path in its directory.
@@ -331,6 +332,7 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		next := c.Next[i]
 		turn.History = slices.Concat(turn.History, res.Messages, next.Add)
 		turn.TurnID = "turn-" + randomHex()
+		turn.Compact = next.Compact
 		g.script(next.Replies, control)
 		calls.mu.Lock()
 		calls.results, calls.offset = next.Results, len(calls.received)

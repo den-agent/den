@@ -1,0 +1,59 @@
+{
+  "description": "A turn with compact set compacts a history that ends with an answer, far below any size limit: the model is asked for a summary after the request as it is, in the words for a compaction the turn asked for, and the turn adds the marker and ends with stop done, with no other model call. A history this short fits the kept tail whole, so the marker keeps none of it. The next turn, a plain one, starts from the marker.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "compact": true,
+    "history": [
+      {
+        "role": "user",
+        "memory": [
+          {
+            "id": "m1",
+            "text": "Wants amounts in whole euros."
+          }
+        ],
+        "context": "now: 2026-12-04 10:00",
+        "content": "Save the open orders to a file."
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_a",
+            "name": "write",
+            "input": "{\"path\": \"/workspace/orders.txt\", \"content\": \"SN-1000\\nSN-1001\\n\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_a",
+        "content": "wrote /workspace/orders.txt"
+      },
+      {
+        "role": "assistant",
+        "content": "Saved the two open orders, SN-1000 and SN-1001, to /workspace/orders.txt."
+      }
+    ]
+  },
+  "replies": [
+    {
+      "content": "## Goal\nKeep the open orders in a file.\n## Constraints and preferences\nAmounts in whole euros.\n## Progress\n### Done\nSaved SN-1000 and SN-1001 to /workspace/orders.txt.\n### In progress\nNothing.\n### Blocked\nNothing.\n## Decisions\nNone.\n## Next steps\nAnswer the next question.\n## Critical context\nTwo open orders."
+    }
+  ],
+  "next": [
+    {
+      "add": [
+        {
+          "role": "user",
+          "content": "How many orders are open?"
+        }
+      ],
+      "replies": [
+        {
+          "content": "Two: SN-1000 and SN-1001."
+        }
+      ]
+    }
+  ]
+}

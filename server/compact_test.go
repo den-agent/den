@@ -1,11 +1,13 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/api"
@@ -83,6 +85,51 @@ func TestCompactTrace(t *testing.T) {
 	for _, a := range compact.Attributes() {
 		if strings.Contains(a.Value.String(), "secret") {
 			t.Errorf("compact holds content in %s", a.Key)
+		}
+	}
+}
+
+// A turn that asks for a compaction compacts a short history that ends
+// with an answer, saves the transcript and ends with no other model call.
+// It takes no steer or pause while it runs.
+func TestCompactNow(t *testing.T) {
+	m := &script{steps: []string{summaryReply, "never"}, wait: make(chan struct{})}
+	hs, ws := setup(t, m)
+	history := []agent.Message{agent.User("first request"), {Role: agent.RoleAssistant, Content: "the answer"}}
+	done := make(chan []event)
+	go func() {
+		_, events := post(t, hs.URL, api.TurnRequest{ConversationID: "c", TurnID: "t1", Instructions: "You help.", History: history, Compact: true})
+		done <- events
+	}()
+	time.Sleep(300 * time.Millisecond) // the summary call waits
+	for _, action := range []string{"steer", "pause"} {
+		if code := control(t, hs.URL, action, api.ControlRequest{TurnID: "t1", Content: "more"}); code != api.CodeBadRequest {
+			t.Errorf("%s: %q, want bad_request", action, code)
+		}
+	}
+	close(m.wait)
+	events := <-done
+	var res api.TurnResult
+	json.Unmarshal([]byte(events[len(events)-1].data), &res)
+	if res.Error != "" || res.Stop != agent.StopDone || len(res.Messages) != 1 || res.Messages[0].Compaction == nil || len(m.reqs) != 1 {
+		t.Fatalf("result %+v, %d model calls", res, len(m.reqs))
+	}
+	if c := res.Messages[0].Compaction; len(c.Transcripts) != 1 {
+		t.Errorf("transcripts %v", c.Transcripts)
+	}
+	if data, err := os.ReadFile(filepath.Join(ws.root, "c", ".agent", "history", "0001.md")); err != nil || !strings.Contains(string(data), "first request") {
+		t.Errorf("transcript %q, %v", data, err)
+	}
+
+	stored := append(history, res.Messages...)
+	for want, req := range map[string]api.TurnRequest{
+		"nothing to compact":   {History: stored},
+		"takes no attachments": {History: history, Attachments: []api.Attachment{{Name: "a.txt", URL: "http://x/a"}}},
+	} {
+		req.ConversationID, req.Instructions, req.Compact = "c", "You help.", true
+		data, _ := json.Marshal(api.Invocation{Turn: &req})
+		if _, refusal := invoke(t, hs.URL, data); refusal.Code != api.CodeBadRequest || !strings.Contains(refusal.Error, want) {
+			t.Errorf("refusal %+v, want one that says %q", refusal, want)
 		}
 	}
 }

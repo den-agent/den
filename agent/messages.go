@@ -201,10 +201,16 @@ var compactHeadings = []string{
 
 // msgCompactAsk is the notice that asks the model for a compaction's
 // summary, after the request as it is; saved says the full text is kept
-// in a file.
-func msgCompactAsk(saved bool) string {
+// in a file, and asked that the caller asked for the compaction rather
+// than the history reaching its size limit.
+func msgCompactAsk(saved, asked bool) string {
 	var b strings.Builder
-	b.WriteString("[the conversation has reached its size limit: the messages so far will be replaced by a summary you write now, and the work goes on from it]\n" +
+	if asked {
+		b.WriteString("[the conversation is being compacted:")
+	} else {
+		b.WriteString("[the conversation has reached its size limit:")
+	}
+	b.WriteString(" the messages so far will be replaced by a summary you write now, and the work goes on from it]\n" +
 		"Write the summary for yourself, to go on with the work from it with nothing else of the conversation. " +
 		"The last steps are kept as they are. ")
 	if saved {

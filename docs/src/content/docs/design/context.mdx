@@ -120,6 +120,15 @@ flowchart TB
 - **A failure is not fatal.** A summary that fails is tried again before
   the next call, up to three times in a row; the turn goes on meanwhile,
   since the limit is below the window.
+- **The caller can ask for one.** A person may want a long conversation
+  to cost less, or to go on with the same work from a short history,
+  before any limit. A turn that asks for a compaction makes the same
+  summary call, worded as a compaction rather than a limit reached, adds
+  the marker and ends, with no answer: it comes between two requests, so
+  the summary is written before the next one exists. It takes no steer
+  or pause, which would need an answer it does not give. The summary
+  carried what the later requests needed as well as one written at the
+  limit (E0059-r1).
 
 ## Turn context
 

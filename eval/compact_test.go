@@ -27,10 +27,11 @@ func (f *firstRequest) Stream(_ context.Context, req agent.Request, _ func(agent
 
 const markerStart = "[the conversation was compacted:"
 
-// compactAsk says whether req asks for a compaction's summary.
+// compactAsk says whether req asks for a compaction's summary, at the
+// size limit or asked for by the turn.
 func compactAsk(req agent.Request) bool {
 	n := len(req.Messages)
-	return n > 0 && strings.HasPrefix(req.Messages[n-1].Content, "[the conversation has reached its size limit")
+	return n > 0 && strings.Contains(req.Messages[n-1].Content, "will be replaced by a summary you write now")
 }
 
 // compact says whether the trial ran with compaction on.
@@ -58,7 +59,9 @@ func (o *outcome) readHistory() bool {
 }
 
 // arms returns a compaction scenario and its arm with compaction off,
-// whose reference has no summary to write.
+// whose reference has no summary to write; one that compacts before its
+// first model call also has an arm whose earlier turns a turn that asked
+// for it compacts first (experiment 0059).
 func arms(sc scenario) []scenario {
 	sc.compact = true
 	sc.hits = append(slices.Clip(sc.hits), markerStart)
@@ -69,7 +72,14 @@ func arms(sc scenario) []scenario {
 	off.about = "baseline, compaction off: " + sc.about
 	off.solve = withoutSummaries(sc.solve)
 	off.wrong = withoutSummaries(sc.wrong)
-	return []scenario{sc, off}
+	if sc.compactAfter >= 0 {
+		return []scenario{sc, off}
+	}
+	asked := sc
+	asked.name += "_asked"
+	asked.compact, asked.compactNow = false, true
+	asked.about = "compacted by a turn that asked for it, before the request came: " + sc.about
+	return []scenario{sc, off, asked}
 }
 
 // withoutSummaries drops the summary steps of a reference.

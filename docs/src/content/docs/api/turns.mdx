@@ -50,7 +50,7 @@ curl -N http://localhost:8080/invocations \
 | `conversation_id` | yes | 1 to 128 letters, digits, `_` or `-`. Names the workspace and the lock. |
 | `turn_id` | no | The caller's id for the turn. Controls and call results must name it, so they never reach the next turn. |
 | `instructions` | yes | The caller's part of the system prompt, first in it. |
-| `history` | yes | Every stored message. Must end with a `user` message, or with `tool` results to resume a paused or stopped turn. |
+| `history` | yes | Every stored message. Must end with a `user` message, or with `tool` results to resume a paused or stopped turn; with `compact`, with any message but a `compaction` notice. |
 | `sources` | no | The turn's tool sources. Send only the tools this turn may use. See [Tool sources and calls](/design/tool-calls/). |
 | `skills` | no | Skills by name, digest and `when`, the catalog's line for it (required), with the commands it `requires` (optional), as the caller kept them from the bundle. A name is a `SKILL.md`'s, or `group:name` for a skill in a group, such as a plugin's. The model loads one with den's `skill` tool; a runtime that lacks its bundle asks for a URL with a call (see [Skill bundles](/api/skills/)). See [Skills](/design/skills/). |
 | `model` | no | The model's name at the gateway. Empty means the runtime's default. |
@@ -59,6 +59,7 @@ curl -N http://localhost:8080/invocations \
 | `context_window` | no | The turn's `model`'s context window in tokens. Counts only with `model`, as `vision` does (`MODEL_CONTEXT` for the default model). It caps the size at which the history is compacted, `COMPACT_AT`, with room for the summary. See [Compaction](/design/context/#compaction). |
 | `attachments` | no | The files the user attached to the newest message: `[{name, url, digest?}]`, at most 10, at most `MAX_CALL_FILE_BYTES` in all. The runtime fetches each from `url`, which must be at one of its `ATTACHMENT_ORIGINS`, into `/workspace/attachments/<name>` (numbered when the name is taken), checks `digest` (`sha256:<hex>`) if given, and adds a notice after the user's message with the paths. A file that cannot be fetched is named in the notice with why. See [Files from the caller](/design/tool-calls/#files-from-the-caller). |
 | `deadline` | no | When the turn must end. Capped at the runtime's longest, 30 minutes by default. |
+| `compact` | no | Compact the history now, whatever its size, as when a person asks to free the context: the model writes the summary, the turn adds the `compaction` notice and ends with stop `done`, with no answer. It takes no `attachments`, steer or pause; a stop ends it. A summary that fails ends it with `error`, and adds nothing. See [Compaction](/design/context/#compaction). |
 | `memory_tool` | no | Offer den's memory tool, `memory update`, whose calls come as calls of source `memory`, tool `update`, input `{delete?: [id], add?: [text]}`, in the background; answer with `{added: [id]}`. See [The memory tool](/design/context/#the-memory-tool). |
 
 ### Messages
@@ -78,7 +79,7 @@ curl -N http://localhost:8080/invocations \
 | `meta` | all | the caller's own data on the message, any JSON, such as the ids of the files a user attached, so it can show the message as it was sent. Stored and sent back as it is; the model never sees it. A steer's comes from the control's `meta` |
 | `images` | tool | what the model was shown after the content, such as by `view`: `[{path, media_type, width, height, data}]`, `data` base64, downscaled. A model that does not see images reads a line for each |
 | `usage` | assistant | the tokens of the model call that wrote it, `{input_tokens, output_tokens, …}`, which tell den how large the next request is |
-| `compaction` | user | den wrote this notice when the history reached its size limit: the model's summary and what den kept. Every later request starts from the newest one. Show it as a line such as "the conversation was compacted", or not at all. See [Compaction](/design/context/#compaction) |
+| `compaction` | user | den wrote this notice when the history reached its size limit, or a turn asked for it with `compact`: the model's summary and what den kept. Every later request starts from the newest one. Show it as a line such as "the conversation was compacted", or not at all. See [Compaction](/design/context/#compaction) |
 | `memory_change` | user | on the notice of a memory update that was applied: `{delete, add: [{id, text}]}`, what it changed, which a compaction reads |
 
 Store the messages exactly as den returns them and send them back
@@ -146,7 +147,7 @@ data: {"messages":[…],"usage":{"input_tokens":5120,"cached_tokens":4096,"outpu
 | `tool_result` | `output` as the model reads it, `is_error`, `err` with extra detail for logs |
 | `step` | `messages`: what this step added. Store them now. |
 | `step_failed` | `err`: the model call failed; drop the text and reasoning since the last step |
-| `compacting`, `compacted` | the history reached its size limit and the model writes its summary, which is not streamed; `compacted` when it is done (its notice comes in the next `step`), with `err` if it failed and the turn goes on without |
+| `compacting`, `compacted` | the history reached its size limit, or the turn asked for a compaction, and the model writes its summary, which is not streamed; `compacted` when it is done (its notice comes in the next `step`), with `err` if it failed: the turn goes on without, or one that asked for it ends with the error |
 | `result` | the turn's result, always last |
 
 A line starting with `:` is a keepalive comment, sent every 15 seconds.

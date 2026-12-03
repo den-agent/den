@@ -108,6 +108,13 @@ type TurnRequest struct {
 	// into the workspace and adds a notice that says where they are.
 	Attachments []Attachment `json:"attachments,omitempty"`
 	Deadline    time.Time    `json:"deadline,omitzero"` // capped at the runtime's longest
+	// Compact asks for a compaction now, whatever the history's size, as
+	// when a person asks to free the context: the model writes the
+	// summary, the turn adds the marker and ends with stop "done", with
+	// no answer. History may end with any message but a marker, and the
+	// turn takes no Attachments, steer or pause; a stop ends it. A
+	// summary that fails ends it with Error and adds nothing.
+	Compact bool `json:"compact,omitempty"`
 }
 
 // Attachment is a file the caller gives the model: a user's attachment,

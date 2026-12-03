@@ -112,6 +112,12 @@ type Turn struct {
 	// call still running, which the compaction names.
 	Transcript func(ctx context.Context, number int, text string) (path string, err error)
 	Running    func(ctx context.Context) []string
+	// Compact asks for a compaction now, whatever the history's size: the
+	// model writes the summary, the marker is added, and the turn ends
+	// with StopDone, with no other model call. The history may then end
+	// with any message but a marker. A compaction that fails ends the
+	// turn with its error, and adds nothing.
+	Compact bool
 }
 
 // View returns the request that the turn's first model call would send.
@@ -136,7 +142,7 @@ const (
 	EventToolResult = "tool_result" // ToolCallID, Tool, Output (what the model sees), IsError, Err (extra detail for logs)
 	EventStep       = "step"        // Messages: what this step added, ready to store
 	EventStepFailed = "step_failed" // Err: the model call failed; discard the text and reasoning streamed since the last step
-	EventCompacting = "compacting"  // the history reached its size limit, and the model writes its summary
+	EventCompacting = "compacting"  // the history reached its size limit, or the turn asked for a compaction, and the model writes its summary
 	EventCompacted  = "compacted"   // the summary is done (its marker comes in the next step event), or Err says why not
 )
 
@@ -192,11 +198,18 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 	if len(t.History) == 0 {
 		return res, errors.New("agent: empty history")
 	}
-	if r := t.History[len(t.History)-1].Role; r != RoleUser && r != RoleTool {
-		return res, fmt.Errorf("agent: history ends with a %s message; want user or tool", r)
+	last := t.History[len(t.History)-1]
+	switch {
+	case t.Compact && last.Compaction != nil:
+		return res, errors.New("agent: nothing to compact: the history ends with a compaction")
+	case !t.Compact && last.Role != RoleUser && last.Role != RoleTool:
+		return res, fmt.Errorf("agent: history ends with a %s message; want user or tool", last.Role)
 	}
 	if emit == nil {
 		emit = func(Event) {}
+	}
+	if t.Compact {
+		return a.compactNow(ctx, t, emit)
 	}
 	onDelta := func(d Delta) {
 		if d.Reasoning != "" {
@@ -236,7 +249,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		// maxCompactFails, or one that leaves the history over the limit,
 		// the turn goes on without, until the model's window ends it.
 		if size := a.estimate(msgs); limit > 0 && fails < maxCompactFails && size >= limit && msgs[len(msgs)-1].Compaction == nil {
-			marker, used, cerr := a.compact(ctx, t, msgs, size, emit)
+			marker, used, cerr := a.compact(ctx, t, msgs, size, false, emit)
 			res.Usage.Add(used)
 			switch {
 			case ctxStop(ctx) != "":
