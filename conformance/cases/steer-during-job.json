@@ -1,0 +1,13 @@
+{
+  "description": "A steer arrives while a job runs, after the model answered. It comes with a notice of how far the job has got: the end of its output so far. The turn goes on waiting for the job, whose end comes as a notice.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [{"role": "user", "content": "Build the price list."}]
+  },
+  "replies": [
+    {"tool_calls": [{"id": "call_1", "name": "bash", "input": "{\"command\": \"echo started; sleep 2; echo built\", \"timeout\": 1}"}]},
+    {"content": "The build is still running; I will tell you when it is done.", "control": {"action": "steer", "content": "How far along is it?"}},
+    {"content": "It has started and is still running."},
+    {"content": "The price list is built."}
+  ]
+}

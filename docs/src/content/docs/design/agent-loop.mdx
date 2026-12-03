@@ -103,7 +103,9 @@ sequenceDiagram
 ended, and after an answer it may wait: while a command that outlasted its
 timeout still runs, it holds the turn until the job ends (or a control
 comes, or the deadline passes), then returns the notice, and the model is
-called again.
+called again. A steer that comes while jobs run brings a notice of how
+far each has got, the end of its output so far, so the model can answer a
+user who asks without looking.
 
 When the model answers, no steer is waiting and no job is waited for, the
 turn closes to new controls at once. A steer that arrives after that is refused as `no_turn`

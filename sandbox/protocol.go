@@ -23,7 +23,7 @@ type setup struct {
 }
 
 type request struct {
-	Op      string `json:"op"` // run, write, edit, view
+	Op      string `json:"op"` // run, write, edit, view, jobs
 	Name    string `json:"name,omitempty"`
 	Command string `json:"command,omitempty"`
 	// Timeout is how long run waits for the command before it moves the
@@ -62,7 +62,19 @@ type reply struct {
 	// view: the image, downscaled
 	Image *viewed `json:"image,omitempty"`
 
+	// jobs: each job still running, by number
+	Running []progress `json:"running,omitempty"`
+
 	Ended *ended `json:"ended,omitempty"` // not a reply: a job ended
+}
+
+// progress is how far a running job has got: the end of its output so
+// far, from the start of a line, at most progressMax bytes. Cut means
+// earlier output is left out.
+type progress struct {
+	Job  int    `json:"job"`
+	Tail string `json:"tail,omitempty"`
+	Cut  bool   `json:"cut,omitempty"`
 }
 
 // shown is a command's output as the model sees it: all of it, or where

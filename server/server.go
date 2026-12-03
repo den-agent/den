@@ -279,6 +279,11 @@ func between(t *running, env *turnSandbox, attachments func(context.Context, []a
 			if t != nil {
 				steers, pause = t.take(answered && !waiting && len(notices) == 0)
 			}
+			// The user wrote while jobs run: say how far each has got, so
+			// the model can answer from it without looking.
+			if len(steers) > 0 && !pause && sb != nil {
+				notices = append(notices, sb.Running(ctx)...)
+			}
 			if pause && sb != nil {
 				notices = append(notices, sb.Paused()...)
 			}

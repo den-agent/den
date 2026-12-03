@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,7 +55,7 @@ func supervise(s setup, in io.Reader, out io.Writer) error {
 			return err
 		}
 	}
-	sv := &supervisor{enc: json.NewEncoder(out), maxInline: s.MaxInline}
+	sv := &supervisor{enc: json.NewEncoder(out), maxInline: s.MaxInline, running: map[int]*capture{}}
 	if err := sv.send(reply{Ready: true}); err != nil {
 		return err
 	}
@@ -78,6 +80,8 @@ func supervise(s setup, in io.Reader, out io.Writer) error {
 			rep.Path, rep.Loose, err = edit(req.Path, req.Edits)
 		case "view":
 			rep.Path, rep.Image, err = view(req.Path)
+		case "jobs":
+			rep.Running = sv.progress()
 		default:
 			err = fmt.Errorf("unknown op %q", req.Op)
 		}
@@ -101,6 +105,25 @@ type supervisor struct {
 	enc       *json.Encoder
 	runs      int // commands run so far, which name their state files
 	jobs      int // commands that became jobs so far, which number them
+
+	jmu     sync.Mutex
+	running map[int]*capture // the output of each job still running, by number
+}
+
+// progressMax is the most of a running job's output that progress shows.
+const progressMax = 2 << 10
+
+// progress returns how far each running job has got, in the order of
+// their numbers.
+func (sv *supervisor) progress() []progress {
+	sv.jmu.Lock()
+	defer sv.jmu.Unlock()
+	out := make([]progress, 0, len(sv.running))
+	for _, n := range slices.Sorted(maps.Keys(sv.running)) {
+		tail, cut := sv.running[n].end(progressMax)
+		out = append(out, progress{Job: n, Tail: tail, Cut: cut})
+	}
+	return out
 }
 
 func (sv *supervisor) send(rep reply) error {
@@ -227,6 +250,9 @@ func (sv *supervisor) run(req request) (reply, func(), error) {
 	}
 	sv.jobs++
 	job := sv.jobs
+	sv.jmu.Lock()
+	sv.running[job] = out
+	sv.jmu.Unlock()
 	// The PID is in a file rather than in what the model reads, which so
 	// stays the same from one run to the next.
 	pidFile := filepath.Join(JobDir, strconv.Itoa(job)+".pid")
@@ -238,6 +264,9 @@ func (sv *supervisor) run(req request) (reply, func(), error) {
 	after := func() {
 		go func() {
 			sh, code, err := result(<-done)
+			sv.jmu.Lock()
+			delete(sv.running, job)
+			sv.jmu.Unlock()
 			dropState(n)
 			_ = os.Remove(pidFile)
 			if err != nil {
@@ -353,6 +382,22 @@ func (c *capture) add(p []byte) {
 	if len(c.tail) > chunk {
 		c.tail = c.tail[len(c.tail)-chunk:]
 	}
+}
+
+// end returns the end of the output so far, at most n bytes, from the
+// start of a line when it leaves earlier output out; cut reports that it
+// does.
+func (c *capture) end(n int) (tail string, cut bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t := c.tail
+	if len(t) > n {
+		t = t[len(t)-n:]
+		if i := bytes.IndexByte(t, '\n'); i >= 0 && i < len(t)-1 {
+			t = t[i+1:]
+		}
+	}
+	return strings.ToValidUTF8(string(t), "�"), c.size > len(t)
 }
 
 // describe fills in the command's output in rep. If the output fits in

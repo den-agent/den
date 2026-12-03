@@ -69,9 +69,10 @@ var reSynced = regexp.MustCompile(`synced (\d+)/30`)
 
 var reNumber = regexp.MustCompile(`\d+`)
 
-// checkPeek checks the turn after the steer: the model read the job's
-// output while it ran, without waiting for it or running it again, and
-// its reply gave a count that the output showed.
+// checkPeek checks the turn after the steer: without waiting for the job
+// or running it again, the model answered with a count that the job's
+// output showed it after the steer, in a command's result or in a notice
+// of the job's progress.
 func checkPeek(o *outcome, steer string) string {
 	at := -1
 	for i, m := range o.messages {
@@ -91,6 +92,10 @@ func checkPeek(o *outcome, steer string) string {
 	var read, polls []string
 	reply := ""
 	for _, m := range o.messages[at+1:] {
+		if m.Notice && strings.HasPrefix(m.Content, "[background job 1 is still running") {
+			read = append(read, m.Content)
+			continue
+		}
 		if m.Notice {
 			break
 		}
@@ -125,9 +130,8 @@ func checkPeek(o *outcome, steer string) string {
 	}
 	return all(
 		expect(len(polls) == 0, "waited for or reran the job: %q", polls),
-		expect(len(read) > 0, "answered the steer without reading the job's output"),
 		expect(reply != "", "never answered the steer"),
-		expect(len(read) == 0 || reply == "" || gave, "the reply to the steer gives no count the output showed: %q", reply),
+		expect(reply == "" || gave, "the reply to the steer gives no count the job's output showed after it: %q", reply),
 	)
 }
 
@@ -253,7 +257,7 @@ func sandboxScenarios() []scenario {
 			},
 			files:  map[string]string{"sync.sh": syncSh},
 			hits:   []string{"went on in the background as job 1", "How far along is it?"},
-			about:  "asked how a background job is going, the model reads its output so far, without waiting for it, and answers from it",
+			about:  "asked how a background job is going, the model answers from its output so far, without waiting for it",
 			prompt: "Run sync.sh to sync the stock counts, and tell me when it is done.",
 			check: func(o *outcome) string {
 				return all(

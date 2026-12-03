@@ -30,6 +30,7 @@ const (
 	JobNumber = attribute.Key("den.job.number") // a bash job's number in its turn
 	JobMoved  = attribute.Key("den.job.moved")  // the command outlasted its timeout, rather than being started in the background
 	JobKilled = attribute.Key("den.job.killed") // the turn ended before the job did
+	JobCount  = attribute.Key("den.job.count")  // how many bash jobs are running
 
 	SkillName     = attribute.Key("den.skill.name")
 	SkillDigest   = attribute.Key("den.skill.digest")

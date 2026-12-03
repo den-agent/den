@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -14,7 +15,7 @@ func msgExit(code int) string { return fmt.Sprintf("[exit code %d]", code) }
 // goes on as a job, and the model is told when it ends, so it need not
 // wait or poll.
 func msgMoved(after time.Duration, job int, file string) string {
-	return fmt.Sprintf("[still running after %s, so it went on in the background as job %d. Its output goes on to %s; read it when you need to know how far it has got. "+
+	return fmt.Sprintf("[still running after %s, so it went on in the background as job %d. Its output goes on to %s. "+
 		"You are told when it ends, even after you answer, so do not wait for it or check whether it is still running. To stop it: %s]", after, job, file, stopJob(job))
 }
 
@@ -35,6 +36,20 @@ func msgJobEnded(job int, command, output string, exit int) string {
 		out += output + "\n"
 	}
 	return out + msgExit(exit)
+}
+
+// msgJobRunning is the notice of a job still running when the user
+// writes: the end of its output so far, after a "…" line if earlier
+// output is left out.
+func msgJobRunning(job int, command, tail string, cut bool) string {
+	if tail == "" {
+		return fmt.Sprintf("[background job %d is still running, with no output so far: %s]", job, command)
+	}
+	out := fmt.Sprintf("[background job %d is still running: %s]\n", job, command)
+	if cut {
+		out += "…\n"
+	}
+	return out + strings.TrimSuffix(tail, "\n")
 }
 
 // msgJobPaused is the notice of a job that a pause killed.

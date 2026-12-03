@@ -1,5 +1,5 @@
 # 0041 Saying what a job's output file is for
-Status: accepted (B2)
+Status: superseded by 0046
 
 ## Why
 Asked how far a running job had got, gpt-6-luna and gpt-5.6-terra
@@ -65,3 +65,6 @@ do. B1 fixed too little, and B3 brought more waiting than B2 and fixed
 less. Uncertain: claude-haiku-5-5 looking at a job unasked, which a
 harness that gives a running job's progress itself when the user writes
 could remove.
+
+Superseded by 0046: the harness gives a running job's progress with the
+user's message, and the clause is taken out again.

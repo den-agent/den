@@ -432,6 +432,35 @@ func (s *Sandbox) Waiting() bool {
 	return false
 }
 
+// Running returns a notice for each job still running, with the end of
+// its output so far, so that the model can tell a user who writes while
+// it runs how far it has got. It asks the supervisor only if a job runs;
+// call it between tool calls, since the supervisor serves one request at a
+// time.
+func (s *Sandbox) Running(ctx context.Context) []string {
+	s.jmu.Lock()
+	n := len(s.jobs)
+	s.jmu.Unlock()
+	if n == 0 {
+		return nil
+	}
+	ctx, span := telemetry.Start(ctx, "bash job progress", telemetry.JobCount.Int(n))
+	r, err := s.do(ctx, request{Op: "jobs"})
+	telemetry.End(span, err)
+	if err != nil {
+		return nil // the span holds the error; the model is told nothing
+	}
+	s.jmu.Lock()
+	defer s.jmu.Unlock()
+	out := make([]string, 0, len(r.Running))
+	for _, p := range r.Running {
+		if j := s.jobs[p.Job]; j != nil { // nil: it ended meanwhile, and its notice says so
+			out = append(out, msgJobRunning(p.Job, j.command, p.Tail, p.Cut))
+		}
+	}
+	return out
+}
+
 // Changed receives when a job ends.
 func (s *Sandbox) Changed() <-chan struct{} { return s.changed }
 

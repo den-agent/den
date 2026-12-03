@@ -171,12 +171,15 @@ func TestJobs(t *testing.T) {
 	// waits for. Its output so far comes back at once.
 	start := time.Now()
 	out, _ := call(t, tools["bash"], map[string]any{"command": "cd /tmp; echo before; sleep 2; echo after; exit 3", "timeout": 1})
-	if !strings.HasPrefix(out, "before\n[still running after 1s, so it went on in the background as job 1. Its output goes on to /workspace/.agent/out/output.txt; read it when you need to know how far it has got. "+
+	if !strings.HasPrefix(out, "before\n[still running after 1s, so it went on in the background as job 1. Its output goes on to /workspace/.agent/out/output.txt. "+
 		"You are told when it ends, even after you answer, so do not wait for it or check whether it is still running. To stop it: kill -- -$(cat /run/agent/jobs/1.pid)]") || time.Since(start) > 5*time.Second {
 		t.Fatalf("moved: %q after %s", out, time.Since(start))
 	}
 	if !s.Waiting() {
 		t.Fatal("not waiting for a moved command")
+	}
+	if got := s.Running(t.Context()); len(got) != 1 || got[0] != "[background job 1 is still running: cd /tmp; echo before; sleep 2; echo after; exit 3]\nbefore" {
+		t.Fatalf("running: %q", got)
 	}
 	// The sandbox serves other commands meanwhile; the job's cd does not
 	// carry over.
@@ -230,6 +233,26 @@ func TestPythonUnbuffered(t *testing.T) {
 	out, _ := call(t, tools["bash"], map[string]any{"command": `python3 -c 'import time; print("before"); time.sleep(2)'`, "timeout": 1})
 	if !strings.HasPrefix(out, "before\n[still running after 1s") {
 		t.Fatalf("output so far: %q", out)
+	}
+}
+
+// TestCaptureEnd checks the end of a long output: whole lines, at most n
+// bytes, and cut set when it leaves output out.
+func TestCaptureEnd(t *testing.T) {
+	c := &capture{}
+	if tail, cut := c.end(10); tail != "" || cut {
+		t.Fatalf("empty: %q %v", tail, cut)
+	}
+	c.size, c.tail = 8, []byte("a\nb\nccc\n")
+	if tail, cut := c.end(10); tail != "a\nb\nccc\n" || cut {
+		t.Fatalf("whole: %q %v", tail, cut)
+	}
+	if tail, cut := c.end(6); tail != "ccc\n" || !cut {
+		t.Fatalf("cut: %q %v", tail, cut)
+	}
+	c.size = 100 // the tail kept in memory is only the end
+	if _, cut := c.end(10); !cut {
+		t.Fatal("cut not set for output before the kept tail")
 	}
 }
 

@@ -673,6 +673,31 @@ func TestJobs(t *testing.T) {
 			t.Errorf("the job's span lasted %s", job.EndTime().Sub(job.StartTime()))
 		}
 	})
+	// A steer while it runs comes with a notice of how far each job has
+	// got: the end of its output so far.
+	t.Run("steered", func(t *testing.T) {
+		rec := telemetrytest.Record(t)
+		m := &script{steps: []string{`bash {"command":"echo started; sleep 2; echo built","timeout":1}`, "The build is running.", "It has started.", "It is built."}}
+		hs, _ := setup(t, m)
+		done := make(chan []event)
+		go func() {
+			_, events := post(t, hs.URL, api.TurnRequest{ConversationID: "c", TurnID: "t1", Instructions: "x", History: []agent.Message{agent.User("build")}})
+			done <- events
+		}()
+		time.Sleep(1300 * time.Millisecond) // the command has moved, and the model answered
+		if code := control(t, hs.URL, "steer", api.ControlRequest{TurnID: "t1", Content: "How far along is it?"}); code != "" {
+			t.Fatalf("steer: %q", code)
+		}
+		events := <-done
+		var res api.TurnResult
+		json.Unmarshal([]byte(events[len(events)-1].data), &res)
+		if res.Stop != agent.StopDone || len(res.Messages) != 8 || res.Messages[3].Content != "How far along is it?" ||
+			!res.Messages[4].Notice || res.Messages[4].Content != "[background job 1 is still running: echo started; sleep 2; echo built]\nstarted" ||
+			res.Messages[5].Content != "It has started." || !strings.HasPrefix(res.Messages[6].Content, "[background job 1 ended:") {
+			t.Fatalf("result %+v", res)
+		}
+		telemetrytest.ChildOf(t, telemetrytest.Find(t, rec, "bash job progress"), telemetrytest.Find(t, rec, "invoke_agent").SpanContext())
+	})
 	t.Run("paused", func(t *testing.T) {
 		m := &script{steps: []string{moved, "The build is running.", "never"}}
 		hs, _ := setup(t, m)

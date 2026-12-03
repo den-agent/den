@@ -41,7 +41,7 @@ or an attachment is not allowed.
 |---|---|---|
 | `pause` | once the running tool calls finish | ends with `stop: paused`; its history ends with tool results |
 | `stop` | at once | running commands are killed; the model reads that the user stopped them; `stop: stopped` |
-| `steer` | before the next model call | goes on, with a new user message in its history |
+| `steer` | before the next model call | goes on, with a new user message in its history, and a notice of how far each running job has got |
 | resume | not a control | the caller sends the stored history again in a new turn |
 
 Controls go in requests of their own, not on the stream, so any of the
