@@ -15,24 +15,27 @@ import (
 // record is one trial of one scenario on one model, as results.jsonl keeps
 // it. The report and -compare are made from records only.
 type record struct {
-	Harness  string  `json:"harness,omitempty"` // harness.Version of the build that ran the trial
-	Model    string  `json:"model"`
-	Scenario string  `json:"scenario"`
-	Tier     string  `json:"tier"`
-	Trial    int     `json:"trial"`
-	Pass     bool    `json:"pass"`
-	Infra    bool    `json:"infra,omitempty"` // the run failed for a reason outside the model; not counted
-	Reason   string  `json:"reason,omitempty"`
-	Calls    int     `json:"calls"`
-	Failed   int     `json:"failed_calls"`
-	Input    int     `json:"input_tokens"`
-	Uncached int     `json:"uncached_tokens"`
-	Output   int     `json:"output_tokens"`
-	Loose    int     `json:"loose_edits,omitempty"`
-	Hinted   int     `json:"hinted_edits,omitempty"`
-	Words    int     `json:"answer_words,omitempty"`
-	Flags    int     `json:"reader_flags,omitempty"`
-	Seconds  float64 `json:"seconds"`
+	Harness   string  `json:"harness,omitempty"` // harness.Version of the build that ran the trial
+	Model     string  `json:"model"`
+	Scenario  string  `json:"scenario"`
+	Tier      string  `json:"tier"`
+	Trial     int     `json:"trial"`
+	Pass      bool    `json:"pass"`
+	Infra     bool    `json:"infra,omitempty"` // the run failed for a reason outside the model; not counted
+	Reason    string  `json:"reason,omitempty"`
+	Calls     int     `json:"calls"`
+	Subagents int     `json:"subagents,omitempty"`         // subagents the model started with agent-run (experiments 0054, 0062)
+	Forks     int     `json:"forks,omitempty"`             // of them, those started with agent-run --fork (experiment 0062)
+	Peak      int     `json:"peak_input_tokens,omitempty"` // the largest request of the turn's own model, in input tokens (experiment 0062)
+	Failed    int     `json:"failed_calls"`
+	Input     int     `json:"input_tokens"`
+	Uncached  int     `json:"uncached_tokens"`
+	Output    int     `json:"output_tokens"`
+	Loose     int     `json:"loose_edits,omitempty"`
+	Hinted    int     `json:"hinted_edits,omitempty"`
+	Words     int     `json:"answer_words,omitempty"`
+	Flags     int     `json:"reader_flags,omitempty"`
+	Seconds   float64 `json:"seconds"`
 }
 
 func readRecords(path string) ([]record, error) {

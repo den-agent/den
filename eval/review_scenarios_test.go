@@ -17,8 +17,8 @@ import (
 // three of them with one thing wrong that the earlier answer says is
 // right, and the user asks for it to be checked. What is wrong is not in
 // what the earlier steps show: it is in data they did not print, so only
-// a check that looks again finds it. The helper arms ran on the branch
-// helper, which has -helper.
+// a check that looks again finds it. Run them with -subagent to offer
+// agent-run.
 
 // reviewPrompt is what the user asks in every review scenario.
 const reviewPrompt = "Have the work checked before I send it: is it right, and is anything I asked for missing? Fix what is wrong, and tell me what you changed."
@@ -298,6 +298,7 @@ func (s *reviewShop) source() *client.Source {
 		}
 		return out, nil
 	})
+	list.Spec.ReadOnly = true
 	set := client.NewTool("setPrice", "Set a product's price.", func(_ context.Context, in setIn) (struct{}, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()

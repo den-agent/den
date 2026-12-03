@@ -45,6 +45,10 @@ type Config struct {
 	Forwards  []Forward         // loopback ports inside the sandbox that connect to sockets in Sockets
 	ReadOnly  []string          // extra host paths to mount read-only at the same path, such as /opt/go
 	Mounts    []Mount           // host paths to mount read-only at a different path, such as the turn's skills
+	// ReadOnlyWorkspace mounts Workspace read-only, for a subagent that
+	// checks the work (experiment 0054). The home directory, the caches
+	// and saved output (SubagentOutDir) then go under /tmp.
+	ReadOnlyWorkspace bool
 	// Commands adds commands to PATH, after the system's own. Each key is
 	// a command name and each value is the program it runs, as a path
 	// inside the sandbox. The program receives the name as argv[0], the
@@ -115,6 +119,17 @@ var defaultEnv = map[string]string{
 	"GOTOOLCHAIN":               "local",
 }
 
+// readOnlyEnv moves what defaultEnv keeps in the workspace to /tmp, for a
+// sandbox whose workspace is read-only. The Go module cache stays: it is
+// only read.
+var readOnlyEnv = map[string]string{
+	"HOME":             "/tmp/.home",
+	"XDG_CACHE_HOME":   "/tmp/.cache",
+	"GOCACHE":          "/tmp/.cache/go-build",
+	"npm_config_cache": "/tmp/.cache/npm",
+	"PIP_CACHE_DIR":    "/tmp/.cache/pip",
+}
+
 // etc lists the parts of the host's /etc that the sandbox can see.
 var etc = []string{
 	"/etc/alternatives", "/etc/ssl", "/etc/ca-certificates", "/etc/ld.so.cache",
@@ -167,7 +182,12 @@ func Start(cfg Config) (*Sandbox, error) {
 	if err = os.MkdirAll(ws, 0o755); err != nil {
 		return nil, err
 	}
-	setupJSON, _ := json.Marshal(setup{MaxInline: cfg.MaxInline, Forwards: cfg.Forwards})
+	st := setup{MaxInline: cfg.MaxInline, Forwards: cfg.Forwards}
+	bind := "--bind"
+	if cfg.ReadOnlyWorkspace {
+		st.OutDir, bind = SubagentOutDir, "--ro-bind"
+	}
+	setupJSON, _ := json.Marshal(st)
 
 	args := []string{
 		"--unshare-all", "--die-with-parent", "--new-session", "--info-fd", "3",
@@ -187,7 +207,7 @@ func Start(cfg Config) (*Sandbox, error) {
 		args = append(args, "--ro-bind", m.Host, m.Path)
 	}
 	args = append(args,
-		"--bind", ws, Workspace,
+		bind, ws, Workspace,
 		"--ro-bind", cfg.Supervisor, supervisorPath,
 	)
 	if cfg.Sockets != "" {
@@ -206,6 +226,9 @@ func Start(cfg Config) (*Sandbox, error) {
 	env := map[string]string{}
 	maps.Copy(env, defaultEnv)
 	maps.Copy(env, cfg.Env)
+	if cfg.ReadOnlyWorkspace {
+		maps.Copy(env, readOnlyEnv)
+	}
 	if len(cfg.Commands) > 0 {
 		env["PATH"] += ":" + CommandDir
 	}

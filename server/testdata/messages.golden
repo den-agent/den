@@ -95,3 +95,41 @@ the turn ended
 == msgEgressNotAsked(err)
 the user could not be asked: the console is offline
 
+== msgSubagentTask(task, none)
+Check report.md against what the user asked.
+
+== msgSubagentTask(task, said)
+What the user wrote in this conversation, oldest first:
+
+<user>
+Total the paid orders of May, refunds left out.
+</user>
+
+<user>
+Check it before I send it.
+</user>
+
+Your task:
+
+Check report.md against what the user asked.
+
+== msgSubagentNoTask
+agent-run needs a task: agent-run '<task>', or the task on stdin
+
+== msgSubagentNoFork
+agent-run has no --fork here: run it without, and give the subagent all it needs in the task
+
+== msgSubagentFork(task)
+The conversation above is the one you were started from, by the agent that worked in it. Your task:
+
+Read contracts 11 to 20 and give each supplier's fee.
+
+== msgSubagentNoMessage
+agent-steer needs a message: agent-steer <id> '<message>', or the message on stdin
+
+== msgSubagentStoppedByAgent
+agent-stop ended it
+
+== msgSubagentNotRunning
+no subagent "subagent-2" is running: it has ended, or agent-run never printed that id
+

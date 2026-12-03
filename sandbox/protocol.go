@@ -12,6 +12,7 @@ const opRun = "run"
 const (
 	Workspace      = "/workspace"
 	OutDir         = "/workspace/.agent/out" // saved long outputs; kept with the workspace
+	SubagentOutDir = "/tmp/.agent/out"       // saved long outputs, in a sandbox whose workspace is read-only
 	stateDir       = "/run/agent/state"      // the shell's directory and environment, kept between commands
 	JobDir         = "/run/agent/jobs"       // N.pid holds the PID of job N's process group while it runs
 	SocketDir      = "/run/agent/sock"       // where Config.Sockets is mounted
@@ -23,6 +24,7 @@ const (
 type setup struct {
 	MaxInline int       `json:"max_inline"`
 	Forwards  []Forward `json:"forwards,omitempty"`
+	OutDir    string    `json:"out_dir,omitempty"` // "" means OutDir
 }
 
 type request struct {

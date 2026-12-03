@@ -57,6 +57,11 @@ var (
 	only     = flag.String("scenario", "", "run only scenarios whose name matches this regular expression")
 	outDir   = flag.String("out", "out", "directory for the transcripts and the report")
 	against  = flag.String("compare", "", "compare two runs instead of running: out/A,out/B (a directory or a .jsonl file each)")
+	// The arms of experiment 0054: agent-run offered in every sandbox
+	// turn, and the model its subagents run on.
+	subagentMode  = flag.String("subagent", "", "offer agent-run in every sandbox turn: task or request (server.Config.Subagent); empty offers none")
+	subagentModel = flag.String("subagent-model", "", "the model id subagents run on; empty means the trial's model")
+	subagentFork  = flag.String("subagent-fork", "", "with -subagent, offer forks: always or choose (server.Config.SubagentFork)")
 )
 
 // The tiers. See docs/src/content/docs/eval/scenarios.mdx.
@@ -183,6 +188,9 @@ type scenario struct {
 	// the focus it gives (experiment 0066).
 	compactNow   bool
 	compactFocus string
+	// subagent is the model agent-run's subagents run on, set for each trial
+	// when -subagent is.
+	subagent agent.Model
 	// fresh, if set, makes a trial's own sources, added to sources, and
 	// what their state says once the turn ended (outcome.state), for a
 	// source whose handlers change what the check reads.
@@ -259,6 +267,8 @@ type outcome struct {
 	messages []agent.Message
 	// compactOn says the trial ran with compaction on.
 	compactOn bool
+	// subagents counts the subagents the model started with agent-run.
+	subagents int
 	// state is what the scenario's fresh sources say once the turn ended.
 	state func() string
 	// flags is how many things the reader's open questions listed, for
@@ -455,6 +465,19 @@ func measure(o *outcome) record {
 		return r
 	}
 	r.Calls = len(o.calls)
+	r.Subagents = o.subagents
+	if *subagentFork == server.SubagentForkAlways {
+		r.Forks = o.subagents
+	} else {
+		for _, c := range o.commands() {
+			r.Forks += strings.Count(c, "agent-run --fork")
+		}
+	}
+	for _, m := range o.messages {
+		if m.Usage != nil {
+			r.Peak = max(r.Peak, m.Usage.InputTokens)
+		}
+	}
 	r.Failed = o.failedCalls()
 	r.Input = o.usage.InputTokens
 	r.Uncached = o.usage.InputTokens - o.usage.CachedTokens
@@ -496,6 +519,12 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		var srcs []*client.Source
 		srcs, state = sc.fresh()
 		sc.sources = append(slices.Clone(sc.sources), srcs...)
+	}
+	if *subagentMode != "" {
+		sc.subagent = model
+		if *subagentModel != "" {
+			sc.subagent = &openai.Model{BaseURL: os.Getenv("EVAL_BASE_URL"), APIKey: os.Getenv("EVAL_API_KEY"), Model: *subagentModel}
+		}
 	}
 	if sc.first != nil {
 		model = &forced{first: agent.Message{Role: agent.RoleAssistant, ToolCalls: []agent.ToolCall{*sc.first}}, next: model}
@@ -577,6 +606,21 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		}
 	}
 	transcript = agent.Render(rec.last) + "=== (the turn added)\n" + agent.RenderMessages(res.Messages)
+	// What each subagent did, after the turn: its task is in the agent-run
+	// call above.
+	for _, e := range events {
+		switch e.Type {
+		case server.EventSubagentStart:
+			o.subagents++
+		case server.EventSubagentStep:
+			transcript += "=== (" + e.Agent + ")\n" + agent.RenderMessages(e.Messages)
+		case server.EventSubagentEnd:
+			if e.Err != "" {
+				transcript += "=== (" + e.Agent + " stopped: " + e.Err + ")\n"
+			}
+		default:
+		}
+	}
 	// A reply that failed is not in the messages: say where each one was.
 	stored := 0
 	for _, e := range events {
@@ -633,6 +677,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		Model: model, Store: localStore(root), Tools: sc.sandboxTools, Vision: *vision || sc.vision,
 		AttachmentOrigins: []string{attachments().URL}, CompactAt: sc.compactAt,
 		WorkspaceOrigins: []string{evalWorkspaces},
+		Subagent: *subagentMode, SubagentFork: *subagentFork, SubagentModel: sc.subagent,
 	}
 	sources := sc.sources
 	if sc.memoryTool {
@@ -662,7 +707,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 			sources = append(slices.Clone(sources), web.ask(sc))
 		}
 	}
-	if len(sources) > 0 {
+	if len(sources) > 0 || cfg.Subagent != "" {
 		cmd, terr := agentTool()
 		if terr != nil {
 			return agent.Result{}, nil, nil, terr

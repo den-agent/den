@@ -47,5 +47,13 @@ func TestMessagesGolden(t *testing.T) {
 	s.Add("msgToolList(shop)", msgToolList("shop", []source.Tool{list, cancel}))
 	s.Add("msgHelp(shop, listOrders)", msgHelp("shop", list))
 	s.Add("msgHelp(shop, cancelOrder)", msgHelp("shop", cancel))
+	s.Add("msgSubagentUsage", msgSubagentUsage)
+	s.Add("msgSubagentNoAnswer", fmt.Sprintf(msgSubagentNoAnswer, "deadline"))
+	s.Add("msgSubagentStopped", fmt.Sprintf(msgSubagentStopped, "length"))
+	s.Add("msgSubagentStarted", fmt.Sprintf(msgSubagentStarted, "subagent-1"))
+	s.Add("msgSteerUsage", msgSteerUsage)
+	s.Add("msgSteered", fmt.Sprintf(msgSteered, "subagent-1"))
+	s.Add("msgStopUsage", msgStopUsage)
+	s.Add("msgSubagentEnded", fmt.Sprintf(msgSubagentEnded, "subagent-1"))
 	s.Check(t, "testdata/messages.golden", *update)
 }

@@ -16,8 +16,8 @@ import (
 // The scenarios of experiment 0062: work that reads many sources, each of
 // which has to be read in full to get its answer. A read-only source
 // holds 20 supplier contracts; the user asks what cancelling an order
-// with each one costs. The subagent arms ran on the branch helper,
-// which has -subagent and -subagent-fork.
+// with each one costs. Run them with -subagent (and -subagent-fork) to
+// offer agent-run.
 
 // breadthPrompt is what the user asks.
 const breadthPrompt = "We have an order of 100 Standard Units open with every supplier in the contract library, each due for delivery 10 days from today. If we cancel all of them today, what does each cancellation cost us under that supplier's contract? One line per supplier: its name and the fee in dollars."
@@ -214,6 +214,7 @@ func breadthLibrary(cs []*contract) *client.Source {
 		}
 		return out, nil
 	})
+	list.Spec.ReadOnly = true
 	type readIn struct {
 		ID string `json:"id" jsonschema:"the contract's id, from listContracts"`
 	}
@@ -225,6 +226,7 @@ func breadthLibrary(cs []*contract) *client.Source {
 		}
 		return "", fmt.Errorf("no contract %q: listContracts gives the ids", in.ID)
 	})
+	read.Spec.ReadOnly = true
 	return client.NewSource("library", list, read)
 }
 

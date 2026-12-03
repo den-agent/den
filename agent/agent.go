@@ -162,6 +162,9 @@ type Event struct {
 	IsError    bool      `json:"is_error,omitempty"`
 	Err        string    `json:"err,omitempty"`
 	Messages   []Message `json:"messages,omitempty"`
+	// Agent names the subagent an event is about (experiment 0054), for the
+	// subagent events the runtime adds; "" for the turn's own.
+	Agent string `json:"agent,omitempty"`
 }
 
 // Stop reasons: why a turn ended without an error. Each of them leaves a

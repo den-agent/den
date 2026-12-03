@@ -18,6 +18,14 @@
 // background tool writes only that it was accepted, on stderr: its
 // result comes later (experiment 0020). Where the files that came with a
 // result were saved is written to stderr after it.
+//
+// Linked as agent-run, it starts a subagent with a fresh context
+// (experiment 0054):
+//
+//	agent-run '<task>'   the task as its words; it can also come on stdin
+//
+// The broker runs the subagent outside the sandbox and answers with its last
+// text, which goes to stdout.
 package main
 
 import (
@@ -47,17 +55,22 @@ func main() {
 	if st, err := os.Stdin.Stat(); err == nil && st.Mode()&os.ModeCharDevice == 0 {
 		stdin = os.Stdin
 	}
-	if err := run(filepath.Base(os.Args[0]), os.Args[1:], stdin, os.Stdout, os.Stderr, client()); err != nil {
+	cmd := filepath.Base(os.Args[0])
+	timeout := 10 * time.Minute
+	if cmd == agentRun {
+		timeout = 0 // a subagent runs as long as its work takes; a job if it outlasts bash's timeout
+	}
+	if err := run(cmd, os.Args[1:], stdin, os.Stdout, os.Stderr, client(timeout)); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
 // client returns an HTTP client that connects to the broker's socket.
-func client() *http.Client {
+func client(timeout time.Duration) *http.Client {
 	sock := os.Getenv("AGENT_TOOLS_SOCKET")
 	return &http.Client{
-		Timeout: 10 * time.Minute,
+		Timeout: timeout,
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			if sock == "" {
 				return nil, errors.New(msgNoSocket)
@@ -71,8 +84,17 @@ func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *ht
 	if cmd == "agent-tool" {
 		return errors.New(msgNotASource)
 	}
+	switch cmd {
+	case agentRun:
+		return runSubagent(args, stdin, notes, out, c)
+	case agentSteer:
+		return steerSubagent(args, stdin, notes, c)
+	case agentStop:
+		return stopSubagent(args, notes, c)
+	default:
+	}
 	b := broker{c: c, source: cmd}
-	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || (args[0] == "help" && len(args) == 1) {
+	if len(args) == 0 || isHelp(args[0]) || (args[0] == "help" && len(args) == 1) {
 		list, err := b.tools()
 		if err != nil {
 			return err
@@ -133,6 +155,140 @@ const (
 	// msgEmptyStdin is the error for a call whose input was to come on
 	// stdin, which held nothing.
 	msgEmptyStdin = "%s %s got no input on stdin, so it was not called: the command before it in the pipe printed nothing"
+)
+
+// The names agent-tool runs under to start a subagent, add to its task
+// while it runs, and end it.
+const (
+	agentRun   = "agent-run"
+	agentSteer = "agent-steer"
+	agentStop  = "agent-stop"
+)
+
+// subagentAnswer is the second line of the broker's answer to POST
+// /v1/agents; the first gives the subagent's id.
+type subagentAnswer struct {
+	ID     string `json:"id,omitempty"`
+	Answer string `json:"answer"`
+	Stop   string `json:"stop,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// isHelp says whether arg asks for help.
+func isHelp(arg string) bool { return arg == "-h" || arg == "--help" }
+
+// textArg returns the words of args, or stdin's text if there are none.
+func textArg(args []string, stdin io.Reader) (string, error) {
+	text := strings.TrimSpace(strings.Join(args, " "))
+	if text == "" && stdin != nil {
+		data, err := io.ReadAll(stdin)
+		if err != nil {
+			return "", fmt.Errorf(msgReadStdin+": %w", err)
+		}
+		text = strings.TrimSpace(string(data))
+	}
+	return text, nil
+}
+
+// runSubagent starts a subagent, a fork with --fork, with the task in args, or on stdin, says its
+// id on stderr once it has started, and prints its answer. A subagent that
+// ended without answering is an error; one that answered but stopped
+// short says so on stderr.
+func runSubagent(args []string, stdin io.Reader, notes, out io.Writer, c *http.Client) error {
+	fork := len(args) > 0 && args[0] == "--fork" // a subagent that reads the turn so far (experiment 0062)
+	if fork {
+		args = args[1:]
+	}
+	task, err := textArg(args, stdin)
+	if err != nil {
+		return err
+	}
+	if task == "" || isHelp(task) {
+		return errors.New(msgSubagentUsage)
+	}
+	body, _ := json.Marshal(map[string]any{"task": task, "fork": fork})
+	resp, err := c.Post("http://broker/v1/agents", "application/json", bytes.NewReader(body)) //nolint:noctx // the call lasts as long as the command
+	if err != nil {
+		if ue, ok := errors.AsType[*url.Error](err); ok {
+			err = ue.Err
+		}
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		data, _ := io.ReadAll(resp.Body)
+		return errors.New(strings.TrimSpace(string(data)))
+	}
+	dec := json.NewDecoder(resp.Body)
+	var started, a subagentAnswer
+	if err = dec.Decode(&started); err != nil {
+		return err
+	}
+	if _, err = fmt.Fprintf(notes, msgSubagentStarted+"\n", started.ID); err != nil {
+		return err
+	}
+	if err = dec.Decode(&a); err != nil {
+		return fmt.Errorf(msgSubagentNoAnswer, err)
+	}
+	why := a.Error
+	if why == "" && a.Stop != "" && a.Stop != "done" {
+		why = a.Stop
+	}
+	if strings.TrimSpace(a.Answer) == "" {
+		return fmt.Errorf(msgSubagentNoAnswer, why)
+	}
+	if _, err = fmt.Fprintln(out, strings.TrimSpace(a.Answer)); err != nil {
+		return err
+	}
+	if why != "" {
+		_, err = fmt.Fprintf(notes, msgSubagentStopped+"\n", why)
+	}
+	return err
+}
+
+// steerSubagent adds the message in args, or on stdin, to the task of the
+// subagent args[0] names.
+func steerSubagent(args []string, stdin io.Reader, notes io.Writer, c *http.Client) error {
+	if len(args) == 0 || isHelp(args[0]) {
+		return errors.New(msgSteerUsage)
+	}
+	msg, err := textArg(args[1:], stdin)
+	if err != nil {
+		return err
+	}
+	if msg == "" {
+		return errors.New(msgSteerUsage)
+	}
+	body, _ := json.Marshal(map[string]string{"message": msg})
+	if _, _, err = (broker{c: c}).send(http.MethodPost, "http://broker/v1/agents/"+url.PathEscape(args[0])+"/steer", body); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(notes, msgSteered+"\n", args[0])
+	return err
+}
+
+// stopSubagent ends the subagent args[0] names, and returns once it has.
+func stopSubagent(args []string, notes io.Writer, c *http.Client) error {
+	if len(args) != 1 || isHelp(args[0]) {
+		return errors.New(msgStopUsage)
+	}
+	if _, _, err := (broker{c: c}).send(http.MethodPost, "http://broker/v1/agents/"+url.PathEscape(args[0])+"/stop", nil); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintf(notes, msgSubagentEnded+"\n", args[0])
+	return err
+}
+
+// What agent-run, agent-steer and agent-stop say.
+const (
+	msgSubagentUsage    = "usage: agent-run '<task>', or the task on stdin"
+	msgSubagentStarted  = "agent-run: %s started"
+	msgSubagentNoAnswer = "the subagent ended without an answer: %s"
+	msgSubagentStopped  = "the subagent stopped before it finished: %s"
+	msgSteerUsage       = "usage: agent-steer <id> '<message>', or the message on stdin"
+	msgSteered          = "agent-steer: %s reads it before its next step"
+	msgStopUsage        = "usage: agent-stop <id>"
+	msgSubagentEnded    = "agent-stop: %s ended"
 )
 
 // What agent-tool says about how it was run and how the input was given.

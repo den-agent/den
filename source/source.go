@@ -56,6 +56,10 @@ type Tool struct {
 	// comes as a notice once the model has answered. The turn waits for
 	// it, so the caller may take its time, such as to ask a person.
 	Background bool `json:"background,omitempty"`
+	// ReadOnly marks a tool that changes nothing, such as one that lists
+	// or reads. A subagent the model starts with agent-run is offered only
+	// these (experiment 0054).
+	ReadOnly bool `json:"readOnly,omitempty"`
 }
 
 // Line formats a tool as one line of a tool list. The line has its name,

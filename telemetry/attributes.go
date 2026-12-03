@@ -60,6 +60,10 @@ const (
 	EgressReceived = attribute.Key("den.egress.bytes_received")
 	EgressHosts    = attribute.Key("den.turn.egress_hosts") // how many hosts the turn allows
 
+	SubagentSteers  = attribute.Key("den.subagent.steers")  // how many messages agent-steer added to a subagent's task
+	SubagentStopped = attribute.Key("den.subagent.stopped") // agent-stop ended the subagent
+	SubagentFork    = attribute.Key("den.subagent.fork")    // the subagent read the turn so far before its task
+
 	Restore        = attribute.Key("den.workspace.restore") // local, download or new
 	WorkspaceBytes = attribute.Key("den.workspace.bytes")   // as stored, compressed
 )

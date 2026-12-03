@@ -28,12 +28,43 @@ func harnessSection(c *Config, vision, saved bool, eg *api.Egress) string {
 		"Saved":          saved,
 		"WorkspaceLimit": size(c.WorkspaceLimit),
 		"MaxInline":      size(int64(c.Sandbox.MaxInline)),
-		"OutDir":         "/workspace/.agent/out",
+		"OutDir":         sandbox.OutDir,
 		"DefaultTimeout": int(sandbox.DefaultTimeout.Seconds()),
 		"PackageProxy":   c.PackageProxy != "",
 		"Egress":         eg != nil,
 		"Ask":            eg != nil && eg.Ask,
 		"Fetch":          c.Fetch,
+		"Subagent":       c.Subagent,
+		"SubagentFork":   c.SubagentFork,
+		"AsSubagent":     false,
+	})
+}
+
+// subagentCommands are the commands that start a subagent, add to its task
+// while it runs, and end it (experiment 0054).
+var subagentCommands = []string{"agent-run", "agent-steer", "agent-stop"}
+
+// subagentSection is the harness section of a subagent agent-run starts: it
+// works through bash alone (and view, if it sees images) on a read-only
+// workspace, with no package proxy, and starts no subagent of its own.
+func subagentSection(c *Config, vision bool) string {
+	tools := []string{toolBash}
+	if vision && slices.Contains(c.Tools, toolView) {
+		tools = append(tools, toolView)
+	}
+	return render("harness.tmpl", map[string]any{
+		"Tools":          tools,
+		"WorkspaceLimit": size(c.WorkspaceLimit),
+		"MaxInline":      size(int64(c.Sandbox.MaxInline)),
+		"OutDir":         sandbox.SubagentOutDir,
+		"DefaultTimeout": int(sandbox.DefaultTimeout.Seconds()),
+		"PackageProxy":   false,
+		"Egress":         false,
+		"Ask":            false,
+		"Fetch":          false,
+		"Subagent":       "",
+		"SubagentFork":   "",
+		"AsSubagent":     true,
 	})
 }
 

@@ -47,5 +47,13 @@ func TestMessagesGolden(t *testing.T) {
 	s.Add("msgEgress(refused, port)", msgEgress(egress.Conn{Host: "db.example.com", Port: 5432, Verdict: egress.Refused, Reason: msgEgressNotListed}))
 	s.Add("msgEgressTurnEnded", msgEgressTurnEnded)
 	s.Add("msgEgressNotAsked(err)", msgEgressNotAsked("the console is offline"))
+	s.Add("msgSubagentTask(task, none)", msgSubagentTask("Check report.md against what the user asked.", nil))
+	s.Add("msgSubagentTask(task, said)", msgSubagentTask("Check report.md against what the user asked.", []string{"Total the paid orders of May, refunds left out.", "Check it before I send it."}))
+	s.Add("msgSubagentNoTask", msgSubagentNoTask)
+	s.Add("msgSubagentNoFork", msgSubagentNoFork)
+	s.Add("msgSubagentFork(task)", msgSubagentFork("Read contracts 11 to 20 and give each supplier's fee."))
+	s.Add("msgSubagentNoMessage", msgSubagentNoMessage)
+	s.Add("msgSubagentStoppedByAgent", msgSubagentStoppedByAgent)
+	s.Add("msgSubagentNotRunning", msgSubagentNotRunning("subagent-2"))
 	s.Check(t, "testdata/messages.golden", *update)
 }

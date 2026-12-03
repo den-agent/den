@@ -107,6 +107,10 @@ type TurnRequest struct {
 	// default model), and caps the size at which the history is
 	// compacted, with room for the summary. 0 means unknown.
 	ContextWindow int `json:"context_window,omitempty"`
+	// SubagentModel is the model at the gateway the turn's subagents run on,
+	// on a runtime that offers agent-run (experiment 0054); "" means the
+	// runtime's SUBAGENT_MODEL, or else the turn's model.
+	SubagentModel string `json:"subagent_model,omitempty"`
 	// Attachments are the files the user attached to the newest message
 	// of History. Before the first model call, the runtime fetches them
 	// into the workspace and adds a notice that says where they are.
@@ -441,6 +445,9 @@ type Call struct {
 	Source string          `json:"source"`
 	Tool   string          `json:"tool"`
 	Input  json.RawMessage `json:"input"`
+	// Agent is the subagent that made the call (experiment 0054), such as
+	// subagent-1; "" means the turn's own model.
+	Agent string `json:"agent,omitempty"`
 	// TraceContext is the W3C trace context (traceparent, tracestate) of
 	// the runtime's span for the call, so the caller's span for running it
 	// can be that span's child. Empty when the runtime traces nothing.
