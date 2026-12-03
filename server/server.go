@@ -560,15 +560,20 @@ var keepalive = 15 * time.Second
 func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnRequest) {
 	ctx, span := telemetry.Start(r.Context(), "invoke_agent", semconv.GenAIOperationNameInvokeAgent,
 		semconv.GenAIConversationID(req.ConversationID), telemetry.TurnID.String(req.TurnID), telemetry.Harness.String(harness.Version),
-		telemetry.Skills.Int(len(req.Skills)), telemetry.Sources.Int(len(req.Sources)))
+		telemetry.Skills.Int(len(req.Skills)), telemetry.Plugins.Int(len(req.Plugins)), telemetry.Sources.Int(len(req.Sources)))
 	defer span.End()
+	if n := pluginContextBytes(req.Plugins); n > 0 {
+		span.SetAttributes(telemetry.PluginContext.Int(n))
+	}
+	// A plugin's skills are the turn's, named plugin:skill.
+	refs := append(slices.Clip(req.Skills), pluginSkills(req.Plugins)...)
 	notes := newestMemory(req.History)
 	chosen := newestChosen(req.History)
 	span.SetAttributes(telemetry.Memory.Int(len(notes)), telemetry.ChosenSkills.Int(len(chosen)))
 	if req.Model != "" {
 		span.SetAttributes(semconv.GenAIRequestModel(req.Model))
 	}
-	skillProblem := cmp.Or(s.checkSkills(req.Skills, req.Sources), chosenProblem(chosen, req.Skills))
+	skillProblem := cmp.Or(s.checkPlugins(req.Plugins, req.Skills, req.Sources), s.checkSkills(refs, req.Sources), chosenProblem(chosen, refs))
 	withMemory, sourceProblem := withMemoryTool(req.Sources, req.MemoryTool)
 	var sources []*opened
 	if sourceProblem == "" {
@@ -628,7 +633,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	defer cancel()
 	ctx, stop := context.WithCancelCause(dctx)
 	defer stop(nil)
-	t := newRunning(req.TurnID, req.Skills, stop)
+	t := newRunning(req.TurnID, refs, stop)
 	if code, msg := s.lock(req.ConversationID, t); code != "" {
 		refuse(ctx, w, code, msg)
 		return
@@ -638,7 +643,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	// The skills are checked before the stream starts, so a turn whose
 	// catalog does not fit is refused rather than streamed. Nothing of a
 	// skill is fetched until the model loads it.
-	skillList, leftOut := s.keepRunnable(ctx, log, req.Skills)
+	skillList, leftOut := s.keepRunnable(ctx, log, refs)
 	t.mu.Lock()
 	t.leftOut = leftOut
 	t.mu.Unlock()
@@ -842,11 +847,18 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		defer func() { _ = os.RemoveAll(dir) }()
 		cfg.Mounts = append(slices.Clip(cfg.Mounts), sandbox.Mount{Host: dir, Path: SkillDir})
 		loader = &skillLoader{
-			store: s.cfg.Skills, refs: map[string]api.Skill{}, dir: dir, b: b, missing: s.missing, log: log,
+			store: s.cfg.Skills, refs: map[string]api.Skill{}, plugins: map[string]*pluginLoad{}, dir: dir, b: b, missing: s.missing, log: log,
 			loads: map[string]*skillLoad{}, failed: map[string]string{},
 		}
 		for _, r := range skillList {
 			loader.refs[r.Name] = r
+		}
+		for _, p := range req.Plugins {
+			loader.plugins[p.Name] = &pluginLoad{ref: p}
+			// A plugin's commands are on PATH from the start, after the
+			// system's and the sources': they are there once one of its
+			// skills is loaded, which is how the model learns of them.
+			cfg.Path = append(slices.Clip(cfg.Path), pluginBin(p.Name))
 		}
 		defer func() { res.SkillErrors = loader.skillErrors() }()
 	}
@@ -903,7 +915,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	tools := slices.DeleteFunc(sandbox.ToolsOf(get), func(t agent.Tool) bool { return !s.offers(t.Name, vision) })
 	a, err := agent.New(agent.Config{
 		Model:        model,
-		Instructions: s.systemPrompt(req.Instructions, sources, skillList, vision),
+		Instructions: s.systemPrompt(req.Instructions, sources, skillList, req.Plugins, vision),
 		Tools:        turnTools(tools, loader),
 		Vision:       vision,
 		CompactAt:    s.cfg.CompactAt,
@@ -1017,12 +1029,13 @@ func (e *turnSandbox) get(ctx context.Context) (*sandbox.Sandbox, error) {
 
 // systemPrompt is a turn's whole system prompt: the caller's instructions,
 // then the harness, tools, skills and memory sections.
-func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []api.Skill, vision bool) string {
+func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []api.Skill, plugins []api.Plugin, vision bool) string {
 	system := s.system
 	if vision {
 		system = s.systemVision
 	}
-	return strings.TrimSpace(instructions) + "\n\n" + system + section(toolsSection(sources)) + section(skillsSection(skillList)) + section(memorySection(sources))
+	return strings.TrimSpace(instructions) + "\n\n" + system + section(toolsSection(sources)) + section(skillsSection(skillList, hasPluginSkill(skillList, plugins))) +
+		section(contextSection(plugins)) + section(memorySection(sources))
 }
 
 // offers reports whether a turn offers the sandbox's tool name: one of

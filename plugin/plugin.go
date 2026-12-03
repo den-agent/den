@@ -43,12 +43,22 @@ type Plugin struct {
 	Context  []Context   `json:"context,omitempty"`
 	Tools    []MCPServer `json:"tools,omitempty"`    // tool servers, which a caller runs as sources
 	Settings []Setting   `json:"settings,omitempty"` // what the plugin asks its user to set
-	Needs    Needs       `json:"needs,omitzero"`
+	// Bin names the programs of the plugin's bin directory, which a
+	// runtime puts on PATH once one of the plugin's skills is loaded.
+	Bin   []string `json:"bin,omitempty"`
+	Needs Needs    `json:"needs,omitzero"`
 
 	// Notes are parts den uses that work differently than in the
 	// plugin's own harness. Unsupported are parts den leaves out.
 	Notes       []Note        `json:"notes,omitempty"`
 	Unsupported []Unsupported `json:"unsupported,omitempty"`
+
+	// Dir is the plugin's directory, which Pack reads.
+	Dir string `json:"-"`
+	// Vars are the variables of the plugin's harness that Pack turns into
+	// a bundle's (VarPluginRoot, VarSkillDir), as they are written, such
+	// as "${CLAUDE_PLUGIN_ROOT}".
+	Vars map[string]string `json:"-"`
 }
 
 // Skill is one of a plugin's skills, or a command turned into one.
@@ -176,6 +186,7 @@ func Read(ctx context.Context, dir, work string) (p Plugin, err error) {
 		if err = ctx.Err(); err != nil {
 			return Plugin{}, err
 		}
+		p.Dir = dir
 		finish(&p)
 		return p, nil
 	}
@@ -294,6 +305,7 @@ func (p Plugin) Report() string {
 		}
 		return fmt.Sprintf("%s: %s, %s", t.Name, t.Transport, t.URL)
 	})
+	section("commands on PATH, from "+BinDir+"/", len(p.Bin), func(i int) string { return p.Bin[i] })
 	section("settings", len(p.Settings), func(i int) string {
 		s := p.Settings[i]
 		line := fmt.Sprintf("%s: %s", s.Key, oneLine(cmp.Or(s.Title, s.Description), 80))

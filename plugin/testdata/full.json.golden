@@ -5,6 +5,12 @@
   "dialect": "claude-code",
   "skills": [
     {
+      "name": "bad-name",
+      "from": "skills/Bad_Name",
+      "digest": "sha256:8c1eb396eaa9dfe6a236757985285f0e3e942eaf868a2c3391e20d2a6f9abdf8",
+      "when": "A name den refuses."
+    },
+    {
       "name": "no-name",
       "from": "skills/no-name",
       "digest": "sha256:29e4f3f52fb58032a5123758fa2742e3423b77c4b56403932fa79da5e72e9974",
@@ -77,6 +83,9 @@
       "default": "vn"
     }
   ],
+  "bin": [
+    "shoptool"
+  ],
   "needs": {
     "commands": [
       {
@@ -111,6 +120,10 @@
     ]
   },
   "notes": [
+    {
+      "part": "skills/Bad_Name",
+      "text": "den's copy names it bad-name for \"Bad_Name\", a name den refuses, so its digest is not the published bundle's"
+    },
     {
       "part": "skills/no-name",
       "text": "den's copy adds name: no-name, adds a description from its first paragraph, adds when_to_use to its description, so its digest is not the published bundle's"
@@ -202,16 +215,8 @@
       "why": "language servers: den runs none"
     },
     {
-      "part": "bin/",
-      "why": "commands Claude Code puts on the PATH; den's image has its own"
-    },
-    {
       "part": ".claude-plugin/plugin.json workflows",
       "why": "Claude Code's own"
-    },
-    {
-      "part": "skills/Bad_Name",
-      "why": "SKILL.md: name \"Bad_Name\": want at most 64 lowercase letters, digits and single hyphens"
     }
   ]
 }

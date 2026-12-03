@@ -29,9 +29,10 @@ type Source struct {
 
 // The kinds of a Source.
 const (
-	kindTools  = iota
-	kindMemory // den's memory tool (NewMemory)
-	kindSkills // the skills' bundles (SkillURLs)
+	kindTools   = iota
+	kindMemory  // den's memory tool (NewMemory)
+	kindSkills  // the skills' bundles (SkillURLs)
+	kindPlugins // the plugins' bundles (PluginURLs)
 )
 
 // NewSource returns a source named name, which must be lowercase letters,
@@ -99,6 +100,28 @@ func SkillURLs(url func(ctx context.Context, skill api.Skill) (string, error)) *
 		return Result{JSON: data}, err
 	}
 	return &Source{name: api.SkillSource, kind: kindSkills, tools: []Tool{{Spec: source.Tool{Name: api.SkillURLTool}, Run: run}}}
+}
+
+// PluginURLs returns the source that gives the runtime the bundles of the
+// turn's plugins, which a turn with plugins needs, as SkillURLs does for
+// skills: when the model loads a plugin's skill and the runtime lacks the
+// plugin's bundle, it calls url with the plugin as the turn gave it,
+// without its skills, and fetches the bundle (plugin.Pack) from the URL it
+// returns.
+func PluginURLs(url func(ctx context.Context, p api.Plugin) (string, error)) *Source {
+	run := func(ctx context.Context, input json.RawMessage) (Result, error) {
+		var p api.Plugin
+		if err := json.Unmarshal(input, &p); err != nil {
+			return Result{}, fmt.Errorf("plugin url: read the input: %w", err)
+		}
+		u, err := url(ctx, p)
+		if err != nil {
+			return Result{}, err
+		}
+		data, err := json.Marshal(api.PluginURL{URL: u})
+		return Result{JSON: data}, err
+	}
+	return &Source{name: api.PluginSource, kind: kindPlugins, tools: []Tool{{Spec: source.Tool{Name: api.PluginURLTool}, Run: run}}}
 }
 
 // Name returns the source's name.

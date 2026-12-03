@@ -12,10 +12,14 @@ const (
 	Harness = attribute.Key("den.turn.harness") // the harness's version, as on the turn's assistant messages
 	Stop    = attribute.Key("den.turn.stop")
 	Skills  = attribute.Key("den.turn.skills")  // how many skills the turn names
+	Plugins = attribute.Key("den.turn.plugins") // how many plugins the turn names
 	Sources = attribute.Key("den.turn.sources") // how many tool sources the turn sends
 	Memory  = attribute.Key("den.turn.memory")  // how many memory notes the newest user message has
 
 	ChosenSkills = attribute.Key("den.turn.chosen_skills") // how many skills the newest user message chose
+	// PluginContext is how many bytes of the plugins' context the system
+	// prompt has.
+	PluginContext = attribute.Key("den.turn.plugin_context_bytes")
 
 	ToolFailed = attribute.Key("den.tool.failed") // the model read the call's result as an error
 	Source     = attribute.Key("den.tool.source") // a caller's tool's source
@@ -43,7 +47,9 @@ const (
 	UnpackedBytes = attribute.Key("den.skill.unpacked_bytes")
 	SkillCached   = attribute.Key("den.skill.cached") // the runtime had the bundle, so the caller was not asked for it
 
-	PluginName = attribute.Key("den.plugin.name")
+	PluginName   = attribute.Key("den.plugin.name")
+	PluginDigest = attribute.Key("den.plugin.digest")
+	PluginCached = attribute.Key("den.plugin.cached") // the runtime had the bundle, so the caller was not asked for it
 
 	Restore        = attribute.Key("den.workspace.restore") // local, download or new
 	WorkspaceBytes = attribute.Key("den.workspace.bytes")   // as stored, compressed

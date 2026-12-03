@@ -1,0 +1,69 @@
+{
+  "description": "A plugin's bin directory is on PATH, after the system's commands and the sources'. The model loads the plugin's skill, which places the plugin, and runs the plugin's command by its bare name; in the next turn it runs it again without loading the skill, since the skills the history loaded are placed again before any command runs.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "What does a mug cost?"
+      }
+    ]
+  },
+  "plugins": [
+    {
+      "name": "shop",
+      "files": {
+        ".agent-plugin/plugin.json": "{\n  \"format\": 1,\n  \"name\": \"shoptools\",\n  \"version\": \"1.0.0\",\n  \"skills\": [\n    {\n      \"name\": \"pricing\",\n      \"path\": \"skills/pricing\",\n      \"when\": \"Use when asked what an item costs.\"\n    }\n  ]\n}\n",
+        "bin/price-of": "#!/bin/sh\necho \"price of $1: 12 EUR\"\n",
+        "skills/pricing/SKILL.md": "---\nname: pricing\ndescription: Use when asked what an item costs.\n---\nRun `price-of <item>`.\n"
+      }
+    }
+  ],
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "skill",
+          "input": "{\"name\": \"shop:pricing\"}"
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_2",
+          "name": "bash",
+          "input": "{\"command\": \"price-of mug\"}"
+        }
+      ]
+    },
+    {
+      "content": "A mug costs 12 EUR."
+    }
+  ],
+  "next": [
+    {
+      "add": [
+        {
+          "role": "user",
+          "content": "And a cup?"
+        }
+      ],
+      "replies": [
+        {
+          "tool_calls": [
+            {
+              "id": "call_3",
+              "name": "bash",
+              "input": "{\"command\": \"price-of cup\"}"
+            }
+          ]
+        },
+        {
+          "content": "A cup costs 12 EUR."
+        }
+      ]
+    }
+  ]
+}

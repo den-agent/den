@@ -160,15 +160,15 @@ func overBudget(refs []api.Skill, budget int) string {
 
 // skillsSection returns the system prompt's section about the turn's
 // skills, which comes after the tools: one line per skill, its name and
-// when to use it. It depends only on the skills, so it is the same on
-// every turn that sends the same list.
-func skillsSection(refs []api.Skill) string {
+// when to use it. It depends only on the skills, and whether some are a
+// plugin's, so it is the same on every turn that sends the same list.
+func skillsSection(refs []api.Skill, plugins bool) string {
 	if len(refs) == 0 {
 		return ""
 	}
 	lines, _ := catalog(refs)
 	grouped := slices.ContainsFunc(refs, func(r api.Skill) bool { return skills.Group(r.Name) != "" })
-	return render("skills.tmpl", map[string]any{"Dir": SkillDir, "Tool": agent.SkillTool, "Lines": lines, "Grouped": grouped})
+	return render("skills.tmpl", map[string]any{"Dir": SkillDir, "Tool": agent.SkillTool, "Lines": lines, "Grouped": grouped, "Plugins": plugins})
 }
 
 // skillLoader loads a turn's skills as the model asks for them, with the
@@ -178,9 +178,10 @@ func skillsSection(refs []api.Skill) string {
 // that failed is tried again when the model asks again.
 type skillLoader struct {
 	store   *skills.Store
-	refs    map[string]api.Skill // the turn's skills that were not left out, by name
-	dir     string               // the turn's directory, mounted at SkillDir
-	b       *broker              // asks the caller for URLs; nil when the turn has no caller
+	refs    map[string]api.Skill   // the turn's skills that were not left out, by name
+	plugins map[string]*pluginLoad // the turn's plugins, by name: the group of their skills
+	dir     string                 // the turn's directory, mounted at SkillDir
+	b       *broker                // asks the caller for URLs; nil when the turn has no caller
 	missing func(cmds []string) string
 	log     *slog.Logger
 
@@ -192,6 +193,10 @@ type skillLoader struct {
 type skillLoad struct {
 	done chan struct{}
 	sk   skills.Skill
+	// in is the skill's directory in the sandbox, and vars what to fill in
+	// its SKILL.md with, for a plugin's skill.
+	in   string
+	vars *strings.Replacer
 	err  error
 }
 
@@ -199,18 +204,22 @@ type skillLoad struct {
 var errNoSkill = errors.New("no such skill")
 
 // load loads a skill, or waits for the load another call started.
-func (l *skillLoader) load(ctx context.Context, name string) (skills.Skill, error) {
+func (l *skillLoader) load(ctx context.Context, name string) (*skillLoad, error) {
 	ref, ok := l.refs[name]
 	if !ok {
-		return skills.Skill{}, errNoSkill
+		return nil, errNoSkill
 	}
 	l.mu.Lock()
 	ld := l.loads[name]
 	if ld == nil {
-		ld = &skillLoad{done: make(chan struct{})}
+		ld = &skillLoad{done: make(chan struct{}), in: agent.SkillPath(name)}
 		l.loads[name] = ld
 		l.mu.Unlock()
-		ld.sk, ld.err = l.place(ctx, ref)
+		if p := l.plugins[skills.Group(name)]; p != nil {
+			ld.sk, ld.in, ld.vars, ld.err = l.placePluginSkill(ctx, p, ref)
+		} else {
+			ld.sk, ld.err = l.place(ctx, ref)
+		}
 		l.mu.Lock()
 		if ld.err != nil {
 			delete(l.loads, name)
@@ -220,14 +229,14 @@ func (l *skillLoader) load(ctx context.Context, name string) (skills.Skill, erro
 		}
 		l.mu.Unlock()
 		close(ld.done)
-		return ld.sk, ld.err
+		return ld, ld.err
 	}
 	l.mu.Unlock()
 	select {
 	case <-ld.done:
-		return ld.sk, ld.err
+		return ld, ld.err
 	case <-ctx.Done():
-		return skills.Skill{}, context.Cause(ctx)
+		return nil, context.Cause(ctx)
 	}
 }
 
@@ -239,7 +248,7 @@ func (l *skillLoader) place(ctx context.Context, ref api.Skill) (sk skills.Skill
 	cached := l.store.Has(ref.Digest)
 	span.SetAttributes(telemetry.SkillCached.Bool(cached))
 	if !cached {
-		u, uerr := l.askURL(ctx, ref)
+		u, uerr := l.askURL(ctx, api.SkillSource, api.SkillURLTool, ref)
 		if uerr != nil {
 			return skills.Skill{}, uerr
 		}
@@ -262,22 +271,23 @@ func (l *skillLoader) place(ctx context.Context, ref api.Skill) (sk skills.Skill
 	return sk, nil
 }
 
-// askURL asks the caller where to fetch a skill's bundle from: a call of
-// api.SkillSource and api.SkillURLTool, in a span of its own. The caller's
-// error is its words, which stay out of the span.
-func (l *skillLoader) askURL(ctx context.Context, ref api.Skill) (u string, err error) {
+// askURL asks the caller where to fetch a bundle from: a call of src and
+// tool (api.SkillSource and api.SkillURLTool for a skill's, the plugin
+// ones for a plugin's) with ref as its input, in a span of its own. The
+// caller's error is its words, which stay out of the span.
+func (l *skillLoader) askURL(ctx context.Context, src, tool string, ref any) (u string, err error) {
 	if l.b == nil {
 		return "", errors.New("this runtime does not have its bundle, and the turn has no caller to ask for it")
 	}
-	ctx, span := telemetry.Start(ctx, "call "+api.SkillSource+" "+api.SkillURLTool, telemetry.Source.String(api.SkillSource))
+	ctx, span := telemetry.Start(ctx, "call "+src+" "+tool, telemetry.Source.String(src))
 	defer span.End()
 	input, err := json.Marshal(ref)
 	if err != nil {
 		return "", err
 	}
-	id, wait := l.b.send(ctx, api.SkillSource, api.SkillURLTool, input, nil)
+	id, wait := l.b.send(ctx, src, tool, input, nil)
 	res, err := l.b.wait(ctx, id, wait)
-	var out api.SkillURL
+	var out api.SkillURL // api.PluginURL is the same
 	switch {
 	case err != nil:
 		telemetry.Fail(span, err)
@@ -357,7 +367,7 @@ func (l *skillLoader) tool() agent.Tool {
 	return agent.NewTool(agent.SkillTool,
 		"Load one of the skills listed in <skills>. The result is its SKILL.md.",
 		func(ctx context.Context, in skillInput) (string, error) {
-			sk, err := l.load(ctx, in.Name)
+			ld, err := l.load(ctx, in.Name)
 			switch {
 			case errors.Is(err, errNoSkill):
 				return "", errors.New(msgNoSkill(in.Name))
@@ -365,11 +375,15 @@ func (l *skillLoader) tool() agent.Tool {
 				l.log.WarnContext(ctx, "skill not loaded", "skill", in.Name, "error", agent.Redact(err.Error()))
 				return "", errors.New(msgSkillNotLoaded(in.Name, err))
 			}
-			data, err := os.ReadFile(filepath.Join(sk.Dir, "SKILL.md"))
+			data, err := os.ReadFile(filepath.Join(ld.sk.Dir, "SKILL.md"))
 			if err != nil {
 				return "", errors.New(msgSkillNotLoaded(in.Name, err))
 			}
-			return msgSkillLoaded(agent.SkillPath(in.Name), string(data)), nil
+			content := string(data)
+			if ld.vars != nil {
+				content = ld.vars.Replace(content)
+			}
+			return msgSkillLoaded(ld.in, content), nil
 		})
 }
 

@@ -1,6 +1,7 @@
 shoptools 1.2.0 (claude-code)
   Reports, tickets and a design CLI for the shop.
-skills: 5, 0.3KB of a turn's 8KB catalog in the group shoptools
+skills: 6, 0.3KB of a turn's 8KB catalog in the group shoptools
+  - shoptools:bad-name (skills/Bad_Name) sha256:8c1eb396eaa9
   - shoptools:no-name (skills/no-name) sha256:29e4f3f52fb5
   - shoptools:report (skills/report) sha256:bf7094a34797
   - shoptools:broken-yaml (commands/broken_yaml.md) sha256:3315e3ff509d
@@ -11,6 +12,8 @@ context, off until a person reads it:
 tool servers, which the caller runs:
   - design: stdio, npx -y @acme/design-mcp@1
   - tickets: http, https://mcp.example.com/mcp
+commands on PATH, from bin/:
+  - shoptool
 settings:
   - apiKey: API key (sensitive)
   - region: Region
@@ -23,6 +26,7 @@ needs secrets:
   - DESIGN_KEY (.mcp.json design) taken from the environment
   - TICKETS_TOKEN (.claude-plugin/plugin.json tickets) taken from the environment
 works differently:
+  - skills/Bad_Name: den's copy names it bad-name for "Bad_Name", a name den refuses, so its digest is not the published bundle's
   - skills/no-name: den's copy adds name: no-name, adds a description from its first paragraph, adds when_to_use to its description, so its digest is not the published bundle's
   - skills/report: allowed-tools is ignored: in Claude Code it sets tools it may use without asking
   - commands/broken_yaml.md: its frontmatter is not valid YAML; each key: value line is read as a string
@@ -46,6 +50,4 @@ left out:
   - .mcp.json broken: a url with no type, which Claude Code refuses too
   - .mcp.json inproc: an SDK server, which lives in Claude Code's own process
   - .claude-plugin/plugin.json lspServers: language servers: den runs none
-  - bin/: commands Claude Code puts on the PATH; den's image has its own
   - .claude-plugin/plugin.json workflows: Claude Code's own
-  - skills/Bad_Name: SKILL.md: name "Bad_Name": want at most 64 lowercase letters, digits and single hyphens

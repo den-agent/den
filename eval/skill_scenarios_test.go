@@ -151,8 +151,9 @@ func skillScenarios() []scenario {
 // alone.
 func TestSkillMarkers(t *testing.T) {
 	for _, sc := range allScenarios() {
-		for name := range sc.skills {
-			mark := marker(sc.skills, name)
+		all := sc.allSkills()
+		for name := range all {
+			mark := marker(all, name)
 			if mark == "" {
 				t.Errorf("%s: skill %s has no line of its own in its SKILL.md's body", sc.name, name)
 				continue

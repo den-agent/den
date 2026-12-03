@@ -14,7 +14,8 @@
 //
 // A turn with skills needs SkillURLs among its sources: when the model
 // loads a skill whose bundle the runtime lacks, the runtime asks for a URL
-// to fetch it from, such as a presigned GET on the caller's bucket.
+// to fetch it from, such as a presigned GET on the caller's bucket. A turn
+// with plugins needs PluginURLs, for the same.
 package client
 
 import (
@@ -163,10 +164,11 @@ func answer(body io.Reader, out any) error {
 // Close the stream to leave early, which ends the turn.
 //
 // Sources with no tools are left out, so a source filtered to nothing
-// needs no special case. A turn with skills needs SkillURLs among them.
+// needs no special case. A turn with skills needs SkillURLs among them,
+// and one with plugins PluginURLs.
 func (c *Client) Start(ctx context.Context, req api.TurnRequest, sources ...*Source) (*Stream, error) {
 	var used []*Source
-	urls := false
+	urls, pluginURLs := false, false
 	for _, s := range sources {
 		if len(s.tools) == 0 {
 			continue
@@ -179,6 +181,9 @@ func (c *Client) Start(ctx context.Context, req api.TurnRequest, sources ...*Sou
 		case kindSkills:
 			urls = true
 			continue
+		case kindPlugins:
+			pluginURLs = true
+			continue
 		default:
 		}
 		spec := api.Source{Name: s.name}
@@ -189,6 +194,9 @@ func (c *Client) Start(ctx context.Context, req api.TurnRequest, sources ...*Sou
 	}
 	if len(req.Skills) > 0 && !urls {
 		return nil, errors.New("den: the turn has skills, but no SkillURLs source to give their bundles")
+	}
+	if len(req.Plugins) > 0 && !pluginURLs {
+		return nil, errors.New("den: the turn has plugins, but no PluginURLs source to give their bundles")
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	body, err := c.send(ctx, req)

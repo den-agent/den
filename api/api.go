@@ -85,6 +85,10 @@ type TurnRequest struct {
 	// (see Call), so it sends only the tools this turn may use.
 	Sources []Source `json:"sources,omitempty"`
 	Skills  []Skill  `json:"skills,omitempty"` // listed in the system prompt; loaded into /skills when the model asks
+	// Plugins are the turn's plugins. Each one's skills are listed with
+	// Skills, as plugin:skill, and loaded the same way; the first load of
+	// one puts the whole plugin at /skills/<plugin>.
+	Plugins []Plugin `json:"plugins,omitempty"`
 	// MemoryTool offers den's memory tool, `memory update`, and the system
 	// prompt's section on when to use it. Its calls come as Calls of
 	// MemorySource and MemoryTool, which the caller must run: it keeps the
@@ -192,6 +196,56 @@ const (
 // digest, not the URL, says which bundle it is: one whose sha256 differs
 // is refused.
 type SkillURL struct {
+	URL string `json:"url"`
+}
+
+// Plugin names a plugin for a turn: its name, which is its skills' group;
+// the sha256 of its bundle (plugin.Pack), which says which version it
+// is; and the catalog's line of each of its skills that the turn uses.
+// The caller keeps the skills' lines with the bundle when it imports it,
+// so a turn is listed without a bundle being fetched, and it may leave
+// out the skills it has not enabled. Context is text the plugin adds to
+// every turn, such as a style for answers, as a person who read it
+// approved it: den does not read it from the bundle.
+type Plugin struct {
+	Name    string          `json:"name"`
+	Digest  string          `json:"digest"` // sha256:<hex> of the bundle
+	Skills  []PluginSkill   `json:"skills,omitempty"`
+	Context []PluginContext `json:"context,omitempty"`
+}
+
+// PluginContext is one text of a plugin's context, by its name in the
+// plugin, such as an output style's.
+type PluginContext struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
+// MaxPluginContext is the most text, in bytes, all of a turn's plugins'
+// context may have: it is in every request of the conversation.
+const MaxPluginContext = 8 << 10
+
+// PluginSkill is one of a plugin's skills, as its bundle's manifest gives
+// it. The turn names it plugin:name.
+type PluginSkill struct {
+	Name     string   `json:"name"`
+	When     string   `json:"when"`               // as Skill.When
+	Requires []string `json:"requires,omitempty"` // as Skill.Requires
+}
+
+// The source and tool of the Call that asks the caller for a plugin's
+// bundle, as SkillSource and SkillURLTool do for a skill's. The call's
+// input is the Plugin as the turn gave it, without its skills, and its
+// result a PluginURL.
+const (
+	PluginSource  = "plugins"
+	PluginURLTool = "url"
+)
+
+// PluginURL is the result of a call to PluginURLTool, as SkillURL is for
+// a skill: at one of the runtime's origins (SKILLS_ORIGINS), and the
+// digest, not the URL, says which bundle it is.
+type PluginURL struct {
 	URL string `json:"url"`
 }
 

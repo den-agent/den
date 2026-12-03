@@ -231,33 +231,67 @@ catalog:  - office:docx: Use when…
 - A `<chosen-skills>` block names the skill as the catalog does, so a
   user's `/office:docx` reads as any other choice.
 
-## Plugins are the caller's
+## Plugins
 
 An agent plugin bundles skills with commands, tool servers, hooks and
-more. den has no plugins: a turn is instructions, sources and skills, and
-a plugin is one way to fill them.
+more. The caller manages plugins and den runs them: which plugins exist,
+which version, who reviewed it and who may use it stay with the caller,
+which holds the users; a turn names the plugins a conversation runs, and
+den runs the parts of each that run in the sandbox.
 
-- **A plugin crosses the line between den and its caller.** Its skills run
-  in the sandbox, but its tool servers need the user's credentials, which
-  only the caller holds, so only the caller sees all of a plugin. A plugin
-  in den's API would be half a plugin, with the other half sent back.
-- **What a plugin is, is a package manager's question**: which versions,
-  who reviewed them, who has them, when they update. Those belong with the
-  users and the data they concern, in the caller.
-- **den gives a reader, not an API.** The Go package `plugin` reads a
-  plugin into skills, tool servers, context and what den leaves out, so
-  two callers in two languages read the same plugin the same way (see
-  [Importing plugins](/guides/plugins/)).
+- **The line is where a part runs, not what kind it is.** A plugin's
+  skills, scripts and files run in the sandbox, so they come to den as
+  one bundle. Its tool servers need the user's credentials, which only
+  the caller holds, so the caller runs them and sends them as sources.
+  Each half has one owner.
+- **A plugin's skills need the whole plugin.** Plugins keep code their
+  skills share at the plugin's root and reach it by a variable, by a path
+  relative to the skill, or through another skill's files. Sent one skill
+  at a time, each skill's directory holds none of it. So the first load
+  of a plugin's skill places the whole plugin at `/skills/<plugin>`,
+  where every such path works (E0058-r1).
+- **A plugin's skills are skills of a group.** They are listed as
+  `plugin:skill`, with the plugin's name as their group, so the catalog,
+  its budget, a user's chosen skills and a skill that fails to load work
+  as for any skill. A plugin and a skill of the turn may not share that
+  name: they would share a directory.
+- **den reads one bundle format.** A reader turns another harness's
+  layout into den's at import: the plugin's files as published, with a
+  manifest of its skills and the reader's fixes made in the files. A
+  runtime with one format keeps other harnesses' dialects out of it.
+- **The variables are filled in where the model loads a skill.** The
+  skill tool's result fills in the plugin's root and the skill's
+  directory in the `SKILL.md` it shows, as Claude Code does. A file the
+  model reads with bash shows them as they are; a model that read one so
+  lost one call finding the path, in one trial of 15, and in the other 14
+  loaded the skill by its name (E0058-r1).
+- **A plugin's commands are there once its skill is.** Its `bin` is on
+  PATH from the turn's start, but nothing is fetched for it: a plugin's
+  skills name its commands, so the model runs one only after loading a
+  skill, which places the plugin. Fetching every plugin with a `bin` at
+  each turn's start would cost a fetch for commands no skill has named
+  yet. No word of what the model reads is about them; every trial ran
+  the command a skill named (E0058-r2). A system command or a source of
+  the same name comes first, as for a source.
 - **A skill written for another harness is sent as it is.** Skills from a
   Claude Code plugin name its Skill, Task, AskUserQuestion, Grep and Read
   tools and its `$ARGUMENTS`; the models did what each meant with no word
   of the system prompt about them, and a paragraph that said what each is
   here changed nothing (E0040-r1, E0040-r2). So a turn's skill has no
   field for the harness it was written for.
-- **Text a plugin puts in every turn is not instructions.** It is a third
-  party's, and the caller's instructions win over a skill; text in the
-  same place as the instructions would have their weight. A caller uses
-  it only once a person has read it.
+- **Text a plugin puts in every turn has a slot of its own.** An output
+  style, or the fixed text a plugin's start hook prints, is a third
+  party's: the turn sends it as the plugin's context, as a person
+  approved it, and den does not read it from the bundle. It is in a block
+  below the skills, which says it ranks below the instructions. The
+  model follows it there as well as in the instructions (E0059-r1).
+- **The ranking does not make the instructions win.** Where the caller's
+  general rule and a context's specific ask disagree, the models did as
+  the context asked, in its slot as in the instructions, and a sentence
+  naming that case changed little (E0059-r1, E0059-r2). So a conflict is
+  the reviewer's to catch: a caller does not enable a context its
+  instructions rule out, or words its rule to name what the context
+  asks.
 
 ## Skills the user chooses
 

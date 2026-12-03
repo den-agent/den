@@ -41,6 +41,7 @@ import (
 	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/client"
 	"github.com/den-agent/harness/openai"
+	"github.com/den-agent/harness/plugin"
 	"github.com/den-agent/harness/sandbox"
 	"github.com/den-agent/harness/server"
 	"github.com/den-agent/harness/skills"
@@ -84,7 +85,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -127,6 +128,11 @@ type scenario struct {
 	// or by name if it is nil.
 	skills     map[string]map[string]string
 	skillOrder []string
+	// plugins are the turn's plugins: each maps the turn's name for it to
+	// its files as published, in Claude Code's layout. The run reads and
+	// packs each one as a caller does (plugin.Read, plugin.Pack) and names
+	// it in the turn with all its skills and its context.
+	plugins map[string]map[string]string
 	// instructions, if set, are the turn's instructions instead of the
 	// suite's.
 	instructions string
@@ -505,7 +511,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 	}
 
 	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files, memory: mem.updates, notes: mem.notes, applied: mem.applied, first: mem.first, portal: portal, messages: res.Messages, compactOn: sc.compact, state: state}
-	o.skills = sc.skills
+	o.skills = sc.allSkills()
 	for i := range events {
 		e := &events[i]
 		switch e.Type {
@@ -636,6 +642,23 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 			return bucket.URL + "/" + strings.TrimPrefix(sk.Digest, "sha256:"), nil
 		}))
 	}
+	var plugins []api.Plugin
+	for _, name := range slices.Sorted(maps.Keys(sc.plugins)) {
+		ref, bundle, perr := makePlugin(ctx, filepath.Join(root, "plugin-"+name), name, sc.plugins[name])
+		if perr != nil {
+			return agent.Result{}, nil, nil, perr
+		}
+		plugins = append(plugins, ref)
+		bundles[ref.Digest] = bundle
+	}
+	if len(plugins) > 0 {
+		if cfg.Skills == nil {
+			cfg.Skills = &skills.Store{Cache: filepath.Join(root, "skills"), Origins: []string{bucket.URL}}
+		}
+		sources = append(slices.Clone(sources), client.PluginURLs(func(_ context.Context, p api.Plugin) (string, error) {
+			return bucket.URL + "/" + strings.TrimPrefix(p.Digest, "sha256:"), nil
+		}))
+	}
 	srv, err := server.New(cfg)
 	if err != nil {
 		return agent.Result{}, nil, nil, err
@@ -643,7 +666,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
 	c := &client.Client{URL: hs.URL + "/invocations"}
-	req := api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs}
+	req := api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs, Plugins: plugins}
 	for _, name := range slices.Sorted(maps.Keys(sc.attach)) {
 		req.Attachments = append(req.Attachments, attachment(name, sc.attach[name]))
 	}
@@ -773,6 +796,56 @@ func makeSkill(dir, name string, files map[string]string) (ref api.Skill, bundle
 	ref = sk.Ref(digest)
 	ref.Name = name
 	return ref, buf.Bytes(), nil
+}
+
+// makePlugin writes a plugin's files to dir, reads and packs it as a
+// caller does, and returns it under name with its bundle.
+func makePlugin(ctx context.Context, dir, name string, files map[string]string) (ref api.Plugin, bundle []byte, err error) {
+	for p, content := range files {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o755)
+		if err = os.WriteFile(filepath.Join(dir, p), []byte(content), 0o755); err != nil {
+			return api.Plugin{}, nil, err
+		}
+	}
+	p, err := plugin.Read(ctx, dir, dir+".work")
+	if err != nil {
+		return api.Plugin{}, nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir + ".work") }()
+	var buf bytes.Buffer
+	digest, err := plugin.Pack(ctx, p, &buf)
+	if err != nil {
+		return api.Plugin{}, nil, err
+	}
+	ref = api.Plugin{Name: name, Digest: digest}
+	for _, s := range p.Skills {
+		ref.Skills = append(ref.Skills, api.PluginSkill{Name: s.Name, When: s.When, Requires: s.Requires})
+	}
+	// Its context goes as read, as if a person had approved it.
+	for _, c := range p.Context {
+		ref.Context = append(ref.Context, api.PluginContext{Name: c.Name, Text: c.Text})
+	}
+	return ref, buf.Bytes(), nil
+}
+
+// allSkills are the scenario's skills and its plugins' skills, by the
+// turn's name for each (plugin:skill), with their files, for reads.
+func (sc *scenario) allSkills() map[string]map[string]string {
+	if len(sc.plugins) == 0 {
+		return sc.skills
+	}
+	all := maps.Clone(sc.skills)
+	if all == nil {
+		all = map[string]map[string]string{}
+	}
+	for name, files := range sc.plugins {
+		for p, content := range files {
+			if dir, ok := strings.CutSuffix(p, "/SKILL.md"); ok && strings.HasPrefix(dir, "skills/") && !strings.Contains(strings.TrimPrefix(dir, "skills/"), "/") {
+				all[name+":"+strings.TrimPrefix(dir, "skills/")] = map[string]string{"SKILL.md": content}
+			}
+		}
+	}
+	return all
 }
 
 // localStore keeps workspaces in a local directory.

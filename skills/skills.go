@@ -294,74 +294,123 @@ func (s *Store) Put(ctx context.Context, digest string, body io.Reader) error {
 	if isDir(filepath.Join(s.Cache, m[1])) {
 		return nil
 	}
-	_, err := s.keep(ctx, m[1], body)
-	return err
+	return s.keep(ctx, m[1], body, skillBundle)
 }
 
-// keep keeps a bundle and returns its sha256 in hex, which must be want.
-// Its sizes go on ctx's span.
-func (s *Store) keep(ctx context.Context, want string, body io.Reader) (string, error) {
+// skillBundle returns the root of an unpacked skill bundle, checked: its
+// directory or its one top-level directory, with a valid SKILL.md.
+func skillBundle(unpacked string) (string, error) {
+	root, err := skillRoot(unpacked)
+	if err != nil {
+		return "", err
+	}
+	_, err = Read(root)
+	return root, err
+}
+
+// FetchBundle gets a bundle that is not one skill's, such as a plugin's,
+// from rawURL and keeps it under its digest, as Fetch does a skill's,
+// within the same limits and cache. check is given the unpacked bundle
+// and says what is wrong with it; a bundle it refuses is not kept.
+// Fetching a bundle the store has is a no-op. The caller's span is the
+// fetch's; the URL must have passed CheckURL.
+func (s *Store) FetchBundle(ctx context.Context, digest, rawURL string, check func(dir string) error) error {
+	m := digestForm.FindStringSubmatch(digest)
+	if m == nil {
+		return fmt.Errorf("digest %q: want sha256:<64 hex digits>", digest)
+	}
+	if isDir(filepath.Join(s.Cache, m[1])) {
+		return nil
+	}
+	body, err := fetch.Get(ctx, rawURL)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = body.Close() }()
+	if err = s.keep(ctx, m[1], body, func(dir string) (string, error) { return dir, check(dir) }); err != nil {
+		return fmt.Errorf("fetch %s: %w", fetch.Shown(rawURL), err)
+	}
+	return nil
+}
+
+// BundleDir returns the directory of the store's unpacked bundle of a
+// digest, or ErrMissing. It counts as a use, as Open does.
+func (s *Store) BundleDir(digest string) (string, error) {
+	m := digestForm.FindStringSubmatch(digest)
+	if m == nil {
+		return "", fmt.Errorf("digest %q: want sha256:<64 hex digits>", digest)
+	}
+	dir := filepath.Join(s.Cache, m[1])
+	s.mu.Lock()
+	err := touch(dir)
+	s.mu.Unlock()
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", ErrMissing
+	}
+	return dir, err
+}
+
+// keep keeps a bundle whose sha256 in hex must be want. rootOf finds the
+// unpacked bundle's root and checks it. Its sizes go on ctx's span.
+func (s *Store) keep(ctx context.Context, want string, body io.Reader, rootOf func(unpacked string) (string, error)) error {
 	limit := s.MaxBundle()
 	if err := os.MkdirAll(s.Cache, 0o755); err != nil {
-		return "", err
+		return err
 	}
 	tmp, err := os.CreateTemp(s.Cache, "bundle.put-")
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
 	defer func() { _ = tmp.Close() }()
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(body, limit+1))
 	if err != nil {
-		return "", fmt.Errorf("read the bundle: %w", err)
+		return fmt.Errorf("read the bundle: %w", err)
 	}
 	if n > limit {
-		return "", fmt.Errorf("%w: over %dMB", ErrTooLarge, limit>>20)
+		return fmt.Errorf("%w: over %dMB", ErrTooLarge, limit>>20)
 	}
 	span := trace.SpanFromContext(ctx)
 	span.SetAttributes(telemetry.BundleBytes.Int64(n))
 	sum := hex.EncodeToString(h.Sum(nil))
 	if sum != want {
-		return "", fmt.Errorf("the bundle's sha256 is %s, not the digest", sum)
+		return fmt.Errorf("the bundle's sha256 is %s, not the digest", sum)
 	}
 	dir := filepath.Join(s.Cache, sum)
 	if isDir(dir) {
-		return sum, nil
+		return nil
 	}
 	if _, err = tmp.Seek(0, io.SeekStart); err != nil {
-		return "", err
+		return err
 	}
 	unpacked, err := os.MkdirTemp(s.Cache, sum+".unpack-")
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer func() { _ = workspace.RemoveAll(unpacked) }()
 	if err = workspace.Extract(tmp, unpacked, workspace.Limits{Bytes: or(s.MaxUnpacked, 1<<30), Entries: or(s.MaxEntries, 10000)}); err != nil {
-		return "", fmt.Errorf("unpack: %w", err)
+		return fmt.Errorf("unpack: %w", err)
 	}
-	root, err := skillRoot(unpacked)
+	root, err := rootOf(unpacked)
 	if err != nil {
-		return "", err
-	}
-	if _, err = Read(root); err != nil {
-		return "", err
+		return err
 	}
 	size, err := dirSize(root) // measured here, outside the lock fit takes
 	if err != nil {
-		return "", err
+		return err
 	}
 	span.SetAttributes(telemetry.UnpackedBytes.Int64(size))
 	// Touched before it is in place, so it is never first in line for eviction.
 	if err = touch(root); err != nil {
-		return "", err
+		return err
 	}
 	// Another fetch of the same digest may have finished first. Its copy
 	// is identical, so that is fine.
 	if err = os.Rename(root, dir); err != nil && !isDir(dir) {
-		return "", err
+		return err
 	}
-	return sum, s.fit(ctx, sum, size)
+	return s.fit(ctx, sum, size)
 }
 
 // fit removes the bundles used longest ago until the cache is within
@@ -456,7 +505,11 @@ func (s *Store) TurnDir() (string, error) {
 // and stays whole when the cache removes the bundle; on a file system
 // that cannot link them they are copied. The copy appears whole, or not at
 // all. Placing a skill that is there already is a no-op.
-func Place(sk Skill, dir, rel string) error {
+func Place(sk Skill, dir, rel string) error { return PlaceDir(sk.Dir, dir, rel) }
+
+// PlaceDir is Place for any unpacked bundle of the store, such as a
+// plugin's: src is its directory (BundleDir).
+func PlaceDir(src, dir, rel string) error {
 	dst := filepath.Join(dir, filepath.FromSlash(rel))
 	if isDir(dst) {
 		return nil
@@ -469,11 +522,11 @@ func Place(sk Skill, dir, rel string) error {
 		return err
 	}
 	defer func() { _ = workspace.RemoveAll(tmp) }()
-	err = filepath.WalkDir(sk.Dir, func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(sk.Dir, path)
+		rel, err := filepath.Rel(src, path)
 		if err != nil || rel == "." {
 			return err
 		}

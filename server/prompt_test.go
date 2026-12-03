@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/den-agent/harness/api"
@@ -49,20 +50,26 @@ func TestSystemPromptGolden(t *testing.T) {
 		cfg     Config
 		sources []*opened
 		skills  []api.Skill
+		plugins []api.Plugin
 		vision  bool
 	}{
-		{"prompt-bare", Config{}, nil, nil, false},
-		{"prompt-bash-only", Config{Tools: []string{"bash"}}, []*opened{list}, nil, false},
-		{"prompt-full", Config{PackageProxy: "http://proxy:4873"}, []*opened{full}, skillList, false},
-		{"prompt-memory", Config{}, append([]*opened{list}, mem...), nil, false},
-		{"prompt-vision", Config{}, nil, nil, true},
+		{"prompt-bare", Config{}, nil, nil, nil, false},
+		{"prompt-bash-only", Config{Tools: []string{"bash"}}, []*opened{list}, nil, nil, false},
+		{"prompt-full", Config{PackageProxy: "http://proxy:4873"}, []*opened{full}, skillList, nil, false},
+		{"prompt-memory", Config{}, append([]*opened{list}, mem...), nil, nil, false},
+		{"prompt-vision", Config{}, nil, nil, nil, true},
+		{"prompt-plugin", Config{}, nil, append(slices.Clip(skillList), api.Skill{Name: "shop:pricing", When: "Use when asked what an item costs."}), []api.Plugin{{Name: "shop"}}, false},
+		{"prompt-plugin-context", Config{}, []*opened{list, mem[0]}, skillList, []api.Plugin{
+			{Name: "explain", Context: []api.PluginContext{{Name: "Explanatory", Text: "Explain your choices.\n\nKeep it short.\n"}}},
+			{Name: "tone", Context: []api.PluginContext{{Name: "formal", Text: "Write formally."}}},
+		}, false},
 	} {
 		c.cfg.Model, c.cfg.Store = &script{}, &dirs{}
 		s, err := New(c.cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
-		golden(t, c.name, s.systemPrompt("You are the shop's assistant.", c.sources, c.skills, c.vision))
+		golden(t, c.name, s.systemPrompt("You are the shop's assistant.", c.sources, c.skills, c.plugins, c.vision))
 	}
 }
 

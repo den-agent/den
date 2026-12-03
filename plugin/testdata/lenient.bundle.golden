@@ -1,0 +1,105 @@
+files:
+.agent-plugin/
+.agent-plugin/plugin.json -rw-r--r-- dfac9d5311b9
+.claude-plugin/
+.claude-plugin/plugin.json -rw-r--r-- ad997c66b595
+skills/
+skills/long-fields/
+skills/long-fields/SKILL.md -rw-r--r-- 9f79e14f7aa2
+skills/metadata-list/
+skills/metadata-list/SKILL.md -rw-r--r-- 973d973feb29
+skills/nested-metadata/
+skills/nested-metadata/SKILL.md -rw-r--r-- 6a1ceabb24f1
+skills/no-front/
+skills/no-front/SKILL.md -rw-r--r-- 116ef752bd38
+skills/prefixed/
+skills/prefixed/SKILL.md -rw-r--r-- daabb722ef50
+
+manifest:
+{
+  "format": 1,
+  "name": "lenient",
+  "version": "0.1.0",
+  "description": "Skills that Claude Code reads and the Agent Skills spec does not allow.",
+  "skills": [
+    {
+      "name": "long-fields",
+      "path": "skills/long-fields",
+      "when": "Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked…",
+      "requires": [
+        "jq",
+        "git"
+      ]
+    },
+    {
+      "name": "metadata-list",
+      "path": "skills/metadata-list",
+      "when": "Metadata that is a list, not a map."
+    },
+    {
+      "name": "nested-metadata",
+      "path": "skills/nested-metadata",
+      "when": "Metadata with lists and maps in it, as many published skills have.",
+      "requires": [
+        "jq"
+      ]
+    },
+    {
+      "name": "no-front",
+      "path": "skills/no-front",
+      "when": "Reads a SKILL.md with no frontmatter, as Claude Code does."
+    },
+    {
+      "name": "prefixed",
+      "path": "skills/prefixed",
+      "when": "A name with its plugin's name in front, which Claude Code shows as the command."
+    }
+  ]
+}
+
+SKILL.md not as published:
+--- skills/long-fields/SKILL.md
+---
+name: long-fields
+description: Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked…
+compatibility: Needs jq and a POSIX shell. Needs jq and a POSIX shell. Needs jq and a POSIX shell. Needs jq and a POSIX shell. Needs jq and a POSIX shell. Needs jq and a POSIX shell. Needs jq and a POSIX shell. Needs jq and a POSIX shell. Needs jq and a POSIX shell. Needs jq and a POSIX shell. Needs jq and a POSIX shell. Needs jq and a POSIX shell. Needs jq and a POSIX shell. Needs jq and a POSIX shell. Needs jq and a POSIX shell. Needs jq and a POSIX shell. Needs jq and a POSIX shell. Needs jq and a POSIX…
+metadata:
+    requires: jq git
+---
+Body.
+--- skills/metadata-list/SKILL.md
+---
+name: metadata-list
+description: Metadata that is a list, not a map.
+---
+Body.
+--- skills/nested-metadata/SKILL.md
+---
+name: nested-metadata
+description: Metadata with lists and maps in it, as many published skills have.
+metadata:
+    author: Acme
+    priority: 8
+    docs: '["https://example.com/docs"]'
+    openclaw: '{"os":["darwin","linux"]}'
+    requires: jq
+---
+Body.
+--- skills/no-front/SKILL.md
+---
+name: no-front
+description: Reads a SKILL.md with no frontmatter, as Claude Code does.
+---
+# No frontmatter
+
+Reads a SKILL.md with no frontmatter, as Claude Code does.
+
+## Steps
+
+Do the work.
+--- skills/prefixed/SKILL.md
+---
+name: prefixed
+description: A name with its plugin's name in front, which Claude Code shows as the command.
+---
+Body.
