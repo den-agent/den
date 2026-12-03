@@ -26,7 +26,8 @@ gpt-6-luna. The three failures, claude-haiku-5-5 `skill_group_named`
 trials 1, 2 and 6, read the skills with `find -exec cat` or a loop
 over `/skills/finance/*/`, which the check does not count as reading
 one; their answers had the report and `BOOKS CLOSED`. They are the
-check's failures, not the model's.
+check's failures, not the model's. `reads` now looks at what the tool
+results showed, and counts these reads.
 
 ## E0038-r2
 

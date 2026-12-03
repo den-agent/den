@@ -63,7 +63,11 @@ pair shows it.
    0009 had to replace such checks five times. Use it for a fact (a number,
    an id, a name), not for a judgement like "doubts" or "claims".
 4. **The transcript**: a call made at most N times, a file printed once.
-   Check the outcome and the limits, not the path.
+   Check the outcome and the limits, not the path. Whether the model read
+   a file is what its tool results showed, not the command it typed:
+   `reads` looks for a line of a skill's `SKILL.md` that no other file
+   holds, so `cat` of a glob or `find -exec cat` counts, which a match
+   on the command missed (E0037-r1, E0038-r1).
 5. **An LLM judge**, only for what code cannot check, with an "unknown"
    answer, one judge per question, and its verdicts checked against a
    person's on a sample. den has none yet.

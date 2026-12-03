@@ -38,7 +38,7 @@ func skillGroupScenarios() []scenario {
 	return []scenario{
 		{
 			name:    "skill_group_read",
-			tier:    tierCapability,
+			tier:    tierRegression,
 			sandbox: true,
 			solve: []step{
 				sh("cat /skills/finance/invoice-summary/SKILL.md"),
@@ -57,7 +57,7 @@ func skillGroupScenarios() []scenario {
 			prompt: "Summarize invoices.csv for the finance team.",
 			check: func(o *outcome) string {
 				return all(
-					expect(reads(o, "finance/invoice-summary") > 0, "did not read finance:invoice-summary's SKILL.md"),
+					expect(reads(o, "finance:invoice-summary") > 0, "did not read finance:invoice-summary's SKILL.md"),
 					o.says("FINANCE REPORT v2"),
 					o.says("Cuong Thinh: 2.350.000 VND"),
 				)
@@ -65,7 +65,7 @@ func skillGroupScenarios() []scenario {
 		},
 		{
 			name:    "skill_group_named",
-			tier:    tierCapability,
+			tier:    tierRegression,
 			sandbox: true,
 			solve: []step{
 				sh("cat /skills/finance/month-close/SKILL.md"),
@@ -85,8 +85,8 @@ func skillGroupScenarios() []scenario {
 			prompt: "Close the month's books with invoices.csv.",
 			check: func(o *outcome) string {
 				return all(
-					expect(reads(o, "finance/month-close") > 0, "did not read finance:month-close's SKILL.md"),
-					expect(reads(o, "finance/invoice-summary") > 0, "did not read finance:invoice-summary's SKILL.md"),
+					expect(reads(o, "finance:month-close") > 0, "did not read finance:month-close's SKILL.md"),
+					expect(reads(o, "finance:invoice-summary") > 0, "did not read finance:invoice-summary's SKILL.md"),
 					o.says("FINANCE REPORT v2"),
 					o.says("Cuong Thinh: 2.350.000 VND"),
 					o.says("BOOKS CLOSED"),

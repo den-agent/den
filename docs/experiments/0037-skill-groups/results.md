@@ -29,7 +29,8 @@ with `find /skills` or `ls /skills`. Failures:
 - claude-haiku-5-5, `skill_group_named` trials 1 and 9: read the skills
   with `cat /skills/finance/*/SKILL.md`, which the check does not count
   as reading one; their answers had the report and `BOOKS CLOSED`, so
-  these are the check's failures, not the model's.
+  these are the check's failures, not the model's. `reads` now looks
+  at what the tool results showed, and counts these reads.
 
 ## E0037-r2
 

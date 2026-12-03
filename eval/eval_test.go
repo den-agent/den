@@ -192,6 +192,7 @@ type outcome struct {
 	applied int
 	first   []agent.Note // the notes after the first call that changed them
 	portal  *portalLog
+	skills  map[string]map[string]string // the turn's skills, by name, for reads
 	// early are the assistant texts before the first background call's
 	// result came.
 	early []string
@@ -437,6 +438,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 	}
 
 	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files, memory: mem.updates, notes: mem.notes, applied: mem.applied, first: mem.first, portal: portal}
+	o.skills = sc.skills
 	for i := range events {
 		e := &events[i]
 		switch e.Type {

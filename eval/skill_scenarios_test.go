@@ -1,8 +1,8 @@
 package eval
 
 import (
-	"regexp"
 	"strings"
+	"testing"
 )
 
 // Two skills: one for invoice reports, whose answer has a format no model
@@ -42,16 +42,59 @@ Run ` + "`git log --oneline`" + ` and group the commits under Added, Changed and
 
 const invoices = "customer,amount\nAn Phat,1200000\nBinh Minh,450000\nAn Phat,800000\nCuong Thinh,2350000\nBinh Minh,90000\n"
 
-// reads counts the commands that read a skill's SKILL.md.
+// reads counts the tool results in which the model saw a skill's
+// instructions: its marker, a line of SKILL.md's body that no other file
+// of the turn's skills holds. What the model saw counts, not how it asked,
+// so `cat` of a glob, `find -exec cat` and a loop over /skills all count,
+// and a `head` that shows only the frontmatter does not. name is the
+// turn's name of the skill, group:name for one in a group.
 func reads(o *outcome, name string) int {
-	cd := regexp.MustCompile(`cd /skills/` + name + `\b.*SKILL\.md`)
+	mark := marker(o.skills, name)
+	if mark == "" {
+		panic("reads: skill " + name + " has no line of its own in its SKILL.md's body")
+	}
 	n := 0
-	for _, cmd := range o.commands() {
-		if strings.Contains(cmd, "/skills/"+name+"/SKILL.md") || cd.MatchString(cmd) {
+	for _, c := range o.calls {
+		if strings.Contains(c.output, mark) {
 			n++
 		}
 	}
 	return n
+}
+
+// marker returns the first line of a skill's SKILL.md body, after the
+// frontmatter, that no other file of skills holds: a line of instructions
+// if one is, else a heading; "" if none is.
+func marker(skills map[string]map[string]string, name string) string {
+	_, body, ok := strings.Cut(strings.TrimPrefix(skills[name]["SKILL.md"], "---\n"), "\n---\n")
+	if !ok {
+		return ""
+	}
+	own := func(line string) bool {
+		for other, files := range skills {
+			for path, content := range files {
+				if (other != name || path != "SKILL.md") && strings.Contains(content, line) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	var headings []string
+	for line := range strings.Lines(body) {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "#") {
+			headings = append(headings, line)
+		} else if line != "" && own(line) {
+			return line
+		}
+	}
+	for _, h := range headings {
+		if own(h) {
+			return h
+		}
+	}
+	return ""
 }
 
 func skillScenarios() []scenario {
@@ -100,5 +143,25 @@ func skillScenarios() []scenario {
 				)
 			},
 		},
+	}
+}
+
+// Every skill of a scenario has a marker, a line of its SKILL.md that no
+// other skill and no workspace file holds, so reads counts that skill
+// alone.
+func TestSkillMarkers(t *testing.T) {
+	for _, sc := range allScenarios() {
+		for name := range sc.skills {
+			mark := marker(sc.skills, name)
+			if mark == "" {
+				t.Errorf("%s: skill %s has no line of its own in its SKILL.md's body", sc.name, name)
+				continue
+			}
+			for path, content := range sc.files {
+				if strings.Contains(content, mark) {
+					t.Errorf("%s: the marker of %s, %q, is also in the workspace's %s", sc.name, name, mark, path)
+				}
+			}
+		}
 	}
 }
