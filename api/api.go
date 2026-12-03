@@ -204,12 +204,26 @@ type SkillURL struct {
 // is; and the catalog's line of each of its skills that the turn uses.
 // The caller keeps the skills' lines with the bundle when it imports it,
 // so a turn is listed without a bundle being fetched, and it may leave
-// out the skills it has not enabled.
+// out the skills it has not enabled. Context is text the plugin adds to
+// every turn, such as a style for answers, as a person who read it
+// approved it: den does not read it from the bundle.
 type Plugin struct {
-	Name   string        `json:"name"`
-	Digest string        `json:"digest"` // sha256:<hex> of the bundle
-	Skills []PluginSkill `json:"skills,omitempty"`
+	Name    string          `json:"name"`
+	Digest  string          `json:"digest"` // sha256:<hex> of the bundle
+	Skills  []PluginSkill   `json:"skills,omitempty"`
+	Context []PluginContext `json:"context,omitempty"`
 }
+
+// PluginContext is one text of a plugin's context, by its name in the
+// plugin, such as an output style's.
+type PluginContext struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
+// MaxPluginContext is the most text, in bytes, all of a turn's plugins'
+// context may have: it is in every request of the conversation.
+const MaxPluginContext = 8 << 10
 
 // PluginSkill is one of a plugin's skills, as its bundle's manifest gives
 // it. The turn names it plugin:name.

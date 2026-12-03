@@ -279,10 +279,19 @@ den runs the parts of each that run in the sandbox.
   of the system prompt about them, and a paragraph that said what each is
   here changed nothing (E0040-r1, E0040-r2). So a turn's skill has no
   field for the harness it was written for.
-- **Text a plugin puts in every turn is not instructions.** It is a third
-  party's, and the caller's instructions win over a skill; text in the
-  same place as the instructions would have their weight. A caller uses
-  it only once a person has read it.
+- **Text a plugin puts in every turn has a slot of its own.** An output
+  style, or the fixed text a plugin's start hook prints, is a third
+  party's: the turn sends it as the plugin's context, as a person
+  approved it, and den does not read it from the bundle. It is in a block
+  below the skills, which says it ranks below the instructions. The
+  model follows it there as well as in the instructions (E0056-r1).
+- **The ranking does not make the instructions win.** Where the caller's
+  general rule and a context's specific ask disagree, the models did as
+  the context asked, in its slot as in the instructions, and a sentence
+  naming that case changed little (E0056-r1, E0056-r2). So a conflict is
+  the reviewer's to catch: a caller does not enable a context its
+  instructions rule out, or words its rule to name what the context
+  asks.
 
 ## Skills the user chooses
 

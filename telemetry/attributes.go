@@ -17,6 +17,9 @@ const (
 	Memory  = attribute.Key("den.turn.memory")  // how many memory notes the newest user message has
 
 	ChosenSkills = attribute.Key("den.turn.chosen_skills") // how many skills the newest user message chose
+	// PluginContext is how many bytes of the plugins' context the system
+	// prompt has.
+	PluginContext = attribute.Key("den.turn.plugin_context_bytes")
 
 	ToolFailed = attribute.Key("den.tool.failed") // the model read the call's result as an error
 	Source     = attribute.Key("den.tool.source") // a caller's tool's source

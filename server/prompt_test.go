@@ -50,15 +50,19 @@ func TestSystemPromptGolden(t *testing.T) {
 		cfg     Config
 		sources []*opened
 		skills  []api.Skill
-		plugins bool
+		plugins []api.Plugin
 		vision  bool
 	}{
-		{"prompt-bare", Config{}, nil, nil, false, false},
-		{"prompt-bash-only", Config{Tools: []string{"bash"}}, []*opened{list}, nil, false, false},
-		{"prompt-full", Config{PackageProxy: "http://proxy:4873"}, []*opened{full}, skillList, false, false},
-		{"prompt-memory", Config{}, append([]*opened{list}, mem...), nil, false, false},
-		{"prompt-vision", Config{}, nil, nil, false, true},
-		{"prompt-plugin", Config{}, nil, append(slices.Clip(skillList), api.Skill{Name: "shop:pricing", When: "Use when asked what an item costs."}), true, false},
+		{"prompt-bare", Config{}, nil, nil, nil, false},
+		{"prompt-bash-only", Config{Tools: []string{"bash"}}, []*opened{list}, nil, nil, false},
+		{"prompt-full", Config{PackageProxy: "http://proxy:4873"}, []*opened{full}, skillList, nil, false},
+		{"prompt-memory", Config{}, append([]*opened{list}, mem...), nil, nil, false},
+		{"prompt-vision", Config{}, nil, nil, nil, true},
+		{"prompt-plugin", Config{}, nil, append(slices.Clip(skillList), api.Skill{Name: "shop:pricing", When: "Use when asked what an item costs."}), []api.Plugin{{Name: "shop"}}, false},
+		{"prompt-plugin-context", Config{}, []*opened{list, mem[0]}, skillList, []api.Plugin{
+			{Name: "explain", Context: []api.PluginContext{{Name: "Explanatory", Text: "Explain your choices.\n\nKeep it short.\n"}}},
+			{Name: "tone", Context: []api.PluginContext{{Name: "formal", Text: "Write formally."}}},
+		}, false},
 	} {
 		c.cfg.Model, c.cfg.Store = &script{}, &dirs{}
 		s, err := New(c.cfg)

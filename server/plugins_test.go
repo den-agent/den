@@ -132,7 +132,8 @@ func TestPlugins(t *testing.T) {
 }
 
 // A plugin is refused where it would share a directory with one of the
-// turn's own skills, under a name that is not a name, with a source of
+// turn's own skills, with context that has no name or text or is over its
+// cap, under a name that is not a name, with a source of
 // the runtime's own name, or without the caller's PluginURLs; a skill
 // its bundle does not have fails to load, and the model reads why.
 func TestPluginsRefused(t *testing.T) {
@@ -159,6 +160,11 @@ func TestPluginsRefused(t *testing.T) {
 		"a plugin name that is not one": turn([]api.Plugin{{Name: "Shop", Digest: shop.Digest}}),
 		"a digest that is not one":      turn([]api.Plugin{{Name: "shop", Digest: "sha256:x"}}),
 		"a plugin's skill with no when": turn([]api.Plugin{{Name: "shop", Digest: shop.Digest, Skills: []api.PluginSkill{{Name: "pricing"}}}}),
+		"a context with no name":        turn([]api.Plugin{{Name: "shop", Digest: shop.Digest, Context: []api.PluginContext{{Text: "x"}}}}),
+		"a context with no text":        turn([]api.Plugin{{Name: "shop", Digest: shop.Digest, Context: []api.PluginContext{{Name: "style", Text: " \n"}}}}),
+		"context over its cap": turn([]api.Plugin{{Name: "shop", Digest: shop.Digest, Context: []api.PluginContext{
+			{Name: "a", Text: strings.Repeat("x", api.MaxPluginContext/2)}, {Name: "b", Text: strings.Repeat("x", api.MaxPluginContext/2+1)},
+		}}}),
 	} {
 		if code, _ := post(t, hs.URL, req); code != api.CodeBadRequest {
 			t.Errorf("%s: code %q", name, code)

@@ -1,0 +1,29 @@
+{
+  "description": "A plugin's context, the text a person approved for every turn, is in the system prompt in a <plugin-context> block below the skills, one <context> per text with its plugin's name and its own, and a line that the instructions above win. A plugin with context and no skills needs no bundle.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Why do we round prices up?"
+      }
+    ],
+    "plugins": [
+      {
+        "name": "explain",
+        "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "context": [
+          {
+            "name": "Explanatory",
+            "text": "Before and after your answer's main point, give a short block that starts with `★ Insight` and has 2 or 3 points about why."
+          }
+        ]
+      }
+    ]
+  },
+  "replies": [
+    {
+      "content": "`★ Insight` Rounding up keeps margins.\n\nWe round prices up so no sale loses money."
+    }
+  ]
+}

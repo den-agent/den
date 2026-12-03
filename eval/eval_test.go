@@ -85,7 +85,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -131,7 +131,7 @@ type scenario struct {
 	// plugins are the turn's plugins: each maps the turn's name for it to
 	// its files as published, in Claude Code's layout. The run reads and
 	// packs each one as a caller does (plugin.Read, plugin.Pack) and names
-	// it in the turn with all its skills.
+	// it in the turn with all its skills and its context.
 	plugins map[string]map[string]string
 	// instructions, if set, are the turn's instructions instead of the
 	// suite's.
@@ -789,6 +789,10 @@ func makePlugin(ctx context.Context, dir, name string, files map[string]string) 
 	ref = api.Plugin{Name: name, Digest: digest}
 	for _, s := range p.Skills {
 		ref.Skills = append(ref.Skills, api.PluginSkill{Name: s.Name, When: s.When, Requires: s.Requires})
+	}
+	// Its context goes as read, as if a person had approved it.
+	for _, c := range p.Context {
+		ref.Context = append(ref.Context, api.PluginContext{Name: c.Name, Text: c.Text})
 	}
 	return ref, buf.Bytes(), nil
 }

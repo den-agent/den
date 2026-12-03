@@ -50,11 +50,24 @@ func (s *Server) checkPlugins(plugins []api.Plugin, loose []api.Skill, sources [
 	if len(plugins) == 0 {
 		return ""
 	}
-	if s.cfg.Skills == nil {
-		return "this runtime has no skill store, so it takes no plugins"
+	if s.cfg.Skills == nil && slices.ContainsFunc(plugins, func(p api.Plugin) bool { return len(p.Skills) > 0 }) {
+		return "this runtime has no skill store, so it takes no plugins' skills"
 	}
 	if slices.ContainsFunc(sources, func(src api.Source) bool { return src.Name == api.PluginSource }) {
 		return fmt.Sprintf("source %q: the name is the one den asks the caller for plugins' bundles by", api.PluginSource)
+	}
+	for _, p := range plugins {
+		for _, c := range p.Context {
+			switch {
+			case c.Name == "" || len(c.Name) > 64 || strings.ContainsAny(c.Name, "\"\n<>"):
+				return fmt.Sprintf("plugin %s: context name %q: want one line of at most 64 bytes, without \" < >", p.Name, c.Name)
+			case strings.TrimSpace(c.Text) == "":
+				return fmt.Sprintf("plugin %s: context %s has no text", p.Name, c.Name)
+			}
+		}
+	}
+	if size := pluginContextBytes(plugins); size > api.MaxPluginContext {
+		return fmt.Sprintf("the plugins' context is %d bytes, over %d: it is in every request", size, api.MaxPluginContext)
 	}
 	seen := map[string]bool{}
 	for _, p := range plugins {
@@ -76,6 +89,34 @@ func (s *Server) checkPlugins(plugins []api.Plugin, loose []api.Skill, sources [
 		}
 	}
 	return ""
+}
+
+// pluginContextBytes is how much text the plugins' context has.
+func pluginContextBytes(plugins []api.Plugin) int {
+	n := 0
+	for _, p := range plugins {
+		for _, c := range p.Context {
+			n += len(c.Text)
+		}
+	}
+	return n
+}
+
+// contextSection is the system prompt's section of the plugins' context,
+// below the instructions, the harness's and the skills', or "" if they
+// have none.
+func contextSection(plugins []api.Plugin) string {
+	type block struct{ Plugin, Name, Text string }
+	var blocks []block
+	for _, p := range plugins {
+		for _, c := range p.Context {
+			blocks = append(blocks, block{p.Name, c.Name, strings.TrimSpace(c.Text)})
+		}
+	}
+	if len(blocks) == 0 {
+		return ""
+	}
+	return render("context.tmpl", map[string]any{"Blocks": blocks})
 }
 
 // clash is the part of a skill's name a plugin's name could clash with:

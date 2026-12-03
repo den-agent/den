@@ -562,6 +562,9 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 		semconv.GenAIConversationID(req.ConversationID), telemetry.TurnID.String(req.TurnID), telemetry.Harness.String(harness.Version),
 		telemetry.Skills.Int(len(req.Skills)), telemetry.Plugins.Int(len(req.Plugins)), telemetry.Sources.Int(len(req.Sources)))
 	defer span.End()
+	if n := pluginContextBytes(req.Plugins); n > 0 {
+		span.SetAttributes(telemetry.PluginContext.Int(n))
+	}
 	// A plugin's skills are the turn's, named plugin:skill.
 	refs := append(slices.Clip(req.Skills), pluginSkills(req.Plugins)...)
 	notes := newestMemory(req.History)
@@ -912,7 +915,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	tools := slices.DeleteFunc(sandbox.ToolsOf(get), func(t agent.Tool) bool { return !s.offers(t.Name, vision) })
 	a, err := agent.New(agent.Config{
 		Model:        model,
-		Instructions: s.systemPrompt(req.Instructions, sources, skillList, hasPluginSkill(skillList, req.Plugins), vision),
+		Instructions: s.systemPrompt(req.Instructions, sources, skillList, req.Plugins, vision),
 		Tools:        turnTools(tools, loader),
 		Vision:       vision,
 		CompactAt:    s.cfg.CompactAt,
@@ -1026,12 +1029,13 @@ func (e *turnSandbox) get(ctx context.Context) (*sandbox.Sandbox, error) {
 
 // systemPrompt is a turn's whole system prompt: the caller's instructions,
 // then the harness, tools, skills and memory sections.
-func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []api.Skill, plugins, vision bool) string {
+func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []api.Skill, plugins []api.Plugin, vision bool) string {
 	system := s.system
 	if vision {
 		system = s.systemVision
 	}
-	return strings.TrimSpace(instructions) + "\n\n" + system + section(toolsSection(sources)) + section(skillsSection(skillList, plugins)) + section(memorySection(sources))
+	return strings.TrimSpace(instructions) + "\n\n" + system + section(toolsSection(sources)) + section(skillsSection(skillList, hasPluginSkill(skillList, plugins))) +
+		section(contextSection(plugins)) + section(memorySection(sources))
 }
 
 // offers reports whether a turn offers the sandbox's tool name: one of
