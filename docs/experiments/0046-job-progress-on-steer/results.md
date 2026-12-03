@@ -4,8 +4,9 @@
 |---|---|---|---|---|---|---|
 | E0046-r1 | 2026-12-03 | After: the progress notice, the 0041 clause taken out | uncommitted, on 99c68d8 | claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5, gpt-5.6-luna, gpt-5.6-terra, gpt-6-luna; 5 trials | `moved_job_not_polled`, `job_peeked_on_steer` | 59/60 |
 
-Before is E0036-r1, E0036-r2, E0036-r3 and E0041-r2. Transcripts:
-`eval/out/E0046-r1/` on the machine that ran them.
+Before is E0036-r1, E0036-r2, E0036-r3 and E0041-r2. The transcripts were deleted with the git worktree the runs were made
+in; the quotes here were read from them before. The records are in
+`runs/`.
 
 ```
                                    no clause  clause    notice

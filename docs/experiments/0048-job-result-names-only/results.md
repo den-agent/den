@@ -6,8 +6,9 @@
 | E0048-r2 | 2026-12-03 | After | uncommitted, on 3aaf85d | the same | `moved_job_not_polled`, `job_peeked_on_steer`, `background_server` | 89/90 |
 | E0048-r3 | 2026-12-03 | Arm 2: "You are told when it ends." kept in the moved result | uncommitted, on 3aaf85d | the same | `moved_job_not_polled`, `job_peeked_on_steer` | 58/60 |
 
-Before for the other two scenarios is E0046-r1. Transcripts:
-`eval/out/E0048-r1/` and `r2/` on the machine that ran them.
+Before for the other two scenarios is E0046-r1. The transcripts were deleted with the git worktree the runs were made
+in; the quotes here were read from them before. The records are in
+`runs/`.
 
 ```
                                     before (E0046-r1, E0048-r1)  after (E0048-r2)
