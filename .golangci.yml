@@ -207,6 +207,10 @@ linters:
       - path: ^source/
         linters:
           - tagliatelle
+      # Claude Code's plugin manifest names its fields in camelCase.
+      - path: ^plugin/claude\.go
+        linters:
+          - tagliatelle
       # Tests drain the bodies they read, and a context there adds nothing.
       - path: _test\.go
         linters:

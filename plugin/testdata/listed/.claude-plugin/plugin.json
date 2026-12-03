@@ -1,0 +1,6 @@
+{
+  "name": "listed",
+  "skills": ["./skills/eng/tdd", "./skills/ops"],
+  "commands": ["./cmds", "./extra/one.md"],
+  "outputStyles": "./missing-styles"
+}

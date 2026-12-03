@@ -204,9 +204,8 @@ func skillMounts(list []skills.Skill) []sandbox.Mount {
 // turn's order, and how many bytes they take in the system prompt.
 func catalog(list []skills.Skill) (lines []string, size int) {
 	for _, sk := range list {
-		line := sk.Name + ": " + sk.When()
-		lines = append(lines, line)
-		size += len("- " + line + "\n")
+		lines = append(lines, sk.CatalogLine())
+		size += sk.CatalogBytes()
 	}
 	return lines, size
 }

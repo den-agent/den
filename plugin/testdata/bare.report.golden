@@ -1,0 +1,5 @@
+bare (no version) (claude-code)
+skills: 1, 0.1KB of a turn's 8KB catalog in the group bare
+  - bare:bare (SKILL.md) sha256:2d2c138d3039
+works differently:
+  - SKILL.md: den's copy adds name: bare, so its digest is not the published bundle's

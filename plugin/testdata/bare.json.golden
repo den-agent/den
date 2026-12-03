@@ -1,0 +1,18 @@
+{
+  "name": "bare",
+  "dialect": "claude-code",
+  "skills": [
+    {
+      "name": "bare",
+      "from": "SKILL.md",
+      "digest": "sha256:2d2c138d303962130aa88678cc1e403497b2255b7e4aa9d027f32f66e296b018",
+      "when": "A plugin that is one skill at its root."
+    }
+  ],
+  "notes": [
+    {
+      "part": "SKILL.md",
+      "text": "den's copy adds name: bare, so its digest is not the published bundle's"
+    }
+  ]
+}

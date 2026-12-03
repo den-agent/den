@@ -1,0 +1,5 @@
+{
+  "design": {"command": "npx", "args": ["-y", "@acme/design-mcp@1"], "env": {"DESIGN_KEY": "${DESIGN_KEY}", "ROOT": "${CLAUDE_PLUGIN_ROOT}"}},
+  "broken": {"url": "https://x.example.com"},
+  "inproc": {"type": "sdk"}
+}

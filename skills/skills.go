@@ -62,6 +62,14 @@ func (s Skill) When() string {
 	return strings.Join(strings.Fields(s.Description), " ")
 }
 
+// CatalogLine is the skill's line in the system prompt's catalog, without
+// its "- ": its name, as the turn gives it, and When.
+func (s Skill) CatalogLine() string { return s.Name + ": " + s.When() }
+
+// CatalogBytes is what the skill's line takes of the catalog's budget
+// (SKILLS_MAX_CATALOG_BYTES), its "- " and newline included.
+func (s Skill) CatalogBytes() int { return len("- " + s.CatalogLine() + "\n") }
+
 // MaxWhen is the most characters metadata.when may have.
 const MaxWhen = 200
 

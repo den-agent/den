@@ -1,0 +1,86 @@
+---
+title: Importing plugins
+description: Reading an agent plugin into skills, tool servers and context a turn can use, and what den leaves out of one.
+group: Guides
+groupOrder: 2
+order: 5
+related: [/design/skills/, /guides/skills/]
+---
+
+An agent plugin bundles skills, commands, tool servers and more for one
+harness. den has no plugins of its own: it runs a turn's instructions,
+sources and skills, and a plugin is a way to fill those. Which plugins a
+user has, at which version, after whose review, is yours; the Go package
+`plugin` only reads one and says what of it den can use.
+
+```go
+import "github.com/den-agent/harness/plugin"
+
+work, _ := os.MkdirTemp("", "plugin")
+defer os.RemoveAll(work)
+p, err := plugin.Read(ctx, "plugins/superpowers", work)
+fmt.Print(p.Report())
+```
+
+```text
+superpowers 6.4.1 (claude-code)
+skills: 15, 2.8KB of a turn's 8KB catalog in the group superpowers
+  - superpowers:brainstorming (skills/brainstorming) sha256:b65b8d64da21
+  ...
+works differently:
+  - skills/using-superpowers: names Claude Code tools: Agent, Skill, Task, TodoWrite
+left out:
+  - hooks SessionStart: its output is context at the start of a session; den runs no hook: ...
+```
+
+Reading runs nothing from the plugin. Each skill is checked as a turn's
+would be and bundled to get its digest, so a skill the report lists is one
+a turn can name.
+
+## Where each part goes
+
+| Part of a plugin | In den | Notes |
+|---|---|---|
+| Skills | `Skills`, each a bundle and its digest | name them `group:name`, the group being the plugin's name or an alias you give it ([Skills in a group](/design/skills/#skills-in-a-group)) |
+| Commands | `Skills` too, written under `work` | a command is a skill a user chooses; `/x` in a chat is the message's `skills` |
+| MCP servers | `Tools` | you run them, with the user's credentials, and give their tools as a source |
+| Output styles | `Context` | text for every turn; use it only once a person has read it |
+| Settings (`userConfig`) | `Settings` | what the plugin asks its user for |
+| Subagents, hooks, language servers, `bin/` | `Unsupported` | den runs none |
+
+`Needs` lists what the plugin needs of the runtime: commands its skills
+run, hosts they reach and secrets its servers read. Some are declared
+(`metadata.requires`, `network.hosts`), some guessed from its text (a
+package run with `npx` needs the npm registry); each names where it was
+found.
+
+## A copy, when den needs one
+
+Claude Code reads a `SKILL.md` that den refuses: one with no `name` (the
+directory names it), no `description`, a `when_to_use` beside it, or
+frontmatter that is not valid YAML. The reader fixes such a skill in a
+copy under `work` and says so: the copy's digest is not the published
+bundle's. A skill whose name den refuses for other reasons is left out.
+
+## Formats
+
+`plugin.Readers` holds one reader per manifest format, tried in order.
+Claude Code's (`.claude-plugin/plugin.json`, or the parts in their default
+places with no manifest) is the one there is. A plugin made for several
+harnesses ships a manifest for each; the report names the others, and a
+reader for one of them is a `plugin.Reader` added to the list.
+
+## What a caller does with it
+
+1. **Import**: read the plugin, store each skill's bundle under its
+   digest, and keep the version, its report and its source.
+2. **Review**: a person reads the report, the skills and the context, and
+   what changed from the version before, before anyone has it.
+3. **Enable**: per organisation, role, user or agent. Check there, not on
+   the turn, that the skills fit the catalog with the others
+   (`Plugin.CatalogBytes`), that two plugins do not share a group, and that
+   the runtime has what `Needs` lists.
+4. **Assemble**: when a conversation starts, fix its set of plugins, and
+   send their skills as `group:name` and their servers as sources on each
+   of its turns. A change counts from the next conversation, so the system
+   prompt stays the same and its cache holds.

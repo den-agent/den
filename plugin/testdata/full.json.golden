@@ -1,0 +1,217 @@
+{
+  "name": "shoptools",
+  "version": "1.2.0",
+  "description": "Reports, tickets and a design CLI for the shop.",
+  "dialect": "claude-code",
+  "skills": [
+    {
+      "name": "no-name",
+      "from": "skills/no-name",
+      "digest": "sha256:29e4f3f52fb58032a5123758fa2742e3423b77c4b56403932fa79da5e72e9974",
+      "when": "Look up the order and say where it is. Use when a customer asks where their order is."
+    },
+    {
+      "name": "report",
+      "from": "skills/report",
+      "digest": "sha256:bf7094a34797b188aa2a03cd6326742e3fc48c7a43ecbaf376fbce15d74e18e5",
+      "when": "Use when asked for the weekly sales report."
+    },
+    {
+      "name": "broken-yaml",
+      "from": "commands/broken_yaml.md",
+      "digest": "sha256:3315e3ff509d57a40aaaf6ccc1eb1beba101a85081165831dc404de29d4cb6b0",
+      "when": "Start here: say what you want"
+    },
+    {
+      "name": "db-migrate",
+      "from": "commands/db/migrate.md",
+      "digest": "sha256:af68288e78a20647147e9636b7b9326317fd0a473967c4b52852efaec677fdf1",
+      "when": "Run the database migrations"
+    },
+    {
+      "name": "refund",
+      "from": "commands/refund.md",
+      "digest": "sha256:63a0399f5ac29045d1a581ab549edc5980eeecc4a65166b70b8756821aa3dc0b",
+      "when": "Refund an order"
+    }
+  ],
+  "context": [
+    {
+      "from": "output-styles/terse.md",
+      "name": "Terse",
+      "text": "Answer in one sentence."
+    }
+  ],
+  "tools": [
+    {
+      "name": "design",
+      "transport": "stdio",
+      "command": [
+        "npx",
+        "-y",
+        "@acme/design-mcp@1"
+      ],
+      "env": {
+        "DESIGN_KEY": "${DESIGN_KEY}",
+        "ROOT": "${CLAUDE_PLUGIN_ROOT}"
+      }
+    },
+    {
+      "name": "tickets",
+      "transport": "http",
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${TICKETS_TOKEN}"
+      }
+    }
+  ],
+  "settings": [
+    {
+      "key": "apiKey",
+      "title": "API key",
+      "sensitive": true
+    },
+    {
+      "key": "region",
+      "title": "Region",
+      "default": "vn"
+    }
+  ],
+  "needs": {
+    "commands": [
+      {
+        "name": "npx",
+        "from": "skills/report",
+        "why": "downloads @acme/charts@2 when it runs"
+      }
+    ],
+    "hosts": [
+      {
+        "name": "api.example.com",
+        "from": ".claude-plugin/plugin.json",
+        "why": "network.hosts"
+      },
+      {
+        "name": "registry.npmjs.org",
+        "from": "skills/report",
+        "why": "downloads @acme/charts@2 when it runs"
+      }
+    ],
+    "secrets": [
+      {
+        "name": "DESIGN_KEY",
+        "from": ".mcp.json design",
+        "why": "taken from the environment"
+      },
+      {
+        "name": "TICKETS_TOKEN",
+        "from": ".claude-plugin/plugin.json tickets",
+        "why": "taken from the environment"
+      }
+    ]
+  },
+  "notes": [
+    {
+      "part": "skills/no-name",
+      "text": "den's copy adds name: no-name, adds a description from its first paragraph, adds when_to_use to its description, so its digest is not the published bundle's"
+    },
+    {
+      "part": "skills/report",
+      "text": "allowed-tools is ignored: in Claude Code it sets tools it may use without asking"
+    },
+    {
+      "part": "commands/broken_yaml.md",
+      "text": "its frontmatter is not valid YAML; each key: value line is read as a string"
+    },
+    {
+      "part": "commands/broken_yaml.md",
+      "text": "the command broken_yaml is the skill broken-yaml"
+    },
+    {
+      "part": "commands/db/migrate.md",
+      "text": "the command db:migrate is the skill db-migrate"
+    },
+    {
+      "part": "commands/refund.md",
+      "text": "disable-model-invocation is ignored: in Claude Code it sets keeping it out of the model's choice; den lists every skill in the catalog"
+    },
+    {
+      "part": "commands/refund.md",
+      "text": "$ARGUMENTS and $1… are not filled in: the user's words follow the chosen skill in the message"
+    },
+    {
+      "part": "commands/refund.md",
+      "text": "a !`command` line is not run before the model reads it; the model reads the line"
+    },
+    {
+      "part": ".mcp.json design",
+      "text": "uses ${CLAUDE_PLUGIN_ROOT}: the caller runs it from the plugin's files and fills it in"
+    },
+    {
+      "part": ".claude-plugin/plugin.json",
+      "text": "depends on the plugin base-tools: import it too"
+    },
+    {
+      "part": ".claude-plugin/plugin.json",
+      "text": "depends on the plugin charts: import it too"
+    },
+    {
+      "part": "plugin",
+      "text": "it also has manifests for other harnesses (.codex-plugin); only Claude Code's is read"
+    },
+    {
+      "part": "skills/report",
+      "text": "names Claude Code tools: TodoWrite"
+    },
+    {
+      "part": "skills/report",
+      "text": "uses ${CLAUDE_SKILL_DIR}, which den does not fill in"
+    },
+    {
+      "part": "commands/db/migrate.md",
+      "text": "names Claude Code tools: Bash"
+    }
+  ],
+  "unsupported": [
+    {
+      "part": "skills ../outside",
+      "why": "../outside is outside the plugin"
+    },
+    {
+      "part": "agents/reviewer.md",
+      "why": "a subagent: den has none"
+    },
+    {
+      "part": "hooks PreToolUse",
+      "why": "a hook runs on the host at an event of Claude Code's; den runs no hook"
+    },
+    {
+      "part": "hooks SessionStart",
+      "why": "its output is context at the start of a session; den runs no hook: run it once where it cannot harm, read what it prints, and use that as context if it is fixed text"
+    },
+    {
+      "part": ".mcp.json broken",
+      "why": "a url with no type, which Claude Code refuses too"
+    },
+    {
+      "part": ".mcp.json inproc",
+      "why": "an SDK server, which lives in Claude Code's own process"
+    },
+    {
+      "part": ".claude-plugin/plugin.json lspServers",
+      "why": "language servers: den runs none"
+    },
+    {
+      "part": "bin/",
+      "why": "commands Claude Code puts on the PATH; den's image has its own"
+    },
+    {
+      "part": ".claude-plugin/plugin.json workflows",
+      "why": "Claude Code's own"
+    },
+    {
+      "part": "skills/Bad_Name",
+      "why": "SKILL.md: name \"Bad_Name\": want at most 64 lowercase letters, digits and single hyphens"
+    }
+  ]
+}

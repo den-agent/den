@@ -1,0 +1,17 @@
+{
+  "name": "shoptools",
+  "version": "1.2.0",
+  "description": "Reports, tickets and a design CLI for the shop.",
+  "userConfig": {
+    "region": {"type": "string", "title": "Region", "default": "vn"},
+    "apiKey": {"type": "string", "title": "API key", "sensitive": true}
+  },
+  "network": {"hosts": ["api.example.com"]},
+  "dependencies": ["base-tools", {"name": "charts", "marketplace": "acme"}],
+  "skills": ["../outside"],
+  "mcpServers": {
+    "tickets": {"type": "http", "url": "https://mcp.example.com/mcp", "headers": {"Authorization": "Bearer ${TICKETS_TOKEN}"}}
+  },
+  "lspServers": "./lsp.json",
+  "workflows": "./flows"
+}

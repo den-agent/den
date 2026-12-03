@@ -33,6 +33,8 @@ const (
 	BundleBytes   = attribute.Key("den.skill.bundle_bytes")
 	UnpackedBytes = attribute.Key("den.skill.unpacked_bytes")
 
+	PluginName = attribute.Key("den.plugin.name")
+
 	Restore        = attribute.Key("den.workspace.restore") // local, download or new
 	WorkspaceBytes = attribute.Key("den.workspace.bytes")   // as stored, compressed
 )

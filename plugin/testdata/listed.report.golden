@@ -1,0 +1,9 @@
+listed (no version) (claude-code)
+skills: 5, 0.2KB of a turn's 8KB catalog in the group listed
+  - listed:tdd (skills/eng/tdd) sha256:f997a04a0d39
+  - listed:oncall (skills/ops/oncall) sha256:5fd87965130f
+  - listed:plain (skills/plain) sha256:1094f7e5f8b5
+  - listed:two (cmds/two.md) sha256:e2f57f34c05f
+  - listed:one (extra/one.md) sha256:83ccdba3ade9
+left out:
+  - outputStyles ./missing-styles: it does not exist

@@ -1,0 +1,42 @@
+{
+  "name": "listed",
+  "dialect": "claude-code",
+  "skills": [
+    {
+      "name": "tdd",
+      "from": "skills/eng/tdd",
+      "digest": "sha256:f997a04a0d3936039c41e5145a135590a1a77a56be6fdff23a873574b6e390c0",
+      "when": "Test first."
+    },
+    {
+      "name": "oncall",
+      "from": "skills/ops/oncall",
+      "digest": "sha256:5fd87965130f74926dca37f3471b45f02cdf0eab7e2f97be84acb1a9e6594e0d",
+      "when": "The on-call runbook."
+    },
+    {
+      "name": "plain",
+      "from": "skills/plain",
+      "digest": "sha256:1094f7e5f8b5876307ed07fa933582e87ce8ce8db33efb7ea2facf6bfbcdcfdd",
+      "when": "Found by the default scan."
+    },
+    {
+      "name": "two",
+      "from": "cmds/two.md",
+      "digest": "sha256:e2f57f34c05f0d789f32554e6981672a0975fd8665e0b5029776a1062c8f512d",
+      "when": "From a listed directory."
+    },
+    {
+      "name": "one",
+      "from": "extra/one.md",
+      "digest": "sha256:83ccdba3ade99bf3b309c3f08361726cba688af8c0bd56320ffe3bde2f5caf69",
+      "when": "One, with no frontmatter at all."
+    }
+  ],
+  "unsupported": [
+    {
+      "part": "outputStyles ./missing-styles",
+      "why": "it does not exist"
+    }
+  ]
+}

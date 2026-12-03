@@ -187,6 +187,28 @@ catalog:  - office:docx: Use when…
 - A `<chosen-skills>` block names the directory, so a user's
   `/office:docx` reads as any other choice.
 
+## Plugins are the caller's
+
+An agent plugin bundles skills with commands, tool servers, hooks and
+more. den has no plugins: a turn is instructions, sources and skills, and
+a plugin is one way to fill them.
+
+- **A plugin crosses the line between den and its caller.** Its skills run
+  in the sandbox, but its tool servers need the user's credentials, which
+  only the caller holds, so only the caller sees all of a plugin. A plugin
+  in den's API would be half a plugin, with the other half sent back.
+- **What a plugin is, is a package manager's question**: which versions,
+  who reviewed them, who has them, when they update. Those belong with the
+  users and the data they concern, in the caller.
+- **den gives a reader, not an API.** The Go package `plugin` reads a
+  plugin into skills, tool servers, context and what den leaves out, so
+  two callers in two languages read the same plugin the same way (see
+  [Importing plugins](/guides/plugins/)).
+- **Text a plugin puts in every turn is not instructions.** It is a third
+  party's, and the caller's instructions win over a skill; text in the
+  same place as the instructions would have their weight. A caller uses
+  it only once a person has read it.
+
 ## Skills the user chooses
 
 A user who knows which skill they want, such as one who types
