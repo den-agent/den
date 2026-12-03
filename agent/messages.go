@@ -114,22 +114,32 @@ func withSkills(names []string, content string) string {
 	return b.String()
 }
 
-// withoutImages is content with a line for each image, for a model that
-// does not see them.
-func withoutImages(content string, images []Image) string {
+// withoutImages is content with a line for each image, saying why the
+// model is not shown it.
+func withoutImages(content string, images []Image, why string) string {
 	var b strings.Builder
 	b.WriteString(content)
 	for _, img := range images {
 		if b.Len() > 0 {
 			b.WriteString("\n")
 		}
-		fmt.Fprintf(&b, msgImageUnseen, img.Path, img.Width, img.Height)
+		b.WriteString("[an image, ")
+		if img.Path != "" {
+			b.WriteString(img.Path + ", ")
+		}
+		fmt.Fprintf(&b, "%dx%d: %s]", img.Width, img.Height, why)
 	}
 	return b.String()
 }
 
-// msgImageUnseen stands for an image to a model that does not see images.
-const msgImageUnseen = "[an image, %s, %dx%d: not shown, this model does not see images]"
+// Why an image in the history is not shown: the model does not see
+// images, or the request leaves the image out (see droppedImages), after
+// the model saw it or before.
+const (
+	msgNoVision     = "not shown, this model does not see images"
+	msgImageDropped = "you saw it earlier; it is no longer shown, to keep the conversation within the images a request can hold"
+	msgImageTooMany = "you have not seen it; it is not shown, the conversation has more images than a request can hold"
+)
 
 func withContext(context, content string) string {
 	return "<context>\n" + strings.TrimSpace(context) + "\n</context>\n\n" + content

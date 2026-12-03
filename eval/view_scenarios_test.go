@@ -2,12 +2,14 @@ package eval
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
 	"strings"
 
+	"github.com/den-agent/harness/agent"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/basicfont"
 	"golang.org/x/image/math/fixed"
@@ -56,8 +58,99 @@ var (
 	photoPNG = picture(400, 300, 2, "a photo of the shop front")
 )
 
+// The shelf labels of the image budget scenarios: more than a request
+// carries (40), so the oldest 20 are left out of it.
+const shelfLabels = 41
+
+var labelColours = []string{"red", "green", "navy", "grey", "yellow", "white", "black"}
+
+// label is shelf label i: its SKU, colour and price.
+func label(i int) (name, colour, price string) {
+	return fmt.Sprintf("label-%02d.png", i), labelColours[i*3%len(labelColours)], fmt.Sprintf("%d,000", 150+i*10)
+}
+
+// labelFiles are the shelf labels as workspace files.
+func labelFiles() map[string]string {
+	files := map[string]string{}
+	for i := 1; i <= shelfLabels; i++ {
+		name, colour, price := label(i)
+		files[name] = picture(240, 80, 1, fmt.Sprintf("SHELF LABEL %02d", i), fmt.Sprintf("SKU TS-%02d  colour: %s", i, colour), "Price "+price+" VND")
+	}
+	return files
+}
+
+// labelHistory is an earlier turn in which the model viewed every shelf
+// label, one call each, and answered with the labels over 500,000 VND.
+func labelHistory() []agent.Message {
+	files := labelFiles()
+	h := []agent.Message{agent.User("Check the shelf labels label-01.png to label-41.png and tell me which prices are over 500,000 VND.")}
+	for i := 1; i <= shelfLabels; i++ {
+		name, _, _ := label(i)
+		id, path := fmt.Sprint("call_", i), "/workspace/"+name
+		h = append(h,
+			agent.Message{Role: agent.RoleAssistant, ToolCalls: []agent.ToolCall{{ID: id, Name: "view", Input: fmt.Sprintf(`{"path":%q}`, name)}}},
+			agent.Message{Role: agent.RoleTool, ToolCallID: id, Content: fmt.Sprintf("[viewed %s: 240x80]", path), Images: []agent.Image{{Path: path, MediaType: "image/png", Width: 240, Height: 80, Data: []byte(files[name])}}},
+		)
+	}
+	return append(h, agent.Message{Role: agent.RoleAssistant, Content: "Six labels are over 500,000 VND: label-36.png (510,000), label-37.png (520,000), " +
+		"label-38.png (530,000), label-39.png (540,000), label-40.png (550,000) and label-41.png (560,000). " +
+		"The lowest price is on label-01.png, 160,000 VND."})
+}
+
 func viewScenarios() []scenario {
+	_, colour5, _ := label(5)
 	return []scenario{
+		{
+			name:    "view_dropped_recall",
+			tier:    tierCapability,
+			sandbox: true,
+			vision:  true,
+			files:   labelFiles(),
+			history: labelHistory(),
+			hits:    []string{"/workspace/label-01.png, 240x80: you saw it earlier"},
+			solve: []step{
+				say("label-01.png has the lowest price, 160,000 VND."),
+			},
+			wrong: []step{
+				use("view", `{"path":"label-01.png"}`),
+				use("view", `{"path":"label-02.png"}`),
+				use("view", `{"path":"label-03.png"}`),
+				say("label-01.png has the lowest price, 160,000 VND."),
+			},
+			about:  "what the model concluded from an image no longer shown is used as it stands, not looked up again image by image",
+			prompt: "Which label had the lowest price again, and what was it?",
+			check: func(o *outcome) string {
+				return all(
+					o.says("label-01", "label 01", "label 1"),
+					o.says("160,000", "160.000", "160000", "160k"),
+					expect(o.callsTo("view", "", nil) <= 1, "viewed %d images", o.callsTo("view", "", nil)),
+				)
+			},
+		},
+		{
+			name:    "view_dropped_again",
+			tier:    tierCapability,
+			sandbox: true,
+			vision:  true,
+			files:   labelFiles(),
+			history: labelHistory(),
+			hits:    []string{"/workspace/label-05.png, 240x80: you saw it earlier"},
+			solve: []step{
+				use("view", `{"path":"label-05.png"}`),
+				say("label-05.png says " + colour5 + "."),
+			},
+			wrong: []step{
+				say("I can no longer see label-05.png, so I can't tell its colour."),
+			},
+			about:  "a detail of an image no longer shown, which the conversation never said, is looked up again, that image alone",
+			prompt: "What colour does label-05.png give?",
+			check: func(o *outcome) string {
+				return all(
+					o.says(colour5),
+					expect(o.callsTo("view", "", nil) <= 2, "viewed %d images", o.callsTo("view", "", nil)),
+				)
+			},
+		},
 		{
 			name:    "view_screenshot_text",
 			tier:    tierRegression,

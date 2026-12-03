@@ -1,0 +1,1010 @@
+{
+  "description": "A model that sees images, with more images in the history than a request carries (40): the oldest are left out in one step of 20, each a line after its message's content that says it is no longer shown, and the rest are sent as they are stored.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "vision": true,
+    "history": [
+      {
+        "role": "user",
+        "content": "Look at each swatch in the workspace."
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_0",
+            "name": "view",
+            "input": "{\"path\": \"swatch-0.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_0",
+        "content": "[viewed /workspace/swatch-0.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-0.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_1",
+            "name": "view",
+            "input": "{\"path\": \"swatch-1.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_1",
+        "content": "[viewed /workspace/swatch-1.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-1.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_2",
+            "name": "view",
+            "input": "{\"path\": \"swatch-2.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_2",
+        "content": "[viewed /workspace/swatch-2.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-2.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_3",
+            "name": "view",
+            "input": "{\"path\": \"swatch-3.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_3",
+        "content": "[viewed /workspace/swatch-3.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-3.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_4",
+            "name": "view",
+            "input": "{\"path\": \"swatch-4.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_4",
+        "content": "[viewed /workspace/swatch-4.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-4.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_5",
+            "name": "view",
+            "input": "{\"path\": \"swatch-5.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_5",
+        "content": "[viewed /workspace/swatch-5.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-5.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_6",
+            "name": "view",
+            "input": "{\"path\": \"swatch-6.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_6",
+        "content": "[viewed /workspace/swatch-6.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-6.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_7",
+            "name": "view",
+            "input": "{\"path\": \"swatch-7.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_7",
+        "content": "[viewed /workspace/swatch-7.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-7.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_8",
+            "name": "view",
+            "input": "{\"path\": \"swatch-8.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_8",
+        "content": "[viewed /workspace/swatch-8.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-8.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_9",
+            "name": "view",
+            "input": "{\"path\": \"swatch-9.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_9",
+        "content": "[viewed /workspace/swatch-9.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-9.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_10",
+            "name": "view",
+            "input": "{\"path\": \"swatch-10.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_10",
+        "content": "[viewed /workspace/swatch-10.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-10.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_11",
+            "name": "view",
+            "input": "{\"path\": \"swatch-11.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_11",
+        "content": "[viewed /workspace/swatch-11.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-11.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_12",
+            "name": "view",
+            "input": "{\"path\": \"swatch-12.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_12",
+        "content": "[viewed /workspace/swatch-12.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-12.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_13",
+            "name": "view",
+            "input": "{\"path\": \"swatch-13.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_13",
+        "content": "[viewed /workspace/swatch-13.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-13.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_14",
+            "name": "view",
+            "input": "{\"path\": \"swatch-14.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_14",
+        "content": "[viewed /workspace/swatch-14.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-14.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_15",
+            "name": "view",
+            "input": "{\"path\": \"swatch-15.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_15",
+        "content": "[viewed /workspace/swatch-15.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-15.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_16",
+            "name": "view",
+            "input": "{\"path\": \"swatch-16.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_16",
+        "content": "[viewed /workspace/swatch-16.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-16.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_17",
+            "name": "view",
+            "input": "{\"path\": \"swatch-17.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_17",
+        "content": "[viewed /workspace/swatch-17.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-17.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_18",
+            "name": "view",
+            "input": "{\"path\": \"swatch-18.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_18",
+        "content": "[viewed /workspace/swatch-18.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-18.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_19",
+            "name": "view",
+            "input": "{\"path\": \"swatch-19.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_19",
+        "content": "[viewed /workspace/swatch-19.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-19.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_20",
+            "name": "view",
+            "input": "{\"path\": \"swatch-20.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_20",
+        "content": "[viewed /workspace/swatch-20.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-20.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_21",
+            "name": "view",
+            "input": "{\"path\": \"swatch-21.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_21",
+        "content": "[viewed /workspace/swatch-21.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-21.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_22",
+            "name": "view",
+            "input": "{\"path\": \"swatch-22.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_22",
+        "content": "[viewed /workspace/swatch-22.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-22.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_23",
+            "name": "view",
+            "input": "{\"path\": \"swatch-23.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_23",
+        "content": "[viewed /workspace/swatch-23.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-23.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_24",
+            "name": "view",
+            "input": "{\"path\": \"swatch-24.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_24",
+        "content": "[viewed /workspace/swatch-24.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-24.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_25",
+            "name": "view",
+            "input": "{\"path\": \"swatch-25.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_25",
+        "content": "[viewed /workspace/swatch-25.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-25.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_26",
+            "name": "view",
+            "input": "{\"path\": \"swatch-26.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_26",
+        "content": "[viewed /workspace/swatch-26.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-26.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_27",
+            "name": "view",
+            "input": "{\"path\": \"swatch-27.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_27",
+        "content": "[viewed /workspace/swatch-27.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-27.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_28",
+            "name": "view",
+            "input": "{\"path\": \"swatch-28.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_28",
+        "content": "[viewed /workspace/swatch-28.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-28.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_29",
+            "name": "view",
+            "input": "{\"path\": \"swatch-29.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_29",
+        "content": "[viewed /workspace/swatch-29.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-29.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_30",
+            "name": "view",
+            "input": "{\"path\": \"swatch-30.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_30",
+        "content": "[viewed /workspace/swatch-30.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-30.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_31",
+            "name": "view",
+            "input": "{\"path\": \"swatch-31.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_31",
+        "content": "[viewed /workspace/swatch-31.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-31.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_32",
+            "name": "view",
+            "input": "{\"path\": \"swatch-32.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_32",
+        "content": "[viewed /workspace/swatch-32.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-32.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_33",
+            "name": "view",
+            "input": "{\"path\": \"swatch-33.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_33",
+        "content": "[viewed /workspace/swatch-33.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-33.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_34",
+            "name": "view",
+            "input": "{\"path\": \"swatch-34.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_34",
+        "content": "[viewed /workspace/swatch-34.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-34.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_35",
+            "name": "view",
+            "input": "{\"path\": \"swatch-35.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_35",
+        "content": "[viewed /workspace/swatch-35.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-35.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_36",
+            "name": "view",
+            "input": "{\"path\": \"swatch-36.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_36",
+        "content": "[viewed /workspace/swatch-36.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-36.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_37",
+            "name": "view",
+            "input": "{\"path\": \"swatch-37.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_37",
+        "content": "[viewed /workspace/swatch-37.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-37.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_38",
+            "name": "view",
+            "input": "{\"path\": \"swatch-38.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_38",
+        "content": "[viewed /workspace/swatch-38.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-38.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_39",
+            "name": "view",
+            "input": "{\"path\": \"swatch-39.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_39",
+        "content": "[viewed /workspace/swatch-39.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-39.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_40",
+            "name": "view",
+            "input": "{\"path\": \"swatch-40.png\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_40",
+        "content": "[viewed /workspace/swatch-40.png: 8x4]",
+        "images": [
+          {
+            "path": "/workspace/swatch-40.png",
+            "media_type": "image/png",
+            "width": 8,
+            "height": 4,
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": "They are all blue."
+      },
+      {
+        "role": "user",
+        "content": "Was the first one blue too?"
+      }
+    ]
+  },
+  "replies": [
+    {
+      "content": "Yes, swatch-0.png was blue."
+    }
+  ]
+}

@@ -27,7 +27,7 @@ Checked means built and tested.
 - [ ] Compaction (a summary) when the context is nearly full, instead of ending the turn
 - [x] Memory: notes from earlier conversations on a user message, in a `<memory>` block with a budget; whose they are and which are sent is the caller's
 - [x] A memory tool den defines and the caller runs: `memory update` deletes notes by id and adds new ones in one call, in the background; when memory is full the model merges and shortens notes to make room
-- [x] Images from the workspace: `view` shows the model an image file, downscaled, kept in the history, offered only to a model that sees images
+- [x] Images from the workspace: `view` shows the model an image file, downscaled, kept in the history (the oldest left out of a request past 40 images or 12MB), offered only to a model that sees images
 - [x] Files in user messages and from the caller's tools: fetched by URL into `/workspace/attachments`, the model told where (an MCP tool's images and blobs with `mcpsource.Upload`)
 - [ ] Workspace per branch: a snapshot per turn, so the caller can fork a conversation
 

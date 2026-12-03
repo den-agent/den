@@ -48,8 +48,19 @@ one first, with a command.
   photo on its side.
 - **Kept in the history.** The image is stored with the tool's result,
   so the model sees it on every later call and the caller can show it.
-  It is not dropped later: an image stays in the conversation, which the
-  tool's description says, and a turn shows at most 20.
+  An image stays in the conversation, which the tool's description says,
+  and a turn shows at most 20.
+- **The oldest leave a full request.** A provider refuses a request with
+  too many images or bytes, and since the images stay in the history,
+  every later call would fail too. Past 40 images or 12MB of them, the
+  request leaves out the oldest, down to 20 images or 6MB under the
+  limit, each replaced by a line with its path that says the model saw it
+  and it is no longer shown; the model can view it again. Saying it saw
+  the image matters: told only that it was gone, a model took its own
+  earlier answer about it for a guess and viewed them all again. The
+  stored history keeps them all. The cut depends on the history alone and
+  moves only in those steps, so the provider's prompt cache misses once a
+  step, not on every call (experiment 0051).
 - **Only for a model that sees images.** Whoever chose the model says
   whether it does: the turn, when it names its model, or the runtime's
   setting for its default. A model that does not is offered no `view`,
