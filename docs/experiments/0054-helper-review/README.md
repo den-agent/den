@@ -154,8 +154,9 @@ SKU".
 Rejected: neither arm B nor arm C passed more than arm A on any defect
 scenario and model, since arm A passed them all (E0054-r1, E0054-r4),
 and `review_correct_work` did not differ between arms. `agent-run`
-is not added (the code stays on the branch `helper`, behind
-`HELPER`), and a plugin's agents stay left out (`plugin` reports
+is not added (the code stays on the branch `helper`, where it is
+now named subagent, behind `SUBAGENT`; experiment 0062 measured it
+again, for work that reads a lot), and a plugin's agents stay left out (`plugin` reports
 them). `review_missing_part`, `review_wrong_rule` and
 `review_tool_state` move to the regression tier as checks of a model
 checking its own work; `review_correct_work` stays in capability until

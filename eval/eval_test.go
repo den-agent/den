@@ -85,7 +85,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -170,6 +170,8 @@ type scenario struct {
 	compact      bool
 	compactAfter int
 	compactAt    int // set for each trial from compactAfter
+	// timeout is how long a trial may run; 0 means 4 minutes.
+	timeout time.Duration
 	// fresh, if set, makes a trial's own sources, added to sources, and
 	// what their state says once the turn ended (outcome.state), for a
 	// source whose handlers change what the check reads.
@@ -488,7 +490,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		model = &forced{first: agent.Message{Role: agent.RoleAssistant, ToolCalls: []agent.ToolCall{*sc.first}}, next: model}
 	}
 	rec := &recorder{next: model}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(sc.timeout, 4*time.Minute))
 	defer cancel()
 	history := append(slices.Clone(sc.history), agent.Message{Role: agent.RoleUser, Context: sc.context, Memory: sc.memory, Skills: sc.chosen, Content: sc.prompt})
 	if sc.compact {
