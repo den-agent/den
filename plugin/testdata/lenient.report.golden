@@ -1,0 +1,18 @@
+lenient 0.1.0 (claude-code)
+  Skills that Claude Code reads and the Agent Skills spec does not allow.
+skills: 5, 1.3KB of a turn's 8KB catalog in the group lenient
+  - lenient:long-fields (skills/long-fields) sha256:b2d31f8341af
+  - lenient:metadata-list (skills/metadata-list) sha256:047ff4e33efe
+  - lenient:nested-metadata (skills/nested-metadata) sha256:3d72b3947d20
+  - lenient:no-front (skills/no-front) sha256:3ea8de395af0
+  - lenient:prefixed (skills/prefixed) sha256:5fd31616f2dd
+needs commands:
+  - git (skills/long-fields) metadata.requires
+  - jq (skills/long-fields) metadata.requires
+  - jq (skills/nested-metadata) metadata.requires
+works differently:
+  - skills/long-fields: den's copy cuts its description to 1024 characters, cuts its compatibility to 500 characters, gives metadata.requires as the names of its commands, so its digest is not the published bundle's
+  - skills/metadata-list: den's copy drops its metadata, which is not a map, so its digest is not the published bundle's
+  - skills/nested-metadata: den's copy gives metadata.requires as the names of its commands, writes metadata docs, openclaw as JSON, since a metadata value is a string, so its digest is not the published bundle's
+  - skills/no-front: den's copy adds name: no-front, adds a description from its first paragraph, so its digest is not the published bundle's
+  - skills/prefixed: den's copy names it prefixed for "lenient:prefixed", a name den refuses, so its digest is not the published bundle's

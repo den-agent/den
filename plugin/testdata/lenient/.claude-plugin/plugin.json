@@ -1,0 +1,5 @@
+{
+  "name": "lenient",
+  "version": "0.1.0",
+  "description": "Skills that Claude Code reads and the Agent Skills spec does not allow."
+}

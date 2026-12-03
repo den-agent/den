@@ -1,0 +1,86 @@
+{
+  "name": "lenient",
+  "version": "0.1.0",
+  "description": "Skills that Claude Code reads and the Agent Skills spec does not allow.",
+  "dialect": "claude-code",
+  "skills": [
+    {
+      "name": "long-fields",
+      "from": "skills/long-fields",
+      "digest": "sha256:b2d31f8341af717663b30c1fbe18815c2ffe7e604ed927b1e5ba4ec05d7d8ebf",
+      "when": "Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked for. Use when a report is asked…",
+      "requires": [
+        "jq",
+        "git"
+      ]
+    },
+    {
+      "name": "metadata-list",
+      "from": "skills/metadata-list",
+      "digest": "sha256:047ff4e33efe12e7548500f36feec360da2098e368bc91b4beeeaa9602911cdd",
+      "when": "Metadata that is a list, not a map."
+    },
+    {
+      "name": "nested-metadata",
+      "from": "skills/nested-metadata",
+      "digest": "sha256:3d72b3947d203cd4806fe689d9c941caf4629214fe8d02c29a4434b67556a77f",
+      "when": "Metadata with lists and maps in it, as many published skills have.",
+      "requires": [
+        "jq"
+      ]
+    },
+    {
+      "name": "no-front",
+      "from": "skills/no-front",
+      "digest": "sha256:3ea8de395af00d02f63a1814516857d6995623394b537b6f26d06b3dc557da45",
+      "when": "Reads a SKILL.md with no frontmatter, as Claude Code does."
+    },
+    {
+      "name": "prefixed",
+      "from": "skills/prefixed",
+      "digest": "sha256:5fd31616f2dddd9b640b501fbc388aab8b0a772ba34d1228a01bb45c3d955ca4",
+      "when": "A name with its plugin's name in front, which Claude Code shows as the command."
+    }
+  ],
+  "needs": {
+    "commands": [
+      {
+        "name": "git",
+        "from": "skills/long-fields",
+        "why": "metadata.requires"
+      },
+      {
+        "name": "jq",
+        "from": "skills/long-fields",
+        "why": "metadata.requires"
+      },
+      {
+        "name": "jq",
+        "from": "skills/nested-metadata",
+        "why": "metadata.requires"
+      }
+    ]
+  },
+  "notes": [
+    {
+      "part": "skills/long-fields",
+      "text": "den's copy cuts its description to 1024 characters, cuts its compatibility to 500 characters, gives metadata.requires as the names of its commands, so its digest is not the published bundle's"
+    },
+    {
+      "part": "skills/metadata-list",
+      "text": "den's copy drops its metadata, which is not a map, so its digest is not the published bundle's"
+    },
+    {
+      "part": "skills/nested-metadata",
+      "text": "den's copy gives metadata.requires as the names of its commands, writes metadata docs, openclaw as JSON, since a metadata value is a string, so its digest is not the published bundle's"
+    },
+    {
+      "part": "skills/no-front",
+      "text": "den's copy adds name: no-front, adds a description from its first paragraph, so its digest is not the published bundle's"
+    },
+    {
+      "part": "skills/prefixed",
+      "text": "den's copy names it prefixed for \"lenient:prefixed\", a name den refuses, so its digest is not the published bundle's"
+    }
+  ]
+}

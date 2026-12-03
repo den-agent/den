@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -203,9 +204,8 @@ func (r *claudeRead) skills() error {
 }
 
 // skill adds the skill in dir. A SKILL.md that den would refuse but
-// Claude Code reads (no name, no description, a when_to_use) is fixed in
-// a copy under work: the copy's digest is not the published one's, and a
-// note says so.
+// Claude Code reads (see fixFront) is fixed in a copy under work: the
+// copy's digest is not the published one's, and a note says so.
 func (r *claudeRead) skill(dir string) error {
 	from := r.rel(dir)
 	if from == "." {
@@ -216,13 +216,17 @@ func (r *claudeRead) skill(dir string) error {
 		return err
 	}
 	front, body, err := splitFront(data)
-	if err != nil {
+	switch {
+	case errors.Is(err, errNoFront):
+		front = nil // Claude Code reads it, as it reads a command
+	case err != nil:
 		r.leaveOut(from, "SKILL.md: "+err.Error())
 		return nil //nolint:nilerr // the plugin's problem, reported as left out
+	default:
 	}
-	name := filepath.Base(dir)
+	name := skillName(filepath.Base(dir))
 	if from == skillFile {
-		name = r.m.Name
+		name = skillName(r.m.Name)
 	}
 	fixed, changes, err := fixFront(front, body, name)
 	if err != nil {
@@ -372,11 +376,10 @@ var (
 )
 
 // command writes a command as a skill under work. Its name is the
-// command's, lowercased, with ":" (for a subdirectory), "_" and spaces
-// turned into "-": a skill's name is lowercase letters, digits and
-// hyphens.
+// command's, as skillName makes it: "db:migrate" (for a subdirectory) is
+// db-migrate.
 func (r *claudeRead) command(name, from string, data []byte) error {
-	skill := strings.NewReplacer(":", "-", "_", "-", " ", "-").Replace(strings.ToLower(name))
+	skill := skillName(name)
 	front, body, err := splitFront(data)
 	if err != nil {
 		front, body = nil, data // a command needs no frontmatter
@@ -757,12 +760,16 @@ func (r *claudeRead) scan(s Skill) {
 	}
 }
 
+// errNoFront means a Markdown file does not start with frontmatter.
+var errNoFront = errors.New("no --- line of YAML frontmatter at the start")
+
 // splitFront splits a Markdown file into its YAML frontmatter and body.
+// With errNoFront, body is the whole file.
 func splitFront(data []byte) (front, body []byte, err error) {
 	data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 	rest, ok := bytes.CutPrefix(data, []byte("---\n"))
 	if !ok {
-		return nil, data, errors.New("no --- line of YAML frontmatter at the start")
+		return nil, data, errNoFront
 	}
 	if front, body, ok = bytes.Cut(rest, []byte("\n---\n")); ok {
 		return front, body, nil
@@ -778,10 +785,12 @@ func joinFront(front, body []byte) []byte {
 }
 
 // fixFront returns the frontmatter with what den needs that Claude Code
-// does without: a name (the directory's), a description (the body's first
-// paragraph) and when_to_use folded into the description, which is what
-// the catalog shows. changes says what it did; none means front is fine
-// as it is.
+// does without: a name den takes (the directory's, made one by skillName,
+// when it has none or one den refuses), a description (the body's first
+// paragraph), when_to_use folded into the description, which is what the
+// catalog shows, a description and compatibility cut to the spec's
+// length, and metadata whose values are all strings. changes says what it
+// did; none means front is fine as it is.
 func fixFront(front, body []byte, name string) (fixed []byte, changes []string, err error) {
 	var doc yaml.Node
 	if yaml.Unmarshal(front, &doc) != nil {
@@ -812,9 +821,15 @@ func fixFront(front, body []byte, name string) (fixed []byte, changes []string, 
 		}
 		m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: k}, &yaml.Node{Kind: yaml.ScalarNode, Tag: strTag, Value: v})
 	}
-	if n := get("name"); n == nil || strings.TrimSpace(n.Value) == "" {
+	switch n := get("name"); {
+	case n == nil || n.Kind == yaml.ScalarNode && strings.TrimSpace(n.Value) == "":
 		set("name", name)
 		changes = append(changes, "adds name: "+name)
+	case n.Kind != yaml.ScalarNode || !validName(n.Value):
+		was := n.Value
+		set("name", name)
+		changes = append(changes, fmt.Sprintf("names it %s for %q, a name den refuses", name, was))
+	default:
 	}
 	desc := ""
 	if n := get("description"); n != nil {
@@ -834,11 +849,143 @@ func fixFront(front, body []byte, name string) (fixed []byte, changes []string, 
 			changes = append(changes, "adds when_to_use to its description")
 		}
 	}
+	for _, f := range []struct {
+		key  string
+		most int
+		trim bool // whether skills.Read counts it trimmed
+	}{{"description", maxDescription, true}, {"compatibility", maxCompatibility, false}} {
+		n := get(f.key)
+		if n == nil || n.Kind != yaml.ScalarNode {
+			continue
+		}
+		if v := n.Value; f.trim && utf8.RuneCountInString(strings.TrimSpace(v)) > f.most || !f.trim && utf8.RuneCountInString(v) > f.most {
+			set(f.key, cut(n.Value, f.most))
+			changes = append(changes, fmt.Sprintf("cuts its %s to %d characters", f.key, f.most))
+		}
+	}
+	if n := get("metadata"); n != nil {
+		changes = append(changes, fixMetadata(m, n)...)
+	}
 	if len(changes) == 0 {
 		return front, nil, nil
 	}
 	out, err := yaml.Marshal(&doc)
 	return out, changes, err
+}
+
+// The spec's limits on a skill's name, description and compatibility, as
+// skills.Read checks them.
+const (
+	maxName          = 64
+	maxDescription   = 1024
+	maxCompatibility = 500
+)
+
+var nameForm = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+func validName(s string) bool { return nameForm.MatchString(s) && utf8.RuneCountInString(s) <= maxName }
+
+var notNameChars = regexp.MustCompile(`[^a-z0-9]+`)
+
+// skillName makes s a name den takes: lowercase, each run of other
+// characters a hyphen ("db:migrate" and "Bad_Name" are db-migrate and
+// bad-name), at most 64 characters.
+func skillName(s string) string {
+	s = strings.Trim(notNameChars.ReplaceAllString(strings.ToLower(s), "-"), "-")
+	if len(s) > maxName {
+		s = strings.TrimRight(s[:maxName], "-")
+	}
+	return s
+}
+
+// cut cuts s, on one line, to at most n characters, at a space where
+// there is one, ending it with "…".
+func cut(s string, n int) string {
+	r := []rune(strings.Join(strings.Fields(s), " "))
+	if len(r) <= n {
+		return string(r)
+	}
+	r = r[:n-1]
+	if i := strings.LastIndex(string(r), " "); i > len(string(r))/2 {
+		r = []rune(string(r)[:i])
+	}
+	return strings.TrimRight(string(r), " ,;:.") + "…"
+}
+
+// fixMetadata makes the frontmatter's metadata what the spec says, a map
+// of strings, as den reads it. A value that is a list or a map becomes its
+// JSON; metadata.requires, the commands a skill runs, becomes their names
+// with spaces between, from a list or from the bins of a map (as
+// OpenClaw's skills give them), and is dropped if it has neither.
+// Metadata that is not a map is dropped. It returns what it changed.
+func fixMetadata(front, md *yaml.Node) []string {
+	if md.Kind != yaml.MappingNode {
+		for i := 0; i+1 < len(front.Content); i += 2 {
+			if front.Content[i+1] == md {
+				front.Content = slices.Delete(front.Content, i, i+2)
+				break
+			}
+		}
+		return []string{"drops its metadata, which is not a map"}
+	}
+	var changes, nested []string
+	for i := 0; i+1 < len(md.Content); i += 2 {
+		k, v := md.Content[i].Value, md.Content[i+1]
+		if v.Kind == yaml.ScalarNode {
+			continue
+		}
+		str := &yaml.Node{Kind: yaml.ScalarNode, Tag: strTag}
+		if k == "requires" {
+			names := commandNames(v)
+			if len(names) == 0 {
+				md.Content = slices.Delete(md.Content, i, i+2)
+				i -= 2
+				changes = append(changes, "drops metadata.requires, which names no commands")
+				continue
+			}
+			str.Value = strings.Join(names, " ")
+			md.Content[i+1] = str
+			changes = append(changes, "gives metadata.requires as the names of its commands")
+			continue
+		}
+		var x any
+		_ = v.Decode(&x)
+		js, err := json.Marshal(x)
+		if err != nil { // a map with keys that are not strings: its YAML, on one line
+			v.Style = yaml.FlowStyle
+			js, _ = yaml.Marshal(v)
+			js = []byte(strings.Join(strings.Fields(string(js)), " "))
+		}
+		str.Value = string(js)
+		md.Content[i+1] = str
+		nested = append(nested, k)
+	}
+	if len(nested) > 0 {
+		changes = append(changes, "writes metadata "+strings.Join(nested, ", ")+" as JSON, since a metadata value is a string")
+	}
+	return changes
+}
+
+// commandNames are the commands in a requires that is a list of them, or
+// a map with such a list in bins.
+func commandNames(v *yaml.Node) []string {
+	if v.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(v.Content); i += 2 {
+			if v.Content[i].Value == "bins" {
+				return commandNames(v.Content[i+1])
+			}
+		}
+		return nil
+	}
+	var names []string
+	if v.Kind == yaml.SequenceNode {
+		for _, c := range v.Content {
+			if c.Kind == yaml.ScalarNode && strings.TrimSpace(c.Value) != "" {
+				names = append(names, strings.Fields(c.Value)...)
+			}
+		}
+	}
+	return names
 }
 
 var frontLine = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*)$`)

@@ -69,11 +69,24 @@ sandbox does not have, and files a skill reaches through
 
 ## A copy, when den needs one
 
-Claude Code reads a `SKILL.md` that den refuses: one with no `name` (the
-directory names it), no `description`, a `when_to_use` beside it, or
-frontmatter that is not valid YAML. The reader fixes such a skill in a
-copy under `work` and says so: the copy's digest is not the published
-bundle's. A skill whose name den refuses for other reasons is left out.
+Claude Code reads a `SKILL.md` that den, which holds to the Agent Skills
+spec, refuses. The reader fixes such a skill in a copy under `work` and
+says how: the copy's digest is not the published bundle's.
+
+| In the plugin | In den's copy |
+|---|---|
+| No frontmatter, or no `name` | the directory's name |
+| A `name` den refuses, such as `group:name` or `Bad_Name` | the directory's name, lowercase, other characters as hyphens |
+| No `description` | the body's first paragraph |
+| `when_to_use` | added to the description, which is what the catalog shows |
+| A description over 1024 characters, a compatibility over 500 | cut to the limit, at a word |
+| A metadata value that is a list or a map | its JSON, since a metadata value is a string |
+| `metadata.requires` as a list, or a map with `bins` | the commands' names with spaces between; dropped if it names none |
+| Metadata that is not a map | dropped |
+| Frontmatter that is not valid YAML | each `key: value` line read as a string |
+
+A command whose name a skill of the plugin has is left out, as in Claude
+Code, where the skill wins.
 
 ## Formats
 
