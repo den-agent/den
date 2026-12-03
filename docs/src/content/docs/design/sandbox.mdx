@@ -169,7 +169,10 @@ sequenceDiagram
   a command's result shows them. The model is told not to wait for a job
   or check whether it is still running (`sleep`, `ps`, its pid file),
   since the notice comes anyway. Without the ban, a model that looks at
-  the job unasked goes on to wait for it (E0036-r4).
+  the job unasked goes on to wait for it (E0036-r4). The ban is in the
+  harness section and again in the result: with the harness section's
+  copy alone, models look at the job unasked far more often, and one
+  ran it again (E0048-r2, E0048-r3).
 - **A user who writes while jobs run learns how far they got.** A steer
   comes with a notice for each running job: the end of its output so far
   (at most 2KB, from the start of a line), which the supervisor keeps in
