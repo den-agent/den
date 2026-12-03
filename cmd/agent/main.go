@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strconv"
 	"strings"
@@ -209,6 +210,7 @@ func run(log *slog.Logger) error {
 		PackageProxy:      os.Getenv("PACKAGE_PROXY"),
 		Egress:            os.Getenv("EGRESS") == "on",
 		EgressDial:        egressUpstream(os.Getenv("EGRESS_UPSTREAM")),
+		Fetch:             hasFetch(),
 		Skills:            skillStore,
 		MaxCatalogBytes:   maxCatalog,
 		MaxMemoryBytes:    maxMemory,
@@ -267,4 +269,11 @@ func egressUpstream(addr string) func(ctx context.Context, host string, port int
 	return func(ctx context.Context, _ string, _ int) (net.Conn, error) {
 		return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", addr)
 	}
+}
+
+// hasFetch reports whether the image has fetch, which the sandbox sees in
+// the image's /usr.
+func hasFetch() bool {
+	_, err := exec.LookPath("fetch")
+	return err == nil
 }

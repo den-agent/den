@@ -4,7 +4,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /agent ./cmd/agent \
-    && CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /agent-tool ./cmd/agent-tool
+    && CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /agent-tool ./cmd/agent-tool \
+    && CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /fetch ./cmd/fetch
 
 # The runtime image is also the sandbox's system: bwrap mounts its /usr
 # read-only into every sandbox, so the toolchain here is the model's. It is
@@ -27,6 +28,10 @@ COPY --from=build /agent /usr/local/bin/agent
 # agent-tool, the command of every tool source in the sandbox (linked under
 # each source's name), which reaches the tools through the broker.
 COPY --from=build /agent-tool /usr/local/bin/agent-tool
+# fetch, which gets a URL as the model reads it: a page as Markdown of its
+# main text. It goes through the egress proxy, so it works on a turn that
+# allows the internet.
+COPY --from=build /fetch /usr/local/bin/fetch
 RUN useradd --uid 10001 --create-home agent \
     && mkdir -p /var/lib/agent/workspaces /var/lib/agent/skills \
     && chown agent /var/lib/agent/workspaces /var/lib/agent/skills

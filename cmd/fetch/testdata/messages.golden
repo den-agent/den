@@ -1,0 +1,19 @@
+== msgUsage
+usage: fetch [-raw] [-o file] <url>
+A page comes as Markdown of its main text; JSON, text and XML as they are; any other file is saved here.
+
+== msgBadURL(s)
+fetch: "ftp://example.com/x" is not an http or https URL
+
+== msgStatus(status)
+fetch: the server answered 404 Not Found
+
+== msgSaved(n, media, path)
+saved 48213 bytes (application/pdf) to report.pdf
+
+== msgSaved(n, "", path)
+saved 48213 bytes (unknown type) to download
+
+== msgCut(n)
+fetch: only the first 20MB were read
+

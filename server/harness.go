@@ -33,6 +33,7 @@ func harnessSection(c *Config, vision bool, eg *api.Egress) string {
 		"PackageProxy":   c.PackageProxy != "",
 		"Egress":         eg != nil,
 		"Ask":            eg != nil && eg.Ask,
+		"Fetch":          c.Fetch,
 	})
 }
 
