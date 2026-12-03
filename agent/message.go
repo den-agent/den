@@ -72,6 +72,11 @@ type Message struct {
 	// applied, is what it changed, so a compaction can tell the notes as
 	// they are now. The model reads the notice, not this.
 	MemoryChange *MemoryChange `json:"memory_change,omitempty"`
+	// Harness is the version of the harness that ran the model call an
+	// assistant message came from (Config.Harness), so a stored
+	// conversation says which harness wrote each step. The model never
+	// sees it.
+	Harness string `json:"harness,omitempty"`
 }
 
 // Image is an image the model sees. It is stored whole, downscaled to

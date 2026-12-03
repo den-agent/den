@@ -1,0 +1,109 @@
+== msgDone
+shop cancelOrder: ok, no result
+
+== msgPending
+shop cancelOrder: accepted, not finished yet
+
+== msgBackground
+went on in the background as call 1, not finished yet: its result comes after you answer. Do not wait for it, and in your answer, say it is under way, not done; once its result comes, say in a line what it did
+
+== msgEmptyStdin
+shop cancelOrder got no input on stdin, so it was not called: the command before it in the pipe printed nothing
+
+== msgNoSocket
+AGENT_TOOLS_SOCKET is not set: this conversation has no tool sources
+
+== msgNotASource
+agent-tool runs as the command of a tool source, under the source's name
+
+== msgHelpUsage
+usage: shop help <tool>
+
+== msgReadStdin
+read the input from stdin
+
+== msgListTools
+list the tools
+
+== msgNoOption
+shop listOrders takes no option "--status": give the input as one JSON object, or its fields as name=value
+
+== msgBothForms
+give the input either as one JSON object or as name=value fields, not both
+
+== msgNotNameValue
+"open" is not name=value: give the input as one JSON object, or its fields as name=value
+
+== msgFieldTwice
+field status is given twice
+
+== msgNoTool
+shop has no tool "listOrder"; run shop to list its tools
+
+== msgFieldAsJSON("ids", "array")
+field ids is a list: give it as JSON (ids='[...]'), or give the whole input as one JSON object
+
+== msgFieldAsJSON("filter", "object")
+field filter is a JSON object: give it as JSON (filter='[...]'), or give the whole input as one JSON object
+
+== msgToolList(shop)
+Tools of shop (shop help <tool> shows one). ? marks an optional field, [] a list, {} an object, =a|b its values, =1..50 its range; → the shape of the result.
+listOrders status?=open|paid limit?=1..50 → {orders[]?}: List orders.
+cancelOrder id: Cancel a pending order.
+
+
+== msgHelp(shop, listOrders)
+shop listOrders: List orders.
+
+Input, one JSON object (JSON Schema):
+{
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "open",
+        "paid"
+      ]
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50
+    }
+  }
+}
+
+Result (JSON Schema):
+{
+  "type": "object",
+  "properties": {
+    "orders": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}
+
+
+== msgHelp(shop, cancelOrder)
+shop cancelOrder: Cancel a pending order.
+
+Only an order that has not shipped.
+
+Input, one JSON object (JSON Schema):
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "id"
+  ]
+}
+
+

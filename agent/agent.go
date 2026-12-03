@@ -33,6 +33,10 @@ type Config struct {
 	// caps it with room for the summary. 0 for both means never.
 	CompactAt int
 	Window    int
+	// Harness, if set, is stamped on every assistant message the loop
+	// adds, as Message.Harness: the version of what the model reads and
+	// how the loop treats it.
+	Harness string
 }
 
 // Agent holds only configuration, so one Agent can serve any number of
@@ -270,6 +274,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			u := resp.Usage
 			msg.Usage = &u
 		}
+		msg.Harness = a.cfg.Harness
 		answered := len(msg.ToolCalls) == 0
 
 		// A tool call the output limit cut is not run, and its input is

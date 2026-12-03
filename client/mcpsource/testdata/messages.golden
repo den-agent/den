@@ -1,0 +1,24 @@
+== msgSilentFailure
+the tool failed and said nothing
+
+== msgPart(text)
+12 orders
+
+== msgPart(image)
+[an image, image/png, 2048 bytes, not shown]
+
+== msgPart(audio)
+[audio, audio/wav, 4096 bytes, not shown]
+
+== msgPart(link)
+[a link to report: https://example.com/report.pdf]
+
+== msgPart(resource text)
+hello
+
+== msgPart(resource blob)
+[file:///a.pdf, application/pdf, 512 bytes, not shown]
+
+== msgPart(resource nil)
+
+

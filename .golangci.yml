@@ -125,7 +125,7 @@ linters:
           skipRecvDeref: false
         # Ranging over Messages by value, as they are passed.
         rangeValCopy:
-          sizeThreshold: 256
+          sizeThreshold: 320
     godoclint:
       enable:
         - no-unused-link

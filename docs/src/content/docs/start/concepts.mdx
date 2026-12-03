@@ -62,7 +62,11 @@ it by one line; the model loads it with the `skill` tool, read-only under
 **Harness.** What den adds around the model: the `<harness>`, `<tools>` and
 `<skills>` sections of the system prompt, the shape of every tool result,
 and the loop's rules. It is the same for every model and every deployment,
-and every change to it is measured.
+and every change to it is measured. Its version is a hash of the golden
+files that record it (what the model reads, and the conformance cases),
+so it changes only when the harness does. Each assistant message names
+the version that wrote it, and each eval trial the version it ran, so a
+step in production can be compared with the runs of the same harness.
 
 **Approval.** The caller's: its handler holds a call until a person
 decides, and den waits for it. The model reads the real result, or that

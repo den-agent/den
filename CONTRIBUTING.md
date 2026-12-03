@@ -30,9 +30,16 @@ through the real harness and sandbox, with no model and no key.
 A pull request needs an experiment (`docs/experiments/`) when it changes
 what the model reads or what its calls do: the harness section, a tool's
 description or schema, a tool result or error text, which tools a turn
-offers, or how the loop treats a call. A diff in the golden files
-(`agent/testdata/`, `server/testdata/`, rewritten by
-`go test ./agent ./server -update`) is the sign.
+offers, or how the loop treats a call. A diff in the golden files is the
+sign: the system prompt and the history's view, and in each package's
+`testdata/messages.golden` every other text it shows the model, rewritten
+by `go test ./agent ./server ./sandbox ./cmd/agent-tool ./client/... -update`,
+and the conformance cases', rewritten by `go test ./conformance -update`.
+Text the model reads is a template in `server/prompts/`, or a constant or
+function named `msg...` that the package's `messages_test.go` renders; a
+test fails on a `msg` name it leaves out. A change to the golden files is
+a new harness version (`harness.Version`), which every assistant message
+and eval trial names.
 
 [How den is measured](https://den-agent.github.io/harness/eval/) has the
 rule, the path from idea to merge and what does not go in den;

@@ -40,6 +40,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/den-agent/harness"
 	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/client"
@@ -317,6 +318,9 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		if err := remarshal(res.Messages, &msgs); err != nil {
 			return out, err
 		}
+		if err := takeHarness(msgs); err != nil {
+			return out, err
+		}
 		out.Results = append(out.Results, Result{
 			Stop: res.Stop, Failed: res.Error != "", Messages: msgs, Usage: res.Usage,
 			SkillsLeft: slices.Sorted(maps.Keys(res.SkillErrors)),
@@ -332,6 +336,25 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		calls.results, calls.offset = next.Results, len(calls.received)
 		calls.mu.Unlock()
 	}
+}
+
+// takeHarness checks that every assistant message of a turn's result
+// names the harness version these cases are (harness.Version), and takes
+// the field out: the version is a hash of the golden files, so they cannot
+// hold it.
+func takeHarness(msgs any) error {
+	list, _ := msgs.([]any)
+	for i, m := range list {
+		msg, _ := m.(map[string]any)
+		if msg["role"] != string(agent.RoleAssistant) {
+			continue
+		}
+		if got := msg["harness"]; got != harness.Version {
+			return fmt.Errorf("message %d: harness is %v, want %s, the version of these cases", i, got, harness.Version)
+		}
+		delete(msg, "harness")
+	}
+	return nil
 }
 
 // refusal returns the code of the refusal err is, or "". The client turns

@@ -9,6 +9,7 @@ const (
 	Refusal    = attribute.Key("den.refusal")    // the code a request was refused with
 
 	TurnID  = attribute.Key("den.turn.id")
+	Harness = attribute.Key("den.turn.harness") // the harness's version, as on the turn's assistant messages
 	Stop    = attribute.Key("den.turn.stop")
 	Skills  = attribute.Key("den.turn.skills")  // how many skills the turn names
 	Sources = attribute.Key("den.turn.sources") // how many tool sources the turn sends

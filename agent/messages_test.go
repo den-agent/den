@@ -1,0 +1,53 @@
+package agent
+
+import (
+	"testing"
+
+	"github.com/den-agent/harness/harnesstest"
+)
+
+// TestMessagesGolden renders every piece of text this package shows the
+// model, with sample arguments, into testdata/messages.golden: a change to
+// one is a change to what the model reads (CONTRIBUTING.md), and to the
+// harness's version. Every msg name in the package must be here (the
+// module's root test checks it).
+func TestMessagesGolden(t *testing.T) {
+	notes := []Note{{ID: "n1", Text: "Prefers short answers."}, {ID: "n2", Text: "Works in the Hanoi store."}}
+	img := []Image{{Path: "/workspace/a.png", MediaType: "image/png", Width: 800, Height: 600}}
+	var s harnesstest.Shown
+	s.Add("msgNoOutput", msgNoOutput)
+	s.Add(`msgUnknownTool("shp", nil)`, msgUnknownTool("shp", nil))
+	s.Add(`msgUnknownTool("shp", [bash write])`, msgUnknownTool("shp", []string{"bash", "write"}))
+	s.Add(`msgInvalidInput("bash", msgNotJSON)`, msgInvalidInput("bash", msgNotJSON))
+	s.Add(`msgInvalidInput("bash", msgNotJSONObject)`, msgInvalidInput("bash", msgNotJSONObject))
+	s.Add(`msgInvalidInput("bash", msgOutOfRange)`, msgInvalidInput("bash", msgOutOfRange))
+	s.Add(`msgSchemaProblem("", "missing properties")`, msgSchemaProblem("", "missing properties"))
+	s.Add(`msgSchemaProblem("timeout", "must be >= 1")`, msgSchemaProblem("timeout", "must be >= 1"))
+	s.Add("msgCutCall(0)", msgCutCall(0))
+	s.Add("msgCutCall(8192)", msgCutCall(8192))
+	s.Add("msgNotRun(true)", msgNotRun(true))
+	s.Add("msgNotRun(false)", msgNotRun(false))
+	s.Add(`msgPanic("boom")`, msgPanic("boom"))
+	s.Add("withMemory(notes, content)", withMemory(notes, "Hello"))
+	s.Add("NoteLine", NoteLine(notes[0]))
+	s.Add("withSkills(names, content)", withSkills([]string{"refunds", "team:reports"}, "Refund order 7"))
+	s.Add("withSkills(names, empty)", withSkills([]string{"refunds"}, ""))
+	s.Add("withContext", withContext("time: 2026-12-03 10:00\nuser: An", "Hello"))
+	s.Add("withoutImages(msgNoVision)", withoutImages("viewed", img, msgNoVision))
+	s.Add("withoutImages(msgImageDropped)", withoutImages("", img, msgImageDropped))
+	s.Add("withoutImages(msgImageTooMany)", withoutImages("", []Image{{MediaType: "image/jpeg", Width: 64, Height: 48}}, msgImageTooMany))
+	s.Add("SavedOutput(whole)", SavedOutput("/workspace/.agent/out/1.txt", 90000, 90000, 3000, "first\n", "last\n"))
+	s.Add("SavedOutput(kept less)", SavedOutput("/workspace/.agent/out/1.txt", 900<<20, 64<<20, 30000, "first\n", ""))
+	s.Add("SavedOutput(small)", SavedOutput("/workspace/.agent/out/1.txt", 900, 900, 3, "", ""))
+	s.Add("msgCompactAsk(true)", msgCompactAsk(true))
+	s.Add("msgCompactAsk(false)", msgCompactAsk(false))
+	s.Add(`msgCompactAgain("## Next steps")`, msgCompactAgain("## Next steps"))
+	s.Add("markerText(summary only)", markerText(&Compaction{Number: 1, Summary: "## Goal\nRefund order 7."}))
+	s.Add("markerText(full)", markerText(&Compaction{
+		Number: 2, Summary: "## Goal\nRefund order 7.", Memory: notes, Skills: []string{"refunds"},
+		Written: []string{"/workspace/report.md"}, Attached: []string{"/workspace/attachments/a.pdf"}, Viewed: []string{"/workspace/a.png"},
+		Running:     []string{"[background job 1 is still running: npm run build]"},
+		Transcripts: []string{"/workspace/.agent/history/0001.md", "/workspace/.agent/history/0002.md"},
+	}))
+	s.Check(t, "testdata/messages.golden", *update)
+}

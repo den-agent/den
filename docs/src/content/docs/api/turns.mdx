@@ -73,6 +73,7 @@ curl -N http://localhost:8080/invocations \
 | `notice` | user | den wrote this message, not the user: the end of a [background job](/design/sandbox/#jobs), the result of a [background call](/design/tool-calls/#background-tools), or where a message's [attachments](#request) are. Show it apart from what the user typed, or not at all |
 | `reasoning` | assistant | the model's thinking, as the turn returned it |
 | `tool_calls` | assistant | `[{id, name, input}]`, `input` a JSON object as a string |
+| `harness` | assistant | the [version of the harness](/start/concepts/) (a hash of its golden files) that wrote the step, 12 hex digits. The model never sees it |
 | `tool_call_id`, `is_error` | tool | the call this answers, and whether it failed |
 | `meta` | all | the caller's own data on the message, any JSON, such as the ids of the files a user attached, so it can show the message as it was sent. Stored and sent back as it is; the model never sees it. A steer's comes from the control's `meta` |
 | `images` | tool | what the model was shown after the content, such as by `view`: `[{path, media_type, width, height, data}]`, `data` base64, downscaled. A model that does not see images reads a line for each |

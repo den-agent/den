@@ -234,7 +234,7 @@ func result(res *mcp.CallToolResult) (client.Result, error) {
 	if res.IsError {
 		text := strings.TrimSpace(contentText(res.Content))
 		if text == "" {
-			text = "the tool failed and said nothing"
+			text = msgSilentFailure
 		}
 		return client.Result{}, errors.New(text)
 	}
@@ -261,13 +261,17 @@ func result(res *mcp.CallToolResult) (client.Result, error) {
 func contentText(content []mcp.Content) string {
 	parts := make([]string, 0, len(content))
 	for _, c := range content {
-		parts = append(parts, part(c))
+		parts = append(parts, msgPart(c))
 	}
 	return strings.Join(parts, "\n\n")
 }
 
-// part is one part of a result as text.
-func part(c mcp.Content) string {
+// msgSilentFailure is the error of a call the tool marked as failed with
+// no text.
+const msgSilentFailure = "the tool failed and said nothing"
+
+// msgPart is one part of a result as text.
+func msgPart(c mcp.Content) string {
 	switch c := c.(type) {
 	case *mcp.TextContent:
 		return c.Text

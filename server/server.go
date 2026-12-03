@@ -27,6 +27,7 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/den-agent/harness"
 	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/sandbox"
@@ -398,7 +399,7 @@ func New(cfg Config) (*Server, error) {
 	env[toolSocketEnv] = sandbox.SocketDir + "/" + toolSocket
 	s.cfg.Sandbox.Env, s.cfg.Sandbox.Forwards = env, forwards
 	s.mux = s.routes()
-	s.system, s.systemVision = harness(&s.cfg, false), harness(&s.cfg, true)
+	s.system, s.systemVision = harnessSection(&s.cfg, false), harnessSection(&s.cfg, true)
 	return s, nil
 }
 
@@ -558,7 +559,7 @@ var keepalive = 15 * time.Second
 // turn runs a turn in a span of its own, from its checks to its result.
 func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnRequest) {
 	ctx, span := telemetry.Start(r.Context(), "invoke_agent", semconv.GenAIOperationNameInvokeAgent,
-		semconv.GenAIConversationID(req.ConversationID), telemetry.TurnID.String(req.TurnID),
+		semconv.GenAIConversationID(req.ConversationID), telemetry.TurnID.String(req.TurnID), telemetry.Harness.String(harness.Version),
 		telemetry.Skills.Int(len(req.Skills)), telemetry.Sources.Int(len(req.Sources)))
 	defer span.End()
 	notes := newestMemory(req.History)
@@ -907,6 +908,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		Vision:       vision,
 		CompactAt:    s.cfg.CompactAt,
 		Window:       window,
+		Harness:      harness.Version,
 	})
 	if err != nil {
 		return api.TurnResult{Error: err.Error()}
