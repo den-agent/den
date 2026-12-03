@@ -1,0 +1,64 @@
+{
+  "description": "A plugin with two skills and a script at its root. The turn names the plugin by its bundle's digest, with its skills' lines; the catalog lists them as plugin:skill, and the system prompt says a loaded skill's files are where the skill tool's result says. Loading the first skill puts the whole plugin at /skills/<plugin>; the result names the skill's directory in it and fills in ${PLUGIN_ROOT} and ${SKILL_DIR}. The model runs the root script by that path, loads the other skill, runs the script by a path relative to that skill, reads a file of the first skill, and answers.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "What would two mugs cost?"
+      }
+    ]
+  },
+  "plugins": [
+    {
+      "name": "shop",
+      "files": {
+        ".agent-plugin/plugin.json": "{\n  \"format\": 1,\n  \"name\": \"shoptools\",\n  \"version\": \"1.0.0\",\n  \"skills\": [\n    {\n      \"name\": \"pricing\",\n      \"path\": \"skills/pricing\",\n      \"when\": \"Use when asked what an item costs.\"\n    },\n    {\n      \"name\": \"quotes\",\n      \"path\": \"skills/quotes\",\n      \"when\": \"Use when asked for a quote.\"\n    }\n  ]\n}\n",
+        "scripts/price": "#!/bin/sh\necho \"price of $1: 12 EUR\"\n",
+        "skills/pricing/SKILL.md": "---\nname: pricing\ndescription: Use when asked what an item costs.\n---\nRun `${PLUGIN_ROOT}/scripts/price <item>`. This skill is in ${SKILL_DIR}.\n",
+        "skills/quotes/SKILL.md": "---\nname: quotes\ndescription: Use when asked for a quote.\n---\nRun `../../scripts/price <item>` from this skill's directory, and word it as ../pricing/SKILL.md says.\n"
+      }
+    }
+  ],
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "skill",
+          "input": "{\"name\": \"shop:pricing\"}"
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_2",
+          "name": "bash",
+          "input": "{\"command\": \"/skills/shop/scripts/price mug\"}"
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_3",
+          "name": "skill",
+          "input": "{\"name\": \"shop:quotes\"}"
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_4",
+          "name": "bash",
+          "input": "{\"command\": \"cd /skills/shop/skills/quotes && ../../scripts/price mug && head -3 ../pricing/SKILL.md\"}"
+        }
+      ]
+    },
+    {
+      "content": "Two mugs cost 24 EUR."
+    }
+  ]
+}

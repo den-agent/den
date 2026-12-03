@@ -1056,7 +1056,7 @@ func TestGroupedSkills(t *testing.T) {
 // does not fit in the budget is refused before the stream starts.
 func TestSkillCatalogBudget(t *testing.T) {
 	list := []api.Skill{{Name: "a", When: "Use when\n  asked for a."}, {Name: "b", When: "B is\n  long."}}
-	got := skillsSection(list)
+	got := skillsSection(list, false)
 	if !strings.HasSuffix(got, "do not pick one silently.\n\n- a: Use when asked for a.\n- b: B is long.\n</skills>") {
 		t.Fatalf("section:\n%s", got)
 	}

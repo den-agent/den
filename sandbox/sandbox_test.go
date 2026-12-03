@@ -399,3 +399,17 @@ func TestCommands(t *testing.T) {
 		t.Fatalf("got %q", out)
 	}
 }
+
+// Path's directories come after the system's and Commands', so neither
+// is shadowed by them, and one made after the sandbox started is looked
+// in once it is there.
+func TestPath(t *testing.T) {
+	_, tools := startSandbox(t, Config{Commands: map[string]string{"hello": "/usr/bin/true"}, Path: []string{"/workspace/later", "/workspace/bin"}})
+	out := bash(t, tools, `mkdir -p bin later && printf '#!/bin/sh\necho mine\n' > bin/hello && cp bin/hello bin/ls && cp bin/hello later/fresh && chmod +x bin/* later/*; hello; ls -d /workspace; fresh; echo "$PATH" | tr : '\n' | tail -3`)
+	if out != "/workspace\nmine\n/run/agent/bin\n/workspace/later\n/workspace/bin\n[exit code 0]" {
+		t.Fatalf("got %q", out)
+	}
+	if _, err := Start(Config{Workspace: t.TempDir(), Path: []string{"relative/bin"}}); err == nil {
+		t.Error("a relative path was taken")
+	}
+}

@@ -50,6 +50,9 @@ type Config struct {
 	// inside the sandbox. The program receives the name as argv[0], the
 	// way a busybox applet does.
 	Commands map[string]string
+	// Path adds directories inside the sandbox to PATH, after Commands, in
+	// order. One that does not exist yet is looked in once it does.
+	Path []string
 
 	MaxInline int // the most output bytes the model sees in full; 0 means 4KB. Longer output is saved.
 
@@ -205,6 +208,12 @@ func Start(cfg Config) (*Sandbox, error) {
 	maps.Copy(env, cfg.Env)
 	if len(cfg.Commands) > 0 {
 		env["PATH"] += ":" + CommandDir
+	}
+	for _, p := range cfg.Path {
+		if !filepath.IsAbs(p) || filepath.Clean(p) != p || strings.Contains(p, ":") {
+			return nil, fmt.Errorf("sandbox: path %q", p)
+		}
+		env["PATH"] += ":" + p
 	}
 	for k, v := range env {
 		args = append(args, "--setenv", k, v)

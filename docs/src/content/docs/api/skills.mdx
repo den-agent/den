@@ -79,6 +79,48 @@ them with it: the Go package `skills` gives them as
 `skills.Read(dir)` then `.Ref(digest)`, and the package `plugin` as each
 skill's `When` and `Requires`.
 
+## A plugin's bundle
+
+A plugin on a turn is one bundle with all its files. When the model loads
+one of its skills and the runtime lacks the bundle, the runtime asks with
+a call of source `plugins` and tool `url`, whose input is the plugin's
+name and digest, and the caller answers with a URL, as for a skill:
+
+```text
+event: call
+data: {"id": "call-4", "source": "plugins", "tool": "url",
+       "input": {"name": "finance", "digest": "sha256:4b1e…"}}
+```
+
+- **The bundle is a `tar.zst` of the plugin's files**, with a manifest at
+  `.agent-plugin/plugin.json`, in the same stable form as a skill's. The Go
+  package `plugin` writes one from any plugin it reads
+  ([Importing plugins](/guides/plugins/#the-plugins-bundle)).
+- **The runtime checks the manifest** before it keeps the bundle: its
+  format, its name, and that each skill's path is in the bundle, is
+  reached through no link, and holds a `SKILL.md` that names the skill as
+  the manifest does. The turn's skills of the plugin must be ones the
+  manifest lists, or their load fails.
+- **The whole plugin goes to `/skills/<name>`**, `<name>` being the
+  turn's name for it, on the first load of one of its skills, so its
+  skills' paths to the rest of the plugin work. The skill tool's result
+  names the skill's directory there, and fills in `${PLUGIN_ROOT}` and
+  `${SKILL_DIR}` in the `SKILL.md` it shows. A file the model reads with
+  bash is shown as it is.
+- **The plugin's `bin` directory is on PATH**, at `/skills/<name>/bin`,
+  after the system's commands and the sources', for the whole turn. Its
+  programs are there once one of the plugin's skills is loaded, in this
+  turn or an earlier one of the history, which is how the model learns
+  of them. A program of the same name as a system command or a source is
+  shadowed by it, and of two plugins' programs, the first plugin's wins.
+- **Limits, origins and the cache are the skills'**: the same
+  `SKILLS_ORIGINS`, sizes and cache, which a plugin's bundle counts in.
+- The Go client answers these calls with
+  [`client.PluginURLs`](/api/go-client/#skills).
+
+A turn whose sources include one named `plugins` is refused as
+`bad_request` when it has plugins.
+
 ## Limits
 
 | Limit | Default | Setting |

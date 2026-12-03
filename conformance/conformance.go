@@ -44,6 +44,7 @@ import (
 	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/client"
+	"github.com/den-agent/harness/plugin"
 	"github.com/den-agent/harness/skills"
 	"github.com/den-agent/harness/telemetry"
 	"github.com/den-agent/harness/workspace"
@@ -79,6 +80,12 @@ type Case struct {
 	// the Gateway when it asks. A runtime keeps the bundles it has, so
 	// whether it asks for one is not part of the outcome.
 	Skills []Skill `json:"skills,omitempty"`
+	// Plugins are the turn's plugins, in order: each one's files as its
+	// bundle has them, its manifest (plugin.ManifestPath) among them. The
+	// runner packs each one, names it in the turn by its digest with the
+	// skills its manifest lists, and gives the runtime its URL at the
+	// Gateway when it asks, as for a skill.
+	Plugins []Skill `json:"plugins,omitempty"`
 	// Attachments are the files the user attached to the turn. The
 	// runner serves each at the Gateway and gives the turn its URL and
 	// digest.
@@ -223,6 +230,14 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		turn.Skills = append(turn.Skills, ref)
 		urls[ref.Digest] = g.addBundle(ref.Digest, bundle)
 	}
+	for _, p := range c.Plugins {
+		ref, bundle, perr := makePlugin(p)
+		if perr != nil {
+			return out, fmt.Errorf("plugin %s: %w", p.Name, perr)
+		}
+		turn.Plugins = append(turn.Plugins, ref)
+		urls[ref.Digest] = g.addBundle(ref.Digest, bundle)
+	}
 	turn.Attachments = g.attach(c.Attachments)
 	cl := &client.Client{URL: target, HTTP: &http.Client{Transport: telemetry.Transport(nil)}}
 
@@ -241,6 +256,11 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 	if len(turn.Skills) > 0 {
 		sources = append(sources, client.SkillURLs(func(_ context.Context, sk api.Skill) (string, error) {
 			return urls[sk.Digest], nil
+		}))
+	}
+	if len(turn.Plugins) > 0 {
+		sources = append(sources, client.PluginURLs(func(_ context.Context, p api.Plugin) (string, error) {
+			return urls[p.Digest], nil
 		}))
 	}
 	if turn.MemoryTool {
@@ -418,6 +438,40 @@ func makeSkill(sk Skill) (api.Skill, []byte, error) {
 	}
 	ref := read.Ref(digest)
 	ref.Name = sk.Name // group:name
+	return ref, b.Bytes(), nil
+}
+
+// makePlugin writes a plugin's files, its bundle as they are, to a
+// directory of its own and packs it as plugin.Pack does, and names it in
+// the turn with the skills its manifest lists.
+func makePlugin(p Skill) (api.Plugin, []byte, error) {
+	dir, err := os.MkdirTemp("", "conformance-plugin-")
+	if err != nil {
+		return api.Plugin{}, nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	for rel, content := range p.Files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err = os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			return api.Plugin{}, nil, err
+		}
+		if err = os.WriteFile(full, []byte(content), 0o755); err != nil { // 0755: a plugin's scripts run in the sandbox
+			return api.Plugin{}, nil, err
+		}
+	}
+	m, err := plugin.ReadBundle(dir)
+	if err != nil {
+		return api.Plugin{}, nil, err
+	}
+	var b bytes.Buffer
+	h := sha256.New()
+	if err = workspace.PackStable(dir, io.MultiWriter(&b, h), plugin.MaxBundle); err != nil {
+		return api.Plugin{}, nil, err
+	}
+	ref := api.Plugin{Name: p.Name, Digest: "sha256:" + hex.EncodeToString(h.Sum(nil))}
+	for _, s := range m.Skills {
+		ref.Skills = append(ref.Skills, api.PluginSkill{Name: s.Name, When: s.When, Requires: s.Requires})
+	}
 	return ref, b.Bytes(), nil
 }
 

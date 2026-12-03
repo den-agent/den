@@ -32,6 +32,9 @@ const (
 	ManifestPath = ManifestDir + "/plugin.json"
 	// ManifestFormat is the version of the manifest's format.
 	ManifestFormat = 1
+	// BinDir is the directory at a bundle's root whose programs a runtime
+	// puts on PATH, as Claude Code does with a plugin's bin.
+	BinDir = "bin"
 	// MaxBundle is the most file content a plugin bundle may have.
 	MaxBundle = 256 << 20
 )

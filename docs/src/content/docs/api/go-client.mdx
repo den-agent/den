@@ -170,6 +170,20 @@ at one of the runtime's `SKILLS_ORIGINS`. Keep each skill's `when` and
 and `.Ref(digest)`, and send them in the turn. See
 [Skill bundles](/api/skills/).
 
+A turn with plugins needs `client.PluginURLs` in the same way, whose
+function is given the plugin's name and digest:
+
+```go
+plugins := client.PluginURLs(func(ctx context.Context, p api.Plugin) (string, error) {
+	return bucket.PresignGet(ctx, "plugins/"+p.Digest, 5*time.Minute)
+})
+stream, err := c.Start(ctx, req, tools, urls, plugins)
+```
+
+Keep each skill's `when` and `requires` from the plugin's manifest when
+you import it, as `plugin.Pack` writes it, and send them in the turn's
+`plugins`.
+
 ## Skills a user chooses
 
 A user who types a skill as a command, such as

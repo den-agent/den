@@ -12,6 +12,8 @@ context, off until a person reads it:
 tool servers, which the caller runs:
   - design: stdio, npx -y @acme/design-mcp@1
   - tickets: http, https://mcp.example.com/mcp
+commands on PATH, from bin/:
+  - shoptool
 settings:
   - apiKey: API key (sensitive)
   - region: Region
@@ -48,5 +50,4 @@ left out:
   - .mcp.json broken: a url with no type, which Claude Code refuses too
   - .mcp.json inproc: an SDK server, which lives in Claude Code's own process
   - .claude-plugin/plugin.json lspServers: language servers: den runs none
-  - bin/: commands Claude Code puts on the PATH; den's image has its own
   - .claude-plugin/plugin.json workflows: Claude Code's own

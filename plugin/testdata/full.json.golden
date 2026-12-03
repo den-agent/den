@@ -83,6 +83,9 @@
       "default": "vn"
     }
   ],
+  "bin": [
+    "shoptool"
+  ],
   "needs": {
     "commands": [
       {
@@ -210,10 +213,6 @@
     {
       "part": ".claude-plugin/plugin.json lspServers",
       "why": "language servers: den runs none"
-    },
-    {
-      "part": "bin/",
-      "why": "commands Claude Code puts on the PATH; den's image has its own"
     },
     {
       "part": ".claude-plugin/plugin.json workflows",

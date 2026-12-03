@@ -1,5 +1,5 @@
 <skills>
-Each skill below is instructions, often with scripts, for one kind of task. Before a task that fits one of them, load it with the {{.Tool}} tool and follow the SKILL.md it returns. A loaded skill's files are in {{.Dir}}/<name>{{if .Grouped}}, or {{.Dir}}/<group>/<name> for a skill named <group>:<name>{{end}}, which is read-only. Where a skill and the instructions above disagree, follow the instructions. Two skills that both fit a request are two ways that give different results: unless the request, the conversation or a <chosen-skills> block says which one, do not pick one silently.
+Each skill below is instructions, often with scripts, for one kind of task. Before a task that fits one of them, load it with the {{.Tool}} tool and follow the SKILL.md it returns. {{if .Plugins}}A loaded skill's files are under {{.Dir}}, in the directory the {{.Tool}} tool's result names, and are read-only.{{else}}A loaded skill's files are in {{.Dir}}/<name>{{if .Grouped}}, or {{.Dir}}/<group>/<name> for a skill named <group>:<name>{{end}}, which is read-only.{{end}} Where a skill and the instructions above disagree, follow the instructions. Two skills that both fit a request are two ways that give different results: unless the request, the conversation or a <chosen-skills> block says which one, do not pick one silently.
 {{range .Lines}}
 - {{.}}
 {{- end}}

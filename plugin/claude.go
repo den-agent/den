@@ -703,9 +703,7 @@ func (r *claudeRead) rest() error {
 		}
 		r.note(claudeManifestPath, "depends on the plugin "+name+": import it too")
 	}
-	if isDir(filepath.Join(r.dir, "bin")) {
-		r.leaveOut("bin/", "commands Claude Code puts on the PATH; den's image has its own")
-	}
+	r.readBin()
 	own := map[string]json.RawMessage{"workflows": r.m.Workflows, "channels": r.m.Channels, "themes": r.m.Themes, "monitors": r.m.Monitors}
 	for k, v := range r.m.Experimental {
 		own["experimental."+k] = v
@@ -1041,5 +1039,20 @@ func sortedKeys[V any](m map[string]V) []string {
 }
 
 func isFile(p string) bool { fi, err := os.Stat(p); return err == nil && fi.Mode().IsRegular() }
+
+// readBin lists the programs of the plugin's bin directory, which a
+// runtime puts on PATH: its files that can run. A link is not one; the
+// bundle keeps it, but no runtime follows it.
+func (r *claudeRead) readBin() {
+	entries, err := os.ReadDir(filepath.Join(r.dir, BinDir))
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if info, ierr := e.Info(); ierr == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			r.p.Bin = append(r.p.Bin, e.Name())
+		}
+	}
+}
 
 func isDir(p string) bool { fi, err := os.Stat(p); return err == nil && fi.IsDir() }
