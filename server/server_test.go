@@ -281,7 +281,7 @@ func TestTurn(t *testing.T) {
 		`{"uri":"/v1/orders?limit=2"}` + "\n[exit code 0]",
 		`invalid input for listOrders: field "limit": got string, want integer` + "\n[exit code 1]",
 		`shopnexus getBroken answered with a result that breaks its output schema, a fault in the tool rather than in your call: missing property 'id'` + "\n[exit code 1]",
-		"ok\n[exit code 0]",
+		"shopnexus closeTicket: ok, no result\n[exit code 0]",
 		"registry /npm/left-pad\n[exit code 0]",
 		"0\n[exit code 0]",
 	}
@@ -400,7 +400,7 @@ func TestCallerRunsCalls(t *testing.T) {
 	if got != (client.Call{ConversationID: "c", TurnID: "t", ID: "call-1", Source: "shopnexus", Tool: "whoami"}) {
 		t.Fatalf("call %+v", got)
 	}
-	want := "ok\norder SN-1 is in state shipped (Authorization: Bearer REDACTED)\n" + `{"id":"T-1"}` + "\naccepted, not finished yet\n" +
+	want := "shopnexus whoami: ok, no result\norder SN-1 is in state shipped (Authorization: Bearer REDACTED)\n" + `{"id":"T-1"}` + "\nshopnexus replyTicket: accepted, not finished yet\n" +
 		`shopnexus refundOrder was declined: a person reviewed it and said no, so it did not run. Their reason: "the customer already got a voucher". ` +
 		"Do not run it again or do the same another way; tell the user it was declined.\n[exit code 1]"
 	if len(res.Messages) < 3 || res.Messages[1].Content != want {
@@ -431,7 +431,7 @@ func TestCallWaits(t *testing.T) {
 		}
 	})
 	_, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}}, client.NewSource("shopnexus", slow))
-	if res.Stop != agent.StopDone || len(res.Messages) != 5 || res.Messages[3].Content != "[background job 1 ended: shopnexus slow]\nok\n[exit code 0]" {
+	if res.Stop != agent.StopDone || len(res.Messages) != 5 || res.Messages[3].Content != "[background job 1 ended: shopnexus slow]\nshopnexus slow: ok, no result\n[exit code 0]" {
 		t.Fatalf("result %+v", res)
 	}
 }

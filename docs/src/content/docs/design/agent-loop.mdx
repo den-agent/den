@@ -42,9 +42,9 @@ flowchart TD
   len -- no --> done[stop: done]
   answered -- no --> loop{"Same calls, same results<br/>3 steps in a row?"}
   loop -- yes --> endloop[stop: loop]
-  loop -- no --> twocuts{"A cut call in<br/>2 steps in a row?"}
-  twocuts -- yes --> endlen
-  twocuts -- no --> top
+  loop -- no --> cuts{"A cut call or an empty cut<br/>reply in 3 steps in a row?"}
+  cuts -- yes --> endlen
+  cuts -- no --> top
 ```
 
 ## The rules, and why
@@ -60,10 +60,18 @@ flowchart TD
   stores the input as `{}` (a provider refuses any later request that
   carries broken JSON) and gives the model a failed result that says the
   limit cut the call and how big the limit is, so it can split the work.
-  The second cut in a row ends the turn with `stop: length`.
-- **An empty cut answer is not stored.** If the limit cut the reply before
-  any text or whole tool call, there is nothing to store. The loop emits
-  `step_failed` and ends.
+  It does not say how much of the call came: a gateway that holds a
+  call's input until it is whole passes on only its first bytes, or
+  none, and the size it gave was false (E0026-r1).
+  The third cut in a row ends the turn with `stop: length`: a model that
+  splits its work after a cut often needs a second try to fit, and each
+  try costs a whole reply (E0029-r1).
+- **An empty cut reply is not stored, and counts as a cut.** If the limit
+  cut the reply before any text or whole tool call, there is nothing to
+  store: a gateway that holds a call's input dropped the call, or
+  reasoning took the whole limit. The loop emits `step_failed` and asks
+  the model again, so a cut costs a turn the same tries whatever the
+  gateway does with it (E0030-r1).
 - **A failed model call is not retried.** The finished steps are kept, and
   the turn ends with the error. A retry would write a different reply on
   top of the text the caller already showed.

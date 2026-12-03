@@ -7,7 +7,7 @@ These commands call tools that run outside the sandbox: {{.Names}}. Each tool is
 - A field marked =path takes a file or a directory in /workspace: give its path, not its content. The tool gets a copy of it as it is when you call, so finish writing it first.
 {{- end}}
 {{- if .Background}}
-- A tool marked [background] goes on in the background: the call returns before the tool has run, and its result comes after you answer. Call it alongside the rest of the work, do not wait for it, and in your answer, say it is under way, not done; once its result comes, say in a line what it did.
+- A tool marked [background] goes on in the background: the call returns before the tool has run, and its result comes after you answer.
 {{- end}}
 {{- range .Sources}}
 

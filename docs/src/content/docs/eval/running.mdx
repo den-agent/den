@@ -68,6 +68,18 @@ surprises in den's history were the check, not the model: a phrase that
 also appears in right answers, a count that left out a command, a check
 that rewarded the conclusion the harness had told the model.
 
+A transcript is the last request the model got (system, tools, history),
+then `=== (the turn added)` and the messages the turn stored, then
+`=== check` and the verdict. A reply the loop did not store, such as one
+the output limit cut before any text, is not among the messages: a line
+`=== (a reply not stored, after message N of the turn: …)` says where it
+was.
+
+Leave the machine awake while a run goes: the eval's deadlines do not
+count time asleep, so a run stops for as long as the machine sleeps,
+and a call cut by it fails as `context deadline exceeded`. On Linux,
+`systemd-inhibit --what=sleep:idle go test ./eval …` keeps it awake.
+
 ## Recording a run
 
 <Steps>

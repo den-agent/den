@@ -78,10 +78,11 @@ sequenceDiagram
   schemas, the same `call_result`. Only the model's side changes: it reads
   `went on in the background as call-1, not finished yet`, exit 0, and
   not to wait for it; its tool list marks the tool `[background]`, with
-  one line in `<tools>` saying the same.
-- **The model says the work is under way, not done.** Both texts tell it
-  what to say while the call runs, and once the result comes to say in a
-  line what it did. This is the background tool's, not any one tool's:
+  one line in `<tools>` saying what that means.
+- **The model says the work is under way, not done.** The call's result
+  tells it what to say while the call runs, and once the result comes to
+  say in a line what it did; `<tools>` does not say it again, which
+  changed nothing measured (E0024-r2). This is the background tool's, not any one tool's:
   a tool's own section says nothing of it. Told only that the result
   comes later, models told the user a note was saved before it was in
   16 of 60 trials; told not to say it is done, 7; told to leave it out of
@@ -193,8 +194,8 @@ everything else on stderr, which a pipe never swallows.
 | What happened | stdout | stderr | exit |
 |---|---|---|---|
 | A result | the JSON | | 0 |
-| An empty result | | `ok` | 0 |
-| Accepted, not finished (`pending`) | the JSON, if any | `accepted, not finished yet` | 0 |
+| An empty result | | `shop cancelOrder: ok, no result` | 0 |
+| Accepted, not finished (`pending`) | the JSON, if any | `shop cancelOrder: accepted, not finished yet` | 0 |
 | A background tool | | `went on in the background as call-N, not finished yet`, not to wait, and to say it is under way | 0 |
 | Input breaks the schema | | every problem, in schema order | 1 |
 | The handler returned an error | | the error, word for word, secrets removed | 1 |
@@ -205,7 +206,10 @@ everything else on stderr, which a pipe never swallows.
 
 Before `ok` and `accepted, not finished yet` were printed, an empty result
 and a queued change both read as a bare `[exit code 0]`: models doubted the
-one and reported the other as done (experiment 0009).
+one and reported the other as done (experiment 0009). Each note names its
+tool: through `| jq`, which prints nothing for an empty result, a bare
+`ok` could be any command's, and a model called the tool again to see
+what it returned (E0025-r1, E0025-r2).
 
 ## How a tool is listed
 

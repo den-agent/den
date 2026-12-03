@@ -87,9 +87,9 @@ or in the background.
 |---|---|
 | `conversation_id`, `turn_id` | Must name the running turn. |
 | `call_id` | The `id` of the call event. |
-| `output` | The result, checked against the tool's output schema. Empty means the tool returns nothing, which the model reads as `ok`. |
+| `output` | The result, checked against the tool's output schema. Empty means the tool returns nothing, which the model reads as `<source> <tool>: ok, no result`. |
 | `error` | The call failed. The model reads it as is, with secrets removed, so say what failed and why. |
-| `pending` | Accepted but not finished, such as a job the source queued. The model reads `accepted, not finished yet`. |
+| `pending` | Accepted but not finished, such as a job the source queued. The model reads `<source> <tool>: accepted, not finished yet`. |
 | `declined` | `{"reason": "…"}`, reason optional: a person reviewed the call and said no, so it did not run. The model reads that, the reason, and that it must not run the call again or do the same another way, with exit code 1. |
 
 Write `error` for the model, not for a log. `409 Conflict: order is in

@@ -62,7 +62,7 @@ changes what a good result is.
   model take what it needs. A result over 4KB is saved to a file the model
   then searches, which works, but a page it asked for is cheaper.
 - **Return nothing when there is nothing to say.** An empty result reads as
-  `ok`; do not invent `{"success": true}`.
+  `ok, no result`; do not invent `{"success": true}`.
 - **Declare the output schema.** It puts the shape on the tool's line, and
   den checks every result against it. A result that breaks it reaches the
   model as a fault in the tool, which is a bug for you to fix, not

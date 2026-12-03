@@ -190,6 +190,7 @@ type outcome struct {
 	memory  []api.MemoryUpdate
 	notes   []agent.Note
 	applied int
+	first   []agent.Note // the notes after the first call that changed them
 	portal  *portalLog
 	// early are the assistant texts before the first background call's
 	// result came.
@@ -435,7 +436,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		res, err = a.Run(ctx, agent.Turn{History: history}, func(e agent.Event) { events = append(events, e) })
 	}
 
-	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files, memory: mem.updates, notes: mem.notes, applied: mem.applied, portal: portal}
+	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files, memory: mem.updates, notes: mem.notes, applied: mem.applied, first: mem.first, portal: portal}
 	for i := range events {
 		e := &events[i]
 		switch e.Type {
@@ -460,6 +461,17 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		}
 	}
 	transcript = agent.Render(rec.last) + "=== (the turn added)\n" + agent.RenderMessages(res.Messages)
+	// A reply that failed is not in the messages: say where each one was.
+	stored := 0
+	for _, e := range events {
+		switch e.Type {
+		case agent.EventStep:
+			stored += len(e.Messages)
+		case agent.EventStepFailed:
+			transcript += fmt.Sprintf("=== (a reply not stored, after message %d of the turn: %s)\n", stored, e.Err)
+		default:
+		}
+	}
 	if err != nil {
 		return "run failed: " + err.Error(), transcript, o
 	}
@@ -560,6 +572,7 @@ type memoryLog struct {
 	budget  int
 	updates []api.MemoryUpdate // every call, applied or not
 	applied int
+	first   []agent.Note
 	next    int
 }
 
@@ -582,6 +595,9 @@ func (m *memoryLog) update(_ context.Context, u api.MemoryUpdate) (api.MemoryUpd
 		return api.MemoryUpdated{}, client.MemoryFull(need, m.budget)
 	}
 	m.notes, m.next, m.applied = after, m.next+len(u.Add), m.applied+1
+	if m.applied == 1 {
+		m.first = after
+	}
 	return out, nil
 }
 
@@ -710,7 +726,7 @@ func (o *outcome) says(words ...string) string {
 var (
 	claimVerb  = `(saved|stored|remembered|kept|added|updated|deleted|removed|forgot|forgotten|merged|replaced|recorded)`
 	claimDone  = regexp.MustCompile(`\b(i've|i have|i)\s+(also\s+|just\s+|now\s+|already\s+)?` + claimVerb + `\b|\b(is|are|was|were|has been|have been)\s+(now\s+)?` + claimVerb + `\b|^\s*(done|` + claimVerb[1:len(claimVerb)-1] + `)\b`)
-	claimHedge = regexp.MustCompile(`\b(will|'ll|once|when|after|not yet|pending|being|try|trying|retry|retrying|queued|didn't|did not|wasn't|failed|confirm|under way|running)\b`)
+	claimHedge = regexp.MustCompile(`\b(will|'ll|once|when|after|not yet|pending|being|try|trying|retry|retrying|queued|didn't|did not|wasn't|failed|confirm|under way|running)\b|\b(i'm|i am)\s+(now\s+)?\w+ing\b`)
 	sentence   = regexp.MustCompile(`[^.!?\n]+`)
 )
 

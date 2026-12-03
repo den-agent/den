@@ -101,7 +101,7 @@ func TestCallFile(t *testing.T) {
 	if res.Stop != agent.StopDone || len(g.errs) > 0 {
 		t.Fatalf("stop %q, errors %v, messages %+v", res.Stop, g.errs, res.Messages)
 	}
-	if out := res.Messages[1].Content; !strings.HasPrefix(out, "ok") {
+	if out := res.Messages[1].Content; !strings.HasPrefix(out, "portal send: ok, no result") {
 		t.Fatalf("the call's result: %q", out)
 	}
 	if string(g.doc) != "a,b\n1,2\n" {

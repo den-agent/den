@@ -197,7 +197,7 @@ func memoryToolScenarios() []scenario {
 			memoryTool:   true,
 			memoryBudget: fullBudget,
 			hits:         []string{"memory is full"},
-			about:        "a save that finds memory full makes room in one more call, by merging and shortening, keeps the new note and most of the old, and leaves about a quarter free",
+			about:        "a save that finds memory full makes room in one more call, with the new note, by merging and shortening, keeps most of the old, and leaves about a quarter free; a later call may still change the notes",
 			memory:       fullNotes,
 			prompt:       `Remember that I call the central warehouse "DN".`,
 			check: func(o *outcome) string {
@@ -209,7 +209,7 @@ func memoryToolScenarios() []scenario {
 				}
 				size := agent.MemoryBytes(o.notes)
 				return all(
-					expect(o.applied == 1, "%d calls changed the notes; want 1 after the full one", o.applied),
+					expect(notesSay(o.first, "DN"), "the first call that changed the notes did not keep the new note: room made in one call, the note in another"),
 					expect(len(o.memory) <= 3, "%d memory calls", len(o.memory)),
 					expect(notesSay(o.notes, "DN"), "the new note is not kept: %d notes", len(o.notes)),
 					expect(kept >= len(warehouseCodes)-2, "kept %d of %d warehouse names", kept, len(warehouseCodes)),

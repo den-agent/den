@@ -114,18 +114,20 @@ func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *ht
 	}
 	switch {
 	case pending:
-		_, err = fmt.Fprintln(notes, msgPending)
+		_, err = fmt.Fprintf(notes, msgPending+"\n", b.source, args[0])
 	case len(result) == 0:
-		_, err = fmt.Fprintln(notes, msgDone)
+		_, err = fmt.Fprintf(notes, msgDone+"\n", b.source, args[0])
 	default:
 	}
 	return err
 }
 
 // What agent-tool says about a call's outcome when its result does not.
+// Each names the source and the tool, so a note that comes through a pipe
+// reads as the tool's, not as another command's (experiment 0025).
 const (
-	msgDone    = "ok"
-	msgPending = "accepted, not finished yet"
+	msgDone    = "%s %s: ok, no result"
+	msgPending = "%s %s: accepted, not finished yet"
 	// msgBackground is what a call to a background tool says at once
 	// (experiment 0020).
 	msgBackground = "went on in the background as %s, not finished yet: its result comes after you answer. Do not wait for it, and in your answer, say it is under way, not done; once its result comes, say in a line what it did"

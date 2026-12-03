@@ -101,6 +101,12 @@ func (a *Agent) request(history []Message) Request {
 	return Request{System: a.system, Messages: view(history), Tools: a.specs}
 }
 
+// maxCuts is how many steps in a row may have a tool call the output token
+// limit cut before the turn ends with StopLength: each costs a whole reply,
+// and a model that splits its work often needs a second try to fit
+// (experiments 0011, 0029).
+const maxCuts = 3
+
 // Event types, in the order a turn produces them.
 const (
 	EventText       = "text"        // Delta
@@ -130,7 +136,7 @@ type Event struct {
 // valid history that the next turn can continue from.
 const (
 	StopDone        = "done"         // the model answered
-	StopLength      = "length"       // the output token limit cut the last answer short (an empty one is not stored), or a tool call in two steps in a row
+	StopLength      = "length"       // the output token limit cut the last answer short (an empty one is not stored), or a tool call in three steps in a row
 	StopDeadline    = "deadline"     // the context's deadline passed
 	StopCancelled   = "cancelled"    // the context was cancelled
 	StopPaused      = "paused"       // Between asked to pause; the history ends with the last step's results
@@ -225,10 +231,10 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		// A tool call the output limit cut is not run, and its input is
 		// stored as {}: what was cut off is not JSON, and a provider would
 		// refuse every later request that carries it.
-		cut, cutSize := -1, 0
+		cut := -1
 		if last := len(msg.ToolCalls) - 1; resp.Truncated && last >= 0 && !isObject(msg.ToolCalls[last].Input) {
 			msg.ToolCalls = slices.Clone(msg.ToolCalls)
-			cut, cutSize = last, len(msg.ToolCalls[last].Input)
+			cut = last
 			msg.ToolCalls[last].Input = "{}"
 		}
 
@@ -239,7 +245,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			var out, detail string
 			var isErr bool
 			if i == cut {
-				out, isErr = msgCutCall(cutSize, resp.Usage.OutputTokens), true
+				out, isErr = msgCutCall(resp.Usage.OutputTokens), true
 			} else {
 				out, isErr, detail = a.runTool(ctx, call)
 			}
@@ -247,11 +253,14 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			added = append(added, Message{Role: RoleTool, ToolCallID: call.ID, Content: out, IsError: isErr})
 			fmt.Fprintf(&step, "%s\x00%s\x00%s\x00", call.Name, call.Input, out)
 		}
-		if answered && resp.Truncated && strings.TrimSpace(msg.Content) == "" {
-			// The limit cut the reply before any text: a gateway that drops
-			// a cut tool call, or reasoning that took the whole limit. An
-			// empty answer tells no one anything, so it is not stored.
+		// The limit cut the reply before any text: a gateway that drops a
+		// cut tool call, or reasoning that took the whole limit. An empty
+		// answer tells no one anything, so it is not stored; it counts as
+		// a cut, and the model is asked again (experiment 0030).
+		dropped := answered && resp.Truncated && strings.TrimSpace(msg.Content) == ""
+		if dropped {
 			emit(Event{Type: EventStepFailed, Err: "the output token limit cut the reply before any text or whole tool call"})
+			answered = false
 		} else {
 			add(added)
 		}
@@ -261,7 +270,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		} else {
 			lastStep, same = step.String(), 1
 		}
-		if cut >= 0 {
+		if cut >= 0 || dropped {
 			cuts++
 		} else {
 			cuts = 0 // a step with no cut call: the model is making progress
@@ -281,7 +290,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			}
 		}
 		switch {
-		case answered && resp.Truncated, cuts >= 2:
+		case cuts >= maxCuts, answered && resp.Truncated:
 			res.Stop = StopLength
 			return res, nil
 		case answered:

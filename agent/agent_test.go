@@ -350,16 +350,24 @@ func TestTruncatedAnswer(t *testing.T) {
 		t.Fatalf("err %v stop %q %+v", err, res.Stop, res.Messages)
 	}
 
-	// An answer the limit cut before any text is not stored.
-	a, _ = newAgent(t, Config{}, "cut:")
+	// An answer the limit cut before any text is not stored: it counts as
+	// a cut, and the model is asked again.
+	a, _ = newAgent(t, Config{}, "cut:", "done")
 	res, events, err := run(t, a, User("q"))
-	if err != nil || res.Stop != StopLength || len(res.Messages) != 0 || events[len(events)-1].Type != EventStepFailed {
+	if err != nil || res.Stop != StopDone || roles(res.Messages) != "assistant" || events[0].Type != EventStepFailed {
 		t.Fatalf("empty: err %v stop %q %+v %+v", err, res.Stop, res.Messages, events)
+	}
+
+	// The third cut in a row of either kind ends the turn.
+	a, _ = newAgent(t, Config{}, `cutcall:echo:{"text":"aa`, "cut:", "cut:", "never")
+	res, events, err = run(t, a, User("q"))
+	if err != nil || res.Stop != StopLength || roles(res.Messages) != "assistant,tool" || events[len(events)-1].Type != EventStepFailed {
+		t.Fatalf("three empty: err %v stop %q %+v %+v", err, res.Stop, res.Messages, events)
 	}
 }
 
 // A tool call the output limit cut is not run: its input is stored as {},
-// its result says why, and the turn goes on. A second one in a row ends
+// its result says why, and the turn goes on. A third one in a row ends
 // the turn.
 func TestCutCall(t *testing.T) {
 	a, _ := newAgent(t, Config{}, `cutcall:echo:{"text":"aaaa`, `tool:echo:{"text":"a"}`, "done")
@@ -368,22 +376,23 @@ func TestCutCall(t *testing.T) {
 		t.Fatalf("err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
 	}
 	call, result := res.Messages[0].ToolCalls[0], res.Messages[1]
-	want := "[not run: your reply hit the output token limit (50 tokens for a whole reply) in the middle of this call, after 13 bytes of input, so the input was cut off and dropped. Make the call smaller: split what it writes over several calls, each well under the limit.]"
+	want := "[not run: your reply hit the output token limit (50 tokens for a whole reply) in the middle of this call, so its input was cut off and dropped. Make the call smaller: split what it writes over several calls, each well under the limit.]"
 	if call.Input != "{}" || result.Content != want || !result.IsError {
 		t.Fatalf("call %+v result %+v", call, result)
 	}
 
-	// A cut after a whole call goes on; a second one in a row ends the turn.
-	a, _ = newAgent(t, Config{}, `cutcall:echo:{"text":"aaaa`, `tool:echo:{"text":"a"}`, `cutcall:echo:{"text":"bb`, `cutcall:echo:{"text":"cc`, "never")
+	// A cut after a whole call goes on; a third one in a row ends the turn.
+	a, _ = newAgent(t, Config{}, `cutcall:echo:{"text":"aaaa`, `tool:echo:{"text":"a"}`, `cutcall:echo:{"text":"bb`, `cutcall:echo:{"text":"cc`, `cutcall:echo:{"text":"dd`, "never")
 	res, _, err = run(t, a, User("q"))
-	if err != nil || res.Stop != StopLength || roles(res.Messages) != "assistant,tool,assistant,tool,assistant,tool,assistant,tool" {
-		t.Fatalf("second cut: err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
+	if err != nil || res.Stop != StopLength || roles(res.Messages) != "assistant,tool,assistant,tool,assistant,tool,assistant,tool,assistant,tool" {
+		t.Fatalf("third cut: err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
 	}
 
-	// A gateway that holds a call's input until it is whole sends none.
+	// A gateway that holds a call's input until it is whole sends none:
+	// the result is the same.
 	a, _ = newAgent(t, Config{}, `cutcall:echo:`, "done")
 	res, _, _ = run(t, a, User("q"))
-	if got := res.Messages[1].Content; !strings.Contains(got, "before any of its input came through") {
+	if got := res.Messages[1].Content; got != want {
 		t.Fatalf("empty cut call: %q", got)
 	}
 

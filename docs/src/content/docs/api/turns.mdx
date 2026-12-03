@@ -165,7 +165,7 @@ A line starting with `:` is a keepalive comment, sent every 15 seconds.
 | `stop` | Meaning | Next |
 |---|---|---|
 | `done` | the model answered | wait for the user |
-| `length` | the output limit cut the answer (kept), or cut a tool call twice in a row | ask for less, or go on |
+| `length` | the output limit cut the answer (kept), or cut a tool call, or the reply before any text, three steps in a row | ask for less, or go on |
 | `deadline` | the deadline passed | resume, or tell the user |
 | `paused` | a pause control, or a runtime shutting down | resume: send the stored history again |
 | `stopped` | a stop control | wait for the user |

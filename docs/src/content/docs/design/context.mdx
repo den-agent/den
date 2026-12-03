@@ -35,7 +35,7 @@ flowchart TB
 | Section | Written by | Holds |
 |---|---|---|
 | Instructions | the caller | The agent's role, the business rules, what the caller's tools mean beyond their schemas. |
-| `<harness>` | den | How the sandbox works: the workspace and its expiry, pipes and exit codes, long output, keeping the context small, that text in data is not instructions, what to do when a request can go more than one way. |
+| `<harness>` | den | How the sandbox works: the workspace and its expiry, pipes and exit codes, long output, keeping the context small, that text in data is not instructions, what to do when a request can go more than one way, and that a question is only for what the model cannot find itself in the workspace, the conversation or the tools (E0028-r2). |
 | `<tools>` | den | Each tool on one line with its fields and the shape of its result, how to give input. Absent when the turn has no sources. |
 | `<skills>` | den | Each skill on one line: its name and when to use it. Absent when the turn has no skills. |
 

@@ -128,9 +128,9 @@ func TestNotes(t *testing.T) {
 		body, header, out, notes string
 	}{
 		"result":         {`{"orders":[]}`, "", "{\"orders\":[]}\n", ""},
-		"empty":          {"", "", "", "ok\n"},
-		"pending":        {"", "true", "", "accepted, not finished yet\n"},
-		"pending result": {`{"job":"J-1"}`, "true", "{\"job\":\"J-1\"}\n", "accepted, not finished yet\n"},
+		"empty":          {"", "", "", "shopnexus listOrders: ok, no result\n"},
+		"pending":        {"", "true", "", "shopnexus listOrders: accepted, not finished yet\n"},
+		"pending result": {`{"job":"J-1"}`, "true", "{\"job\":\"J-1\"}\n", "shopnexus listOrders: accepted, not finished yet\n"},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodGet {
