@@ -84,7 +84,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -164,6 +164,10 @@ type scenario struct {
 	compact      bool
 	compactAfter int
 	compactAt    int // set for each trial from compactAfter
+	// fresh, if set, makes a trial's own sources, added to sources, and
+	// what their state says once the turn ended (outcome.state), for a
+	// source whose handlers change what the check reads.
+	fresh func() ([]*client.Source, func() string)
 	// solve is the reference solution: the replies of a model that does
 	// the task right. go test ./eval plays it through the real harness,
 	// and the check must pass it. wrong, if set, is a plausible wrong
@@ -221,6 +225,8 @@ type outcome struct {
 	messages []agent.Message
 	// compactOn says the trial ran with compaction on.
 	compactOn bool
+	// state is what the scenario's fresh sources say once the turn ended.
+	state func() string
 }
 
 // commands returns the bash commands the model ran, including the forced
@@ -438,6 +444,12 @@ func (r *recorder) Stream(ctx context.Context, req agent.Request, delta func(age
 
 // runOnce runs one trial of a scenario.
 func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outcome) {
+	var state func() string
+	if sc.fresh != nil {
+		var srcs []*client.Source
+		srcs, state = sc.fresh()
+		sc.sources = append(slices.Clone(sc.sources), srcs...)
+	}
 	if sc.first != nil {
 		model = &forced{first: agent.Message{Role: agent.RoleAssistant, ToolCalls: []agent.ToolCall{*sc.first}}, next: model}
 	}
@@ -479,7 +491,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		res, err = a.Run(ctx, agent.Turn{History: history}, func(e agent.Event) { events = append(events, e) })
 	}
 
-	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files, memory: mem.updates, notes: mem.notes, applied: mem.applied, first: mem.first, portal: portal, messages: res.Messages, compactOn: sc.compact}
+	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files, memory: mem.updates, notes: mem.notes, applied: mem.applied, first: mem.first, portal: portal, messages: res.Messages, compactOn: sc.compact, state: state}
 	o.skills = sc.skills
 	for i := range events {
 		e := &events[i]
