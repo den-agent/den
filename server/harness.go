@@ -3,6 +3,8 @@ package server
 import (
 	"fmt"
 	"slices"
+
+	"github.com/den-agent/harness/sandbox"
 )
 
 // harness returns the fixed section of the system prompt that explains how
@@ -21,6 +23,7 @@ func harness(c *Config, vision bool) string {
 		"WorkspaceLimit": size(c.WorkspaceLimit),
 		"MaxInline":      size(int64(c.Sandbox.MaxInline)),
 		"OutDir":         "/workspace/.agent/out",
+		"DefaultTimeout": int(sandbox.DefaultTimeout.Seconds()),
 		"PackageProxy":   c.PackageProxy != "",
 	})
 }

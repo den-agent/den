@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	defaultTimeout = 2 * time.Minute
-	maxTimeout     = 30 * time.Minute
+	DefaultTimeout = 2 * time.Minute  // how long bash waits before a command goes on as a job
+	MaxTimeout     = 30 * time.Minute // the longest timeout a call can set
 )
 
 type bashInput struct {
@@ -87,9 +87,9 @@ func ToolsOf(get func(ctx context.Context) (*Sandbox, error)) []agent.Tool {
 			"The result is the output (stdout and stderr, in order) and the exit code. "+
 			"A script still running after its timeout is not killed: it goes on in the background as a job, and you are told when it ends.",
 		func(ctx context.Context, in bashInput) (string, error) {
-			timeout := defaultTimeout
+			timeout := DefaultTimeout
 			if in.Timeout > 0 {
-				timeout = min(time.Duration(in.Timeout)*time.Second, maxTimeout)
+				timeout = min(time.Duration(in.Timeout)*time.Second, MaxTimeout)
 			}
 			r, err := do(ctx, request{Op: "run", Name: agent.CallID(ctx), Command: in.Command, Timeout: timeout.Milliseconds(), Background: in.RunInBackground})
 			if ctx.Err() != nil {

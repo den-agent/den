@@ -3,11 +3,13 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -253,6 +255,16 @@ func TestCaptureEnd(t *testing.T) {
 	c.size = 100 // the tail kept in memory is only the end
 	if _, cut := c.end(10); !cut {
 		t.Fatal("cut not set for output before the kept tail")
+	}
+}
+
+// TestTimeoutSchema checks that the timeout field's description gives
+// the timeouts the code uses.
+func TestTimeoutSchema(t *testing.T) {
+	f, _ := reflect.TypeFor[bashInput]().FieldByName("Timeout")
+	want := fmt.Sprintf("default %d, at most %d", int(DefaultTimeout.Seconds()), int(MaxTimeout.Seconds()))
+	if !strings.Contains(f.Tag.Get("jsonschema"), want) {
+		t.Fatalf("timeout's description %q does not say %q", f.Tag.Get("jsonschema"), want)
 	}
 }
 
