@@ -23,7 +23,7 @@ type setup struct {
 }
 
 type request struct {
-	Op      string `json:"op"` // run, write, edit
+	Op      string `json:"op"` // run, write, edit, view
 	Name    string `json:"name,omitempty"`
 	Command string `json:"command,omitempty"`
 	// Timeout is how long run waits for the command before it moves the
@@ -57,8 +57,10 @@ type reply struct {
 	Job   int    `json:"job,omitempty"`
 	File  string `json:"file,omitempty"`
 	Moved bool   `json:"moved,omitempty"`
-	// write, edit
-	Path string `json:"path,omitempty"` // the absolute path written
+	// write, edit, view
+	Path string `json:"path,omitempty"` // the absolute path written, or read
+	// view: the image, downscaled
+	Image *viewed `json:"image,omitempty"`
 
 	Ended *ended `json:"ended,omitempty"` // not a reply: a job ended
 }

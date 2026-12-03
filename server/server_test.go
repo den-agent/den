@@ -150,6 +150,10 @@ func (m *script) Stream(ctx context.Context, req agent.Request, delta func(agent
 		input, _ := json.Marshal(map[string]string{"name": name})
 		return agent.Response{Message: agent.Message{ToolCalls: []agent.ToolCall{{ID: fmt.Sprint("call_", n), Name: agent.SkillTool, Input: string(input)}}}}, nil
 	}
+	if path, ok := strings.CutPrefix(step, "view "); ok {
+		input, _ := json.Marshal(map[string]string{"path": path})
+		return agent.Response{Message: agent.Message{ToolCalls: []agent.ToolCall{{ID: fmt.Sprint("call_", n), Name: "view", Input: string(input)}}}}, nil
+	}
 	if cmd, ok := strings.CutPrefix(step, "$ "); ok {
 		input, _ := json.Marshal(map[string]string{"command": cmd})
 		return agent.Response{Message: agent.Message{ToolCalls: []agent.ToolCall{{ID: fmt.Sprint("call_", n), Name: "bash", Input: string(input)}}}}, nil
@@ -479,11 +483,12 @@ func TestToolChoice(t *testing.T) {
 		}
 	}
 	for tools, want := range map[string]string{
-		"bash":            "through one tool: bash.",
-		"bash edit":       "through 2 tools: bash and edit.",
-		"bash write edit": "through 3 tools: bash, write and edit.",
+		"bash":                 "through one tool: bash.",
+		"bash edit":            "through 2 tools: bash and edit.",
+		"bash write edit":      "through 3 tools: bash, write and edit.",
+		"bash write edit view": "through 4 tools: bash, write, edit and view.",
 	} {
-		if got := harness(&Config{Tools: strings.Fields(tools)}); !strings.Contains(got, want) {
+		if got := harness(&Config{Tools: strings.Fields(tools)}, true); !strings.Contains(got, want) {
 			t.Errorf("%s: harness does not say %q", tools, want)
 		}
 	}

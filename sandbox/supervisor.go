@@ -76,6 +76,8 @@ func supervise(s setup, in io.Reader, out io.Writer) error {
 			rep.Path, err = write(req.Path, req.Content)
 		case "edit":
 			rep.Path, rep.Loose, err = edit(req.Path, req.Edits)
+		case "view":
+			rep.Path, rep.Image, err = view(req.Path)
 		default:
 			err = fmt.Errorf("unknown op %q", req.Op)
 		}

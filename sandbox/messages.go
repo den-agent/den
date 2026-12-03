@@ -93,3 +93,24 @@ func msgOldNotFound(path string) string { return "old_text not found in " + path
 func msgOldNotUnique(path string, n int) string {
 	return fmt.Sprintf("old_text occurs %d times in %s", n, path)
 }
+
+// What view says.
+const (
+	msgNotImage          = "not an image view reads (PNG, JPEG, GIF or WebP); convert it to one first"
+	msgViewTooLarge      = "%s is %dMB; view reads images of at most %dMB"
+	msgViewTooManyPixels = "%s is %dx%d, too large to read; make a smaller copy first"
+)
+
+// msgViewed is view's result: the file, its size, and the size it is
+// shown at when it was downscaled.
+func msgViewed(path string, v *viewed) string {
+	if v.Width == v.FromW && v.Height == v.FromH {
+		return fmt.Sprintf("[viewed %s: %dx%d]", path, v.Width, v.Height)
+	}
+	return fmt.Sprintf("[viewed %s: %dx%d, shown at %dx%d]", path, v.FromW, v.FromH, v.Width, v.Height)
+}
+
+// msgTooManyViews is view's error once a turn has shown its most images.
+func msgTooManyViews(n int) string {
+	return fmt.Sprintf("this turn has already shown you %d images, the most it shows; answer with what you have seen", n)
+}

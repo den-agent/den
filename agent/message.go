@@ -46,6 +46,20 @@ type Message struct {
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`   // assistant
 	ToolCallID string     `json:"tool_call_id,omitempty"` // tool: the call this answers
 	IsError    bool       `json:"is_error,omitempty"`     // tool: Content is an error
+	// Images are what the model sees after Content: a tool's, such as an
+	// image file it was shown, or a user's. They stay in the history as
+	// they are, so the model sees them on every later call.
+	Images []Image `json:"images,omitempty"`
+}
+
+// Image is an image the model sees. It is stored whole, downscaled to
+// what a model takes, so a caller can show it again too.
+type Image struct {
+	Path      string `json:"path,omitempty"` // where it came from, such as a file in the workspace
+	MediaType string `json:"media_type"`     // image/png or image/jpeg
+	Width     int    `json:"width"`
+	Height    int    `json:"height"`
+	Data      []byte `json:"data"`
 }
 
 // Note is one of a user message's memory notes. ID is the caller's, which

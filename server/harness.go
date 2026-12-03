@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"slices"
 )
 
 // harness returns the fixed section of the system prompt that explains how
@@ -9,9 +10,13 @@ import (
 // every turn and stays in the prompt cache. It covers only the mechanics;
 // guidance about the business comes from the caller, in the turn's
 // instructions.
-func harness(c *Config) string {
+// toolView is the sandbox's tool that shows the model an image.
+const toolView = "view"
+
+func harness(c *Config, vision bool) string {
+	tools := slices.DeleteFunc(slices.Clone(c.Tools), func(n string) bool { return n == toolView && !vision })
 	return render("harness.tmpl", map[string]any{
-		"Tools":          c.Tools,
+		"Tools":          tools,
 		"ExpireDays":     c.ExpireDays,
 		"WorkspaceLimit": size(c.WorkspaceLimit),
 		"MaxInline":      size(int64(c.Sandbox.MaxInline)),

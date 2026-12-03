@@ -49,18 +49,20 @@ func TestSystemPromptGolden(t *testing.T) {
 		cfg     Config
 		sources []*opened
 		skills  []api.Skill
+		vision  bool
 	}{
-		{"prompt-bare", Config{}, nil, nil},
-		{"prompt-bash-only", Config{Tools: []string{"bash"}}, []*opened{list}, nil},
-		{"prompt-full", Config{PackageProxy: "http://proxy:4873"}, []*opened{full}, skillList},
-		{"prompt-memory", Config{}, append([]*opened{list}, mem...), nil},
+		{"prompt-bare", Config{}, nil, nil, false},
+		{"prompt-bash-only", Config{Tools: []string{"bash"}}, []*opened{list}, nil, false},
+		{"prompt-full", Config{PackageProxy: "http://proxy:4873"}, []*opened{full}, skillList, false},
+		{"prompt-memory", Config{}, append([]*opened{list}, mem...), nil, false},
+		{"prompt-vision", Config{}, nil, nil, true},
 	} {
 		c.cfg.Model, c.cfg.Store = &script{}, &dirs{}
 		s, err := New(c.cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
-		golden(t, c.name, s.systemPrompt("You are the shop's assistant.", c.sources, c.skills))
+		golden(t, c.name, s.systemPrompt("You are the shop's assistant.", c.sources, c.skills, c.vision))
 	}
 }
 

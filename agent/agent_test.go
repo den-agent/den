@@ -623,3 +623,41 @@ func TestBetweenWaitsAfterAnswer(t *testing.T) {
 		}
 	})
 }
+
+// A tool's images go on its result for a model that sees them; for one
+// that does not, adding one fails, and an image already in the history
+// reaches the model as a line.
+func TestImages(t *testing.T) {
+	img := Image{Path: "/workspace/a.png", MediaType: "image/png", Width: 4, Height: 3, Data: []byte("png")}
+	look := NewTool("look", "Look.", func(ctx context.Context, _ struct{}) (string, error) {
+		if err := AddImage(ctx, img); err != nil {
+			return "", err
+		}
+		return "", nil
+	})
+	a, m := newAgent(t, Config{Tools: []Tool{look}, Vision: true}, "tool:look:{}", "a picture")
+	res, _, err := run(t, a, User("look"))
+	if err != nil || len(res.Messages) != 3 {
+		t.Fatal(err, res.Messages)
+	}
+	if got := res.Messages[1]; len(got.Images) != 1 || got.Images[0].Path != img.Path || got.Content != "" || got.IsError {
+		t.Errorf("the result %+v", got)
+	}
+	if seen := m.reqs[1].Messages[2]; len(seen.Images) != 1 {
+		t.Errorf("the model saw %+v", seen)
+	}
+
+	b, _ := newAgent(t, Config{Tools: []Tool{look}}, "tool:look:{}", "no picture")
+	res, _, _ = run(t, b, User("look"))
+	if got := res.Messages[1]; !got.IsError || got.Content != ErrNoVision.Error() || len(got.Images) > 0 {
+		t.Errorf("without vision, the result %+v", got)
+	}
+	history := []Message{User("look"), {Role: RoleAssistant, ToolCalls: []ToolCall{{ID: "c", Name: "look", Input: "{}"}}}, {Role: RoleTool, ToolCallID: "c", Images: []Image{img}}}
+	seen := b.View(Turn{History: history}).Messages[2]
+	if len(seen.Images) > 0 || seen.Content != "[an image, /workspace/a.png, 4x3: not shown, this model does not see images]" {
+		t.Errorf("without vision, the model saw %+v", seen)
+	}
+	if err := AddImage(context.Background(), img); err == nil {
+		t.Error("AddImage outside a tool call")
+	}
+}

@@ -19,11 +19,15 @@ package agent
 //     request: the previous loop's reasoning is dropped once a new one
 //     starts.
 //
+//   - For a model that does not see images, each image becomes a line
+//     after the message's content that says what it was, so a history
+//     from a model that saw them can go on with one that does not.
+//
 // Nothing else is changed, left out or added.
 
 import "slices"
 
-func view(history []Message) []Message {
+func view(history []Message, vision bool) []Message {
 	out := make([]Message, len(history))
 	copy(out, history)
 	start := -1 // the user message that started the loop in progress
@@ -51,6 +55,10 @@ func view(history []Message) []Message {
 			m.Reasoning = ""
 		default:
 			// Everything else is sent as it is stored.
+		}
+		if len(m.Images) > 0 && !vision {
+			m.Content = withoutImages(m.Content, m.Images)
+			m.Images = nil
 		}
 	}
 	return out

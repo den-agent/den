@@ -114,6 +114,23 @@ func withSkills(names []string, content string) string {
 	return b.String()
 }
 
+// withoutImages is content with a line for each image, for a model that
+// does not see them.
+func withoutImages(content string, images []Image) string {
+	var b strings.Builder
+	b.WriteString(content)
+	for _, img := range images {
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		fmt.Fprintf(&b, msgImageUnseen, img.Path, img.Width, img.Height)
+	}
+	return b.String()
+}
+
+// msgImageUnseen stands for an image to a model that does not see images.
+const msgImageUnseen = "[an image, %s, %dx%d: not shown, this model does not see images]"
+
 func withContext(context, content string) string {
 	return "<context>\n" + strings.TrimSpace(context) + "\n</context>\n\n" + content
 }

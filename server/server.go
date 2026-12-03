@@ -53,8 +53,12 @@ type Config struct {
 	// builds the model for a turn that names its own model or gateway key.
 	// That lets the caller send a separate gateway key per user, so that
 	// key's budget applies.
-	Model          agent.Model
-	NewModel       func(model, key string) agent.Model
+	Model    agent.Model
+	NewModel func(model, key string) agent.Model
+	// Vision says Model sees images, so a turn that names no model is
+	// offered view. A turn that names its model says it itself
+	// (api.TurnRequest.Vision).
+	Vision         bool
 	Store          Workspaces
 	WorkspaceLimit int64          // the store's MaxSize, stated in the harness section; 0 means 1GB
 	Sandbox        sandbox.Config // template for every turn's sandbox: Env, ReadOnly, Cgroup, Limits, MaxInline
@@ -84,9 +88,10 @@ type Config struct {
 	// is the caller's.
 	MaxMemoryBytes int
 	// Tools are the sandbox's tools a turn offers, by name: bash, and
-	// optionally write and edit. nil means all three. Every model gets the
-	// same ones: with bash alone, models write wrong files and report them
-	// as done (experiments 0003 to 0005).
+	// optionally write, edit and view. nil means all four. Every model
+	// gets the same ones: with bash alone, models write wrong files and
+	// report them as done (experiments 0003 to 0005). view is offered only
+	// to a model that sees images.
 	Tools []string
 
 	MaxTurns    int           // turns running at once; 0 means 16. One more is refused with api.CodeUnavailable.
@@ -110,10 +115,10 @@ const packageSocket = "packages.sock"
 
 // Server is the runtime's HTTP handler.
 type Server struct {
-	cfg    Config
-	system string // the harness section
-	mux    *http.ServeMux
-	slots  chan struct{}
+	cfg                  Config
+	system, systemVision string // the harness section, without view and with it
+	mux                  *http.ServeMux
+	slots                chan struct{}
 
 	mu       sync.Mutex
 	busy     map[string]*running // conversations with a turn running
@@ -312,10 +317,10 @@ func New(cfg Config) (*Server, error) {
 		cfg.Log = slog.Default()
 	}
 	if cfg.Tools == nil {
-		cfg.Tools = []string{"bash", "write", "edit"}
+		cfg.Tools = []string{"bash", "write", "edit", toolView}
 	}
-	if !slices.Contains(cfg.Tools, "bash") || slices.ContainsFunc(cfg.Tools, func(n string) bool { return n != "bash" && n != "write" && n != "edit" }) {
-		return nil, fmt.Errorf("server: tools %v: want bash, and optionally write and edit", cfg.Tools)
+	if !slices.Contains(cfg.Tools, "bash") || slices.ContainsFunc(cfg.Tools, func(n string) bool { return n != "bash" && n != "write" && n != "edit" && n != toolView }) {
+		return nil, fmt.Errorf("server: tools %v: want bash, and optionally write, edit and view", cfg.Tools)
 	}
 	if cfg.MaxCatalogBytes <= 0 {
 		cfg.MaxCatalogBytes = 8 << 10
@@ -340,7 +345,7 @@ func New(cfg Config) (*Server, error) {
 	env[toolSocketEnv] = sandbox.SocketDir + "/" + toolSocket
 	s.cfg.Sandbox.Env, s.cfg.Sandbox.Forwards = env, forwards
 	s.mux = s.routes()
-	s.system = harness(&s.cfg)
+	s.system, s.systemVision = harness(&s.cfg, false), harness(&s.cfg, true)
 	return s, nil
 }
 
@@ -805,14 +810,19 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		}
 	}()
 
-	model := s.cfg.Model
+	model, vision := s.cfg.Model, s.cfg.Vision
 	if req.Model != "" || req.ModelKey != "" {
 		model = s.cfg.NewModel(req.Model, req.ModelKey)
 	}
+	if req.Model != "" {
+		vision = req.Vision
+	}
+	tools := slices.DeleteFunc(sandbox.ToolsOf(get), func(t agent.Tool) bool { return !s.offers(t.Name, vision) })
 	a, err := agent.New(agent.Config{
 		Model:        model,
-		Instructions: s.systemPrompt(req.Instructions, sources, skillList),
-		Tools:        turnTools(slices.DeleteFunc(sandbox.ToolsOf(get), func(t agent.Tool) bool { return !slices.Contains(s.cfg.Tools, t.Name) }), loader),
+		Instructions: s.systemPrompt(req.Instructions, sources, skillList, vision),
+		Tools:        turnTools(tools, loader),
+		Vision:       vision,
 	})
 	if err != nil {
 		return api.TurnResult{Error: err.Error()}
@@ -915,8 +925,18 @@ func (e *turnSandbox) get(ctx context.Context) (*sandbox.Sandbox, error) {
 
 // systemPrompt is a turn's whole system prompt: the caller's instructions,
 // then the harness, tools, skills and memory sections.
-func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []api.Skill) string {
-	return strings.TrimSpace(instructions) + "\n\n" + s.system + section(toolsSection(sources)) + section(skillsSection(skillList)) + section(memorySection(sources))
+func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []api.Skill, vision bool) string {
+	system := s.system
+	if vision {
+		system = s.systemVision
+	}
+	return strings.TrimSpace(instructions) + "\n\n" + system + section(toolsSection(sources)) + section(skillsSection(skillList)) + section(memorySection(sources))
+}
+
+// offers reports whether a turn offers the sandbox's tool name: one of
+// Config.Tools, and view only to a model that sees images.
+func (s *Server) offers(name string, vision bool) bool {
+	return slices.Contains(s.cfg.Tools, name) && (name != toolView || vision)
 }
 
 // section formats text as a system prompt section that follows another

@@ -185,3 +185,32 @@ func TestStreamSpan(t *testing.T) {
 		t.Errorf("traceparent %q, want the request's span", traceparent)
 	}
 }
+
+// A tool's images go after the step's last result, in a user message: a
+// tool message holds text only, and nothing may come between a step's
+// results. A user's images go in its own message.
+func TestImages(t *testing.T) {
+	png := agent.Image{Path: "/workspace/a.png", MediaType: "image/png", Data: []byte{1, 2}}
+	req := agent.Request{System: "s", Messages: []agent.Message{
+		{Role: agent.RoleUser, Content: "what is this?", Images: []agent.Image{png}},
+		{Role: agent.RoleAssistant, ToolCalls: []agent.ToolCall{{ID: "a", Name: "view", Input: "{}"}, {ID: "b", Name: "bash", Input: "{}"}}},
+		{Role: agent.RoleTool, ToolCallID: "a", Content: "[viewed]", Images: []agent.Image{png}},
+		{Role: agent.RoleTool, ToolCallID: "b", Content: "ok"},
+		{Role: agent.RoleAssistant, Content: "a cat"},
+	}}
+	data, err := json.Marshal(wireMessages(req))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const url = `{"type":"image_url","image_url":{"url":"data:image/png;base64,AQI="}}`
+	want := `[{"role":"system","content":"s"},` +
+		`{"role":"user","content":[{"type":"text","text":"what is this?"},` + url + `]},` +
+		`{"role":"assistant","content":null,"tool_calls":[{"id":"a","type":"function","function":{"name":"view","arguments":"{}"}},{"id":"b","type":"function","function":{"name":"bash","arguments":"{}"}}]},` +
+		`{"role":"tool","content":"[viewed]","tool_call_id":"a"},` +
+		`{"role":"tool","content":"ok","tool_call_id":"b"},` +
+		`{"role":"user","content":[{"type":"text","text":"[the images of tool call a]"},` + url + `]},` +
+		`{"role":"assistant","content":"a cat"}]`
+	if string(data) != want {
+		t.Errorf("got  %s\nwant %s", data, want)
+	}
+}

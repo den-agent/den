@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/den-agent/harness/agent"
@@ -26,6 +27,14 @@ type writeInput struct {
 	Path    string `json:"path"    jsonschema:"File path, absolute or relative to bash's current directory"`
 	Content string `json:"content" jsonschema:"The whole content of the file"`
 }
+
+type viewInput struct {
+	Path string `json:"path" jsonschema:"Image file path, absolute or relative to bash's current directory"`
+}
+
+// maxViews is the most images view shows in a turn: each one stays in
+// the conversation.
+const maxViews = 20
 
 type editInput struct {
 	Path    string    `json:"path"               jsonschema:"File path, absolute or relative to bash's current directory"`
@@ -56,12 +65,13 @@ func shownText(sh shown) string {
 	return strings.TrimSuffix(sh.Output, "\n")
 }
 
-// Tools returns the bash, write and edit tools, which run in this sandbox.
+// Tools returns the bash, write, edit and view tools, which run in this
+// sandbox.
 func (s *Sandbox) Tools() []agent.Tool {
 	return ToolsOf(func(context.Context) (*Sandbox, error) { return s, nil })
 }
 
-// ToolsOf returns the bash, write and edit tools of the sandbox that get
+// ToolsOf returns the bash, write, edit and view tools of the sandbox that get
 // returns, so a model can be offered them while the sandbox starts. Each
 // call waits for get, and fails with its error.
 func ToolsOf(get func(ctx context.Context) (*Sandbox, error)) []agent.Tool {
@@ -136,5 +146,25 @@ func ToolsOf(get func(ctx context.Context) (*Sandbox, error)) []agent.Tool {
 			return msgEdited(r.Path, len(in.Edits), r.Loose), nil
 		})
 	edit.Prepare = prepareEdit
-	return []agent.Tool{bash, write, edit}
+
+	var views atomic.Int32
+	view := agent.NewTool("view",
+		"Show you an image file: PNG, JPEG, GIF or WebP. To see a page of a document, a chart or a slide, make an image of it first. "+
+			"An image stays in the conversation, so view only those you need.",
+		func(ctx context.Context, in viewInput) (string, error) {
+			if views.Load() >= maxViews {
+				return "", errors.New(msgTooManyViews(maxViews))
+			}
+			r, err := do(ctx, request{Op: "view", Path: in.Path})
+			if err != nil {
+				return "", err
+			}
+			v := r.Image
+			if err = agent.AddImage(ctx, agent.Image{Path: r.Path, MediaType: v.MediaType, Width: v.Width, Height: v.Height, Data: v.Data}); err != nil {
+				return "", err
+			}
+			views.Add(1)
+			return msgViewed(r.Path, v), nil
+		})
+	return []agent.Tool{bash, write, edit, view}
 }

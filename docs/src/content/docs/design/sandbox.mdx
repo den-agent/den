@@ -19,9 +19,36 @@ saved. It has no network and holds no secret.
 | `bash` | runs a command, with an optional `timeout` and `run_in_background` | the main tool: the model can pipe, filter, save and search |
 | `write` | writes a whole file | with bash alone, models wrote wrong files through heredocs and reported them as done |
 | `edit` | replaces exact text in a file, once | the same reason, for changes to an existing file (experiments 0003 to 0006) |
+| `view` | shows the model an image file, only for a model that sees images | the one thing a command cannot do: text in a document comes out with a command, but a screenshot, a scan or a chart is pixels (experiment 0045) |
 
 The caller's tools are not here: they are commands that bash runs (see
 [Tool sources and calls](/design/tool-calls/)).
+
+## Images
+
+A file that is not text is read the way the model reads anything: a
+document's text comes out with a command (a PDF's, a spreadsheet's), and
+`view` is for what has no text to take out. It takes an image file, PNG,
+JPEG, GIF or WebP; a page of a document, a chart or a slide is made into
+one first, with a command.
+
+- **Read in the sandbox.** The file is decoded and downscaled inside the
+  sandbox, under its limits, so a file made to exhaust a decoder exhausts
+  the sandbox, not the runtime.
+- **Downscaled to what a model takes.** At most 1568 pixels on the long
+  side and about 1.15 megapixels in all, the size past which the models'
+  own APIs downscale anyway. An image that fits, as a PNG or a JPEG, is
+  sent as the file has it: nothing is lost, and the bytes are the same on
+  any runtime.
+- **Kept in the history.** The image is stored with the tool's result,
+  so the model sees it on every later call and the caller can show it.
+  It is not dropped later: an image stays in the conversation, which the
+  tool's description says, and a turn shows at most 20.
+- **Only for a model that sees images.** Whoever chose the model says
+  whether it does: the turn, when it names its model, or the runtime's
+  setting for its default. A model that does not is offered no `view`,
+  and an image already in the history reaches it as a line that says what
+  it was, so a conversation can go on with another model.
 
 ## What the sandbox sees
 

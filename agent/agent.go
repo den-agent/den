@@ -22,6 +22,10 @@ type Config struct {
 	Model        Model
 	Instructions string // required: the whole system prompt
 	Tools        []Tool // the only tools the model can call; none by default
+	// Vision says the model sees images. Without it, each image in the
+	// history reaches the model as a line that says what it was, and a
+	// tool that adds an image fails.
+	Vision bool
 }
 
 // Agent holds only configuration, so one Agent can serve any number of
@@ -98,7 +102,7 @@ type Turn struct {
 func (a *Agent) View(t Turn) Request { return a.request(t.History) }
 
 func (a *Agent) request(history []Message) Request {
-	return Request{System: a.system, Messages: view(history), Tools: a.specs}
+	return Request{System: a.system, Messages: view(history, a.cfg.Vision), Tools: a.specs}
 }
 
 // maxCuts is how many steps in a row may have a tool call the output token
@@ -244,13 +248,14 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			emit(Event{Type: EventToolCall, ToolCallID: call.ID, Tool: call.Name, Input: call.Input})
 			var out, detail string
 			var isErr bool
+			var images []Image
 			if i == cut {
 				out, isErr = msgCutCall(resp.Usage.OutputTokens), true
 			} else {
-				out, isErr, detail = a.runTool(ctx, call)
+				out, isErr, detail, images = a.runTool(ctx, call)
 			}
 			emit(Event{Type: EventToolResult, ToolCallID: call.ID, Tool: call.Name, Output: out, IsError: isErr, Err: detail})
-			added = append(added, Message{Role: RoleTool, ToolCallID: call.ID, Content: out, IsError: isErr})
+			added = append(added, Message{Role: RoleTool, ToolCallID: call.ID, Content: out, IsError: isErr, Images: images})
 			fmt.Fprintf(&step, "%s\x00%s\x00%s\x00", call.Name, call.Input, out)
 		}
 		// The limit cut the reply before any text: a gateway that drops a
@@ -334,9 +339,9 @@ func ctxStop(ctx context.Context) string {
 //
 // Once the turn's context is done, a call is not run: a step's calls run
 // one after another, and those after a stop must not start.
-func (a *Agent) runTool(ctx context.Context, call ToolCall) (out string, isErr bool, detail string) {
+func (a *Agent) runTool(ctx context.Context, call ToolCall) (out string, isErr bool, detail string, images []Image) {
 	if stop := ctxStop(ctx); stop != "" {
-		return msgNotRun(stop == StopStopped), true, ""
+		return msgNotRun(stop == StopStopped), true, "", nil
 	}
 	t, ok := a.tools[call.Name]
 	name := "execute_tool"
@@ -353,11 +358,11 @@ func (a *Agent) runTool(ctx context.Context, call ToolCall) (out string, isErr b
 		span.End()
 	}()
 	if !ok {
-		return msgUnknownTool(call.Name, a.names), true, ""
+		return msgUnknownTool(call.Name, a.names), true, "", nil
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			out, isErr, detail = msgPanic(r), true, fmt.Sprintf("panic: %v\n%s", r, debug.Stack())
+			out, isErr, detail, images = msgPanic(r), true, fmt.Sprintf("panic: %v\n%s", r, debug.Stack()), nil
 		}
 	}()
 	input := call.Input
@@ -368,16 +373,45 @@ func (a *Agent) runTool(ctx context.Context, call ToolCall) (out string, isErr b
 		input = t.Prepare(input)
 	}
 	if problem := check(a.schemas[call.Name], input); problem != "" {
-		return msgInvalidInput(call.Name, problem), true, ""
+		return msgInvalidInput(call.Name, problem), true, "", nil
 	}
-	result, err := t.Run(context.WithValue(ctx, callIDKey{}, call.ID), input)
+	shown := &imageSink{vision: a.cfg.Vision}
+	ctx = context.WithValue(ctx, callIDKey{}, call.ID)
+	result, err := t.Run(context.WithValue(ctx, imagesKey{}, shown), input)
 	switch {
 	case err != nil:
-		return Redact(err.Error()), true, ""
-	case strings.TrimSpace(result) == "":
-		return msgNoOutput, false, ""
+		return Redact(err.Error()), true, "", nil
+	case strings.TrimSpace(result) == "" && len(shown.images) == 0:
+		return msgNoOutput, false, "", nil
 	}
-	return result, false, ""
+	return result, false, "", shown.images
+}
+
+type imagesKey struct{}
+
+// imageSink holds the images a tool call shows the model.
+type imageSink struct {
+	vision bool
+	images []Image
+}
+
+// ErrNoVision is AddImage's error when the turn's model does not see
+// images.
+var ErrNoVision = errors.New("this model does not see images")
+
+// AddImage adds an image to the result of the tool call that ctx is
+// running: the model sees it after the result's text. It fails with
+// ErrNoVision if the model does not see images, and outside a tool call.
+func AddImage(ctx context.Context, img Image) error {
+	sink, _ := ctx.Value(imagesKey{}).(*imageSink)
+	switch {
+	case sink == nil:
+		return errors.New("agent: AddImage outside a tool call")
+	case !sink.vision:
+		return ErrNoVision
+	}
+	sink.images = append(sink.images, img)
+	return nil
 }
 
 // errToolPanicked marks a tool call's span; the stack goes to the logs only.

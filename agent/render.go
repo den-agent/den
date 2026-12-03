@@ -49,6 +49,9 @@ func renderMessage(m Message) string {
 	for _, c := range m.ToolCalls {
 		fmt.Fprintf(&b, "[call %s] %s %s\n", c.ID, c.Name, c.Input)
 	}
+	for _, img := range m.Images {
+		fmt.Fprintf(&b, "[image] %s %s %dx%d, %d bytes\n", img.Path, img.MediaType, img.Width, img.Height, len(img.Data))
+	}
 	return b.String()
 }
 

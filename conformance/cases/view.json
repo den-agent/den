@@ -1,0 +1,36 @@
+{
+  "description": "A model that sees images views an image file the turn made: the result says the file and its size, and the image follows the step's results in a user message, as the file has it.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "vision": true,
+    "history": [
+      {
+        "role": "user",
+        "content": "What colour is the swatch in swatch.png?"
+      }
+    ]
+  },
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "bash",
+          "input": "{\"command\": \"echo iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII= | base64 -d > swatch.png && ls swatch.png\"}"
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_2",
+          "name": "view",
+          "input": "{\"path\": \"swatch.png\"}"
+        }
+      ]
+    },
+    {
+      "content": "It is blue."
+    }
+  ]
+}

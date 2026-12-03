@@ -50,6 +50,7 @@ var (
 	runs     = flag.Int("runs", 0, "trials of each scenario per model; 0 means the tier's default (regression 1, capability 5)")
 	tierFlag = flag.String("tier", "", "run only this tier: regression or capability; empty runs both")
 	ablation = flag.Bool("ablation", false, "also run the ablation arms, such as the edit scenarios with bash alone")
+	vision   = flag.Bool("vision", false, "the models see images: every sandbox turn offers view, and the scenarios that need it run")
 	only     = flag.String("scenario", "", "run only scenarios whose name matches this regular expression")
 	outDir   = flag.String("out", "out", "directory for the transcripts and the report")
 	against  = flag.String("compare", "", "compare two runs instead of running: out/A,out/B (a directory or a .jsonl file each)")
@@ -81,7 +82,7 @@ func trials(sc scenario) int {
 
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -144,6 +145,9 @@ type scenario struct {
 	steer string
 	// tier is tierRegression or tierCapability.
 	tier string
+	// vision marks a scenario that needs a model that sees images: it
+	// runs only with -vision, and its turn offers view.
+	vision bool
 	// ablation marks an arm that runs only with -ablation: a variant of
 	// the harness kept to compare against, such as bash without edit.
 	ablation bool
@@ -250,7 +254,7 @@ func TestEval(t *testing.T) {
 	var records []record
 	t.Run("scenarios", func(t *testing.T) {
 		for _, sc := range allScenarios() {
-			if !filter.MatchString(sc.name) || (sc.ablation && !*ablation) || (*tierFlag != "" && sc.tier != *tierFlag) {
+			if !filter.MatchString(sc.name) || (sc.ablation && !*ablation) || (sc.vision && !*vision) || (*tierFlag != "" && sc.tier != *tierFlag) {
 				continue
 			}
 			for _, id := range ids {
@@ -520,7 +524,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 			return agent.Result{}, nil, nil, err
 		}
 	}
-	cfg := server.Config{Model: model, Store: localStore(root), Tools: sc.sandboxTools}
+	cfg := server.Config{Model: model, Store: localStore(root), Tools: sc.sandboxTools, Vision: *vision || sc.vision}
 	sources := sc.sources
 	if sc.memoryTool {
 		sources = append(slices.Clone(sources), client.NewMemory(mem.update))

@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -178,7 +179,7 @@ func contextFull(status int, body []byte) bool {
 
 type wireMessage struct {
 	Role             string     `json:"role"`
-	Content          *string    `json:"content"`
+	Content          any        `json:"content"` // nil, a string, or []wirePart`
 	ReasoningContent string     `json:"reasoning_content,omitempty"`
 	ToolCalls        []wireCall `json:"tool_calls,omitempty"`
 	ToolCallID       string     `json:"tool_call_id,omitempty"`
@@ -194,17 +195,70 @@ type wireCall struct {
 	} `json:"function"`
 }
 
+// wirePart is a part of a message's content: text, or an image as a data
+// URL.
+type wirePart struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	ImageURL *struct {
+		URL string `json:"url"`
+	} `json:"image_url,omitempty"`
+}
+
+func textPart(text string) wirePart { return wirePart{Type: "text", Text: text} }
+
+func imagePart(img agent.Image) wirePart {
+	p := wirePart{Type: "image_url", ImageURL: &struct {
+		URL string `json:"url"`
+	}{"data:" + img.MediaType + ";base64," + base64.StdEncoding.EncodeToString(img.Data)}}
+	return p
+}
+
+// msgToolImages leads the user message that carries a tool call's images:
+// a tool message holds text only.
+const msgToolImages = "[the images of tool call %s]"
+
 func wireMessages(req agent.Request) []wireMessage {
 	out := make([]wireMessage, 0, 1+len(req.Messages))
-	out = append(out, wireMessage{Role: "system", Content: &req.System})
+	out = append(out, wireMessage{Role: "system", Content: req.System})
+	// pending holds the images of the tool results so far, sent as a user
+	// message once the step's last result is sent: the results of one
+	// step must follow its calls with nothing between them.
+	var pending []wirePart
+	flush := func() {
+		if len(pending) > 0 {
+			out = append(out, wireMessage{Role: "user", Content: pending})
+			pending = nil
+		}
+	}
 	for _, m := range req.Messages {
+		if m.Role != agent.RoleTool {
+			flush()
+		}
 		w := wireMessage{Role: string(m.Role), ToolCallID: m.ToolCallID, ReasoningContent: m.Reasoning}
 		content := m.Content
 		if m.IsError {
 			content = "error: " + content
 		}
-		if content != "" || len(m.ToolCalls) == 0 {
-			w.Content = &content
+		switch {
+		case len(m.Images) > 0 && m.Role == agent.RoleTool:
+			w.Content = content
+			pending = append(pending, textPart(fmt.Sprintf(msgToolImages, m.ToolCallID)))
+			for _, img := range m.Images {
+				pending = append(pending, imagePart(img))
+			}
+		case len(m.Images) > 0:
+			parts := []wirePart{}
+			if content != "" {
+				parts = append(parts, textPart(content))
+			}
+			for _, img := range m.Images {
+				parts = append(parts, imagePart(img))
+			}
+			w.Content = parts
+		case content != "" || len(m.ToolCalls) == 0:
+			w.Content = content
+		default: // an assistant message with only tool calls: content is null
 		}
 		for _, c := range m.ToolCalls {
 			var wc wireCall
@@ -218,6 +272,7 @@ func wireMessages(req agent.Request) []wireMessage {
 		}
 		out = append(out, w)
 	}
+	flush()
 	return out
 }
 

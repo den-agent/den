@@ -195,6 +195,7 @@ func run(log *slog.Logger) error {
 	srv, err := server.New(server.Config{
 		Model:            model,
 		NewModel:         newModel,
+		Vision:           os.Getenv("MODEL_VISION") == "true",
 		Store:            store,
 		WorkspaceLimit:   maxBytes,
 		Sandbox:          sb,

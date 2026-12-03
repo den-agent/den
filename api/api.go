@@ -89,10 +89,16 @@ type TurnRequest struct {
 	// prompt's section on when to use it. Its calls come as Calls of
 	// MemorySource and MemoryTool, which the caller must run: it keeps the
 	// notes, and sends them back on a user message (agent.Message.Memory).
-	MemoryTool bool      `json:"memory_tool,omitempty"`
-	Model      string    `json:"model,omitempty"`     // the model name at the gateway; "" means the runtime's default
-	ModelKey   string    `json:"model_key,omitempty"` // the gateway key for this turn; "" means the runtime's own
-	Deadline   time.Time `json:"deadline,omitzero"`   // capped at the runtime's longest
+	MemoryTool bool   `json:"memory_tool,omitempty"`
+	Model      string `json:"model,omitempty"`     // the model name at the gateway; "" means the runtime's default
+	ModelKey   string `json:"model_key,omitempty"` // the gateway key for this turn; "" means the runtime's own
+	// Vision says the turn's Model sees images, so the turn offers view,
+	// a tool that shows the model an image file. It counts only with
+	// Model: for the runtime's default model, the runtime's MODEL_VISION
+	// says. The images in the history reach a model that does not see
+	// them as a line each.
+	Vision   bool      `json:"vision,omitempty"`
+	Deadline time.Time `json:"deadline,omitzero"` // capped at the runtime's longest
 }
 
 // The source and tool of den's memory tool (TurnRequest.MemoryTool).

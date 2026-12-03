@@ -55,6 +55,7 @@ curl -N http://localhost:8080/invocations \
 | `skills` | no | Skills by name, digest and `when`, the catalog's line for it (required), with the commands it `requires` (optional), as the caller kept them from the bundle. A name is a `SKILL.md`'s, or `group:name` for a skill in a group, such as a plugin's. The model loads one with den's `skill` tool; a runtime that lacks its bundle asks for a URL with a call (see [Skill bundles](/api/skills/)). See [Skills](/design/skills/). |
 | `model` | no | The model's name at the gateway. Empty means the runtime's default. |
 | `model_key` | no | The gateway key for this turn, so a per-user budget applies. Empty means the runtime's own. |
+| `vision` | no | The turn's `model` sees images, so the turn offers `view`. Counts only with `model`: for the runtime's default model, its `MODEL_VISION` says. See [Images](/design/sandbox/#images). |
 | `deadline` | no | When the turn must end. Capped at the runtime's longest, 30 minutes by default. |
 | `memory_tool` | no | Offer den's memory tool, `memory update`, whose calls come as calls of source `memory`, tool `update`, input `{delete?: [id], add?: [text]}`, in the background; answer with `{added: [id]}`. See [The memory tool](/design/context/#the-memory-tool). |
 
@@ -71,6 +72,7 @@ curl -N http://localhost:8080/invocations \
 | `reasoning` | assistant | the model's thinking, as the turn returned it |
 | `tool_calls` | assistant | `[{id, name, input}]`, `input` a JSON object as a string |
 | `tool_call_id`, `is_error` | tool | the call this answers, and whether it failed |
+| `images` | tool | what the model was shown after the content, such as by `view`: `[{path, media_type, width, height, data}]`, `data` base64, downscaled. A model that does not see images reads a line for each |
 
 Store the messages exactly as den returns them and send them back
 unchanged. den never rewrites old messages, which is what keeps the
