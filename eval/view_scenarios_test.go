@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/den-agent/harness/agent"
 	xdraw "golang.org/x/image/draw"
@@ -42,26 +43,6 @@ func picture(w, h, scale int, lines ...string) string {
 	}
 	return buf.String()
 }
-
-var (
-	receiptPNG = picture(600, 330, 3,
-		"SHOPNEXUS RECEIPT",
-		"Order SN-4821",
-		"Phone case x2    180,000",
-		"Charger x1     1,070,000",
-		"Total      1,250,000 VND",
-	)
-	// stockPNG is wider than a model is shown, so it is downscaled.
-	stockPNG = picture(2400, 900, 2,
-		"WAREHOUSE STOCK, SKU TS-07 (BLUE TEE)",
-		"",
-		"Da Nang      units 412   reorder at 100",
-		"Hai Phong    units  38   reorder at 100",
-		"Can Tho      units 251   reorder at 100",
-		"Hue          units 197   reorder at 100",
-	)
-	photoPNG = picture(400, 300, 2, "a photo of the shop front")
-)
 
 // The shelf labels of the image budget scenarios: more than a request
 // carries (40), so the oldest 20 are left out of it.
@@ -159,7 +140,7 @@ func thousands(n int) string {
 // issueSlip is a stock issue slip of 50 lines, an A4 page scanned at 150
 // dpi with its text at 8 points (17 pixels): view shows it at about two
 // thirds of that. Line 47 is the one asked about.
-var issueSlip, slipQty, slipTotal = func() (string, string, string) {
+func makeIssueSlip() (slip, wantQty, wantTotal string) {
 	names := []string{"Áo thun cổ tròn", "Quần jean ống đứng", "Giày thể thao", "Túi đeo chéo", "Ví da bò", "Dép quai hậu", "Khăn choàng len", "Kính mát", "Áo khoác gió", "Váy xòe", "Bình giữ nhiệt", "Ốp điện thoại"}
 	lines := []string{
 		"PHIẾU XUẤT KHO số PX-0912, ngày 28/11/2026",
@@ -179,13 +160,13 @@ var issueSlip, slipQty, slipTotal = func() (string, string, string) {
 	}
 	lines = append(lines, "", "Thủ kho ký tên, kế toán ký tên")
 	return page(1240, 1754, 17, []int{-110, 140, 260, -700, -860, -1080}, lines), qty, total
-}()
+}
 
 // deliveryList is a screenshot of a whole web page, 1280 by 6400 with its
 // text at 14 pixels: view shows it at about a quarter of that, the text
 // under 4 pixels high, too small to read, so a model has to look at a part
 // of it at a time. Order SN-4977, near the bottom, is the one asked about.
-var deliveryList, deliveryStatus, deliveryAmount = func() (string, []string, string) {
+func makeDeliveryList() (shot string, wantStatus []string, wantAmount string) {
 	names := []string{"Trần Thị Bích", "Lê Minh Khoa", "Phạm Gia Huy", "Võ Thanh Tâm", "Đặng Mai Anh", "Bùi Quốc Bảo", "Hoàng Yến Nhi", "Ngô Đình Khải"}
 	districts := []string{"Quận 1", "Quận 3", "Quận 7", "Bình Thạnh", "Gò Vấp", "Thủ Đức", "Tân Bình"}
 	statuses := []string{"Đã giao", "Đang giao", "Hoàn trả", "Chờ lấy hàng"}
@@ -204,7 +185,7 @@ var deliveryList, deliveryStatus, deliveryAmount = func() (string, []string, str
 		}
 	}
 	return page(1280, 6400, 14, []int{60, 220, 480, 700, -1100}, lines), status, amount
-}()
+}
 
 // matrix is an approval matrix as a scanned page: role columns under
 // group headers, rows grouped in sections, an A in each row under the
@@ -334,7 +315,7 @@ func pngOf(img image.Image) string {
 // approves it, softened as a scan is. view shows it at about half that,
 // the headers about 7 pixels high. Row 17 is the one asked about; its A
 // is under the head of IT.
-var approvalMatrix = func() string {
+func makeApprovalMatrix() string {
 	m := matrix{
 		title:    "PHỤ LỤC 02 - MA TRẬN PHÂN QUYỀN PHÊ DUYỆT",
 		subtitle: "(Kèm theo quyết định số 14/2026/QĐ-HĐQT ngày 02 tháng 11 năm 2026)",
@@ -365,7 +346,7 @@ var approvalMatrix = func() string {
 		return col
 	}
 	return pngOf(m.scan())
-}()
+}
 
 // pdfOf is img as a one-page PDF, an A3 page in landscape, the image a
 // grey JPEG filling it, as a scanner makes.
@@ -409,7 +390,7 @@ func pdfOf(img image.Image) string {
 // group header above. Row 7's A is under the executive board's chair,
 // between rows under the board's; row 11's under the investment council's,
 // between rows under the next councils'.
-var committeeMatrix = func() string {
+func makeCommitteeMatrix() string {
 	m := matrix{
 		title:    "PHỤ LỤC 01 - BẢNG PHÂN QUYỀN PHÊ DUYỆT CỦA HỘI ĐỒNG QUẢN TRỊ",
 		subtitle: "(Kèm theo quyết định số 21/2026/QĐ-HĐQT ngày 15 tháng 10 năm 2026)",
@@ -449,7 +430,7 @@ var committeeMatrix = func() string {
 		return (i*7 + 4) % 20
 	}
 	return pdfOf(m.scan())
-}()
+}
 
 // notAny fails a check if the answer names any of words.
 func notAny(o *outcome, words ...string) string {
@@ -460,6 +441,50 @@ func notAny(o *outcome, words ...string) string {
 		}
 	}
 	return ""
+}
+
+// The images of the scenarios are drawn once, when the scenarios are
+// first listed (allScenarios), not when the package starts: the test
+// binary is also each sandbox's supervisor, which must start within its
+// timeout, and drawing them takes seconds (about a minute with -race).
+var (
+	drawFiles                       sync.Once
+	issueSlip, slipQty, slipTotal   string
+	deliveryList, deliveryAmount    string
+	deliveryStatus                  []string
+	approvalMatrix, committeeMatrix string
+	receiptPNG, stockPNG, photoPNG  string
+)
+
+// drawPictures draws the small pictures of the view, attachment and
+// compaction scenarios.
+func drawPictures() {
+	receiptPNG = picture(600, 330, 3,
+		"SHOPNEXUS RECEIPT",
+		"Order SN-4821",
+		"Phone case x2    180,000",
+		"Charger x1     1,070,000",
+		"Total      1,250,000 VND",
+	)
+	// stockPNG is wider than a model is shown, so it is downscaled.
+	stockPNG = picture(2400, 900, 2,
+		"WAREHOUSE STOCK, SKU TS-07 (BLUE TEE)",
+		"",
+		"Da Nang      units 412   reorder at 100",
+		"Hai Phong    units  38   reorder at 100",
+		"Can Tho      units 251   reorder at 100",
+		"Hue          units 197   reorder at 100",
+	)
+	photoPNG = picture(400, 300, 2, "a photo of the shop front")
+}
+
+func drawViewFiles() {
+	drawFiles.Do(func() {
+		drawPictures()
+		issueSlip, slipQty, slipTotal = makeIssueSlip()
+		deliveryList, deliveryStatus, deliveryAmount = makeDeliveryList()
+		approvalMatrix, committeeMatrix = makeApprovalMatrix(), makeCommitteeMatrix()
+	})
 }
 
 func viewScenarios() []scenario {
