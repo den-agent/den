@@ -1,0 +1,67 @@
+{
+  "description": "A turn whose history reaches its size limit (here a context_window of 2000 tokens, so 1000) is compacted before its first model call. The model is asked for a summary after the request as it is; den adds a marker, a notice the next requests start from: the user's messages from the compacted part word for word, then the marker's text with the notes as they are now, the file written, and the summary, then the last steps, kept as they are. The next turn's request starts from the marker too.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "context_window": 2000,
+    "history": [
+      {
+        "role": "user",
+        "memory": [
+          {
+            "id": "m1",
+            "text": "Wants amounts in whole euros."
+          }
+        ],
+        "context": "now: 2026-12-03 10:00",
+        "content": "Save the open orders to a file, and show them."
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_a",
+            "name": "write",
+            "input": "{\"path\": \"/workspace/orders.txt\", \"content\": \"SN-1000\\n\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_a",
+        "content": "wrote /workspace/orders.txt"
+      },
+      {
+        "role": "assistant",
+        "content": "The order list, line by line:\nSN-1000: open, 2 items\nSN-1001: open, 2 items\nSN-1002: open, 2 items\nSN-1003: open, 2 items\nSN-1004: open, 2 items\nSN-1005: open, 2 items\nSN-1006: open, 2 items\nSN-1007: open, 2 items\nSN-1008: open, 2 items\nSN-1009: open, 2 items\nSN-1010: open, 2 items\nSN-1011: open, 2 items\nSN-1012: open, 2 items\nSN-1013: open, 2 items\nSN-1014: open, 2 items\nSN-1015: open, 2 items\nSN-1016: open, 2 items\nSN-1017: open, 2 items\nSN-1018: open, 2 items\nSN-1019: open, 2 items\nSN-1020: open, 2 items\nSN-1021: open, 2 items\nSN-1022: open, 2 items\nSN-1023: open, 2 items\nSN-1024: open, 2 items\nSN-1025: open, 2 items\nSN-1026: open, 2 items\nSN-1027: open, 2 items\nSN-1028: open, 2 items\nSN-1029: open, 2 items\nSN-1030: open, 2 items\nSN-1031: open, 2 items\nSN-1032: open, 2 items\nSN-1033: open, 2 items\nSN-1034: open, 2 items\nSN-1035: open, 2 items\nSN-1036: open, 2 items\nSN-1037: open, 2 items\nSN-1038: open, 2 items\nSN-1039: open, 2 items\nSN-1040: open, 2 items\nSN-1041: open, 2 items\nSN-1042: open, 2 items\nSN-1043: open, 2 items\nSN-1044: open, 2 items\nSN-1045: open, 2 items\nSN-1046: open, 2 items\nSN-1047: open, 2 items\nSN-1048: open, 2 items\nSN-1049: open, 2 items\nSN-1050: open, 2 items\nSN-1051: open, 2 items\nSN-1052: open, 2 items\nSN-1053: open, 2 items\nSN-1054: open, 2 items\nSN-1055: open, 2 items\nSN-1056: open, 2 items\nSN-1057: open, 2 items\nSN-1058: open, 2 items\nSN-1059: open, 2 items\nSN-1060: open, 2 items\nSN-1061: open, 2 items\nSN-1062: open, 2 items\nSN-1063: open, 2 items\nSN-1064: open, 2 items\nSN-1065: open, 2 items\nSN-1066: open, 2 items\nSN-1067: open, 2 items\nSN-1068: open, 2 items\nSN-1069: open, 2 items\nSN-1070: open, 2 items\nSN-1071: open, 2 items\nSN-1072: open, 2 items\nSN-1073: open, 2 items\nSN-1074: open, 2 items\nSN-1075: open, 2 items\nSN-1076: open, 2 items\nSN-1077: open, 2 items\nSN-1078: open, 2 items\nSN-1079: open, 2 items\nSN-1080: open, 2 items\nSN-1081: open, 2 items\nSN-1082: open, 2 items\nSN-1083: open, 2 items\nSN-1084: open, 2 items\nSN-1085: open, 2 items\nSN-1086: open, 2 items\nSN-1087: open, 2 items\nSN-1088: open, 2 items\nSN-1089: open, 2 items\nSN-1090: open, 2 items\nSN-1091: open, 2 items\nSN-1092: open, 2 items\nSN-1093: open, 2 items\nSN-1094: open, 2 items\nSN-1095: open, 2 items\nSN-1096: open, 2 items\nSN-1097: open, 2 items\nSN-1098: open, 2 items\nSN-1099: open, 2 items\nSN-1100: open, 2 items\nSN-1101: open, 2 items\nSN-1102: open, 2 items\nSN-1103: open, 2 items\nSN-1104: open, 2 items\nSN-1105: open, 2 items\nSN-1106: open, 2 items\nSN-1107: open, 2 items\nSN-1108: open, 2 items\nSN-1109: open, 2 items\nSN-1110: open, 2 items\nSN-1111: open, 2 items\nSN-1112: open, 2 items\nSN-1113: open, 2 items\nSN-1114: open, 2 items\nSN-1115: open, 2 items\nSN-1116: open, 2 items\nSN-1117: open, 2 items\nSN-1118: open, 2 items\nSN-1119: open, 2 items\nSN-1120: open, 2 items\nSN-1121: open, 2 items\nSN-1122: open, 2 items\nSN-1123: open, 2 items\nSN-1124: open, 2 items\nSN-1125: open, 2 items\nSN-1126: open, 2 items\nSN-1127: open, 2 items\nSN-1128: open, 2 items\nSN-1129: open, 2 items\nSN-1130: open, 2 items\nSN-1131: open, 2 items\nSN-1132: open, 2 items\nSN-1133: open, 2 items\nSN-1134: open, 2 items\nSN-1135: open, 2 items\nSN-1136: open, 2 items\nSN-1137: open, 2 items\nSN-1138: open, 2 items\nSN-1139: open, 2 items\nSN-1140: open, 2 items\nSN-1141: open, 2 items\nSN-1142: open, 2 items\nSN-1143: open, 2 items\nSN-1144: open, 2 items\nSN-1145: open, 2 items\nSN-1146: open, 2 items\nSN-1147: open, 2 items\nSN-1148: open, 2 items\nSN-1149: open, 2 items\nSN-1150: open, 2 items\nSN-1151: open, 2 items\nSN-1152: open, 2 items\nSN-1153: open, 2 items\nSN-1154: open, 2 items\nSN-1155: open, 2 items\nSN-1156: open, 2 items\nSN-1157: open, 2 items\nSN-1158: open, 2 items\nSN-1159: open, 2 items\nSN-1160: open, 2 items\nSN-1161: open, 2 items\nSN-1162: open, 2 items\nSN-1163: open, 2 items\nSN-1164: open, 2 items\nSN-1165: open, 2 items\nSN-1166: open, 2 items\nSN-1167: open, 2 items\nSN-1168: open, 2 items\nSN-1169: open, 2 items\nSN-1170: open, 2 items\nSN-1171: open, 2 items\nSN-1172: open, 2 items\nSN-1173: open, 2 items\nSN-1174: open, 2 items\nSN-1175: open, 2 items\nSN-1176: open, 2 items\nSN-1177: open, 2 items\nSN-1178: open, 2 items\nSN-1179: open, 2 items\nSN-1180: open, 2 items\nSN-1181: open, 2 items\nSN-1182: open, 2 items\nSN-1183: open, 2 items\nSN-1184: open, 2 items\nSN-1185: open, 2 items\nSN-1186: open, 2 items\nSN-1187: open, 2 items\nSN-1188: open, 2 items\nSN-1189: open, 2 items\nSN-1190: open, 2 items\nSN-1191: open, 2 items\nSN-1192: open, 2 items\nSN-1193: open, 2 items\nSN-1194: open, 2 items\nSN-1195: open, 2 items\nSN-1196: open, 2 items\nSN-1197: open, 2 items\nSN-1198: open, 2 items\nSN-1199: open, 2 items\nSN-1200: open, 2 items\nSN-1201: open, 2 items\nSN-1202: open, 2 items\nSN-1203: open, 2 items\nSN-1204: open, 2 items\nSN-1205: open, 2 items\nSN-1206: open, 2 items\nSN-1207: open, 2 items\nSN-1208: open, 2 items\nSN-1209: open, 2 items\nSN-1210: open, 2 items\nSN-1211: open, 2 items\nSN-1212: open, 2 items\nSN-1213: open, 2 items\nSN-1214: open, 2 items\nSN-1215: open, 2 items\nSN-1216: open, 2 items\nSN-1217: open, 2 items\nSN-1218: open, 2 items\nSN-1219: open, 2 items\nSN-1220: open, 2 items\nSN-1221: open, 2 items\nSN-1222: open, 2 items\nSN-1223: open, 2 items\nSN-1224: open, 2 items\nSN-1225: open, 2 items\nSN-1226: open, 2 items\nSN-1227: open, 2 items\nSN-1228: open, 2 items\nSN-1229: open, 2 items\nSN-1230: open, 2 items\nSN-1231: open, 2 items\nSN-1232: open, 2 items\nSN-1233: open, 2 items\nSN-1234: open, 2 items\nSN-1235: open, 2 items\nSN-1236: open, 2 items\nSN-1237: open, 2 items\nSN-1238: open, 2 items\nSN-1239: open, 2 items\nSN-1240: open, 2 items\nSN-1241: open, 2 items\nSN-1242: open, 2 items\nSN-1243: open, 2 items\nSN-1244: open, 2 items\nSN-1245: open, 2 items\nSN-1246: open, 2 items\nSN-1247: open, 2 items\nSN-1248: open, 2 items\nSN-1249: open, 2 items\n"
+      },
+      {
+        "role": "user",
+        "context": "now: 2026-12-03 10:05",
+        "content": "How many are there?"
+      }
+    ]
+  },
+  "replies": [
+    {
+      "content": "## Goal\nList the open orders.\n## Constraints and preferences\nAmounts in whole euros.\n## Progress\n### Done\nSaved /workspace/orders.txt.\n### In progress\nNothing.\n### Blocked\nNothing.\n## Decisions\nNone.\n## Next steps\nAnswer the next question.\n## Critical context\n250 open orders."
+    },
+    {
+      "content": "There are 250 open orders."
+    }
+  ],
+  "next": [
+    {
+      "add": [
+        {
+          "role": "user",
+          "content": "Thanks."
+        }
+      ],
+      "replies": [
+        {
+          "content": "You're welcome."
+        }
+      ]
+    }
+  ]
+}

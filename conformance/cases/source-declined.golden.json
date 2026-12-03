@@ -295,7 +295,11 @@
               "input": "{\"command\": \"shop refundOrder id=SN-7\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "shop refundOrder was declined: a person reviewed it and said no, so it did not run. Their reason: \"the customer already got a voucher\". Do not run it again or do the same another way; tell the user it was declined.\n[exit code 1]",
@@ -304,7 +308,11 @@
         },
         {
           "content": "The refund of SN-7 was declined: the customer already got a voucher.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {

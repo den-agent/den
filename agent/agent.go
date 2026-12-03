@@ -26,6 +26,13 @@ type Config struct {
 	// history reaches the model as a line that says what it was, and a
 	// tool that adds an image fails.
 	Vision bool
+	// CompactAt is the request size, in tokens, at which the loop
+	// compacts the history (experiment 0050): the model writes a summary,
+	// and a marker the next requests start from takes the place of what
+	// came before. Window is the model's context window in tokens, which
+	// caps it with room for the summary. 0 for both means never.
+	CompactAt int
+	Window    int
 }
 
 // Agent holds only configuration, so one Agent can serve any number of
@@ -95,6 +102,12 @@ type Turn struct {
 	// returns none, the turn ends and the caller should accept no more
 	// messages for it.
 	Between func(ctx context.Context, answered bool) (add []Message, pause bool)
+	// Transcript, if set, saves the text of what a compaction replaces,
+	// its number counting from 1, and returns where the model can read
+	// it. Running, if set, returns a notice for each job or background
+	// call still running, which the compaction names.
+	Transcript func(ctx context.Context, number int, text string) (path string, err error)
+	Running    func(ctx context.Context) []string
 }
 
 // View returns the request that the turn's first model call would send.
@@ -119,6 +132,8 @@ const (
 	EventToolResult = "tool_result" // ToolCallID, Tool, Output (what the model sees), IsError, Err (extra detail for logs)
 	EventStep       = "step"        // Messages: what this step added, ready to store
 	EventStepFailed = "step_failed" // Err: the model call failed; discard the text and reasoning streamed since the last step
+	EventCompacting = "compacting"  // the history reached its size limit, and the model writes its summary
+	EventCompacted  = "compacted"   // the summary is done (its marker comes in the next step event), or Err says why not
 )
 
 // Event is one thing that happened during a turn. It marshals to JSON, so a
@@ -196,6 +211,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 	}
 	var lastStep string
 	same, cuts := 0, 0
+	limit, fails := a.limit(), 0
 	for {
 		if stop := ctxStop(ctx); stop != "" {
 			res.Stop = stop
@@ -209,6 +225,26 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			if pause {
 				res.Stop = StopPaused
 				return res, nil
+			}
+		}
+		// A compaction comes before the call that would reach the limit.
+		// One that fails is tried again before the next call; after
+		// maxCompactFails, or one that leaves the history over the limit,
+		// the turn goes on without, until the model's window ends it.
+		if size := a.estimate(msgs); limit > 0 && fails < maxCompactFails && size >= limit && msgs[len(msgs)-1].Compaction == nil {
+			marker, used, cerr := a.compact(ctx, t, msgs, size, emit)
+			res.Usage.Add(used)
+			switch {
+			case ctxStop(ctx) != "":
+				continue // the turn ended meanwhile; the top of the loop says how
+			case cerr != nil:
+				fails++
+			default:
+				add([]Message{marker})
+				fails = 0
+				if a.estimate(msgs) >= limit {
+					fails = maxCompactFails
+				}
 			}
 		}
 		resp, err := a.cfg.Model.Stream(ctx, a.request(msgs), onDelta)
@@ -230,6 +266,10 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		}
 		msg := resp.Message
 		msg.Role = RoleAssistant
+		if resp.Usage != (Usage{}) {
+			u := resp.Usage
+			msg.Usage = &u
+		}
 		answered := len(msg.ToolCalls) == 0
 
 		// A tool call the output limit cut is not run, and its input is

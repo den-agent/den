@@ -451,7 +451,11 @@
               "input": "{\"command\": \"echo closed\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "closed\n[exit code 0]",
@@ -466,7 +470,11 @@
               "input": "{\"command\": \"echo closed\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "closed\n[exit code 0]",
@@ -481,7 +489,11 @@
               "input": "{\"command\": \"echo closed\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "closed\n[exit code 0]",

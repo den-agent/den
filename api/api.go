@@ -98,6 +98,11 @@ type TurnRequest struct {
 	// says. The images in the history reach a model that does not see
 	// them as a line each.
 	Vision bool `json:"vision,omitempty"`
+	// ContextWindow is the turn's Model's context window in tokens. It
+	// counts only with Model, as Vision does (MODEL_CONTEXT for the
+	// default model), and caps the size at which the history is
+	// compacted, with room for the summary. 0 means unknown.
+	ContextWindow int `json:"context_window,omitempty"`
 	// Attachments are the files the user attached to the newest message
 	// of History. Before the first model call, the runtime fetches them
 	// into the workspace and adds a notice that says where they are.

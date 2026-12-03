@@ -477,7 +477,11 @@
               "input": "{\"command\": \"cat /workspace/attachments/receipt.txt && shop exportOrder id=SN-4821\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "Order SN-4821\nTotal 1,250,000 VND\n{\"id\":\"SN-4821\"}\n[the result came with a file:\n/workspace/attachments/SN-4821.csv, 28 bytes]\n[exit code 0]",
@@ -492,7 +496,11 @@
               "input": "{\"command\": \"cat /workspace/attachments/SN-4821.csv\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "order,total\nSN-4821,1250000\n[exit code 0]",
@@ -501,7 +509,11 @@
         },
         {
           "content": "Yes: both say 1,250,000 VND for order SN-4821.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {

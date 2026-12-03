@@ -58,7 +58,14 @@ type Config struct {
 	// Vision says Model sees images, so a turn that names no model is
 	// offered view. A turn that names its model says it itself
 	// (api.TurnRequest.Vision).
-	Vision         bool
+	Vision bool
+	// CompactAt is the request size, in tokens, at which a turn compacts
+	// its history: the model writes a summary, and the next requests start
+	// from it (agent.Config.CompactAt). 0 means never. Window is Model's
+	// context window in tokens, which caps it; a turn that names its model
+	// gives its own (api.TurnRequest.ContextWindow).
+	CompactAt      int
+	Window         int
 	Store          Workspaces
 	WorkspaceLimit int64          // the store's MaxSize, stated in the harness section; 0 means 1GB
 	Sandbox        sandbox.Config // template for every turn's sandbox: Env, ReadOnly, Cgroup, Limits, MaxInline
@@ -153,8 +160,8 @@ type running struct {
 	// background are the background calls still waiting for their result,
 	// by ID; ended are the notices of those that got it, which the model
 	// reads once it has answered.
-	background map[string]bool
-	ended      []string
+	background map[string]string // the call's source and tool
+	ended      []agent.Message
 	// files are the files each waiting call's input gives the caller, by
 	// call and file ID, kept until the call has a result.
 	files    map[string]map[string]callFile
@@ -169,21 +176,22 @@ type steer struct {
 }
 
 func newRunning(turnID string, refs []api.Skill, stop context.CancelCauseFunc) *running {
-	return &running{turnID: turnID, skills: refs, stop: stop, wake: make(chan struct{}, 1), calls: map[string]chan api.CallResult{}, background: map[string]bool{}, files: map[string]map[string]callFile{}}
+	return &running{turnID: turnID, skills: refs, stop: stop, wake: make(chan struct{}, 1), calls: map[string]chan api.CallResult{}, background: map[string]string{}, files: map[string]map[string]callFile{}}
 }
 
-// startBackground records a background call the turn waits for.
-func (t *running) startBackground(id string) {
+// startBackground records a background call the turn waits for, by its
+// source and tool.
+func (t *running) startBackground(id, call string) {
 	t.mu.Lock()
-	t.background[id] = true
+	t.background[id] = call
 	t.mu.Unlock()
 }
 
 // endBackground keeps a background call's notice for after the answer,
 // and wakes a turn that waits for it.
-func (t *running) endBackground(id, notice string) {
+func (t *running) endBackground(id string, notice agent.Message) {
 	t.mu.Lock()
-	if t.background[id] {
+	if _, ok := t.background[id]; ok {
 		delete(t.background, id)
 		t.ended = append(t.ended, notice)
 	}
@@ -198,8 +206,21 @@ func (t *running) backgroundWaiting() bool {
 	return len(t.background) > 0
 }
 
+// runningBackground returns a notice for each background call still
+// waiting for its result.
+func (t *running) runningBackground() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	ids := slices.Sorted(maps.Keys(t.background))
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, msgBackgroundRunning(id, t.background[id]))
+	}
+	return out
+}
+
 // takeEnded returns the notices of the background calls that ended.
-func (t *running) takeEnded() []string {
+func (t *running) takeEnded() []agent.Message {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	out := t.ended
@@ -267,9 +288,14 @@ func between(t *running, env *turnSandbox, attachments func(context.Context, []a
 			if t != nil && t.backgroundWaiting() {
 				waiting = true
 			}
-			var notices []string
+			var notices []agent.Message
+			note := func(texts ...string) {
+				for _, n := range texts {
+					notices = append(notices, agent.Message{Role: agent.RoleUser, Content: n, Notice: true})
+				}
+			}
 			if sb != nil {
-				notices = sb.Ended()
+				note(sb.Ended()...)
 			}
 			if t != nil && answered {
 				notices = append(notices, t.takeEnded()...)
@@ -282,23 +308,21 @@ func between(t *running, env *turnSandbox, attachments func(context.Context, []a
 			// The user wrote while jobs run: say how far each has got, so
 			// the model can answer from it without looking.
 			if len(steers) > 0 && !pause && sb != nil {
-				notices = append(notices, sb.Running(ctx)...)
+				note(sb.Running(ctx)...)
 			}
 			if pause && sb != nil {
-				notices = append(notices, sb.Paused()...)
+				note(sb.Paused()...)
 			}
 			if pause && t != nil {
 				notices = append(notices, t.takeEnded()...)
-				notices = append(notices, t.pausedBackground()...)
+				note(t.pausedBackground()...)
 			}
 			add := make([]agent.Message, 0, 2*len(steers)+len(notices))
-			for _, st := range steers {
-				add = append(add, st.msg)
-				add = append(add, attachments(ctx, st.attachments)...)
+			for i := range steers {
+				add = append(add, steers[i].msg)
+				add = append(add, attachments(ctx, steers[i].attachments)...)
 			}
-			for _, n := range notices {
-				add = append(add, agent.Message{Role: agent.RoleUser, Content: n, Notice: true})
-			}
+			add = append(add, notices...)
 			if !answered || len(add) > 0 || pause || !waiting {
 				return add, pause
 			}
@@ -868,12 +892,12 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		}
 	}()
 
-	model, vision := s.cfg.Model, s.cfg.Vision
+	model, vision, window := s.cfg.Model, s.cfg.Vision, s.cfg.Window
 	if req.Model != "" || req.ModelKey != "" {
 		model = s.cfg.NewModel(req.Model, req.ModelKey)
 	}
 	if req.Model != "" {
-		vision = req.Vision
+		vision, window = req.Vision, req.ContextWindow
 	}
 	tools := slices.DeleteFunc(sandbox.ToolsOf(get), func(t agent.Tool) bool { return !s.offers(t.Name, vision) })
 	a, err := agent.New(agent.Config{
@@ -881,12 +905,19 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		Instructions: s.systemPrompt(req.Instructions, sources, skillList, vision),
 		Tools:        turnTools(tools, loader),
 		Vision:       vision,
+		CompactAt:    s.cfg.CompactAt,
+		Window:       window,
 	})
 	if err != nil {
 		return api.TurnResult{Error: err.Error()}
 	}
 	attachments := attacher(env, s.cfg.AttachmentOrigins, s.cfg.MaxCallFileBytes)
-	turn := agent.Turn{History: req.History, Between: withAttachments(between(t, env, attachments), attachments, req.Attachments)}
+	turn := agent.Turn{
+		History:    req.History,
+		Between:    withAttachments(between(t, env, attachments), attachments, req.Attachments),
+		Transcript: transcript(env),
+		Running:    stillRunning(t, env),
+	}
 	out, err := a.Run(ctx, turn, func(e agent.Event) { send(e.Type, e) })
 	res = api.TurnResult{Messages: out.Messages, Usage: out.Usage, Stop: out.Stop}
 	if errors.Is(context.Cause(ctx), errStart) {

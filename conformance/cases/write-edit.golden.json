@@ -838,7 +838,11 @@
               "input": "{\"path\": \"/workspace/hours.txt\", \"content\": \"Mon-Sat 9-18\\nSun 9-18\\n\"}",
               "name": "write"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "wrote 22 bytes to /workspace/hours.txt",
@@ -853,7 +857,11 @@
               "input": "{\"path\": \"/workspace/hours.txt\", \"old_text\": \"Sunday 9-18\", \"new_text\": \"Sun closed\"}",
               "name": "edit"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "old_text not found in /workspace/hours.txt",
@@ -869,7 +877,11 @@
               "input": "{\"path\": \"/workspace/hours.txt\", \"old_text\": \"Sun 9-18\", \"new_text\": \"Sun closed\"}",
               "name": "edit"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "edited /workspace/hours.txt",
@@ -884,7 +896,11 @@
               "input": "{\"command\": \"cat /workspace/hours.txt\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "Mon-Sat 9-18\nSun closed\n[exit code 0]",
@@ -893,7 +909,11 @@
         },
         {
           "content": "Saved: Monday to Saturday 9 to 18, closed on Sunday.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {

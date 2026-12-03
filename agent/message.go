@@ -58,6 +58,20 @@ type Message struct {
 	// sent it. It is stored and sent back as it is; the model never sees
 	// it.
 	Meta json.RawMessage `json:"meta,omitempty"`
+	// Usage, on an assistant message, is what the model call that wrote
+	// it used. The loop reads the newest one to tell how large the next
+	// request is, so it holds across turns; the model never sees it.
+	Usage *Usage `json:"usage,omitempty"`
+	// Compaction marks a user message the loop added when the history
+	// reached its size limit. A request starts from the newest such
+	// marker: the messages before it are left out but for those it keeps
+	// (see Compaction). It is a notice, and its text is made from these
+	// fields when the request is built.
+	Compaction *Compaction `json:"compaction,omitempty"`
+	// MemoryChange, on the notice of a memory update call that was
+	// applied, is what it changed, so a compaction can tell the notes as
+	// they are now. The model reads the notice, not this.
+	MemoryChange *MemoryChange `json:"memory_change,omitempty"`
 }
 
 // Image is an image the model sees. It is stored whole, downscaled to

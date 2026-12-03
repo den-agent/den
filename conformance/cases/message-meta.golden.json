@@ -295,7 +295,11 @@
               "input": "{\"command\": \"ls /workspace\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "[exit code 0]",
@@ -313,7 +317,11 @@
         },
         {
           "content": "The blue tee in size M is 189,000 VND.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {

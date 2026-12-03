@@ -24,7 +24,10 @@ flowchart TD
   ctx -- no --> between["Between: take steers,<br/>check pause"]
   between --> paused{Pause asked?}
   paused -- yes --> endpause[stop: paused]
-  paused -- no --> modelcall["Stream the model's reply<br/>(text and reasoning go out as they come)"]
+  paused -- no --> size{"Next request at the<br/>size limit?"}
+  size -- yes --> compact["Compact: the model writes a summary,<br/>a marker is added"]
+  compact --> modelcall
+  size -- no --> modelcall["Stream the model's reply<br/>(text and reasoning go out as they come)"]
   modelcall --> err{Call failed?}
   err -- "context full" --> endfull[stop: context_full]
   err -- "budget spent (402)" --> endbudget[stop: budget]
@@ -72,6 +75,9 @@ flowchart TD
   reasoning took the whole limit. The loop emits `step_failed` and asks
   the model again, so a cut costs a turn the same tries whatever the
   gateway does with it (E0030-r1).
+- **A compaction comes before the call that would reach the size
+  limit** (see [Compaction](/design/context/#compaction)), at most three
+  failed ones in a row, and none twice in a row.
 - **A failed model call is not retried.** The finished steps are kept, and
   the turn ends with the error. A retry would write a different reply on
   top of the text the caller already showed.

@@ -52,6 +52,10 @@ func renderMessage(m Message) string {
 	for _, img := range m.Images {
 		fmt.Fprintf(&b, "[image] %s %s %dx%d, %d bytes\n", img.Path, img.MediaType, img.Width, img.Height, len(img.Data))
 	}
+	if c := m.Compaction; c != nil {
+		fmt.Fprintf(&b, "[compaction %d] at %d tokens, keeps %d messages\n", c.Number, c.Tokens, c.Keep)
+		fmt.Fprintf(&b, "%s\n", markerText(c))
+	}
 	return b.String()
 }
 
