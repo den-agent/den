@@ -451,7 +451,11 @@
               "input": "{}",
               "name": "write"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "[not run: your reply hit the output token limit (10 tokens for a whole reply) in the middle of this call, so its input was cut off and dropped. Make the call smaller: split what it writes over several calls, each well under the limit.]",
@@ -467,7 +471,11 @@
               "input": "{}",
               "name": "write"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "[not run: your reply hit the output token limit (10 tokens for a whole reply) in the middle of this call, so its input was cut off and dropped. Make the call smaller: split what it writes over several calls, each well under the limit.]",
@@ -483,7 +491,11 @@
               "input": "{}",
               "name": "write"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "[not run: your reply hit the output token limit (10 tokens for a whole reply) in the middle of this call, so its input was cut off and dropped. Make the call smaller: split what it writes over several calls, each well under the limit.]",

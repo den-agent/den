@@ -613,7 +613,11 @@
               "input": "{\"command\": \"echo 'sale starts Friday' > /workspace/notes.txt && echo scratch > /tmp/scratch.txt\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "[exit code 0]",
@@ -622,7 +626,11 @@
         },
         {
           "content": "Noted.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {
@@ -641,7 +649,11 @@
               "input": "{\"command\": \"cat /workspace/notes.txt; ls -A /tmp | wc -l\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "sale starts Friday\n0\n[exit code 0]",
@@ -650,7 +662,11 @@
         },
         {
           "content": "On Friday.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {

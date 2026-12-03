@@ -23,11 +23,16 @@ package agent
 //     after the message's content that says what it was, so a history
 //     from a model that saw them can go on with one that does not.
 //
+//   - From the newest compaction marker on, the history is the marker's
+//     (see Compaction): what came before it is left out, but for the
+//     user's messages it kept and its tail.
+//
 // Nothing else is changed, left out or added.
 
 import "slices"
 
 func view(history []Message, vision bool) []Message {
+	history, _ = live(history)
 	out := make([]Message, len(history))
 	copy(out, history)
 	start := -1 // the user message that started the loop in progress

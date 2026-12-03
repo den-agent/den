@@ -145,7 +145,11 @@
               "input": "{\"command\": \"echo draft > /workspace/report.txt && echo saved\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "saved\n[exit code 0]",

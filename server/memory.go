@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
@@ -100,4 +101,31 @@ func memorySection(sources []*opened) string {
 		return ""
 	}
 	return render("memory.tmpl", map[string]any{"Cmd": api.MemorySource + " " + api.MemoryTool, "MaxNote": maxNote})
+}
+
+// memoryChange is what a memory update call changed, for the notice of
+// its end, or nil if it was not applied: a compaction tells the notes as
+// they are now from it (experiment 0050).
+func memoryChange(input string, out outcome) *agent.MemoryChange {
+	if out.status != http.StatusOK || out.pending {
+		return nil
+	}
+	var in struct {
+		Delete []string `json:"delete"`
+		Add    []string `json:"add"`
+	}
+	var res struct {
+		Added []string `json:"added"`
+	}
+	if json.Unmarshal([]byte(input), &in) != nil || json.Unmarshal(out.output, &res) != nil || len(res.Added) != len(in.Add) {
+		return nil
+	}
+	ch := &agent.MemoryChange{Delete: in.Delete}
+	for i, text := range in.Add {
+		ch.Add = append(ch.Add, agent.Note{ID: res.Added[i], Text: text})
+	}
+	if len(ch.Delete) == 0 && len(ch.Add) == 0 {
+		return nil
+	}
+	return ch
 }

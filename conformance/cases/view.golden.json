@@ -526,7 +526,11 @@
               "input": "{\"command\": \"echo iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mNQSDiAFTFQTwIAvM0oAdPssEsAAAAASUVORK5CYII= | base64 -d > swatch.png && ls swatch.png\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "swatch.png\n[exit code 0]",
@@ -541,7 +545,11 @@
               "input": "{\"path\": \"swatch.png\"}",
               "name": "view"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "[viewed /workspace/swatch.png: 8x4]",
@@ -559,7 +567,11 @@
         },
         {
           "content": "It is blue.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {

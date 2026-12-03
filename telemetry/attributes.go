@@ -27,6 +27,10 @@ const (
 	Attachments     = attribute.Key("den.attachments")      // how many files a turn or a call result attaches
 	AttachmentBytes = attribute.Key("den.attachment.bytes") // the bytes of one, as fetched
 
+	CompactTokens = attribute.Key("den.compact.tokens") // how large the request was estimated when it was compacted
+	CompactKeep   = attribute.Key("den.compact.keep")   // how many messages the compaction kept as they were
+	CompactSkills = attribute.Key("den.compact.skills") // how many loaded skills it names
+
 	JobNumber = attribute.Key("den.job.number") // a bash job's number in its turn
 	JobMoved  = attribute.Key("den.job.moved")  // the command outlasted its timeout, rather than being started in the background
 	JobKilled = attribute.Key("den.job.killed") // the turn ended before the job did

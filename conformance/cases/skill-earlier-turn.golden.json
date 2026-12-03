@@ -905,7 +905,11 @@
               "input": "{\"name\": \"refunds\"}",
               "name": "skill"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "[loaded into /skills/refunds; the paths in its SKILL.md are relative to it]\n---\nname: refunds\ndescription: How to refund an order. Use when a customer asks for their money back.\n---\n# Refunds\n\nRun `python3 /skills/refunds/scripts/policy.py <days since delivery>` and tell the customer what it prints.",
@@ -914,7 +918,11 @@
         },
         {
           "content": "Tell me how many days ago it came.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {
@@ -933,7 +941,11 @@
               "input": "{\"command\": \"python3 /skills/refunds/scripts/policy.py 12\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "full refund\n[exit code 0]",
@@ -948,7 +960,11 @@
               "input": "{\"name\": \"returns\"}",
               "name": "skill"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "no skill \"returns\" in this conversation; the skills are the ones <skills> lists",
@@ -958,7 +974,11 @@
         },
         {
           "content": "You can have a full refund.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {

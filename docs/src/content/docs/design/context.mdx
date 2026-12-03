@@ -66,8 +66,60 @@ whole conversation. So the harness teaches the model to keep it small:
 look at the shape of data first (`jq 'keys'`, `head -n 20`, `wc -l`), then
 pull out only the part it needs in the same command that makes the output.
 
-A full context window ends the turn with `stop: context_full`. The caller
-starts a new conversation; den does not summarise behind the model's back.
+Keeping it small is not enough for long agentic work, so at a size limit
+den compacts the history, below. Only the model's real window, reached
+with compaction off or after it failed, ends the turn with
+`stop: context_full`.
+
+## Compaction
+
+When the next request would reach `COMPACT_AT` tokens (300K by default,
+capped by the model's window with room for the summary), den asks the
+model for a summary and adds a marker that the next requests start from.
+The history is still never rewritten: the marker is a notice appended
+like any other message, and the caller keeps everything before it.
+
+```mermaid title="A request after a compaction"
+flowchart TB
+  sys["System prompt, unchanged"] --> marker["The marker: what happened, the notes as they are now,<br/>the loaded skills, the files, what still runs, the summary"]
+  marker --> tail["The last steps, as they were"]
+  tail --> after["Everything after the marker"]
+```
+
+- **The check comes before every model call**, the first of a turn and
+  those in the middle of the work: a turn that fills the window is
+  usually one in the middle of a task. The size is the last call's
+  tokens as the provider counted them, stored on its message, plus an
+  estimate of what came since, so it holds across turns.
+- **The summary is asked for after the request as it is.** The same
+  model, the same system prompt and tools, one notice appended: the
+  provider's cache holds all but the notice. A summary built as a new
+  request would read the whole history uncached. Its text is not
+  streamed as an answer, a tool call in it is not run, and a summary
+  without the headings it is asked for is asked for once more.
+- **den writes what it can tell from the history**, rather than leaving
+  it to the summary, which can drop or change it: the last steps; the
+  memory notes as they are now, the first block with every applied
+  change since (the block a conversation began with is stale once a note
+  changed, and the calls that changed it go with the compaction); the
+  names of the skills loaded, which the model loads again; the files
+  written, attached and viewed; the jobs and background calls still
+  running, whose end still comes.
+- **The user's messages and the skills' text go with the rest.** Kept
+  word for word, they cost up to 45K tokens on every later request;
+  without them, the summary carried a user's rule and the model loaded
+  a named skill again or followed what the summary said of it, as well
+  as with them, on every model measured (E0050-r2).
+- **Nothing is lost for good.** The compacted part is saved as text in
+  the workspace, and the marker says where, so the model can search it
+  for a detail the summary lacks. The summary call is told so too: a
+  summary that wrote a detail off as lost was believed over the marker's
+  pointer (E0050-r5).
+- **No image passes a compaction.** The marker names the images viewed
+  and says to view one again; those in the last steps stay.
+- **A failure is not fatal.** A summary that fails is tried again before
+  the next call, up to three times in a row; the turn goes on meanwhile,
+  since the limit is below the window.
 
 ## Turn context
 

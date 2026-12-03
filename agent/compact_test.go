@@ -1,0 +1,185 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// summary is a model's reply with every heading a summary needs.
+var summary = strings.Join([]string{
+	"## Goal", "Report the open orders.", "## Constraints and preferences", "Whole euros.", "## Progress",
+	"### Done", "The CSV.", "### In progress", "The list.", "### Blocked", "Nothing.",
+	"## Decisions", "None.", "## Next steps", "List them.", "## Critical context", "None.",
+}, "\n")
+
+// compactHistory is a conversation long enough to compact at 4000
+// tokens: a rule from the user, a skill, a written file, a note changed
+// in the background, then a second request in the middle of its loop.
+func compactHistory() []Message {
+	big := strings.Repeat("a line of a long answer\n", 600)
+	return []Message{
+		{Role: RoleUser, Context: "now: day 1", Memory: []Note{{"m1", "Old note."}}, Content: "Round every amount to whole euros."},
+		{Role: RoleAssistant, ToolCalls: []ToolCall{{ID: "c1", Name: SkillTool, Input: `{"name":"report"}`}}},
+		{Role: RoleTool, ToolCallID: "c1", Content: "[loaded into /skills/report]\nRun report.sh, then check the totals."},
+		{Role: RoleAssistant, ToolCalls: []ToolCall{{ID: "c2", Name: "write", Input: `{"path":"/workspace/out.csv","content":"a,b"}`}}},
+		{Role: RoleTool, ToolCallID: "c2", Content: "wrote /workspace/out.csv"},
+		{Role: RoleAssistant, Content: big},
+		{Role: RoleUser, Notice: true, Content: "[background call-1 ended: memory update]\n{\"added\":[\"m2\"]}", MemoryChange: &MemoryChange{Delete: []string{"m1"}, Add: []Note{{"m2", "New note."}}}},
+		{Role: RoleUser, Context: "now: day 2", Content: "Now list the open orders."},
+		{Role: RoleAssistant, ToolCalls: []ToolCall{{ID: "c3", Name: "echo", Input: `{"text":"x"}`}}},
+		{Role: RoleTool, ToolCallID: "c3", Content: "echo: x"},
+	}
+}
+
+func TestCompaction(t *testing.T) {
+	a, m := newAgent(t, Config{CompactAt: 4000}, summary, "done")
+	history := compactHistory()
+	var saved []string
+	var events []string
+	turn := Turn{
+		History: history,
+		Transcript: func(_ context.Context, _ int, text string) (string, error) {
+			saved = append(saved, text)
+			return "/workspace/.agent/history/0001.md", nil
+		},
+		Running: func(context.Context) []string {
+			return []string{"[background job 1 is still running, with no output so far: sleep 60]"}
+		},
+	}
+	res, err := a.Run(context.Background(), turn, func(e Event) {
+		if e.Type == EventCompacting || e.Type == EventCompacted || e.Type == EventText {
+			events = append(events, e.Type+e.Err)
+		}
+	})
+	if err != nil || res.Stop != StopDone {
+		t.Fatalf("stop %q, err %v", res.Stop, err)
+	}
+	// The summary is not streamed as the answer's text.
+	if want := []string{EventCompacting, EventCompacted, EventText}; !slices.Equal(events, want) {
+		t.Errorf("events %v, want %v", events, want)
+	}
+	// The summary call is the request as it was, with the ask after it,
+	// so the provider's cache holds.
+	before := a.View(Turn{History: history}).Messages
+	ask := m.reqs[0].Messages
+	if !reflect.DeepEqual(ask[:len(before)], before) || ask[len(ask)-1].Content != msgCompactAsk(true) {
+		t.Errorf("the summary call is not the request plus the ask:\n%s", RenderMessages(ask))
+	}
+	marker := res.Messages[0]
+	c := marker.Compaction
+	if c == nil || !marker.Notice || marker.Role != RoleUser {
+		t.Fatalf("first message is not a marker: %+v", marker)
+	}
+	if c.Number != 1 || c.Keep != 4 || c.Summary != summary {
+		t.Errorf("number %d, keep %d, summary %q", c.Number, c.Keep, c.Summary)
+	}
+	if !reflect.DeepEqual(c.Memory, []Note{{"m2", "New note."}}) {
+		t.Errorf("memory %+v, want the changed note", c.Memory)
+	}
+	if !slices.Equal(c.Skills, []string{"report"}) {
+		t.Errorf("skills %+v", c.Skills)
+	}
+	if !slices.Equal(c.Written, []string{"/workspace/out.csv"}) || len(c.Running) != 1 {
+		t.Errorf("written %v, running %v", c.Written, c.Running)
+	}
+	if len(saved) != 1 || !strings.Contains(saved[0], "Round every amount") || len(c.Transcripts) != 1 {
+		t.Errorf("transcript %q", saved)
+	}
+	// The next request starts from the marker.
+	golden(t, "compaction", Render(m.reqs[1]))
+	stored := append(slices.Clone(history), res.Messages...)
+	if got := a.View(Turn{History: stored}).Messages; len(got) != 1+4+1 {
+		t.Errorf("view after the marker has %d messages:\n%s", len(got), RenderMessages(got))
+	}
+	// A caller that sends only what the marker uses gets the same request.
+	trimmed := stored[len(history)-c.Keep:]
+	if !reflect.DeepEqual(a.View(Turn{History: trimmed}), a.View(Turn{History: stored})) {
+		t.Error("a history trimmed to the marker's tail reads differently")
+	}
+}
+
+func TestCompactionAgain(t *testing.T) {
+	// A second compaction starts from the first: its notes, skills and
+	// transcripts roll forward, and it counts on.
+	a, _ := newAgent(t, Config{CompactAt: 4000}, summary, "done")
+	res, _, _ := run(t, a, compactHistory()...)
+	stored := append(compactHistory(), res.Messages...)
+	stored = append(stored, User("A third request."), Message{Role: RoleAssistant, Content: strings.Repeat("more text\n", 2000)}, User("And a fourth."))
+	stored[len(compactHistory())].Compaction.Transcripts = []string{"/t/0001.md"}
+	b, m := newAgent(t, Config{CompactAt: 4000}, summary, "done")
+	res2, err := b.Run(context.Background(), Turn{History: stored, Transcript: func(_ context.Context, n int, _ string) (string, error) {
+		return fmt.Sprintf("/t/%04d.md", n), nil
+	}}, nil)
+	if err != nil || len(res2.Messages) == 0 || res2.Messages[0].Compaction == nil {
+		t.Fatalf("no second compaction: %v %+v", err, res2.Messages)
+	}
+	c := res2.Messages[0].Compaction
+	if c.Number != 2 {
+		t.Errorf("number %d", c.Number)
+	}
+	if len(c.Memory) != 1 || len(c.Skills) != 1 {
+		t.Errorf("memory %+v, skills %+v", c.Memory, c.Skills)
+	}
+	// The marker names every transcript, so the first one's is not lost.
+	if !slices.Equal(c.Transcripts, []string{"/t/0001.md", "/t/0002.md"}) || !strings.Contains(markerText(c), "/t/0001.md, /t/0002.md, the newest last") {
+		t.Errorf("transcripts %v", c.Transcripts)
+	}
+	// The summary call saw the first marker, to update its summary.
+	if !strings.Contains(RenderMessages(m.reqs[0].Messages), "<summary>") {
+		t.Error("the second summary call does not show the first summary")
+	}
+}
+
+func TestCompactionAsksAgain(t *testing.T) {
+	// A summary without its headings is asked for once more; a second
+	// that has none fails, and the turn goes on without a marker.
+	a, m := newAgent(t, Config{CompactAt: 4000}, "a summary with no headings", summary, "done")
+	res, _, _ := run(t, a, compactHistory()...)
+	if res.Messages[0].Compaction == nil || len(m.reqs) != 3 {
+		t.Fatalf("asked %d times; messages %s", len(m.reqs), roles(res.Messages))
+	}
+	if got := m.reqs[1].Messages; !strings.Contains(got[len(got)-1].Content, `"## Goal"`) {
+		t.Errorf("the second ask: %q", got[len(got)-1].Content)
+	}
+
+	b, _ := newAgent(t, Config{CompactAt: 4000}, "no headings", "still none", "done")
+	var failed []string
+	res, err := b.Run(context.Background(), Turn{History: compactHistory()}, func(e Event) {
+		if e.Type == EventCompacted && e.Err != "" {
+			failed = append(failed, e.Err)
+		}
+	})
+	if err != nil || res.Stop != StopDone || len(failed) != 1 || slices.ContainsFunc(res.Messages, func(m Message) bool { return m.Compaction != nil }) {
+		t.Errorf("stop %q, err %v, failed %v", res.Stop, err, failed)
+	}
+}
+
+func TestCompactLimit(t *testing.T) {
+	for _, c := range []struct{ at, window, want int }{
+		{0, 0, 0},
+		{300000, 0, 300000},
+		{300000, 1000000, 300000},
+		{300000, 200000, 160000},
+		{0, 200000, 160000},
+		{300000, 60000, 30000},
+	} {
+		a, _ := newAgent(t, Config{CompactAt: c.at, Window: c.window}, "ok")
+		if got := a.limit(); got != c.want {
+			t.Errorf("CompactAt %d, Window %d: limit %d, want %d", c.at, c.window, got, c.want)
+		}
+	}
+	// Below the limit nothing changes, and the stored usage counts.
+	a, m := newAgent(t, Config{CompactAt: 300000}, "ok")
+	run(t, a, compactHistory()...)
+	if len(m.reqs) != 1 {
+		t.Errorf("%d model calls below the limit", len(m.reqs))
+	}
+	h := []Message{User("hi"), {Role: RoleAssistant, Content: "hello", Usage: &Usage{InputTokens: 299990, OutputTokens: 5}}, User(strings.Repeat("x", 60))}
+	if n := a.estimate(h); n < 300000 {
+		t.Errorf("estimate %d, want the stored usage plus the new message", n)
+	}
+}

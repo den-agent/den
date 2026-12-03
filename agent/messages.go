@@ -181,3 +181,74 @@ func kb(n int) string {
 	}
 	return fmt.Sprintf("%dKB", (n+1023)/1024)
 }
+
+// compactHeadings are the headings a compaction's summary must have, in
+// its instruction's order (experiment 0050).
+var compactHeadings = []string{
+	"## Goal", "## Constraints and preferences", "## Progress", "### Done", "### In progress", "### Blocked",
+	"## Decisions", "## Next steps", "## Critical context",
+}
+
+// msgCompactAsk is the notice that asks the model for a compaction's
+// summary, after the request as it is; saved says the full text is kept
+// in a file.
+func msgCompactAsk(saved bool) string {
+	var b strings.Builder
+	b.WriteString("[the conversation has reached its size limit: the messages so far will be replaced by a summary you write now, and the work goes on from it]\n" +
+		"Write the summary for yourself, to go on with the work from it with nothing else of the conversation. " +
+		"The last steps are kept as they are. ")
+	if saved {
+		b.WriteString("The full text of what the summary replaces is saved to a file you can search later, so a detail left out is not lost. ")
+	}
+	b.WriteString("If an earlier summary is above, carry what it holds forward and update it. " +
+		"Do not call a tool. Use these headings:\n\n" + strings.Join(compactHeadings, "\n") + "\n\n" +
+		"Keep paths, names, commands, numbers and error text exactly as they were.")
+	return b.String()
+}
+
+func msgCompactAgain(heading string) string {
+	return fmt.Sprintf("[the summary has no %q heading; write it again with every heading]", heading)
+}
+
+// markerText is a compaction marker as the model reads it: what happened,
+// then the blocks den writes from the history, then the summary.
+func markerText(c *Compaction) string {
+	var b strings.Builder
+	b.WriteString("[the conversation was compacted: what came before is replaced by the summary below.")
+	switch n := len(c.Transcripts); {
+	case n == 1:
+		fmt.Fprintf(&b, " The full text of what was compacted is in %s; search it for a detail the summary lacks.", c.Transcripts[0])
+	case n > 1:
+		fmt.Fprintf(&b, " The full text of what was compacted is in %s, the newest last; search them for a detail the summary lacks.", strings.Join(c.Transcripts, ", "))
+	default:
+	}
+	b.WriteString("]\n\n")
+	if len(c.Memory) > 0 {
+		b.WriteString(withMemory(c.Memory, ""))
+	}
+	if len(c.Skills) > 0 {
+		fmt.Fprintf(&b, "<loaded-skills>\nSkills loaded before the compaction, not shown here: %s. Load one again with the %s tool to read it, and follow it as before.\n</loaded-skills>\n\n", strings.Join(c.Skills, ", "), SkillTool)
+	}
+	if len(c.Written)+len(c.Attached)+len(c.Viewed) > 0 {
+		b.WriteString("<files>\n")
+		if len(c.Written) > 0 {
+			b.WriteString("Written or edited: " + strings.Join(c.Written, ", ") + "\n")
+		}
+		if len(c.Attached) > 0 {
+			b.WriteString("Attached: " + strings.Join(c.Attached, ", ") + "\n")
+		}
+		if len(c.Viewed) > 0 {
+			b.WriteString("Viewed, not shown now: " + strings.Join(c.Viewed, ", ") + " (view one again to see it)\n")
+		}
+		b.WriteString("</files>\n\n")
+	}
+	if len(c.Running) > 0 {
+		b.WriteString("<running>\nStill running at the compaction; the end of each still comes to you.\n")
+		for _, r := range c.Running {
+			b.WriteString(strings.TrimSpace(r) + "\n")
+		}
+		b.WriteString("</running>\n\n")
+	}
+	b.WriteString("<summary>\n" + strings.TrimSpace(c.Summary) + "\n</summary>")
+	return b.String()
+}

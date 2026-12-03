@@ -328,7 +328,11 @@
               "input": "{\"command\": \"ls -A /workspace | grep -v '^.agent$' | wc -l\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "0\n[exit code 1]",
@@ -337,7 +341,11 @@
         },
         {
           "content": "The workspace is empty.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {

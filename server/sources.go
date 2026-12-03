@@ -225,13 +225,17 @@ func (b *broker) serve(path string) (func(), error) {
 			// a notice once the model has answered (experiment 0020).
 			bctx := trace.ContextWithSpan(context.WithoutCancel(b.ctx), span)
 			id, wait := b.send(bctx, o.name, name, json.RawMessage(in), files)
-			b.turn.startBackground(id)
+			b.turn.startBackground(id, o.name+" "+name)
 			go func() {
 				defer span.End()
 				start := time.Now()
 				res, werr := b.wait(b.ctx, id, wait)
 				out := b.outcome(bctx, o.name, t, res, werr, time.Since(start))
-				b.turn.endBackground(id, msgBackgroundEnded(id, o.name, name, out))
+				notice := agent.Message{Role: agent.RoleUser, Notice: true, Content: msgBackgroundEnded(id, o.name, name, out)}
+				if o.name == api.MemorySource && name == api.MemoryTool {
+					notice.MemoryChange = memoryChange(in, out)
+				}
+				b.turn.endBackground(id, notice)
 			}()
 			w.Header().Set("Agent-Background", id)
 			w.WriteHeader(http.StatusOK)

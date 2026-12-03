@@ -315,7 +315,11 @@
               "input": "{\"command\": \"mkdir -p weekly-report/scripts && printf -- '---\\\\nname: weekly-report\\\\ndescription: Builds the weekly sales report.\\\\n---\\\\n1. Run scripts/build.py.\\\\n' > weekly-report/SKILL.md && printf 'print(1)\\\\n' > weekly-report/scripts/build.py && printf 'a,b\\\\n1,2\\\\n' > report.csv && portal createSkill name=weekly-report example=report.csv\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "{\"name\":\"weekly-report\"}\nportal createSkill: accepted, not finished yet\n[exit code 0]",
@@ -324,7 +328,11 @@
         },
         {
           "content": "The weekly-report skill went to review.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {

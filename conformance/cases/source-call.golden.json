@@ -468,7 +468,11 @@
               "input": "{\"command\": \"shop listOrders status=open\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "{\"orders\":[{\"id\":\"SN-7\",\"status\":\"open\"}]}\n[exit code 0]",
@@ -483,7 +487,11 @@
               "input": "{\"command\": \"shop cancelOrder '{\\\"id\\\": \\\"SN-7\\\", \\\"reason\\\": \\\"wrong size\\\"}'\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "shop cancelOrder: accepted, not finished yet\n[exit code 0]",
@@ -492,7 +500,11 @@
         },
         {
           "content": "The cancellation of order SN-7 was accepted and has not finished yet.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {

@@ -140,7 +140,11 @@
       "messages": [
         {
           "content": "Hello!",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {

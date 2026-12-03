@@ -616,7 +616,11 @@
               "input": "{\"command\": \"memory update '{\\\"delete\\\": [\\\"m1\\\"], \\\"add\\\": [\\\"Wants amounts as a list, newest first.\\\"]}'\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "went on in the background as call-1, not finished yet: its result comes after you answer. Do not wait for it, and in your answer, say it is under way, not done; once its result comes, say in a line what it did\n[exit code 0]",
@@ -625,16 +629,35 @@
         },
         {
           "content": "Sure: amounts as a list, newest first, from now on.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "[background call-1 ended: memory update]\n{\"added\":[\"m3\"]}",
+          "memory_change": {
+            "add": [
+              {
+                "id": "m3",
+                "text": "Wants amounts as a list, newest first."
+              }
+            ],
+            "delete": [
+              "m1"
+            ]
+          },
           "notice": true,
           "role": "user"
         },
         {
           "content": "Kept: amounts as a list, newest first.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {
@@ -647,7 +670,11 @@
       "messages": [
         {
           "content": "- Mon: 120000 VND",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {

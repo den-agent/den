@@ -109,6 +109,10 @@ func run(log *slog.Logger) error {
 	errs = append(errs, err)
 	maxCallFile, err := number("MAX_CALL_FILE_BYTES", int64(0))
 	errs = append(errs, err)
+	compactAt, err := number("COMPACT_AT", 300000)
+	errs = append(errs, err)
+	window, err := number("MODEL_CONTEXT", 0)
+	errs = append(errs, err)
 	if err = errors.Join(errs...); err != nil {
 		return err
 	}
@@ -196,6 +200,8 @@ func run(log *slog.Logger) error {
 		Model:             model,
 		NewModel:          newModel,
 		Vision:            os.Getenv("MODEL_VISION") == "true",
+		CompactAt:         compactAt,
+		Window:            window,
 		Store:             store,
 		WorkspaceLimit:    maxBytes,
 		Sandbox:           sb,

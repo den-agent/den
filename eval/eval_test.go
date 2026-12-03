@@ -82,7 +82,7 @@ func trials(sc scenario) int {
 
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -156,6 +156,12 @@ type scenario struct {
 	// ablation marks an arm that runs only with -ablation: a variant of
 	// the harness kept to compare against, such as bash without edit.
 	ablation bool
+	// compact turns compaction on (experiment 0050), at compactAfter
+	// tokens past the size the turn's first request is estimated at; a
+	// negative one compacts before the first model call.
+	compact      bool
+	compactAfter int
+	compactAt    int // set for each trial from compactAfter
 	// solve is the reference solution: the replies of a model that does
 	// the task right. go test ./eval plays it through the real harness,
 	// and the check must pass it. wrong, if set, is a plausible wrong
@@ -180,7 +186,7 @@ type forced struct {
 }
 
 func (f *forced) Stream(ctx context.Context, req agent.Request, delta func(agent.Delta)) (agent.Response, error) {
-	if !f.used {
+	if !f.used && !compactAsk(req) { // a compaction's summary is the model's to write
 		f.used = true
 		return agent.Response{Message: f.first}, nil
 	}
@@ -211,6 +217,8 @@ type outcome struct {
 	early []string
 	// messages are what the turn added, in order.
 	messages []agent.Message
+	// compactOn says the trial ran with compaction on.
+	compactOn bool
 }
 
 // commands returns the bash commands the model ran, including the forced
@@ -435,6 +443,22 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	history := append(slices.Clone(sc.history), agent.Message{Role: agent.RoleUser, Context: sc.context, Memory: sc.memory, Skills: sc.chosen, Content: sc.prompt})
+	if sc.compact {
+		// The limit is set from the first request's size, which a run
+		// with a model that fails at once gives.
+		first := &firstRequest{}
+		sc0 := sc
+		sc0.compact = false
+		if sc.sandbox {
+			runSandbox(ctx, first, sc0, history, newMemoryLog(sc), newPortalLog(sc))
+		} else if a, err := agent.New(agent.Config{Model: first, Instructions: sc.turnInstructions(), Tools: sc.tools}); err == nil {
+			a.Run(ctx, agent.Turn{History: history}, nil)
+		}
+		if first.req == nil {
+			return "config: no first request to size the compaction by", "", nil
+		}
+		sc.compactAt = max(agent.RequestTokens(*first.req)+sc.compactAfter, 1)
+	}
 
 	var res agent.Result
 	var events []agent.Event
@@ -446,14 +470,14 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		res, events, files, err = runSandbox(ctx, rec, sc, history, mem, portal)
 	} else {
 		var a *agent.Agent
-		a, err = agent.New(agent.Config{Model: rec, Instructions: sc.turnInstructions(), Tools: sc.tools})
+		a, err = agent.New(agent.Config{Model: rec, Instructions: sc.turnInstructions(), Tools: sc.tools, CompactAt: sc.compactAt})
 		if err != nil {
 			return "config: " + err.Error(), "", nil
 		}
 		res, err = a.Run(ctx, agent.Turn{History: history}, func(e agent.Event) { events = append(events, e) })
 	}
 
-	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files, memory: mem.updates, notes: mem.notes, applied: mem.applied, first: mem.first, portal: portal, messages: res.Messages}
+	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files, memory: mem.updates, notes: mem.notes, applied: mem.applied, first: mem.first, portal: portal, messages: res.Messages, compactOn: sc.compact}
 	o.skills = sc.skills
 	for i := range events {
 		e := &events[i]
@@ -531,7 +555,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	}
 	cfg := server.Config{
 		Model: model, Store: localStore(root), Tools: sc.sandboxTools, Vision: *vision || sc.vision,
-		AttachmentOrigins: []string{attachments().URL},
+		AttachmentOrigins: []string{attachments().URL}, CompactAt: sc.compactAt,
 	}
 	sources := sc.sources
 	if sc.memoryTool {

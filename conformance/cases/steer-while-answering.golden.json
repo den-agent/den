@@ -274,7 +274,11 @@
       "messages": [
         {
           "content": "How about a scarf?",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "Under 20 dollars, please.",
@@ -283,7 +287,11 @@
         },
         {
           "content": "A pair of wool socks, at 15 dollars.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {

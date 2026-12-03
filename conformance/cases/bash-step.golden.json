@@ -286,7 +286,11 @@
               "input": "{\"command\": \"echo 'opens at 9' > /workspace/note.txt && cat /workspace/note.txt && echo done >&2\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "opens at 9\ndone\n[exit code 0]",
@@ -295,7 +299,11 @@
         },
         {
           "content": "Noted: the shop opens at 9.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {

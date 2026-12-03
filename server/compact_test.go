@@ -1,0 +1,88 @@
+package server
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/harness/api"
+	"github.com/den-agent/harness/telemetry/telemetrytest"
+)
+
+// summaryReply has every heading a compaction's summary needs.
+const summaryReply = "## Goal\nx\n## Constraints and preferences\nx\n## Progress\n### Done\nx\n### In progress\nx\n### Blocked\nx\n## Decisions\nx\n## Next steps\nx\n## Critical context\nx"
+
+// A turn over its size limit is compacted: the compacted part is saved
+// in the workspace, where the marker says it is.
+func TestCompaction(t *testing.T) {
+	m := &script{steps: []string{summaryReply, "$ head -c 40 /workspace/.agent/history/0001.md", "done"}}
+	hs, ws := setup(t, m)
+	big := strings.Repeat("a long earlier answer\n", 500)
+	req := api.TurnRequest{
+		ConversationID: "compact", Instructions: "You help.", Model: "m", ContextWindow: 4000,
+		History: []agent.Message{agent.User("first request"), {Role: agent.RoleAssistant, Content: big}, agent.User("second request")},
+	}
+	srv, err := New(withTools(Config{Model: m, NewModel: func(string, string) agent.Model { return m }, Store: ws}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs.Config.Handler = srv
+	_, res := start(t, hs.URL, req)
+	if res.Error != "" || res.Stop != agent.StopDone || len(res.Messages) == 0 {
+		t.Fatalf("result %+v", res)
+	}
+	c := res.Messages[0].Compaction
+	if c == nil || len(c.Transcripts) != 1 || c.Transcripts[0] != "/workspace/.agent/history/0001.md" {
+		t.Fatalf("first message %+v", res.Messages[0])
+	}
+	data, err := os.ReadFile(filepath.Join(ws.root, "compact", ".agent", "history", "0001.md"))
+	if err != nil || !strings.Contains(string(data), "first request") {
+		t.Errorf("transcript %q, %v", data, err)
+	}
+	if out := toolResults(res.Messages); len(out) != 1 || !strings.Contains(out[0], "=== user") {
+		t.Errorf("the model read %q from the transcript", out)
+	}
+}
+
+func TestMemoryChange(t *testing.T) {
+	ok := outcome{status: http.StatusOK, output: []byte(`{"added":["m3","m4"]}`)}
+	ch := memoryChange(`{"delete":["m1"],"add":["one","two"]}`, ok)
+	if ch == nil || ch.Delete[0] != "m1" || ch.Add[1] != (agent.Note{ID: "m4", Text: "two"}) {
+		t.Errorf("change %+v", ch)
+	}
+	for _, out := range []outcome{{status: http.StatusBadRequest}, {status: http.StatusOK, pending: true, output: ok.output}, {status: http.StatusOK, output: []byte(`{"added":["m3"]}`)}} {
+		if ch := memoryChange(`{"delete":["m1"],"add":["one","two"]}`, out); ch != nil {
+			t.Errorf("%+v: change %+v, want none", out, ch)
+		}
+	}
+}
+
+// A compaction is a span in the turn, which holds none of the history or
+// the summary.
+func TestCompactTrace(t *testing.T) {
+	rec := telemetrytest.Record(t)
+	m := &script{steps: []string{strings.ReplaceAll(summaryReply, "\nx", "\nsecret summary"), "secret answer"}}
+	hs, ws := setup(t, m)
+	srv, err := New(withTools(Config{Model: m, Store: ws, CompactAt: 50}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs.Config.Handler = srv
+	_, res := start(t, hs.URL, api.TurnRequest{
+		ConversationID: "c", Instructions: "You help.",
+		History: []agent.Message{agent.User("secret question " + strings.Repeat("x", 600))},
+	})
+	if res.Stop != agent.StopDone || len(res.Messages) == 0 || res.Messages[0].Compaction == nil {
+		t.Fatalf("not compacted: %+v", res)
+	}
+	compact := telemetrytest.Find(t, rec, "compact")
+	telemetrytest.ChildOf(t, compact, telemetrytest.Find(t, rec, "invoke_agent").SpanContext())
+	for _, a := range compact.Attributes() {
+		if strings.Contains(a.Value.String(), "secret") {
+			t.Errorf("compact holds content in %s", a.Key)
+		}
+	}
+}

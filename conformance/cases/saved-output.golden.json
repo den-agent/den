@@ -451,7 +451,11 @@
               "input": "{\"command\": \"seq 1 3000\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "[output is 14KB, 3000 lines: saved to /workspace/.agent/out/call_1.txt]\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n[...]\n2981\n2982\n2983\n2984\n2985\n2986\n2987\n2988\n2989\n2990\n2991\n2992\n2993\n2994\n2995\n2996\n2997\n2998\n2999\n3000\n[exit code 0]",
@@ -466,7 +470,11 @@
               "input": "{\"command\": \"rg -n '^1234$' /workspace/.agent/out/call_1.txt\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "1234:1234\n[exit code 0]",
@@ -475,7 +483,11 @@
         },
         {
           "content": "Order 1234 is on line 1234.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {

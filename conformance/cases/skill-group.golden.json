@@ -715,7 +715,11 @@
               "input": "{\"name\": \"shop:refunds\"}",
               "name": "skill"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "[loaded into /skills/shop/refunds; the paths in its SKILL.md are relative to it]\n---\nname: refunds\ndescription: How to refund an order. Use when a customer asks for their money back.\n---\n# Refunds\n\nRun `python3 scripts/policy.py <days since delivery>`, then answer as the shop:replies skill says.",
@@ -730,7 +734,11 @@
               "input": "{\"command\": \"cd /skills/shop/refunds && python3 scripts/policy.py 12\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "full refund\n[exit code 0]",
@@ -745,7 +753,11 @@
               "input": "{\"name\": \"shop:replies\"}",
               "name": "skill"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "[loaded into /skills/shop/replies; the paths in its SKILL.md are relative to it]\n---\nname: replies\ndescription: How to word a reply to a customer.\n---\n# Replies\n\nOne sentence, and thank the customer.",
@@ -754,7 +766,11 @@
         },
         {
           "content": "Thank you: you can have a full refund.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {

@@ -472,7 +472,11 @@
               "input": "{\"command\": \"ls /workspace\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "[exit code 0]",
@@ -496,7 +500,11 @@
               "input": "{\"command\": \"cat /workspace/attachments/prices.csv\"}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "sku,price_vnd\nTS-07,189000\n[exit code 0]",
@@ -505,7 +513,11 @@
         },
         {
           "content": "The blue tee (TS-07) is 189,000 VND.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {

@@ -24,7 +24,7 @@ Checked means built and tested.
 
 - [x] Append-only history, for the prompt cache
 - [x] Long output saved to a file, head and tail shown
-- [ ] Compaction (a summary) when the context is nearly full, instead of ending the turn
+- [x] Compaction: at a size limit (300K tokens by default) the model writes a summary and the turn goes on from it, with the user's messages, the last steps, the notes, the loaded skills and a transcript in the workspace kept by den
 - [x] Memory: notes from earlier conversations on a user message, in a `<memory>` block with a budget; whose they are and which are sent is the caller's
 - [x] A memory tool den defines and the caller runs: `memory update` deletes notes by id and adds new ones in one call, in the background; when memory is full the model merges and shortens notes to make room
 - [x] Images from the workspace: `view` shows the model an image file, downscaled, kept in the history, offered only to a model that sees images

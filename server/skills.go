@@ -303,24 +303,31 @@ func (l *skillLoader) askURL(ctx context.Context, ref api.Skill) (u string, err 
 func (l *skillLoader) preload(ctx context.Context, history []agent.Message) {
 	seen := map[string]bool{}
 	var wg sync.WaitGroup
+	again := func(name string) {
+		if seen[name] {
+			return
+		}
+		seen[name] = true
+		if _, ok := l.refs[name]; !ok {
+			return
+		}
+		wg.Go(func() {
+			if _, err := l.load(ctx, name); err != nil {
+				l.log.WarnContext(ctx, "skill not loaded again", "skill", name, "error", agent.Redact(err.Error()))
+			}
+		})
+	}
 	for _, m := range history {
+		if c := m.Compaction; c != nil { // the skills a compaction names, whose loads it replaced
+			for _, name := range c.Skills {
+				again(name)
+			}
+		}
 		for _, c := range m.ToolCalls {
-			if c.Name != agent.SkillTool {
-				continue
-			}
 			var in skillInput
-			if json.Unmarshal([]byte(c.Input), &in) != nil || seen[in.Name] {
-				continue
+			if c.Name == agent.SkillTool && json.Unmarshal([]byte(c.Input), &in) == nil {
+				again(in.Name)
 			}
-			seen[in.Name] = true
-			if _, ok := l.refs[in.Name]; !ok {
-				continue
-			}
-			wg.Go(func() {
-				if _, err := l.load(ctx, in.Name); err != nil {
-					l.log.WarnContext(ctx, "skill not loaded again", "skill", in.Name, "error", agent.Redact(err.Error()))
-				}
-			})
 		}
 	}
 	wg.Wait()

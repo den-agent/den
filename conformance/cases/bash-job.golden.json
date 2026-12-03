@@ -440,7 +440,11 @@
               "input": "{\"command\": \"echo started; sleep 2; echo built\", \"timeout\": 1}",
               "name": "bash"
             }
-          ]
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "started\n[still running after 1s, so it went on in the background as job 1. Its output goes on to /workspace/.agent/out/call_1.txt. You are told when it ends, even after you answer, so do not wait for it or check whether it is still running. To stop it: kill -- -$(cat /run/agent/jobs/1.pid)]",
@@ -449,7 +453,11 @@
         },
         {
           "content": "The build is still running; I will tell you when it is done.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         },
         {
           "content": "[background job 1 ended: echo started; sleep 2; echo built]\nstarted\nbuilt\n[exit code 0]",
@@ -458,7 +466,11 @@
         },
         {
           "content": "The price list is built.",
-          "role": "assistant"
+          "role": "assistant",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
         }
       ],
       "usage": {
