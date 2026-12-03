@@ -72,7 +72,7 @@ func supervise(s setup, in io.Reader, out io.Writer) error {
 		var after func()
 		var err error
 		switch req.Op {
-		case "run":
+		case opRun:
 			rep, after, err = sv.run(req)
 		case "write":
 			rep.Path, err = write(req.Path, req.Content)

@@ -32,6 +32,7 @@ const (
 	kindTools  = iota
 	kindMemory // den's memory tool (NewMemory)
 	kindSkills // the skills' bundles (SkillURLs)
+	kindEgress // the hosts a turn asks for (Egress)
 )
 
 // NewSource returns a source named name, which must be lowercase letters,
@@ -99,6 +100,29 @@ func SkillURLs(url func(ctx context.Context, skill api.Skill) (string, error)) *
 		return Result{JSON: data}, err
 	}
 	return &Source{name: api.SkillSource, kind: kindSkills, tools: []Tool{{Spec: source.Tool{Name: api.SkillURLTool}, Run: run}}}
+}
+
+// Egress returns the source that answers whether a turn's commands may
+// reach a host not in api.Egress.Hosts, which a turn with Egress.Ask
+// needs. The runtime calls ask once a turn for each such host, while the
+// connection waits; ask usually asks the person in the chat and waits for
+// the answer. nil allows the host; Declined declines it, and the model
+// reads the reason. Any other error refuses the connection without an
+// answer, so the next one asks again. The answer holds for the rest of the
+// turn: one that holds longer is the caller's to keep, and to send in
+// Hosts on later turns. CallOf tells ask whose turn it is.
+func Egress(ask func(ctx context.Context, a api.EgressAsk) error) *Source {
+	run := func(ctx context.Context, input json.RawMessage) (Result, error) {
+		var a api.EgressAsk
+		if err := json.Unmarshal(input, &a); err != nil {
+			return Result{}, fmt.Errorf("egress ask: read the input: %w", err)
+		}
+		if err := ask(ctx, a); err != nil {
+			return Result{}, err
+		}
+		return Result{}, nil
+	}
+	return &Source{name: api.EgressSource, kind: kindEgress, tools: []Tool{{Spec: source.Tool{Name: api.EgressAskTool}, Run: run}}}
 }
 
 // Name returns the source's name.

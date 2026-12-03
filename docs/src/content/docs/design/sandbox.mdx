@@ -227,8 +227,9 @@ never writes to a workspace that is being packed.
 
 ## Reaching the outside
 
-The sandbox has exactly two ways out, both served by the runtime on unix
-sockets in `/run/agent/sock`:
+The sandbox has two ways out, both served by the runtime on unix sockets
+in `/run/agent/sock`, and a third on a turn that allows the internet
+(see [The internet](/design/security/#the-internet-when-a-turn-allows-it)):
 
 ```mermaid title="The only two paths out of the sandbox"
 flowchart TB
@@ -254,6 +255,11 @@ flowchart TB
   connects to the package proxy. npm, pip and go are pointed there
   through the environment. Without a package proxy configured there is no
   forward and installs fail.
+
+- **The internet**, on a turn that allows it, goes to `127.0.0.1:4874`,
+  forwarded the same way to the runtime's egress proxy. Programs are
+  pointed there through `HTTPS_PROXY` and `HTTP_PROXY`; the package
+  proxy and the broker stay direct.
 
 Nothing else leaves. This does not rely on a network policy, which cannot
 tell the sandbox's processes from the runtime's. See

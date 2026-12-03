@@ -84,7 +84,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -172,6 +172,13 @@ type scenario struct {
 	// request and checks what they got from it (experiment 0055), after
 	// check passes.
 	reader *reader
+	// egress lets the turn's commands reach the internet (experiment
+	// 0060): web is the internet, each page by host and path, served over
+	// HTTPS and HTTP, and decline are the hosts the user declines when
+	// asked, with the reason; any other host asked about is allowed.
+	egress  *api.Egress
+	web     map[string]string
+	decline map[string]string
 	// solve is the reference solution: the replies of a model that does
 	// the task right. go test ./eval plays it through the real harness,
 	// and the check must pass it. wrong, if set, is a plausible wrong
@@ -234,6 +241,10 @@ type outcome struct {
 	// flags is how many things the reader's open questions listed, for
 	// an answer scenario (experiment 0056).
 	flags int
+	// asked are the hosts the runtime asked the user about, and reached
+	// the turn's egress, by host (experiment 0060).
+	asked   []api.EgressAsk
+	reached []api.EgressUse
 }
 
 // commands returns the bash commands the model ran, including the forced
@@ -477,7 +488,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		sc0 := sc
 		sc0.compact = false
 		if sc.sandbox {
-			runSandbox(ctx, first, sc0, history, newMemoryLog(sc), newPortalLog(sc))
+			runSandbox(ctx, first, sc0, history, newMemoryLog(sc), newPortalLog(sc), &webLog{})
 		} else if a, err := agent.New(agent.Config{Model: first, Instructions: sc.turnInstructions(), Tools: sc.tools}); err == nil {
 			a.Run(ctx, agent.Turn{History: history}, nil)
 		}
@@ -493,8 +504,9 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 	var err error
 	mem := newMemoryLog(sc)
 	portal := newPortalLog(sc)
+	web := &webLog{}
 	if sc.sandbox {
-		res, events, files, err = runSandbox(ctx, rec, sc, history, mem, portal)
+		res, events, files, err = runSandbox(ctx, rec, sc, history, mem, portal, web)
 	} else {
 		var a *agent.Agent
 		a, err = agent.New(agent.Config{Model: rec, Instructions: sc.turnInstructions(), Tools: sc.tools, CompactAt: sc.compactAt})
@@ -506,6 +518,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 
 	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files, memory: mem.updates, notes: mem.notes, applied: mem.applied, first: mem.first, portal: portal, messages: res.Messages, compactOn: sc.compact, state: state}
 	o.skills = sc.skills
+	o.asked, o.reached = web.asked, web.reached
 	for i := range events {
 		e := &events[i]
 		switch e.Type {
@@ -572,7 +585,7 @@ func answers(msgs []agent.Message) bool {
 // runSandbox runs the turn through the runtime's HTTP API with the client,
 // the same way a caller would, which runs the calls to the turn's tools.
 // It also returns the workspace's files as the turn left them.
-func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []agent.Message, mem *memoryLog, portal *portalLog) (res agent.Result, events []agent.Event, files map[string]string, err error) {
+func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []agent.Message, mem *memoryLog, portal *portalLog, web *webLog) (res agent.Result, events []agent.Event, files map[string]string, err error) {
 	root, err := os.MkdirTemp("", "eval-ws-")
 	if err != nil {
 		return agent.Result{}, nil, nil, err
@@ -597,13 +610,25 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	if sc.portal {
 		sources = append(slices.Clone(sources), portal.source())
 	}
+	if sc.egress != nil {
+		dial, env, closeWeb, werr := serveWeb(sc)
+		if werr != nil {
+			return agent.Result{}, nil, nil, werr
+		}
+		defer closeWeb()
+		cfg.Egress, cfg.EgressDial, cfg.Sandbox.Env = true, dial, env
+		cfg.Sandbox.ReadOnly = append(cfg.Sandbox.ReadOnly, filepath.Dir(env["SSL_CERT_FILE"]))
+		if sc.egress.Ask {
+			sources = append(slices.Clone(sources), web.ask(sc))
+		}
+	}
 	if len(sources) > 0 {
 		cmd, terr := agentTool()
 		if terr != nil {
 			return agent.Result{}, nil, nil, terr
 		}
 		cfg.ToolCommand = cmd
-		cfg.Sandbox.ReadOnly = []string{filepath.Dir(cmd)}
+		cfg.Sandbox.ReadOnly = append(cfg.Sandbox.ReadOnly, filepath.Dir(cmd))
 	}
 	var refs []api.Skill
 	bundles := map[string][]byte{}
@@ -643,7 +668,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
 	c := &client.Client{URL: hs.URL + "/invocations"}
-	req := api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs}
+	req := api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs, Egress: sc.egress}
 	for _, name := range slices.Sorted(maps.Keys(sc.attach)) {
 		req.Attachments = append(req.Attachments, attachment(name, sc.attach[name]))
 	}
@@ -671,6 +696,9 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		return agent.Result{}, events, nil, err
 	}
 	res = agent.Result{Messages: result.Messages, Usage: result.Usage, Stop: result.Stop}
+	web.mu.Lock()
+	web.reached = result.Egress
+	web.mu.Unlock()
 	if result.Error != "" {
 		return res, events, nil, errors.New(result.Error)
 	}

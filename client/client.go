@@ -163,10 +163,11 @@ func answer(body io.Reader, out any) error {
 // Close the stream to leave early, which ends the turn.
 //
 // Sources with no tools are left out, so a source filtered to nothing
-// needs no special case. A turn with skills needs SkillURLs among them.
+// needs no special case. A turn with skills needs SkillURLs among them,
+// and a turn whose Egress asks needs Egress.
 func (c *Client) Start(ctx context.Context, req api.TurnRequest, sources ...*Source) (*Stream, error) {
 	var used []*Source
-	urls := false
+	urls, asks := false, false
 	for _, s := range sources {
 		if len(s.tools) == 0 {
 			continue
@@ -179,6 +180,9 @@ func (c *Client) Start(ctx context.Context, req api.TurnRequest, sources ...*Sou
 		case kindSkills:
 			urls = true
 			continue
+		case kindEgress:
+			asks = true
+			continue
 		default:
 		}
 		spec := api.Source{Name: s.name}
@@ -189,6 +193,9 @@ func (c *Client) Start(ctx context.Context, req api.TurnRequest, sources ...*Sou
 	}
 	if len(req.Skills) > 0 && !urls {
 		return nil, errors.New("den: the turn has skills, but no SkillURLs source to give their bundles")
+	}
+	if req.Egress != nil && req.Egress.Ask && !asks {
+		return nil, errors.New("den: the turn asks for hosts, but has no Egress source to answer")
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	body, err := c.send(ctx, req)

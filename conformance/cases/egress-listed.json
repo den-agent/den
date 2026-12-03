@@ -1,0 +1,13 @@
+{
+  "description": "The turn allows one host. A command reaches it through the egress proxy, both by a plain HTTP request and through a CONNECT tunnel; a host the turn does not list, with no asking, is refused, and the bash result ends with a line that says so. The turn's result lists each host with its verdict and connections.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [{"role": "user", "content": "Get today's rates."}],
+    "egress": {"hosts": ["data.example.com"]}
+  },
+  "replies": [
+    {"tool_calls": [{"id": "call_1", "name": "bash", "input": "{\"command\": \"curl -sS http://data.example.com/egress/rates && curl -sSp http://data.example.com/egress/tunnel\"}"}]},
+    {"tool_calls": [{"id": "call_2", "name": "bash", "input": "{\"command\": \"curl -sS -o /dev/null -w '%{http_code}\\\\n' http://other.example.com/egress/rates\"}"}]},
+    {"content": "Today's rates are in."}
+  ]
+}

@@ -6,9 +6,11 @@
 // JSON.
 //
 // The harness under test runs on its own, with every setting at its
-// default, MODEL_BASE_URL set to the runner's Gateway followed by /v1, and
+// default, MODEL_BASE_URL set to the runner's Gateway followed by /v1,
 // SKILLS_ORIGINS and ATTACHMENT_ORIGINS to the Gateway's origin, which
-// serves the skills' bundles and the files the caller attaches.
+// serves the skills' bundles and the files the caller attaches, EGRESS on,
+// and EGRESS_UPSTREAM to the Gateway's host:port, which answers as every
+// host the egress proxy lets through.
 // The harness section of the system prompt states some settings, such as
 // the workspace's size, so another value changes what the model reads and
 // fails the cases. The runner sends each case's turn as a caller would
@@ -158,6 +160,16 @@ type Result struct {
 	Messages   any         `json:"messages"` // as stored, for the next turn's history
 	Usage      agent.Usage `json:"usage"`
 	SkillsLeft []string    `json:"skills_left_out,omitempty"`
+	Egress     []Egress    `json:"egress,omitempty"`
+}
+
+// Egress is a host the turn's commands reached or tried to, without the
+// bytes, which depend on each client's and proxy's headers.
+type Egress struct {
+	Host        string `json:"host"`
+	Port        int    `json:"port"`
+	Verdict     string `json:"verdict"`
+	Connections int    `json:"connections"`
 }
 
 // Call is a call to one of the turn's tools, as the caller received it.
@@ -256,6 +268,15 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		}))
 	}
 
+	if turn.Egress != nil && turn.Egress.Ask {
+		run := calls.handler(api.EgressSource, api.EgressAskTool)
+		sources = append(sources, client.Egress(func(ctx context.Context, a api.EgressAsk) error {
+			in, _ := json.Marshal(a)
+			_, rerr := run(ctx, in)
+			return rerr
+		}))
+	}
+
 	var (
 		mu       sync.Mutex
 		controls []ControlOutcome
@@ -323,7 +344,7 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		}
 		out.Results = append(out.Results, Result{
 			Stop: res.Stop, Failed: res.Error != "", Messages: msgs, Usage: res.Usage,
-			SkillsLeft: slices.Sorted(maps.Keys(res.SkillErrors)),
+			SkillsLeft: slices.Sorted(maps.Keys(res.SkillErrors)), Egress: egressOf(res.Egress),
 		})
 		if i == len(c.Next) {
 			return out, nil
@@ -336,6 +357,15 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		calls.results, calls.offset = next.Results, len(calls.received)
 		calls.mu.Unlock()
 	}
+}
+
+// egressOf is a turn's egress, without the bytes.
+func egressOf(uses []api.EgressUse) []Egress {
+	out := make([]Egress, 0, len(uses))
+	for _, u := range uses {
+		out = append(out, Egress{Host: u.Host, Port: u.Port, Verdict: u.Verdict, Connections: u.Connections})
+	}
+	return out
 }
 
 // takeHarness checks that every assistant message of a turn's result

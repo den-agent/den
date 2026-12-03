@@ -26,6 +26,7 @@ flowchart TB
     broker["Broker"]
     loop["Agent loop"]
     egress["Package egress"]
+    web["Egress proxy"]
   end
   subgraph sb["Sandbox: assumed hostile"]
     code["Model's commands,<br/>packages, skill scripts"]
@@ -34,9 +35,11 @@ flowchart TB
   proxy["package-proxy"]
   code -- "tools.sock" --> broker
   code -- "packages.sock" --> egress
+  code -. "egress.sock, a turn that allows it" .-> web
   broker -- "checked call" --> handlers
   loop --> gateway
   egress --> proxy
+  web -. "allowed hosts" .-> internet["Internet"]
 ```
 
 | Holds | Caller | den runtime | Sandbox |
@@ -44,7 +47,7 @@ flowchart TB
 | Credentials to the caller's services | yes | no | no |
 | The model gateway key | per turn, if it sends one | default key, if configured | no |
 | Object storage access (a key, or the runtime's role) | no | yes | no |
-| Network | its own | gateway, storage, package proxy | none |
+| Network | its own | gateway, storage, package proxy, and the internet for a turn that allows it | none of its own: the runtime's proxies |
 
 ## den checks no caller
 
@@ -57,9 +60,10 @@ the caller signs its requests and no key reaches the runtime.
 
 ## The sandbox has no network and holds no secret
 
-- **No network namespace is shared.** The sandbox's only ways out are two
-  unix sockets: the broker for tool calls and the package forward. Both
-  are served by the runtime, outside the sandbox.
+- **No network namespace is shared.** The sandbox's only ways out are
+  unix sockets: the broker for tool calls, the package forward, and, on a
+  turn that allows it, the egress proxy. All are served by the runtime,
+  outside the sandbox.
 - **No secret is in its environment.** The environment is cleared and set
   from a fixed list. The runtime's own environment, which holds the
   storage and gateway keys, never reaches it.
@@ -114,6 +118,60 @@ sequenceDiagram
   often found and pulled within days. The harness tells the model, so a
   recent version that fails to install reads as expected.
 - **Without a package proxy**, there is no forward, and installs fail.
+
+## The internet, when a turn allows it
+
+Skills and plugins written for other harnesses call APIs, download
+tools and fetch pages. A turn can let its commands do so, through a
+proxy in the runtime. Off unless the turn asks, and the operator can
+leave the feature off for a runtime.
+
+```mermaid title="curl https://api.example.com, on a turn that asks"
+sequenceDiagram
+  participant C as curl (sandbox)
+  participant P as Egress proxy (runtime)
+  participant K as Caller
+  participant H as api.example.com
+  C->>P: CONNECT api.example.com:443
+  P->>K: call egress ask {host, port, commands}
+  Note over K: asks the person in the chat
+  K-->>P: allowed
+  P->>H: resolve, check, dial the checked address
+  P-->>C: 200, then the TLS bytes both ways
+```
+
+- **The caller decides, by host.** The turn lists the hosts it may reach
+  without asking: those of the plugins a person reviewed, and those a
+  person allowed for longer than a turn. With `ask`, any other host is a
+  call the caller answers, usually by asking the person in the chat; the
+  answer holds for the rest of the turn. den keeps no list of its own:
+  who may reach what is the caller's, as every other permission is.
+- **Per host, not per request.** The proxy passes TLS through without
+  reading it, so it sees the host and port, not the method or the path.
+  Reading them would mean a certificate authority the sandbox trusts,
+  for a finer rule no one has asked for yet.
+- **Through a proxy outside the sandbox, as packages go.** The sandbox
+  still has no network: the proxy variables point programs at a forward
+  on loopback, which reaches the runtime over a unix socket. A program
+  that ignores them has no route out and fails, which is the safe way to
+  fail. There is no DNS in the sandbox; a client behind a proxy sends
+  the name.
+- **The runtime resolves the name and refuses private addresses**,
+  whatever the turn allows: loopback, private ranges, link-local (the
+  cloud's metadata service), shared address space and the like. It dials
+  the address it checked, so a name cannot point elsewhere between the
+  check and the dial. An address is refused before anyone is asked
+  about it.
+- **The model is told what happened.** A connection not let through
+  fails at the client, whose words for a 403 vary ("CONNECT tunnel
+  failed"), so the bash result also gets a line naming the host, whether
+  the user declined it or it was refused, and why. The user's reason
+  reaches the model as they wrote it.
+- **Every connection is a span**, with its host, verdict and bytes, and
+  the turn's result lists the hosts reached, for a console to show.
+
+What the model reads on such a turn was measured before it was kept
+(experiment 0060).
 
 ## Errors and logs
 

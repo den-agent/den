@@ -70,12 +70,19 @@ Call ids are unique within a turn, not across turns. Run calls as they
 come and in parallel: the model can start several at once, in a pipeline
 or in the background.
 
-Two calls come from den rather than from a source the turn sent:
+Three calls come from den rather than from a source the turn sent:
 `memory update`, for a turn with the
-[memory tool](/design/context/#the-memory-tool), and `skills url`, when the
-model loads a skill whose bundle the runtime lacks. The latter's input is
+[memory tool](/design/context/#the-memory-tool); `skills url`, when the
+model loads a skill whose bundle the runtime lacks, whose input is
 the skill as the turn gave it, and its output `{"url": "…"}`, where the
-runtime fetches the bundle (see [Skill bundles](/api/skills/)).
+runtime fetches the bundle (see [Skill bundles](/api/skills/)); and
+`egress ask`, when a command connects to a host the turn's `egress` does
+not list and it asks. Its input is `{host, port, commands}`, the bash
+commands running when the connection came, any of which may be the one.
+Any output allows the host, a decline refuses it with its reason, which
+the model reads; an error refuses only that connection, and the next one
+asks again. The connection waits for the answer, and so does the
+command, as for any call; one answer holds for the rest of the turn.
 
 ## The result
 
