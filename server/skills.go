@@ -348,7 +348,7 @@ const maxShownSkill = 64 << 10
 // tool is the skill tool.
 func (l *skillLoader) tool() agent.Tool {
 	return agent.NewTool(agent.SkillTool,
-		"Load one of the skills listed in <skills>. The result is its SKILL.md, and its files are then in "+SkillDir+"/<name>.",
+		"Load one of the skills listed in <skills>. The result is its SKILL.md.",
 		func(ctx context.Context, in skillInput) (string, error) {
 			sk, err := l.load(ctx, in.Name)
 			switch {

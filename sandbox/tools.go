@@ -20,7 +20,7 @@ const (
 type bashInput struct {
 	Command         string `json:"command"                     jsonschema:"Bash script to run"`
 	Timeout         int    `json:"timeout,omitempty"           jsonschema:"Seconds to wait before the command goes on in the background; default 120, at most 1800"`
-	RunInBackground bool   `json:"run_in_background,omitempty" jsonschema:"Start the command in the background and return at once, for a process that keeps running while you work, such as a server"`
+	RunInBackground bool   `json:"run_in_background,omitempty" jsonschema:"Start the command in the background and return at once"`
 }
 
 type writeInput struct {
@@ -84,8 +84,7 @@ func ToolsOf(get func(ctx context.Context) (*Sandbox, error)) []agent.Tool {
 	}
 	bash := agent.NewTool("bash",
 		"Run a bash script in the sandbox. It starts in the directory the last script ended in, with the variables it exported. "+
-			"The result is the output (stdout and stderr, in order) and the exit code. "+
-			"A script still running after its timeout is not killed: it goes on in the background as a job, and you are told when it ends.",
+			"The result is the output (stdout and stderr, in order) and the exit code.",
 		func(ctx context.Context, in bashInput) (string, error) {
 			timeout := DefaultTimeout
 			if in.Timeout > 0 {
