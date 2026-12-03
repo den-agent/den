@@ -36,8 +36,8 @@ const { crumb } = toLink(page);
     </aside>
     <main id="main" class="flex-1 min-w-0">
       {page.toc && tocHeadings.length > 1 && <MobileToc headings={tocHeadings} />}
-      <div class="flex gap-12 px-4 sm:px-8 lg:px-12 pt-6 lg:pt-9 pb-24 max-w-[1096px] min-[1680px]:mx-auto">
-        <article class="w-full max-w-[740px] min-w-0" data-pagefind-body data-pagefind-meta={`crumb:${crumb}`}>
+      <div class="flex gap-12 px-4 sm:px-8 lg:px-12 pt-6 lg:pt-9 pb-24 max-w-[1176px] min-[1680px]:mx-auto">
+        <article class="w-full max-w-[820px] min-w-0" data-pagefind-body data-pagefind-meta={`crumb:${crumb}`}>
           <span hidden data-pagefind-filter={`section:${page.tab.id}`}></span>
           <PageHeader page={page} />
           <div class="prose mt-7" data-doc-body>

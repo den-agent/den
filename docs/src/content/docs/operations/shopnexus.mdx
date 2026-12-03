@@ -121,7 +121,7 @@ gate takes a turn token only from a request marked `toolKey`, so the token
 is no credential outside the process.
 
 ```mermaid title="Where a tool call meets ShopNexus's checks"
-flowchart LR
+flowchart TB
   call["call event"] --> handler["Tool handler<br/>(marks toolKey, adds turn token)"]
   handler --> root["Root handler, in process"]
   root --> validate["Request validator"]

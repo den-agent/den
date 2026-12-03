@@ -16,7 +16,7 @@ and AgentCore checks the caller. den checks no caller itself: in a
 cluster, a network policy lets only the caller reach it.
 
 ```mermaid title="A deployment"
-flowchart LR
+flowchart TB
   caller["Caller's server"] -- "network policy" --> den
   subgraph pod["den pod"]
     den["agent<br/>(runtime + sandboxes)"]

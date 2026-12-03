@@ -136,7 +136,7 @@ The runtime checks the turn's skills before its stream starts, without
 their bundles.
 
 ```mermaid title="Which skills the model gets"
-flowchart LR
+flowchart TB
   ref["Each named skill"] --> req{"requires:<br/>every command present?"}
   req -- no --> out1["Left out,<br/>in skill_errors"]
   req -- yes --> in[Listed]

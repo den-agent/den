@@ -231,7 +231,7 @@ The sandbox has exactly two ways out, both served by the runtime on unix
 sockets in `/run/agent/sock`:
 
 ```mermaid title="The only two paths out of the sandbox"
-flowchart LR
+flowchart TB
   subgraph sb["Sandbox"]
     tool["shop listOrders"]
     pip["pip install / npm install / go get"]

@@ -8,7 +8,7 @@ related: [/design/turn/, /api/turns/]
 ---
 
 ```mermaid title="How the words relate"
-flowchart LR
+flowchart TB
   conv["Conversation"] -- "has one" --> ws["Workspace"]
   conv -- "runs one at a time" --> turn["Turn"]
   turn -- "made of" --> step["Steps"]

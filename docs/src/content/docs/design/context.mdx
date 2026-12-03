@@ -51,7 +51,7 @@ dropped, shortened or edited, so the cached prefix keeps growing instead
 of being thrown away.
 
 ```mermaid title="Request N+1 starts with request N, byte for byte"
-flowchart LR
+flowchart TB
   subgraph n["Request N"]
     s1[system] --> h1[history up to step N]
   end
@@ -162,7 +162,7 @@ How much did we refund this week?
 ```
 
 ```mermaid title="Who does what with a note"
-flowchart LR
+flowchart TB
   subgraph caller["Caller"]
     store["Its notes: whose, how many,<br/>which are sent"]
     save["Its handler for memory update:<br/>applies the whole call, or refuses it when full"]
@@ -276,7 +276,7 @@ model it is.
 ### Long output
 
 ```mermaid title="A command that prints 2MB"
-flowchart LR
+flowchart TB
   cmd["bash: go test ./... -v"] --> sup["Supervisor captures stdout+stderr"]
   sup --> size{"≤ 4KB?"}
   size -- yes --> whole["Model reads it whole"]

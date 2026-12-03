@@ -47,7 +47,7 @@ After the sandbox is closed, the runtime packs the directory and streams it
 to the bucket, then writes the new ETag next to the local copy.
 
 ```mermaid title="Save, after every turn"
-flowchart LR
+flowchart TB
   closed([Sandbox closed]) --> pack["Pack as tar.zst,<br/>skipping caches"]
   pack --> size{"File content<br/>over 1GB?"}
   size -- yes --> fail["Not saved:<br/>workspace_error in the result,<br/>the last saved one stays"]

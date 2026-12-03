@@ -15,7 +15,7 @@ is built is on [Status](/start/status/), and the measured changes in
 ## How it fits together
 
 ```mermaid title="den's parts and everything they talk to"
-flowchart LR
+flowchart TB
   caller["Caller's server<br/>history, tools, skills"]
   subgraph runtime["den runtime (one process, many turns)"]
     api["HTTP API<br/>POST /invocations, GET /ping"]

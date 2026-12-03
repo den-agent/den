@@ -109,7 +109,7 @@ ref := sk.Ref(digest) // api.Skill{Name, Digest, When, Requires}, for your datab
 ```
 
 ```mermaid title="A skill's life on the caller's side"
-flowchart LR
+flowchart TB
   src["Skill directory"] --> bundle["skills.Bundle + skills.Read<br/>→ tar.zst, digest, when"]
   bundle --> store[("Your bucket<br/>skills/&lt;digest&gt;")]
   bundle --> db[("Your database<br/>name, digest, when")]

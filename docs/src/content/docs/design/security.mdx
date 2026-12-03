@@ -16,7 +16,7 @@ what it can reach rather than trusting the model to refuse.
 ## Trust boundaries
 
 ```mermaid title="Who holds what"
-flowchart LR
+flowchart TB
   subgraph caller["Caller's server: trusted, holds the credentials"]
     handlers["Tool handlers"]
     services[("Caller's services and data")]

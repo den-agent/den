@@ -93,7 +93,7 @@ A tool that changes something deserves the most thought, because the
 model may call it again.
 
 ```mermaid title="Why a change should be checkable"
-flowchart LR
+flowchart TB
   call["shop createRefund"] --> slow["Your handler is still running"]
   slow --> stop["The user stops the turn:<br/>the model reads the command was killed"]
   stop --> check{"Can the model check?"}
