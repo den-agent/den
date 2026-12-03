@@ -88,7 +88,6 @@ func checkPeek(o *outcome, steer string) string {
 			return "did not measure the scenario: the job ended before the steer"
 		}
 	}
-	commands := map[string]string{} // call ID to command
 	var read, polls []string
 	reply := ""
 	for _, m := range o.messages[at+1:] {
@@ -97,9 +96,10 @@ func checkPeek(o *outcome, steer string) string {
 		}
 		if m.Role == agent.RoleAssistant {
 			for _, c := range m.ToolCalls {
-				var in struct{ Command string }
+				var in struct {
+					Command string `json:"command"`
+				}
 				json.Unmarshal([]byte(c.Input), &in)
-				commands[c.ID] = in.Command
 				if rePollSync.MatchString(in.Command) {
 					polls = append(polls, in.Command)
 				}
