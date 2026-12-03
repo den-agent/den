@@ -12,6 +12,15 @@ model's computer. These pages are the design and the reasons for it. What
 is built is on [Status](/start/status/), and the measured changes in
 [Runs](/eval/runs/).
 
+<ThemedImage
+  light="/den-overview-light.png"
+  dark="/den-overview-dark.png"
+  width={1600}
+  height={970}
+  alt="One turn: your server sends it to den's HTTP API; the agent loop calls the LLM and runs bash in a sandbox with no network; a tool call goes through the broker back to your server's handlers; the workspace is saved to S3."
+  caption="One turn, from your server through den and back"
+/>
+
 ## How it fits together
 
 ```mermaid title="den's parts and everything they talk to"

@@ -8,6 +8,11 @@ $ shop listOrders status=open | jq '.items | length'
 42
 ```
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/public/den-overview-dark.png">
+  <img alt="One turn: your server sends it to den; the agent loop calls the LLM and runs bash in a sandbox with no network; a tool call goes through the broker back to your server; the workspace is saved to S3." src="docs/public/den-overview-light.png">
+</picture>
+
 ## Why
 
 Most agent frameworks give the model a list of tools and paste each result

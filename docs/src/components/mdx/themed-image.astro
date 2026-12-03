@@ -1,0 +1,43 @@
+---
+import { withBase } from "../../lib/base";
+
+/** An image drawn twice, once for each theme; the page's `data-theme` picks which one shows. */
+interface Props {
+  light: string;
+  dark: string;
+  alt: string;
+  width: number;
+  height: number;
+  caption?: string;
+}
+
+const { light, dark, alt, width, height, caption } = Astro.props;
+---
+
+<figure class="themed-image">
+  <img class="themed-image-light" src={withBase(light)} alt={alt} width={width} height={height} />
+  <img class="themed-image-dark" src={withBase(dark)} alt={alt} width={width} height={height} />
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<style>
+  .themed-image {
+    margin: 24px 0 0;
+  }
+  .themed-image img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  :global(:root[data-theme="light"]) .themed-image-dark,
+  :global(:root[data-theme="dark"]) .themed-image-light {
+    display: none;
+  }
+  .themed-image figcaption {
+    margin-top: 10px;
+    text-align: center;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text-sub);
+  }
+</style>

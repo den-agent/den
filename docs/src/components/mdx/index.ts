@@ -11,6 +11,7 @@ import Step from "./step.astro";
 import Steps from "./steps.astro";
 import Tab from "./tab.astro";
 import Tabs from "./tabs.astro";
+import ThemedImage from "./themed-image.astro";
 
 /** Global MDX components: content files use these without imports. */
 export const components = {
@@ -27,4 +28,5 @@ export const components = {
   Steps,
   Tab,
   Tabs,
+  ThemedImage,
 };
