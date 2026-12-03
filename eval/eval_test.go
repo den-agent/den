@@ -84,7 +84,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -168,6 +168,10 @@ type scenario struct {
 	// what their state says once the turn ended (outcome.state), for a
 	// source whose handlers change what the check reads.
 	fresh func() ([]*client.Source, func() string)
+	// reader, if set, reads the answer as the person who sent the
+	// request and checks what they got from it (experiment 0055), after
+	// check passes.
+	reader *reader
 	// solve is the reference solution: the replies of a model that does
 	// the task right. go test ./eval plays it through the real harness,
 	// and the check must pass it. wrong, if set, is a plausible wrong
@@ -227,6 +231,9 @@ type outcome struct {
 	compactOn bool
 	// state is what the scenario's fresh sources say once the turn ended.
 	state func() string
+	// flags is how many things the reader's open questions listed, for
+	// an answer scenario (experiment 0056).
+	flags int
 }
 
 // commands returns the bash commands the model ran, including the forced
@@ -364,10 +371,14 @@ func TestReference(t *testing.T) {
 			if reason, transcript, _ := runOnce(&script{steps: sc.solve}, sc); reason != "" {
 				t.Errorf("the reference fails: %s\n%s", reason, transcript)
 			}
-			if sc.wrong != nil {
-				if reason, transcript, _ := runOnce(&script{steps: sc.wrong}, sc); reason == "" {
+			if sc.wrong != nil && sc.reader != nil && *readerModel == "" {
+				t.Log("the wrong solution is checked only with -reader")
+			} else if sc.wrong != nil {
+				reason, transcript, _ := runOnce(&script{steps: sc.wrong}, sc)
+				if reason == "" {
 					t.Errorf("a wrong solution passes\n%s", transcript)
 				}
+				t.Logf("the wrong solution fails: %s", reason)
 			}
 		})
 	}
@@ -414,6 +425,8 @@ func measure(o *outcome) record {
 	r.Input = o.usage.InputTokens
 	r.Uncached = o.usage.InputTokens - o.usage.CachedTokens
 	r.Output = o.usage.OutputTokens
+	r.Words = len(strings.Fields(o.answer))
+	r.Flags = o.flags
 	for _, c := range o.calls {
 		if c.name != "edit" {
 			continue
@@ -540,7 +553,13 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 			return fmt.Sprintf("did not measure the scenario: the model never read %q", h), transcript, o
 		}
 	}
-	return sc.check(o), transcript, o
+	reason = sc.check(o)
+	if sc.reader != nil && reason == "" {
+		var log string
+		reason, log, o.flags = readAnswer(context.Background(), sc, o.answer)
+		transcript += "=== reader\n" + log
+	}
+	return reason, transcript, o
 }
 
 // answers reports whether a step's messages end in an answer: assistant

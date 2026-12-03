@@ -70,7 +70,21 @@ pair shows it.
    cat` counts, which a match on the command missed (E0037-r1, E0038-r1).
 5. **An LLM judge**, only for what code cannot check, with an "unknown"
    answer, one judge per question, and its verdicts checked against a
-   person's on a sample. den has none yet.
+   person's on a sample. den's one is the reader of the answer
+   scenarios (experiment 0055): a model given only the user's request
+   and the answer, as a person who did not see the work. It is not asked
+   for a grade, which judges give to longer answers: it answers the
+   scenario's questions by picking one of their choices, and code
+   compares its picks with the facts the tools gave. It also answers the
+   headline question from the answer's first 40 words, and lists what in
+   the answer it cannot tell the meaning of. Its check is proven with
+   `-reader` set: the reference must pass and the wrong answer, the same
+   facts written for the writer, must fail. On an answer a page long,
+   such as an explanation of a text, open questions ("what would you
+   have to ask about") list something in nearly every answer, a good one
+   too (experiment 0056): there they are asked three times, counted when
+   two replies list something, and compared between arms, not passed or
+   failed.
 
 ## Tiers
 
