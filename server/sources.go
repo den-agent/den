@@ -37,10 +37,7 @@ const (
 	toolSocketEnv = "AGENT_TOOLS_SOCKET"
 )
 
-var (
-	sourceName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-	toolName   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$`)
-)
+var sourceName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
 // systemPath is the part of the sandbox's PATH that comes before its own
 // commands. It matches the host, since the sandbox mounts the host's /usr.
@@ -86,7 +83,7 @@ func openSources(list []api.Source) (out []*opened, problem string) {
 		}
 		o := &opened{name: src.Name, tools: map[string]tool{}}
 		for _, t := range src.Tools {
-			if !toolName.MatchString(t.Name) || t.Name == "help" {
+			if !source.ValidName(t.Name) {
 				return nil, fmt.Sprintf("source %q, tool %q: a tool's name must be letters, digits, _, . and -, start with a letter, and not be help", src.Name, t.Name)
 			}
 			if _, dup := o.tools[t.Name]; dup {

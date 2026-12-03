@@ -43,7 +43,7 @@ a turn can name.
 |---|---|---|
 | Skills | `Skills`, each a bundle and its digest | name them `group:name`, the group being the plugin's name or an alias you give it ([Skills in a group](/design/skills/#skills-in-a-group)) |
 | Commands | `Skills` too, written under `work` | a command is a skill a user chooses; `/x` in a chat is the message's `skills` |
-| MCP servers | `Tools` | you run them, with the user's credentials, and give their tools as a source |
+| MCP servers | `Tools` | you run them, with the user's credentials, and give their tools as a source: `mcpsource.Transport` and `mcpsource.New` ([MCP servers](/api/go-client/#mcp-servers)) |
 | Output styles | `Context` | text for every turn; use it only once a person has read it |
 | Settings (`userConfig`) | `Settings` | what the plugin asks its user for |
 | Subagents, hooks, language servers, `bin/` | `Unsupported` | den runs none |

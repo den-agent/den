@@ -204,6 +204,12 @@ everything else on stderr, which a pipe never swallows.
 | Unknown tool | | the tool does not exist, run `shop` to list them | 1 |
 | A path field's file is not in `/workspace`, does not exist, or is too large | | which, and what to give instead | 1 |
 
+A result that is text, such as most of an MCP tool's, is a JSON string,
+and stays one on stdout. Printed as its text, it broke the pipe the
+models reach for first: they ran `| jq`, got a parse error, and called
+the tool again without it, where `jq -r .` had given them the text at
+once (experiment 0043).
+
 Before `ok` and `accepted, not finished yet` were printed, an empty result
 and a queued change both read as a bare `[exit code 0]`: models doubted the
 one and reported the other as done (experiment 0009). Each note names its
@@ -232,6 +238,27 @@ or its top-level fields as `name=value`. agent-tool reads each value as
 the type the field's schema gives, so `limit=10` is a number and
 `tags='["a"]'` a list. A value that does not fit goes as a string, and the
 broker reports the problem in the same words as any bad input.
+
+## MCP servers
+
+An MCP server's tools come to a turn as a source, like any other: the
+caller's client lists them and runs each call over a session the caller
+opened. den has no MCP of its own.
+
+- **The caller holds the session.** A server acts with the user's
+  credentials and reaches the internet; the sandbox has neither, and den
+  holds no credential. In the caller, the session is one per user and
+  server, kept from turn to turn.
+- **The tool's shape is already den's.** A tool has a name, a
+  description and the JSON schemas of its input and output, as an MCP
+  tool does. A tool whose name agent-tool cannot run, or whose schema den
+  cannot compile, is left out, and the caller is told which and why.
+- **What den cannot show is named, not dropped.** An image, audio or a
+  binary resource in a result becomes a line that says what it was and
+  its size: the model knows something came back that it cannot see.
+- **The approval is the caller's, as for any tool.** A tool's annotations
+  say whether it only reads or may destroy; the caller's gate holds a
+  call for a person on them, and a decline reads as one.
 
 ## Which tools a turn gets
 

@@ -17,6 +17,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +26,14 @@ import (
 // PathFormat is the format of a field that takes a file or a directory
 // in the workspace (api.WorkspacePath, which this package cannot import).
 const PathFormat = "workspace-path"
+
+// toolName is what a tool's name may be: agent-tool takes it as a
+// subcommand, and help is its own.
+var toolName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$`)
+
+// ValidName reports whether name can be a tool's name: letters, digits, _,
+// . and -, starting with a letter, at most 64, and not help.
+func ValidName(name string) bool { return toolName.MatchString(name) && name != "help" }
 
 // The JSON Schema types den reads.
 const (

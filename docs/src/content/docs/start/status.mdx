@@ -36,6 +36,7 @@ Checked means built and tested.
 - [x] Background tools: a call returns at once, and its result comes in a notice after the answer, which the turn waits for
 - [x] Files to a tool: a field that takes a path in the workspace gives the caller the file, or the directory packed, taken when the model calls
 - [x] The caller's tools sent with the turn and run by the caller; a Go client that registers each tool with its handler
+- [x] MCP servers as tool sources: the Go client lists a server's tools as a source and runs their calls over the caller's session
 - [ ] Untrusted sources: descriptions and results marked as data
 - [ ] Large catalogues: a capped list in the prompt, the rest behind `help` or search
 - [x] Skills: Agent Skills by digest, listed in the prompt by the turn's `when`, loaded on demand with the `skill` tool from a URL the caller gives, placed read-only at `/skills`

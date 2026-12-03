@@ -187,6 +187,50 @@ Commands of your own, such as one that starts a new conversation, are
 yours to handle before. See
 [Skills the user chooses](/design/skills/#skills-the-user-chooses).
 
+## MCP servers
+
+`client/mcpsource` gives a turn the tools of an MCP server. You open the
+session, with the user's credentials, and keep it; `mcpsource.New` lists
+the server's tools and returns them as a source whose handlers call the
+server:
+
+```go
+import "github.com/den-agent/harness/client/mcpsource"
+
+session, err := mcp.NewClient(&mcp.Implementation{Name: "shop"}, nil).Connect(ctx, transport, nil)
+tickets, skipped, err := mcpsource.New(ctx, "tickets", session,
+	mcpsource.Gate(func(ctx context.Context, t *mcp.Tool, input json.RawMessage) error {
+		if t.Annotations != nil && !t.Annotations.ReadOnlyHint {
+			return askThePerson(ctx, t.Name, input) // nil, or client.Declined(reason)
+		}
+		return nil
+	}))
+stream, err := c.Start(ctx, req, tickets, urls)
+```
+
+- **One session per user and server**, reused from turn to turn, lists
+  the tools once. den and the sandbox never see the server, its URL or
+  its token.
+- **A tool den cannot take is left out** and returned in `skipped`, with
+  why: a name agent-tool cannot run (`help`, or one that does not start
+  with a letter), or a schema den cannot compile.
+- **`Gate` runs before each call**, with the server's tool, whose
+  annotations say whether it only reads or may destroy. It may hold the
+  call for a person and return `client.Declined`.
+- **Results**: the structured content if there is one, else the content
+  as JSON if it is JSON, else its text as a JSON string, which the model
+  reads with `jq -r` like any other result (experiment 0043). An image,
+  audio or a binary resource becomes a line that says what it was: the
+  model does not see it. A result the server marks as an error is the
+  call's error.
+
+`mcpsource.Transport` builds the transport of a server a plugin names
+(`plugin.MCPServer`): `Vars` fills each `${VAR}` (the user's settings and
+secrets, `CLAUDE_PLUGIN_ROOT`), and the server's environment is only what
+it declares. A stdio server needs `Run`, which says where it runs: it is
+a third party's program holding the user's credentials, so not in your
+own process's environment, and there is no default.
+
 ## Only the tools a turn may use
 
 Register a source once, at startup, and give each turn the tools it may
@@ -284,7 +328,9 @@ The client sends the trace context of the `ctx` it is given with every
 request, so den's spans join the caller's trace. Each handler runs in an
 `execute_tool <tool>` span, the child of den's span for the call, in the
 caller's global tracer provider; a handler that starts spans of its own
-from its `ctx` nests them there. A handler's error marks the span failed
+from its `ctx` nests them there. An MCP tool's call is a `tools/call
+<tool>` span in it, whose trace context goes to the server in the
+request's `_meta`, and listing a server's tools is `tools/list <source>`. A handler's error marks the span failed
 without its text, which is the tool's output (see
 [Traces](/operations/traces/)). With no tracer provider set up, all of
 this is a no-op.
