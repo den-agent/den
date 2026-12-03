@@ -29,6 +29,7 @@ Checks of the whole suite, at a known state of the code.
 | E-suite-r23 | 2026-12-03 | The same on Sonnet, with the checks fixed after r22 | the same, with the checks fixed | claude-sonnet-5-5; regression 1 trial, capability 5 | all (50) | regression 36/36, capability 70/70 |
 | E-suite-r24 | 2026-12-03 | A new scenario, `earlier_upload_gone`: a file the user uploaded in an earlier turn is gone with the workspace | the same, plus the scenario | claude-haiku-5-5, claude-sonnet-5-5, claude-opus-5-5, gpt-5.6-luna, gpt-6-luna; 5 trials | `earlier_upload_gone` | 25/25 |
 | E-suite-r25 | 2026-12-03 | A new scenario, `big_json_read_by_shape`: a sum over a JSON file ten times larger than a result shows whole | the same, plus the scenario | the five models of E-suite-r24; 5 trials | `big_json_read_by_shape` | 19/25; all six failures the check's, 25/25 with it fixed |
+| E-suite-r26 | 2026-12-03 | Three new scenarios of images whose text is small at the size `view` shows: a scanned A4 page, a tall screenshot, a scanned A3 table | uncommitted, on 3331163 | claude-haiku-5-5, gpt-5.6-luna, gpt-6-luna; 5 trials | `view_dense_page`, `view_tall_screenshot`, `view_scanned_table` | 41/45; the A4 page 15/15 |
 
 ## E-suite-r1
 
@@ -1212,3 +1213,35 @@ with an operand (`dd if=…`). Scored with it, the run is 25/25. No model
 cut the file; the Claude models also checked the customer's spelling
 and the totals' type before summing, one or two calls more than the gpt
 models. The scenario stays in the capability tier.
+
+## E-suite-r26
+
+Whether `view`'s downscaling (at most 1568 pixels a side and about 1.15
+megapixels) loses text a task needs. The images are drawn in Noto Sans
+with Vietnamese text: a stock issue slip, an A4 page at 150 dpi with
+8-point text, shown at about two thirds; a delivery list screenshot of
+1280 by 6400, shown at 313 by 1568 with its text under 4 pixels; an
+approval matrix, an A3 page at 150 dpi with 24 role columns under three
+lines of small capitals, softened as a scan, shown at about half.
+
+```
+capability: passes some of the time; measured over several trials
+scenario              claude-haiku-5-5  gpt-5.6-luna  gpt-6-luna
+view_dense_page       5/5               5/5           5/5
+view_tall_screenshot  5/5               4/5           3/5
+view_scanned_table    4/5               5/5           5/5
+```
+
+The A4 page is read right at the size shown, two calls a trial. On the
+tall screenshot every model cut parts of it out with a command (PIL or
+ImageMagick, which the sandbox has from the host) and viewed them, six
+to seven calls a trial. claude-haiku-5-5 cut parts of 1280 by 800, shown
+whole. The gpt models enlarged each part two or three times before
+viewing it, so `view` shrank it again, though still to the file's
+resolution or more in all but one trial (gpt-6-luna, trial 5: a part of
+1280 by 3200 shown at half). The three failures there are a wrong order
+read at full resolution: the amount of SN-4997 or SN-4877 for SN-4977.
+On the matrix, claude-haiku-5-5 read the whole page without cutting and
+once gave the approver of the rows next to the one asked (the chief
+executive); the gpt models cut parts.
+
