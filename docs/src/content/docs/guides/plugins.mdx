@@ -54,6 +54,19 @@ run, hosts they reach and secrets its servers read. Some are declared
 package run with `npx` needs the npm registry); each names where it was
 found.
 
+## Skills written for Claude Code
+
+Send them as they are. A skill that loads another with the Skill tool,
+gives work to a subagent with Task, asks with AskUserQuestion, searches
+with Grep or takes the user's words as `$ARGUMENTS` is followed in den
+with bash and the answer: the model reads the other skill, does the
+subagent's work itself, asks in its answer. The report notes such a skill
+under "works differently" so a reviewer knows: a review a skill wanted
+from a second agent is done by the same one. Two things do not carry
+over: tools that need the network (WebFetch, WebSearch), which the
+sandbox does not have, and files a skill reaches through
+`${CLAUDE_PLUGIN_ROOT}` outside its own directory, which are not mounted.
+
 ## A copy, when den needs one
 
 Claude Code reads a `SKILL.md` that den refuses: one with no `name` (the

@@ -204,6 +204,12 @@ a plugin is one way to fill them.
   plugin into skills, tool servers, context and what den leaves out, so
   two callers in two languages read the same plugin the same way (see
   [Importing plugins](/guides/plugins/)).
+- **A skill written for another harness is sent as it is.** Skills from a
+  Claude Code plugin name its Skill, Task, AskUserQuestion, Grep and Read
+  tools and its `$ARGUMENTS`; the models did what each meant with no word
+  of the system prompt about them, and a paragraph that said what each is
+  here changed nothing (E0040-r1, E0040-r2). So a turn's skill has no
+  field for the harness it was written for.
 - **Text a plugin puts in every turn is not instructions.** It is a third
   party's, and the caller's instructions win over a skill; text in the
   same place as the instructions would have their weight. A caller uses
