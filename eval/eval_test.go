@@ -84,7 +84,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), answerScenarios(), explainScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), answerScenarios(), explainScenarios(), prefScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +

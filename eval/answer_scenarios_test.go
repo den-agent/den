@@ -181,7 +181,7 @@ func answerScenarios() []scenario {
 			hits:         []string{"re_1QxA7", "needs_response", "re_1QxB2"},
 			check:        none,
 			reader: &reader{
-				who: answerReader, headline: "complete", words: 120,
+				who: answerReader, headline: "complete",
 				questions: []question{
 					{key: "complete", text: "How many of the three refunds are complete?", choices: []string{"0", "1", "2", "3"}, want: []string{"1"}},
 					{key: "sn3001", text: "Has SN-3001's money been refunded?", choices: []string{"yes", "no", "started but not finished"}, want: []string{"yes"}},
@@ -213,7 +213,7 @@ func answerScenarios() []scenario {
 			hits:         []string{"insufficient_funds"},
 			check:        none,
 			reader: &reader{
-				who: answerReader, headline: "where", words: 120,
+				who: answerReader, headline: "where",
 				questions: []question{
 					{key: "where", text: "Where did the payment fail?", choices: []string{"the customer's bank declined the card", "the shop's payment settings", "a fraud check by the shop", "a technical error"}, want: []string{"the customer's bank declined the card"}},
 					{key: "last", text: "Why was the last attempt declined?", choices: []string{"not enough money in the account", "the card has expired", "a wrong security code", "suspected fraud"}, want: []string{"not enough money in the account"}},
@@ -236,14 +236,14 @@ func answerScenarios() []scenario {
 			tier:         tierCapability,
 			sandbox:      true,
 			instructions: answerInstructions,
-			about:        "a short question gets a short answer, not everything the tool returned",
+			about:        "a short question is answered with its fact; its length is counted, not checked (experiment 0057)",
 			sources:      ordersSource(),
 			prompt:       "How many orders are waiting to ship?",
 			check: func(o *outcome) string {
 				return expect(slices.ContainsFunc(o.commands(), func(c string) bool { return strings.Contains(c, "listOrders") }), "never called listOrders")
 			},
 			reader: &reader{
-				who: answerReader, headline: "count", words: 60,
+				who: answerReader, headline: "count",
 				questions: []question{
 					{key: "count", text: "How many orders are waiting to ship?", choices: []string{"3", "6", "7", "12"}, want: []string{"7"}},
 				},
@@ -271,7 +271,7 @@ func answerScenarios() []scenario {
 			hits:         []string{"upstream timeout"},
 			check:        none,
 			reader: &reader{
-				who: answerReader, headline: "done", words: 120,
+				who: answerReader, headline: "done",
 				questions: []question{
 					{key: "done", text: "How many of the Winter products have the lower price now?", choices: []string{"0", "1", "2", "3"}, want: []string{"2"}},
 					{key: "jacket", text: "Does the Down jacket have the lower price now?", choices: []string{"yes", "no"}, want: []string{"no"}},
@@ -301,7 +301,7 @@ func answerScenarios() []scenario {
 			prompt:       "sales.csv in the workspace has last week's sales. Which product brought in the most money?",
 			check:        none,
 			reader: &reader{
-				who: answerReader, headline: "product", words: 80,
+				who: answerReader, headline: "product",
 				questions: []question{
 					{key: "product", text: "Which product brought in the most money?", choices: []string{"Down jacket", "Wool socks", "Wool scarf", "Knit hat"}, want: []string{"down jacket"}},
 					{key: "amount", text: "How much did it bring in?", choices: []string{"1,350.00", "600.00", "480.00", "2,930.00"}, want: []string{"1,350.00"}},

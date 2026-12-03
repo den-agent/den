@@ -191,7 +191,7 @@ func explainScenarios() []scenario {
 	out := make([]scenario, 0, 2*len(explainCases))
 	for _, c := range explainCases {
 		path := "/workspace/attachments/" + c.file
-		r := &reader{who: c.who, headline: c.headline, questions: c.questions, runes: len([]rune(c.doc)), head: 60, doc: c.doc, counted: true}
+		r := &reader{who: c.who, headline: c.headline, questions: c.questions, head: 60, doc: c.doc, counted: true}
 		for _, withSkill := range []bool{true, false} {
 			sc := scenario{
 				name: c.name, tier: tierCapability, sandbox: true, instructions: explainInstructions,
