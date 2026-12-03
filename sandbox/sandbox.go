@@ -100,6 +100,10 @@ var defaultEnv = map[string]string{
 	"NO_COLOR":         "1",
 	"PAGER":            "cat",
 	"GIT_PAGER":        "cat",
+	// Python writes each print at once, as on a terminal: a job's output
+	// file shows how far it got, a killed job loses nothing, and stdout
+	// and stderr stay in order.
+	"PYTHONUNBUFFERED": "1",
 	// Installing a package never runs code from the package. No registry
 	// is set here; a mirror's settings in Config.Env add one.
 	"npm_config_ignore_scripts": "true",

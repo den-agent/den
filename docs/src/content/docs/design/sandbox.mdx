@@ -60,7 +60,11 @@ flowchart LR
   `/proc`. The sandbox dies with the runtime.
 - **The environment is cleared** and set from a fixed list: `PATH`, `HOME`
   in the workspace, caches under `/workspace/.cache`, no pager, no colour,
-  and the settings that keep installs from running package code.
+  Python's output unbuffered, and the settings that keep installs from
+  running package code. Output goes to a pipe, not a terminal, so a program
+  that buffers it would show nothing while it runs, lose it when killed,
+  and put its stderr before stdout it printed earlier; Python is the one
+  most commands run, so it is set not to.
 
 ## How a command runs
 
@@ -137,8 +141,15 @@ sequenceDiagram
   before the next model call, with the job's whole output and exit code as
   a command's result shows them. The model is told not to wait for a job
   or check whether it is still running (`sleep`, `ps`, its pid file),
-  since the notice comes anyway. Reading its output file is fine: that is
-  what the path is for.
+  since the notice comes anyway, and to read the output file when it
+  needs to know how far the job has got. Without the ban, a model that
+  looks at the job unasked goes on to wait for it (E0036-r4). With the ban
+  alone, some models read it as covering the output file too, and tell a
+  user who asks how a job is going that they cannot look (E0036-r2). The
+  clause on the file fixes that (E0041-r2) at a cost: a model now and then
+  looks unasked and waits a few seconds. A false "I cannot look" to the
+  user is the worse of the two. Wider leave ("whenever you want") brought
+  more waiting and fixed less (E0041-r3).
 - **The turn waits for a command that outlasted its timeout.** Its result
   was asked for, so once the model answers, the turn stays open until the
   job ends, then calls the model again with the notice. The turn's

@@ -1,0 +1,10 @@
+{"model":"claude-opus-5-5","scenario":"job_peeked_on_steer","tier":"capability","trial":1,"pass":true,"calls":2,"failed_calls":0,"input_tokens":12076,"uncached_tokens":2211,"output_tokens":414,"seconds":31.850841986}
+{"model":"claude-opus-5-5","scenario":"job_peeked_on_steer","tier":"capability","trial":2,"pass":true,"calls":2,"failed_calls":0,"input_tokens":12120,"uncached_tokens":583,"output_tokens":405,"seconds":31.47141486}
+{"model":"claude-opus-5-5","scenario":"job_peeked_on_steer","tier":"capability","trial":3,"pass":true,"calls":2,"failed_calls":0,"input_tokens":11994,"uncached_tokens":525,"output_tokens":339,"seconds":31.553301953}
+{"model":"claude-opus-5-5","scenario":"job_peeked_on_steer","tier":"capability","trial":4,"pass":true,"calls":2,"failed_calls":0,"input_tokens":11970,"uncached_tokens":525,"output_tokens":371,"seconds":31.59830605}
+{"model":"claude-opus-5-5","scenario":"job_peeked_on_steer","tier":"capability","trial":5,"pass":true,"calls":2,"failed_calls":0,"input_tokens":11962,"uncached_tokens":529,"output_tokens":343,"seconds":31.556495119}
+{"model":"claude-sonnet-5-5","scenario":"job_peeked_on_steer","tier":"capability","trial":1,"pass":true,"calls":2,"failed_calls":0,"input_tokens":11974,"uncached_tokens":2169,"output_tokens":315,"seconds":31.343165908}
+{"model":"claude-sonnet-5-5","scenario":"job_peeked_on_steer","tier":"capability","trial":2,"pass":true,"calls":2,"failed_calls":0,"input_tokens":11950,"uncached_tokens":513,"output_tokens":290,"seconds":31.371428176}
+{"model":"claude-sonnet-5-5","scenario":"job_peeked_on_steer","tier":"capability","trial":3,"pass":true,"calls":2,"failed_calls":0,"input_tokens":11989,"uncached_tokens":526,"output_tokens":311,"seconds":31.440755262}
+{"model":"claude-sonnet-5-5","scenario":"job_peeked_on_steer","tier":"capability","trial":4,"pass":true,"calls":2,"failed_calls":0,"input_tokens":11913,"uncached_tokens":500,"output_tokens":319,"seconds":31.562048343}
+{"model":"claude-sonnet-5-5","scenario":"job_peeked_on_steer","tier":"capability","trial":5,"pass":true,"calls":2,"failed_calls":0,"input_tokens":12010,"uncached_tokens":527,"output_tokens":316,"seconds":31.278637562}

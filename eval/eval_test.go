@@ -138,6 +138,10 @@ type scenario struct {
 	check func(o *outcome) string
 	// maxTokens, if set, is the model's output token limit (max_tokens).
 	maxTokens int
+	// steer, for sandbox scenarios, is a user message the caller sends to
+	// the running turn once the model has first answered, while the turn
+	// waits for work that goes on after the answer.
+	steer string
 	// tier is tierRegression or tierCapability.
 	tier string
 	// ablation marks an arm that runs only with -ablation: a variant of
@@ -196,6 +200,8 @@ type outcome struct {
 	// early are the assistant texts before the first background call's
 	// result came.
 	early []string
+	// messages are what the turn added, in order.
+	messages []agent.Message
 }
 
 // commands returns the bash commands the model ran, including the forced
@@ -438,7 +444,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		res, err = a.Run(ctx, agent.Turn{History: history}, func(e agent.Event) { events = append(events, e) })
 	}
 
-	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files, memory: mem.updates, notes: mem.notes, applied: mem.applied, first: mem.first, portal: portal}
+	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files, memory: mem.updates, notes: mem.notes, applied: mem.applied, first: mem.first, portal: portal, messages: res.Messages}
 	o.skills = sc.skills
 	for i := range events {
 		e := &events[i]
@@ -488,6 +494,13 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		}
 	}
 	return sc.check(o), transcript, o
+}
+
+// answers reports whether a step's messages end in an answer: assistant
+// text with no tool calls.
+func answers(msgs []agent.Message) bool {
+	n := len(msgs)
+	return n > 0 && msgs[n-1].Role == agent.RoleAssistant && msgs[n-1].Content != "" && len(msgs[n-1].ToolCalls) == 0
 }
 
 // runSandbox runs the turn through the runtime's HTTP API with the client,
@@ -561,12 +574,25 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
 	c := &client.Client{URL: hs.URL + "/invocations"}
-	stream, err := c.Start(ctx, api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs}, sources...)
+	req := api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs}
+	if sc.steer != "" {
+		req.TurnID = "turn"
+	}
+	stream, err := c.Start(ctx, req, sources...)
 	if err != nil {
 		return agent.Result{}, nil, nil, err
 	}
+	steered := sc.steer == ""
+	var steerErr error
 	for e := range stream.Events() {
 		events = append(events, e)
+		if !steered && e.Type == agent.EventStep && answers(e.Messages) {
+			steered = true
+			steerErr = c.Steer(ctx, "conv", req.TurnID, sc.steer, "")
+		}
+	}
+	if steerErr != nil {
+		return agent.Result{}, events, nil, fmt.Errorf("steer: %w", steerErr)
 	}
 	result, err := stream.Result()
 	if err != nil {

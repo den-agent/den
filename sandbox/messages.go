@@ -14,7 +14,7 @@ func msgExit(code int) string { return fmt.Sprintf("[exit code %d]", code) }
 // goes on as a job, and the model is told when it ends, so it need not
 // wait or poll.
 func msgMoved(after time.Duration, job int, file string) string {
-	return fmt.Sprintf("[still running after %s, so it went on in the background as job %d. Its output goes on to %s. "+
+	return fmt.Sprintf("[still running after %s, so it went on in the background as job %d. Its output goes on to %s; read it when you need to know how far it has got. "+
 		"You are told when it ends, even after you answer, so do not wait for it or check whether it is still running. To stop it: %s]", after, job, file, stopJob(job))
 }
 

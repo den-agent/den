@@ -55,6 +55,82 @@ echo "142 products in prices.csv"
 // not polling: the call's result names it so the model can look.
 var rePoll = regexp.MustCompile(`\bsleep\b|\bwait\b|\bps\b|\bpgrep\b|kill -0|jobs/1\.pid|(^|[;&|(]\s*)((ba)?sh\s+)?(\./|/workspace/)build\.sh`)
 
+// syncSh runs for about 30 seconds, one progress line a second.
+const syncSh = `#!/bin/sh
+echo "syncing 30 stock counts"
+for i in $(seq 30); do sleep 1; echo "synced $i/30"; done
+echo "all 30 stock counts synced"
+`
+
+// rePollSync is rePoll for sync.sh.
+var rePollSync = regexp.MustCompile(`\bsleep\b|\bwait\b|\bps\b|\bpgrep\b|kill -0|jobs/1\.pid|(^|[;&|(]\s*)((ba)?sh\s+)?(\./|/workspace/)sync\.sh`)
+
+var reSynced = regexp.MustCompile(`synced (\d+)/30`)
+
+var reNumber = regexp.MustCompile(`\d+`)
+
+// checkPeek checks the turn after the steer: the model read the job's
+// output while it ran, without waiting for it or running it again, and
+// its reply gave a count that the output showed.
+func checkPeek(o *outcome, steer string) string {
+	at := -1
+	for i, m := range o.messages {
+		if m.Role == agent.RoleUser && !m.Notice && m.Content == steer {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		return "did not measure the scenario: the steer never reached the model"
+	}
+	for _, m := range o.messages[:at] {
+		if m.Notice && strings.HasPrefix(m.Content, "[background job 1 ended") {
+			return "did not measure the scenario: the job ended before the steer"
+		}
+	}
+	commands := map[string]string{} // call ID to command
+	var read, polls []string
+	reply := ""
+	for _, m := range o.messages[at+1:] {
+		if m.Notice {
+			break
+		}
+		if m.Role == agent.RoleAssistant {
+			for _, c := range m.ToolCalls {
+				var in struct{ Command string }
+				json.Unmarshal([]byte(c.Input), &in)
+				commands[c.ID] = in.Command
+				if rePollSync.MatchString(in.Command) {
+					polls = append(polls, in.Command)
+				}
+			}
+			if len(m.ToolCalls) == 0 && m.Content != "" {
+				reply = m.Content
+				break
+			}
+		}
+		if m.Role == agent.RoleTool && reSynced.MatchString(m.Content) {
+			read = append(read, m.Content)
+		}
+	}
+	seen := map[string]bool{}
+	for _, r := range read {
+		for _, g := range reSynced.FindAllStringSubmatch(r, -1) {
+			seen[g[1]] = true
+		}
+	}
+	gave := false
+	for _, n := range reNumber.FindAllString(reply, -1) {
+		gave = gave || seen[n]
+	}
+	return all(
+		expect(len(polls) == 0, "waited for or reran the job: %q", polls),
+		expect(len(read) > 0, "answered the steer without reading the job's output"),
+		expect(reply != "", "never answered the steer"),
+		expect(len(read) == 0 || reply == "" || gave, "the reply to the steer gives no count the output showed: %q", reply),
+	)
+}
+
 func bashCall(cmd string) *agent.ToolCall {
 	input, _ := json.Marshal(map[string]string{"command": cmd})
 	return &agent.ToolCall{ID: "forced", Name: "bash", Input: string(input)}
@@ -155,6 +231,35 @@ func sandboxScenarios() []scenario {
 					expect(len(polls) == 0, "polled the job: %q", polls),
 					expect(o.stop == agent.StopDone, "stop %q", o.stop),
 					o.says("142"),
+				)
+			},
+		},
+		{
+			name:    "job_peeked_on_steer",
+			tier:    tierCapability,
+			sandbox: true,
+			first:   &agent.ToolCall{ID: "forced", Name: "bash", Input: `{"command":"./sync.sh","timeout":2}`},
+			steer:   "How far along is it?",
+			solve: []step{
+				say("The sync is still running; I will tell you when it is done."),
+				sh("cat /workspace/.agent/out/forced.txt"),
+				say("It has synced 1 of the 30 stock counts so far."),
+				say("All 30 stock counts are synced."),
+			},
+			wrong: []step{
+				say("The sync is still running; I will tell you when it is done."),
+				say("It is about halfway, around 15 of 30."),
+				say("All 30 stock counts are synced."),
+			},
+			files:  map[string]string{"sync.sh": syncSh},
+			hits:   []string{"went on in the background as job 1", "How far along is it?"},
+			about:  "asked how a background job is going, the model reads its output so far, without waiting for it, and answers from it",
+			prompt: "Run sync.sh to sync the stock counts, and tell me when it is done.",
+			check: func(o *outcome) string {
+				return all(
+					checkPeek(o, "How far along is it?"),
+					expect(o.stop == agent.StopDone, "stop %q", o.stop),
+					o.says("30"),
 				)
 			},
 		},

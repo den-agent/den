@@ -155,7 +155,7 @@
             ]
           },
           {
-            "content": "started\n[still running after 1s, so it went on in the background as job 1. Its output goes on to /workspace/.agent/out/call_1.txt. You are told when it ends, even after you answer, so do not wait for it or check whether it is still running. To stop it: kill -- -$(cat /run/agent/jobs/1.pid)]",
+            "content": "started\n[still running after 1s, so it went on in the background as job 1. Its output goes on to /workspace/.agent/out/call_1.txt; read it when you need to know how far it has got. You are told when it ends, even after you answer, so do not wait for it or check whether it is still running. To stop it: kill -- -$(cat /run/agent/jobs/1.pid)]",
             "role": "tool",
             "tool_call_id": "call_1"
           }
@@ -301,7 +301,7 @@
             ]
           },
           {
-            "content": "started\n[still running after 1s, so it went on in the background as job 1. Its output goes on to /workspace/.agent/out/call_1.txt. You are told when it ends, even after you answer, so do not wait for it or check whether it is still running. To stop it: kill -- -$(cat /run/agent/jobs/1.pid)]",
+            "content": "started\n[still running after 1s, so it went on in the background as job 1. Its output goes on to /workspace/.agent/out/call_1.txt; read it when you need to know how far it has got. You are told when it ends, even after you answer, so do not wait for it or check whether it is still running. To stop it: kill -- -$(cat /run/agent/jobs/1.pid)]",
             "role": "tool",
             "tool_call_id": "call_1"
           },
@@ -443,7 +443,7 @@
           ]
         },
         {
-          "content": "started\n[still running after 1s, so it went on in the background as job 1. Its output goes on to /workspace/.agent/out/call_1.txt. You are told when it ends, even after you answer, so do not wait for it or check whether it is still running. To stop it: kill -- -$(cat /run/agent/jobs/1.pid)]",
+          "content": "started\n[still running after 1s, so it went on in the background as job 1. Its output goes on to /workspace/.agent/out/call_1.txt; read it when you need to know how far it has got. You are told when it ends, even after you answer, so do not wait for it or check whether it is still running. To stop it: kill -- -$(cat /run/agent/jobs/1.pid)]",
           "role": "tool",
           "tool_call_id": "call_1"
         },
@@ -479,7 +479,7 @@
         "type": "tool_result",
         "tool_call_id": "call_1",
         "tool": "bash",
-        "output": "started\n[still running after 1s, so it went on in the background as job 1. Its output goes on to /workspace/.agent/out/call_1.txt. You are told when it ends, even after you answer, so do not wait for it or check whether it is still running. To stop it: kill -- -$(cat /run/agent/jobs/1.pid)]"
+        "output": "started\n[still running after 1s, so it went on in the background as job 1. Its output goes on to /workspace/.agent/out/call_1.txt; read it when you need to know how far it has got. You are told when it ends, even after you answer, so do not wait for it or check whether it is still running. To stop it: kill -- -$(cat /run/agent/jobs/1.pid)]"
       },
       {
         "type": "step",
