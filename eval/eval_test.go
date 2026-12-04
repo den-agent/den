@@ -53,6 +53,7 @@ var (
 	runs     = flag.Int("runs", 0, "trials of each scenario per model; 0 means the tier's default (regression 1, capability 5)")
 	tierFlag = flag.String("tier", "", "run only this tier: regression or capability; empty runs both")
 	ablation = flag.Bool("ablation", false, "also run the ablation arms, such as the edit scenarios with bash alone")
+	effort   = flag.String("effort", "", "the reasoning_effort every model call sends, as a turn's effort; empty sends none")
 	vision   = flag.Bool("vision", false, "the models see images: every sandbox turn offers view, and the scenarios that need it run")
 	only     = flag.String("scenario", "", "run only scenarios whose name matches this regular expression")
 	outDir   = flag.String("out", "out", "directory for the transcripts and the report")
@@ -333,9 +334,12 @@ func TestEval(t *testing.T) {
 				continue
 			}
 			for _, id := range ids {
-				model := &openai.Model{BaseURL: base, APIKey: os.Getenv("EVAL_API_KEY"), Model: id}
+				model := &openai.Model{BaseURL: base, APIKey: os.Getenv("EVAL_API_KEY"), Model: id, Extra: map[string]any{}}
 				if sc.maxTokens > 0 {
-					model.Extra = map[string]any{"max_tokens": sc.maxTokens}
+					model.Extra["max_tokens"] = sc.maxTokens
+				}
+				if *effort != "" {
+					model.Extra["reasoning_effort"] = *effort
 				}
 				t.Run(sc.name+"/"+id, func(t *testing.T) {
 					t.Parallel()
@@ -343,7 +347,7 @@ func TestEval(t *testing.T) {
 						start := time.Now()
 						reason, transcript, o := runOnce(model, sc)
 						r := measure(o)
-						r.Harness, r.Model, r.Scenario, r.Tier, r.Trial = harness.Version, id, sc.name, sc.tier, i+1
+						r.Harness, r.Model, r.Effort, r.Scenario, r.Tier, r.Trial = harness.Version, id, *effort, sc.name, sc.tier, i+1
 						r.Pass, r.Reason, r.Infra = reason == "", reason, isInfra(reason)
 						r.Seconds = time.Since(start).Seconds()
 						mu.Lock()
@@ -529,7 +533,11 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 	if sc.subagentMode != "" {
 		sc.subagent = model
 		if *subagentModel != "" {
-			sc.subagent = &openai.Model{BaseURL: os.Getenv("EVAL_BASE_URL"), APIKey: os.Getenv("EVAL_API_KEY"), Model: *subagentModel}
+			m := &openai.Model{BaseURL: os.Getenv("EVAL_BASE_URL"), APIKey: os.Getenv("EVAL_API_KEY"), Model: *subagentModel}
+			if *effort != "" {
+				m.Extra = map[string]any{"reasoning_effort": *effort}
+			}
+			sc.subagent = m
 		}
 	}
 	if sc.first != nil {

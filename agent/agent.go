@@ -33,6 +33,9 @@ type Config struct {
 	// caps it with room for the summary. 0 for both means never.
 	CompactAt int
 	Window    int
+	// Effort is how much the model thinks, passed on every request as
+	// Request.Effort; "" leaves it to the model.
+	Effort string
 	// Harness, if set, is stamped on every assistant message the loop
 	// adds, as Message.Harness: the version of what the model reads and
 	// how the loop treats it.
@@ -128,7 +131,7 @@ type Turn struct {
 func (a *Agent) View(t Turn) Request { return a.request(t.History) }
 
 func (a *Agent) request(history []Message) Request {
-	return Request{System: a.system, Messages: view(history, a.cfg.Vision), Tools: a.specs}
+	return Request{System: a.system, Messages: view(history, a.cfg.Vision), Tools: a.specs, Effort: a.cfg.Effort}
 }
 
 // maxCuts is how many steps in a row may have a tool call the output token

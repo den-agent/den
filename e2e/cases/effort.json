@@ -1,0 +1,27 @@
+{
+  "description": "A turn that names an effort: every model call of the turn, before and after a tool call, sends it to the gateway as reasoning_effort.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [{"role": "user", "content": "Is order SN-7 paid?"}],
+    "effort": "high",
+    "sources": [
+      {
+        "name": "shop",
+        "tools": [
+          {
+            "name": "getOrder",
+            "summary": "Get an order by its id.",
+            "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": false}
+          }
+        ]
+      }
+    ]
+  },
+  "replies": [
+    {"tool_calls": [{"id": "call_1", "name": "bash", "input": "{\"command\": \"shop getOrder id=SN-7\"}"}]},
+    {"content": "Yes, order SN-7 is paid."}
+  ],
+  "results": [
+    {"output": {"id": "SN-7", "paid": true}}
+  ]
+}

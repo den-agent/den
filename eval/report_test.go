@@ -17,6 +17,7 @@ import (
 type record struct {
 	Harness   string  `json:"harness,omitempty"` // harness.Version of the build that ran the trial
 	Model     string  `json:"model"`
+	Effort    string  `json:"effort,omitempty"` // the -effort the trial's model calls sent
 	Scenario  string  `json:"scenario"`
 	Tier      string  `json:"tier"`
 	Trial     int     `json:"trial"`

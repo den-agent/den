@@ -107,6 +107,12 @@ type TurnRequest struct {
 	// default model), and caps the size at which the history is
 	// compacted, with room for the summary. 0 means unknown.
 	ContextWindow int `json:"context_window,omitempty"`
+	// Effort is how much the model thinks before it answers, sent to the
+	// gateway as reasoning_effort on every model call of the turn, its
+	// subagents' and its compaction's included: one of Efforts. "" sends
+	// none, so the model's default holds. Which levels a model takes is
+	// the gateway's to say: one it refuses fails the turn's model call.
+	Effort string `json:"effort,omitempty"`
 	// Subagents offers agent-run, which starts a subagent (experiments
 	// 0054 and 0072). nil offers none. A runtime without subagents
 	// (SUBAGENT) refuses a turn that sets it.
@@ -134,6 +140,11 @@ type TurnRequest struct {
 	// WORKSPACE_ORIGINS.
 	Workspace *Workspace `json:"workspace,omitempty"`
 }
+
+// Efforts are the levels a turn's Effort may name: the union of what
+// OpenAI-compatible gateways take as reasoning_effort, from none (no
+// thinking) to max.
+var Efforts = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 
 // Workspace is the versions a turn's workspace starts from and is saved
 // as, each a name the caller gives and a URL it signs.

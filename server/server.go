@@ -707,6 +707,9 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	case workspaceProblem != "":
 		refuse(ctx, w, api.CodeBadRequest, workspaceProblem)
 		return
+	case req.Effort != "" && !slices.Contains(api.Efforts, req.Effort):
+		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("effort %q is none of %s", req.Effort, strings.Join(api.Efforts, ", ")))
+		return
 	case s.cfg.Model == nil && req.Model == "":
 		refuse(ctx, w, api.CodeBadRequest, "model is empty, and the runtime has no default")
 		return
@@ -1081,7 +1084,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	}
 	tools := slices.DeleteFunc(sandbox.ToolsOf(get), func(t agent.Tool) bool { return !s.offers(t.Name, vision) })
 	if h != nil {
-		h.env, h.loader, h.model, h.vision, h.window = env, loader, model, vision, window
+		h.env, h.loader, h.model, h.vision, h.window, h.effort = env, loader, model, vision, window, req.Effort
 		switch {
 		case req.Subagents.Model != "":
 			h.model, h.vision, h.window = s.cfg.NewModel(req.Subagents.Model, req.ModelKey), false, 0
@@ -1097,6 +1100,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		Vision:       vision,
 		CompactAt:    s.cfg.CompactAt,
 		Window:       window,
+		Effort:       req.Effort,
 		Harness:      harness.Version,
 	})
 	if err != nil {

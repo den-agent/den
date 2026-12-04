@@ -80,8 +80,34 @@ func TestStream(t *testing.T) {
 	if string(got) != want {
 		t.Fatalf("messages:\n%s\nwant\n%s", got, want)
 	}
-	if body["temperature"] != 0.5 || body["tool_choice"] != nil || body["stream"] != any(true) || len(body["tools"].([]any)) != 1 {
+	if body["temperature"] != 0.5 || body["tool_choice"] != nil || body["stream"] != any(true) || len(body["tools"].([]any)) != 1 || body["reasoning_effort"] != nil {
 		t.Fatalf("body: %v", body)
+	}
+}
+
+// A request's effort goes as reasoning_effort, which the model's Extra
+// may still set for every request instead.
+func TestEffort(t *testing.T) {
+	var got []any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		raw, _ := io.ReadAll(r.Body)
+		json.Unmarshal(raw, &body)
+		got = append(got, body["reasoning_effort"])
+		io.WriteString(w, sse(`{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`, `[DONE]`))
+	}))
+	defer srv.Close()
+	req := agent.Request{System: "sys", Messages: []agent.Message{agent.User("hi")}, Effort: "low"}
+	for _, m := range []*Model{
+		{BaseURL: srv.URL, Model: "m"},
+		{BaseURL: srv.URL, Model: "m", Extra: map[string]any{"reasoning_effort": "max"}},
+	} {
+		if _, err := m.Stream(t.Context(), req, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fmt.Sprint(got) != "[low max]" {
+		t.Fatalf("reasoning_effort %v, want [low max]", got)
 	}
 }
 
@@ -155,14 +181,14 @@ func TestStreamSpan(t *testing.T) {
 	}))
 	defer srv.Close()
 	m := &Model{BaseURL: srv.URL + "/v1", APIKey: "sk-secret", Model: "m"}
-	if _, err := m.Stream(t.Context(), agent.Request{System: "sys", Messages: []agent.Message{agent.User("my secret question")}}, nil); err != nil {
+	if _, err := m.Stream(t.Context(), agent.Request{System: "sys", Messages: []agent.Message{agent.User("my secret question")}, Effort: "high"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	span := telemetrytest.Find(t, rec, "chat m")
 	want := map[attribute.Key]string{
 		"gen_ai.operation.name": "chat", "gen_ai.request.model": "m", "server.address": "127.0.0.1",
 		"gen_ai.usage.input_tokens": "100", "gen_ai.usage.cache_read.input_tokens": "80", "gen_ai.usage.output_tokens": "20",
-		"gen_ai.response.finish_reasons": `["stop"]`,
+		"gen_ai.response.finish_reasons": `["stop"]`, "den.model.effort": "high",
 	}
 	for _, a := range span.Attributes() {
 		if v, ok := want[a.Key]; ok && a.Value.String() != v {
