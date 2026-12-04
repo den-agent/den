@@ -239,7 +239,7 @@ func (b *broker) serve(path string) (func(), error) {
 			go func() {
 				defer span.End()
 				start := time.Now()
-				res, werr := b.wait(b.ctx, id, wait)
+				res, werr := b.wait(b.ctx, id, wait, nil)
 				out := b.outcome(bctx, o.name, t, res, werr, time.Since(start))
 				notice := agent.Message{Role: agent.RoleUser, Notice: true, Content: msgBackgroundEnded(id, o.name, name, out)}
 				if o.name == api.MemorySource && name == api.MemoryTool {
@@ -254,7 +254,7 @@ func (b *broker) serve(path string) (func(), error) {
 		defer span.End()
 		start := time.Now()
 		id, wait := b.send(ctx, o.name, name, json.RawMessage(in), files)
-		res, err := b.wait(ctx, id, wait)
+		res, err := b.wait(ctx, id, wait, b.turn.pausing)
 		out := b.outcome(ctx, o.name, t, res, err, time.Since(start))
 		if out.status != http.StatusOK {
 			http.Error(w, out.text, out.status)
@@ -307,8 +307,9 @@ func (b *broker) send(ctx context.Context, src, tool string, input json.RawMessa
 // wait waits for a call's result, for as long as the caller takes: ctx
 // ends only when the command that made the call is killed or the turn
 // ends. A command that outlasts its own timeout goes on as a job, so a
-// call that waits for a person is not cut off.
-func (b *broker) wait(ctx context.Context, id string, wait chan api.CallResult) (api.CallResult, error) {
+// call that waits for a person is not cut off. Once pausing is closed it
+// waits no more and returns errPaused: a pause does not wait on a person.
+func (b *broker) wait(ctx context.Context, id string, wait chan api.CallResult, pausing <-chan struct{}) (api.CallResult, error) {
 	defer func() {
 		b.turn.mu.Lock()
 		delete(b.turn.calls, id)
@@ -324,8 +325,13 @@ func (b *broker) wait(ctx context.Context, id string, wait chan api.CallResult) 
 		return res, nil
 	case <-ctx.Done():
 		return api.CallResult{}, ctx.Err()
+	case <-pausing:
+		return api.CallResult{}, errPaused
 	}
 }
+
+// errPaused is a call whose result had not come when the turn paused.
+var errPaused = errors.New("the turn paused before the call's result came")
 
 // outcome is what the model reads of a call's result: the output, or an
 // error with the status agent-tool gets it with. It logs the call, and
@@ -342,12 +348,20 @@ func (b *broker) outcome(ctx context.Context, src string, t tool, res api.CallRe
 	span := trace.SpanFromContext(ctx)
 	name, dur := t.Name, took.Round(time.Millisecond).String()
 	switch {
+	case errors.Is(err, errPaused): // not a fault: the caller may still do it
+		span.SetAttributes(telemetry.Paused.Bool(true))
+		b.log.InfoContext(ctx, "tool", "source", src, "tool", name, "paused", true, "took", dur)
+		return outcome{status: http.StatusConflict, text: msgCallPaused(src, name)}
 	case err != nil: // the command was killed, or the turn ended: den's own words
 		telemetry.Fail(span, err)
 	case res.Declined != nil: // not a fault: a person said no
 		span.SetAttributes(telemetry.Declined.Bool(true))
 		b.log.InfoContext(ctx, "tool", "source", src, "tool", name, "declined", true, "took", dur)
 		return outcome{status: http.StatusForbidden, text: agent.Redact(msgDeclined(src, name, res.Declined.Reason))}
+	case res.Awaiting: // not a fault: a person will decide
+		span.SetAttributes(telemetry.Awaiting.Bool(true))
+		b.log.InfoContext(ctx, "tool", "source", src, "tool", name, "awaiting", true, "took", dur)
+		return outcome{status: http.StatusAccepted, text: agent.Redact(msgAwaiting(src, name, res.Output))}
 	case res.Error != "": // the caller's words are the tool's output, which stays out of the trace
 		telemetry.Fail(span, errToolFailed)
 		err = errors.New(res.Error)
@@ -492,6 +506,23 @@ func msgDeclined(src, tool, reason string) string {
 	return out + " Do not run it again or do the same another way; tell the user it was declined."
 }
 
+// msgAwaiting says that a call waits for a person to decide on it: it has
+// not run, it is not to be run again, and the decision comes later. The
+// caller's output, such as the request's id, follows it.
+func msgAwaiting(src, tool string, output json.RawMessage) string {
+	out := fmt.Sprintf("%s %s is waiting for a person to approve it, so it has not run. Do not run it again or do the same another way; their decision will come to you as a message. Tell the user it is waiting for approval.", src, tool)
+	if o := strings.TrimSpace(string(output)); o != "" && o != "null" {
+		out += "\n" + o
+	}
+	return out
+}
+
+// msgCallPaused says that the turn paused while a call waited for its
+// result: the caller may still do it.
+func msgCallPaused(src, tool string) string {
+	return fmt.Sprintf("%s %s has no result: the turn was paused before it came, so it may or may not have been done", src, tool)
+}
+
 // msgBackgroundEnded is the notice of a background call that got its
 // result: what the command would have shown, the output or the error.
 func msgBackgroundEnded(id, src, tool string, out outcome) string {
@@ -499,6 +530,8 @@ func msgBackgroundEnded(id, src, tool string, out outcome) string {
 		out.attached = "\n" + out.attached
 	}
 	switch {
+	case out.status == http.StatusAccepted:
+		return fmt.Sprintf("[background %s ended: %s %s]\n%s", id, src, tool, strings.TrimSpace(out.text))
 	case out.status != http.StatusOK:
 		return fmt.Sprintf("[background %s failed: %s %s]\n%s", id, src, tool, strings.TrimSpace(out.text))
 	case out.pending:

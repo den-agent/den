@@ -127,6 +127,7 @@ type CallResult struct {
 	Error       string          `json:"error,omitempty"`
 	Pending     bool            `json:"pending,omitempty"`
 	Declined    *api.Declined   `json:"declined,omitempty"`
+	Awaiting    bool            `json:"awaiting,omitempty"`
 	Attachments []File          `json:"attachments,omitempty"`
 }
 
@@ -367,6 +368,7 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		case api.ActionSteer:
 			cerr = cl.Steer(ctx, turn.ConversationID, id, client.Message{
 				Content: ctl.Content, Context: ctl.Context, Skills: ctl.Skills, Attachments: g.attach(ctl.Attachments), Meta: ctl.Meta,
+				Decisions: ctl.Decisions,
 			})
 		case "turn":
 			again := turn
@@ -604,7 +606,7 @@ func (c *caller) handler(src, tool string) func(context.Context, json.RawMessage
 		if r.Error != "" {
 			return client.Result{}, errors.New(r.Error)
 		}
-		return client.Result{JSON: r.Output, Pending: r.Pending, Attachments: c.g.attach(r.Attachments)}, nil
+		return client.Result{JSON: r.Output, Pending: r.Pending, Awaiting: r.Awaiting, Attachments: c.g.attach(r.Attachments)}, nil
 	}
 }
 

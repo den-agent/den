@@ -336,7 +336,7 @@ func (s *Stream) runCall(c api.Call) {
 		telemetry.Fail(span, errToolFailed)
 		out.Error = err.Error()
 	default:
-		out.Output, out.Pending, out.Attachments = res.JSON, res.Pending, res.Attachments
+		out.Output, out.Pending, out.Awaiting, out.Attachments = res.JSON, res.Pending, res.Awaiting, res.Attachments
 	}
 	pctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 	defer cancel()
@@ -383,18 +383,21 @@ func (c *Client) Steer(ctx context.Context, conversation, turn string, m Message
 	return c.control(ctx, api.ControlRequest{
 		ConversationID: conversation, TurnID: turn, Action: api.ActionSteer,
 		Content: m.Content, Context: m.Context, Skills: m.Skills, Attachments: m.Attachments, Meta: m.Meta,
+		Decisions: m.Decisions,
 	})
 }
 
 // Message is what a user sends in a steer, as in a turn's newest user
 // message: what they wrote, its Context, the skills they chose for it,
-// the files they attached, and the caller's Meta.
+// the files they attached, and the caller's Meta. Decisions are
+// decisions on calls that were awaiting, which may come with no Content.
 type Message struct {
 	Content     string
 	Context     string
 	Skills      []string
 	Attachments []api.Attachment
 	Meta        json.RawMessage
+	Decisions   []api.Decision
 }
 
 func (c *Client) control(ctx context.Context, req api.ControlRequest) error {

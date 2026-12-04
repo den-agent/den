@@ -92,7 +92,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios(), awaitingScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -104,9 +104,13 @@ type scenario struct {
 	about   string // what it measures
 	tools   []agent.Tool
 	history []agent.Message // earlier turns
-	context string          // the Context of the user message
-	memory  []agent.Note    // the Memory of the user message
-	chosen  []string        // the Skills of the user message, chosen by the user (experiment 0023)
+	// decisions are people's decisions on calls an earlier turn got as
+	// awaiting: the turn starts from them, with history as it is and no
+	// prompt.
+	decisions []api.Decision
+	context   string       // the Context of the user message
+	memory    []agent.Note // the Memory of the user message
+	chosen    []string     // the Skills of the user message, chosen by the user (experiment 0023)
 	// memoryTool offers den's memory tool, for sandbox scenarios. Its calls
 	// are applied to nothing: each adds notes m100, m101, ... and the
 	// check reads them in outcome.memory.
@@ -547,6 +551,9 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 	ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(sc.timeout, 4*time.Minute))
 	defer cancel()
 	history := append(slices.Clone(sc.history), agent.Message{Role: agent.RoleUser, Context: sc.context, Memory: sc.memory, Skills: sc.chosen, Content: sc.prompt})
+	if len(sc.decisions) > 0 && sc.prompt == "" {
+		history = slices.Clone(sc.history)
+	}
 	if sc.compact {
 		// The limit is set from the first request's size, which a run
 		// with a model that fails at once gives.
@@ -784,7 +791,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
 	c := &client.Client{URL: hs.URL + "/invocations"}
-	req := api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs, Plugins: plugins, Egress: sc.egress, Workspace: sc.workspace("v1", "v2")}
+	req := api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs, Plugins: plugins, Egress: sc.egress, Workspace: sc.workspace("v1", "v2"), Decisions: sc.decisions}
 	if sc.subagentMode != "" {
 		req.Subagents = &api.Subagents{}
 	}

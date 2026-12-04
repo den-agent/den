@@ -286,7 +286,7 @@ func (l *skillLoader) askURL(ctx context.Context, src, tool string, ref any) (u 
 		return "", err
 	}
 	id, wait := l.b.send(ctx, src, tool, input, nil)
-	res, err := l.b.wait(ctx, id, wait)
+	res, err := l.b.wait(ctx, id, wait, nil)
 	var out api.SkillURL // api.PluginURL is the same
 	switch {
 	case err != nil:

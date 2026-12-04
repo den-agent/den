@@ -65,6 +65,48 @@ the export service is down
 == msgBackgroundPaused(id)
 [background call 1 has no result: the turn was paused before it came, so it may or may not have been done]
 
+== msgBackgroundEnded(awaiting)
+[background call 1 ended: shop refundOrder]
+shop refundOrder is waiting for a person to approve it, so it has not run. Do not run it again or do the same another way; their decision will come to you as a message. Tell the user it is waiting for approval.
+{"request_id":"A-17"}
+
+== msgAwaiting(src, tool, none)
+shop refundOrder is waiting for a person to approve it, so it has not run. Do not run it again or do the same another way; their decision will come to you as a message. Tell the user it is waiting for approval.
+
+== msgAwaiting(src, tool, output)
+shop refundOrder is waiting for a person to approve it, so it has not run. Do not run it again or do the same another way; their decision will come to you as a message. Tell the user it is waiting for approval.
+{"request_id":"A-17"}
+
+== msgCallPaused(src, tool)
+shop refundOrder has no result: the turn was paused before it came, so it may or may not have been done
+
+== msgDecision(approved, output)
+[shop refundOrder {"id":"SN-7"}, which was waiting for a person, was approved at 2026-12-05 09:12 +07:00 and has run]
+{"refund_id":"R-552"}
+
+== msgDecision(approved, empty, attached)
+[shop refundOrder {"id":"SN-7"}, which was waiting for a person, was approved at 2026-12-05 09:12 +07:00 and has run]
+ok
+[the result came with a file:
+attachments/receipt.pdf, 52KB]
+
+== msgDecision(approved, pending)
+[shop refundOrder {"id":"SN-7"}, which was waiting for a person, was approved: accepted, not finished yet]
+{"job":"j7"}
+
+== msgDecision(approved, failed)
+[shop refundOrder {"id":"SN-7"}, which was waiting for a person, was approved at 2026-12-05 09:12 +07:00, but failed]
+the payment provider is down
+
+== msgDecision(declined, reason)
+[shop refundOrder {"id":"SN-7"}, which was waiting for a person, was declined at 2026-12-05 09:12 +07:00, so it did not run.]
+Their reason: "refunds over 1,000,000 VND need the owner".
+Do not run it again or do the same another way; tell the user it was declined.
+
+== msgDecision(declined, no input)
+[shop closeDay, which was waiting for a person, was declined, so it did not run.]
+Do not run it again or do the same another way; tell the user it was declined.
+
 == msgBadOutput(src, tool, problem)
 shop listOrders answered with a result that breaks its output schema, a fault in the tool rather than in your call: field "id": got number, want string
 
@@ -109,6 +151,12 @@ Partly read.
 
 == msgEgressTurnEnded
 the turn ended
+
+== msgEgressTurnPaused
+the turn paused before the user answered
+
+== msgEgressUndecided
+the user has not decided yet
 
 == msgEgressNotAsked(err)
 the user could not be asked: the console is offline

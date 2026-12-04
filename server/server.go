@@ -190,9 +190,12 @@ type running struct {
 	mu     sync.Mutex
 	steers []steer
 	pause  bool
-	closed bool                           // the turn is ending and accepts no more controls
-	calls  map[string]chan api.CallResult // the calls waiting for their result, by ID
-	nextID int
+	// pausing is closed once a pause comes: a call held for its result
+	// then ends without it, so the pause does not wait on a person.
+	pausing chan struct{}
+	closed  bool                           // the turn is ending and accepts no more controls
+	calls   map[string]chan api.CallResult // the calls waiting for their result, by ID
+	nextID  int
 	// background are the background calls still waiting for their result,
 	// by ID; ended are the notices of those that got it, which the model
 	// reads once it has answered.
@@ -217,12 +220,21 @@ func (t *running) steered() []string {
 // steer is a steer that waits for the next model call: the user's
 // message, and the files they attached to it.
 type steer struct {
-	msg         agent.Message
+	msg         agent.Message // none when its Content is empty: a steer of decisions only
 	attachments []api.Attachment
+	decisions   []api.Decision
 }
 
 func newRunning(turnID string, refs []api.Skill, stop context.CancelCauseFunc) *running {
-	return &running{turnID: turnID, skills: refs, stop: stop, wake: make(chan struct{}, 1), calls: map[string]chan api.CallResult{}, background: map[string]string{}, files: map[string]map[string]callFile{}}
+	return &running{turnID: turnID, skills: refs, stop: stop, wake: make(chan struct{}, 1), pausing: make(chan struct{}), calls: map[string]chan api.CallResult{}, background: map[string]string{}, files: map[string]map[string]callFile{}}
+}
+
+// setPause marks the turn to pause; t.mu is held.
+func (t *running) setPause() {
+	if !t.pause {
+		t.pause = true
+		close(t.pausing)
+	}
 }
 
 // startBackground records a background call the turn waits for, by its
@@ -323,7 +335,7 @@ func (t *running) poke() {
 //
 // A steer's attachments are fetched with attachments before the steer is
 // added, and their notice follows it.
-func between(t *running, env *turnSandbox, subs *subagents, attachments func(context.Context, []api.Attachment) []agent.Message) func(ctx context.Context, answered bool) ([]agent.Message, bool) {
+func between(t *running, env *turnSandbox, subs *subagents, attachments func(context.Context, []api.Attachment) []agent.Message, decided func(context.Context, []api.Decision) []agent.Message) func(ctx context.Context, answered bool) ([]agent.Message, bool) {
 	var wake chan struct{}
 	if t != nil {
 		wake = t.wake
@@ -387,8 +399,11 @@ func between(t *running, env *turnSandbox, subs *subagents, attachments func(con
 			}
 			add := make([]agent.Message, 0, 2*len(steers)+len(notices))
 			for i := range steers {
-				add = append(add, steers[i].msg)
-				add = append(add, attachments(ctx, steers[i].attachments)...)
+				if steers[i].msg.Content != "" {
+					add = append(add, steers[i].msg)
+					add = append(add, attachments(ctx, steers[i].attachments)...)
+				}
+				add = append(add, decided(ctx, steers[i].decisions)...)
 			}
 			add = append(add, notices...)
 			if !answered || len(add) > 0 || pause || !waiting {
@@ -557,12 +572,15 @@ func (s *Server) control(ctx context.Context, w http.ResponseWriter, req api.Con
 	case req.Action != api.ActionPause && req.Action != api.ActionStop && req.Action != api.ActionSteer:
 		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("action %q: want pause, stop or steer", req.Action))
 		return
-	case req.Action == api.ActionSteer && strings.TrimSpace(req.Content) == "":
+	case req.Action == api.ActionSteer && strings.TrimSpace(req.Content) == "" && len(req.Decisions) == 0:
 		refuse(ctx, w, api.CodeBadRequest, "content is empty")
 		return
-	case req.Action == api.ActionSteer && len(req.Attachments) > 0:
-		trace.SpanFromContext(ctx).SetAttributes(telemetry.Attachments.Int(len(req.Attachments)))
-		if problem := checkAttachments(s.cfg.AttachmentOrigins, req.Attachments); problem != "" {
+	case req.Action == api.ActionSteer && strings.TrimSpace(req.Content) == "" && len(req.Attachments) > 0:
+		refuse(ctx, w, api.CodeBadRequest, "attachments with no content: a steer's files are the user's, with what they wrote")
+		return
+	case req.Action == api.ActionSteer && (len(req.Attachments) > 0 || len(req.Decisions) > 0):
+		trace.SpanFromContext(ctx).SetAttributes(telemetry.Attachments.Int(len(req.Attachments)), telemetry.Decisions.Int(len(req.Decisions)))
+		if problem := cmp.Or(checkAttachments(s.cfg.AttachmentOrigins, req.Attachments), checkDecisions(s.cfg.AttachmentOrigins, req.Decisions)); problem != "" {
 			refuse(ctx, w, api.CodeBadRequest, problem)
 			return
 		}
@@ -583,13 +601,14 @@ func (s *Server) control(ctx context.Context, w http.ResponseWriter, req api.Con
 	case t.compact && req.Action != api.ActionStop:
 		problem = "a turn that compacts takes no " + req.Action
 	case req.Action == api.ActionPause:
-		t.pause = true
+		t.setPause()
 	case req.Action == api.ActionSteer:
 		// A steer's skills are checked as the newest user message's are.
 		if problem = cmp.Or(chosenProblem(req.Skills, t.skills), chosenLeftOut(req.Skills, t.leftOut)); problem == "" {
 			t.steers = append(t.steers, steer{
-				msg:         agent.Message{Role: agent.RoleUser, Content: req.Content, Context: req.Context, Skills: req.Skills, Meta: req.Meta},
+				msg:         agent.Message{Role: agent.RoleUser, Content: strings.TrimSpace(req.Content), Context: req.Context, Skills: req.Skills, Meta: req.Meta},
 				attachments: req.Attachments,
+				decisions:   req.Decisions,
 			})
 		}
 	default: // a stop is sent once t.mu is free
@@ -667,6 +686,10 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 		span.SetAttributes(telemetry.Attachments.Int(len(req.Attachments)))
 		attachProblem = checkAttachments(s.cfg.AttachmentOrigins, req.Attachments)
 	}
+	if len(req.Decisions) > 0 {
+		span.SetAttributes(telemetry.Decisions.Int(len(req.Decisions)))
+		attachProblem = cmp.Or(attachProblem, checkDecisions(s.cfg.AttachmentOrigins, req.Decisions))
+	}
 	switch {
 	case !ConversationID.MatchString(req.ConversationID):
 		refuse(ctx, w, api.CodeBadRequest, "conversation_id must be 1 to 128 letters, digits, _ or -")
@@ -683,10 +706,16 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	case req.Compact != nil && len(req.Attachments) > 0:
 		refuse(ctx, w, api.CodeBadRequest, "a turn that compacts takes no attachments")
 		return
+	case req.Compact != nil && len(req.Decisions) > 0:
+		refuse(ctx, w, api.CodeBadRequest, "a turn that compacts takes no decisions")
+		return
 	case req.Compact != nil && len(req.Compact.Focus) > api.MaxCompactFocus:
 		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("the compaction's focus is %d bytes, more than %d", len(req.Compact.Focus), api.MaxCompactFocus))
 		return
-	case req.Compact == nil && !endsTurn(req.History):
+	case req.Compact == nil && len(req.Decisions) > 0 && !endsAnswered(req.History):
+		refuse(ctx, w, api.CodeBadRequest, "history ends with an assistant's tool calls, which want their results first")
+		return
+	case req.Compact == nil && len(req.Decisions) == 0 && !endsTurn(req.History):
 		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("history ends with a %s message; want user or tool", req.History[len(req.History)-1].Role))
 		return
 	case sourceProblem != "":
@@ -880,7 +909,7 @@ func (s *Server) Drain(ctx context.Context) {
 	s.mu.Lock()
 	for _, t := range s.busy {
 		t.mu.Lock()
-		t.pause = true
+		t.setPause()
 		t.mu.Unlock()
 		t.poke()
 	}
@@ -1107,9 +1136,10 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		return api.TurnResult{Error: err.Error()}
 	}
 	attachments := attacher(env, s.cfg.AttachmentOrigins, s.cfg.MaxCallFileBytes)
+	decided := decider(env, s.cfg.AttachmentOrigins, s.cfg.MaxCallFileBytes)
 	turn := agent.Turn{
 		History:    req.History,
-		Between:    withEgressNotices(withAttachments(between(t, env, h, attachments), attachments, req.Attachments), eg),
+		Between:    withEgressNotices(withAttachments(withDecisions(between(t, env, h, attachments, decided), decided, req.Decisions), attachments, req.Attachments), eg),
 		Transcript: transcript(env),
 		Running:    stillRunning(t, env, h),
 	}

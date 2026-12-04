@@ -43,7 +43,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/den-agent/harness/source"
 )
@@ -56,22 +55,20 @@ func main() {
 	if st, err := os.Stdin.Stat(); err == nil && st.Mode()&os.ModeCharDevice == 0 {
 		stdin = os.Stdin
 	}
-	cmd := filepath.Base(os.Args[0])
-	timeout := 10 * time.Minute
-	if cmd == agentRun {
-		timeout = 0 // a subagent runs as long as its work takes; a job if it outlasts bash's timeout
-	}
-	if err := run(cmd, os.Args[1:], stdin, os.Stdout, os.Stderr, client(timeout)); err != nil {
+	// No timeout: a call lasts as long as the caller takes, such as a
+	// person deciding on it, and a subagent as long as its work; past
+	// bash's timeout the command goes on as a job, and the broker ends the
+	// call when the turn ends or pauses.
+	if err := run(filepath.Base(os.Args[0]), os.Args[1:], stdin, os.Stdout, os.Stderr, client()); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
 // client returns an HTTP client that connects to the broker's socket.
-func client(timeout time.Duration) *http.Client {
+func client() *http.Client {
 	sock := os.Getenv("AGENT_TOOLS_SOCKET")
 	return &http.Client{
-		Timeout: timeout,
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			if sock == "" {
 				return nil, errors.New(msgNoSocket)
