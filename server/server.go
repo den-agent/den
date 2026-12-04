@@ -127,13 +127,14 @@ type Config struct {
 	// report them as done (experiments 0003 to 0005). view is offered only
 	// to a model that sees images.
 	Tools []string
-	// Subagent offers agent-run, which starts a subagent with a fresh context
-	// (experiments 0054 and 0062): SubagentTask, where it reads the task
-	// only, or SubagentRequest, where it also reads what the user wrote.
-	// "" offers none. SubagentFork offers forks, which read the turn's
+	// Subagent lets a turn that asks for subagents (api.TurnRequest's
+	// Subagents) have agent-run, which starts a subagent with a fresh
+	// context (experiments 0054 and 0062): SubagentTask, where it reads
+	// the task only, or SubagentRequest, where it also reads what the user
+	// wrote. "" refuses such a turn. SubagentFork offers forks, which read the turn's
 	// history and finished steps, then the task: SubagentForkAlways makes
 	// every agent-run a fork, SubagentForkChoose adds agent-run --fork; ""
-	// offers none. Subagents run on a turn's subagent_model, or else
+	// offers none. Subagents run on a turn's subagents.model, or else
 	// SubagentModel, or else the turn's model; only the turn's model is
 	// taken to see images.
 	Subagent      string
@@ -472,7 +473,7 @@ func New(cfg Config) (*Server, error) {
 	env[toolSocketEnv] = sandbox.SocketDir + "/" + toolSocket
 	s.cfg.Sandbox.Env, s.cfg.Sandbox.Forwards = env, forwards
 	s.mux = s.routes()
-	s.system, s.systemVision = harnessSection(&s.cfg, false, true, nil), harnessSection(&s.cfg, true, true, nil)
+	s.system, s.systemVision = harnessSection(&s.cfg, false, true, nil, false), harnessSection(&s.cfg, true, true, nil, false)
 	s.subagentSystem, s.subagentSystemVision = subagentSection(&s.cfg, false), subagentSection(&s.cfg, true)
 	return s, nil
 }
@@ -709,8 +710,11 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	case s.cfg.Model == nil && req.Model == "":
 		refuse(ctx, w, api.CodeBadRequest, "model is empty, and the runtime has no default")
 		return
-	case s.cfg.NewModel == nil && (req.Model != "" || req.ModelKey != "" || req.SubagentModel != ""):
-		refuse(ctx, w, api.CodeBadRequest, "this runtime takes no model, model_key or subagent_model from the turn")
+	case req.Subagents != nil && s.cfg.Subagent == "":
+		refuse(ctx, w, api.CodeBadRequest, "subagents: this runtime has no subagents")
+		return
+	case s.cfg.NewModel == nil && (req.Model != "" || req.ModelKey != "" || req.Subagents != nil && req.Subagents.Model != ""):
+		refuse(ctx, w, api.CodeBadRequest, "this runtime takes no model, model_key or subagents.model from the turn")
 		return
 	}
 	deadline := time.Now().Add(s.cfg.MaxDeadline)
@@ -903,7 +907,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	base := cfg // a subagent's sandbox starts from it, without the turn's sockets and commands
 	var b *broker
 	var h *subagents
-	if t != nil && s.cfg.Subagent != "" {
+	if t != nil && req.Subagents != nil {
 		hctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		h = &subagents{
@@ -1079,8 +1083,8 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	if h != nil {
 		h.env, h.loader, h.model, h.vision, h.window = env, loader, model, vision, window
 		switch {
-		case req.SubagentModel != "":
-			h.model, h.vision, h.window = s.cfg.NewModel(req.SubagentModel, req.ModelKey), false, 0
+		case req.Subagents.Model != "":
+			h.model, h.vision, h.window = s.cfg.NewModel(req.Subagents.Model, req.ModelKey), false, 0
 		case s.cfg.SubagentModel != nil:
 			h.model, h.vision, h.window = s.cfg.SubagentModel, false, 0
 		default:
@@ -1088,7 +1092,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	}
 	a, err := agent.New(agent.Config{
 		Model:        model,
-		Instructions: s.systemPrompt(req.Instructions, sources, skillList, req.Plugins, vision, req.Workspace != nil && req.Workspace.To != nil, req.Egress),
+		Instructions: s.systemPrompt(req.Instructions, sources, skillList, req.Plugins, vision, req.Workspace != nil && req.Workspace.To != nil, req.Egress, h != nil),
 		Tools:        turnTools(withEgressLines(tools, eg), loader),
 		Vision:       vision,
 		CompactAt:    s.cfg.CompactAt,
@@ -1220,11 +1224,11 @@ func (e *turnSandbox) get(ctx context.Context) (*sandbox.Sandbox, error) {
 
 // systemPrompt is a turn's whole system prompt: the caller's instructions,
 // then the harness, tools, skills and memory sections.
-func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []api.Skill, plugins []api.Plugin, vision, saved bool, eg *api.Egress) string {
+func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []api.Skill, plugins []api.Plugin, vision, saved bool, eg *api.Egress, subagents bool) string {
 	system := s.system
 	switch {
-	case eg != nil || !saved:
-		system = harnessSection(&s.cfg, vision, saved, eg)
+	case eg != nil || !saved || subagents:
+		system = harnessSection(&s.cfg, vision, saved, eg, subagents)
 	case vision:
 		system = s.systemVision
 	default:

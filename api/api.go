@@ -107,10 +107,10 @@ type TurnRequest struct {
 	// default model), and caps the size at which the history is
 	// compacted, with room for the summary. 0 means unknown.
 	ContextWindow int `json:"context_window,omitempty"`
-	// SubagentModel is the model at the gateway the turn's subagents run on,
-	// on a runtime that offers agent-run (experiment 0054); "" means the
-	// runtime's SUBAGENT_MODEL, or else the turn's model.
-	SubagentModel string `json:"subagent_model,omitempty"`
+	// Subagents offers agent-run, which starts a subagent (experiments
+	// 0054 and 0072). nil offers none. A runtime without subagents
+	// (SUBAGENT) refuses a turn that sets it.
+	Subagents *Subagents `json:"subagents,omitempty"`
 	// Attachments are the files the user attached to the newest message
 	// of History. Before the first model call, the runtime fetches them
 	// into the workspace and adds a notice that says where they are.
@@ -173,6 +173,13 @@ type WorkspaceResult struct {
 	// save failed (WorkspaceError).
 	Version string `json:"version,omitempty"`
 	Bytes   int64  `json:"bytes,omitempty"` // the saved tar.zst's size
+}
+
+// Subagents is how a turn's subagents run.
+type Subagents struct {
+	// Model is the model at the gateway they run on; "" means the
+	// runtime's SUBAGENT_MODEL, or else the turn's model.
+	Model string `json:"model,omitempty"`
 }
 
 // Egress is which hosts a turn's commands may reach. A connection goes

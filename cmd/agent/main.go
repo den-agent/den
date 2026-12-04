@@ -161,7 +161,8 @@ func run(log *slog.Logger) error {
 	if defaultModel != "" {
 		model = newModel("", "")
 	}
-	// SUBAGENT offers agent-run (experiment 0054), SUBAGENT_FORK its forks
+	// SUBAGENT lets a turn that asks for subagents have agent-run
+	// (experiments 0054 and 0072), SUBAGENT_FORK its forks
 	// (always or choose, experiment 0062); SUBAGENT_MODEL is the model
 	// its subagents run on, for a turn that names none.
 	var subagentModel agent.Model

@@ -19,9 +19,13 @@ const toolView = "view"
 // toolBash is the sandbox's tool that runs a command.
 const toolBash = "bash"
 
-// With egress, or on a turn that is not saved, both of which depend on
-// the turn, it is the same on every turn alike.
-func harnessSection(c *Config, vision, saved bool, eg *api.Egress) string {
+// With egress or subagents, or on a turn that is not saved, all of which
+// depend on the turn, it is the same on every turn alike.
+func harnessSection(c *Config, vision, saved bool, eg *api.Egress, subagents bool) string {
+	mode, fork := "", ""
+	if subagents {
+		mode, fork = c.Subagent, c.SubagentFork
+	}
 	tools := slices.DeleteFunc(slices.Clone(c.Tools), func(n string) bool { return n == toolView && !vision })
 	return render("harness.tmpl", map[string]any{
 		"Tools":          tools,
@@ -34,8 +38,8 @@ func harnessSection(c *Config, vision, saved bool, eg *api.Egress) string {
 		"Egress":         eg != nil,
 		"Ask":            eg != nil && eg.Ask,
 		"Fetch":          c.Fetch,
-		"Subagent":       c.Subagent,
-		"SubagentFork":   c.SubagentFork,
+		"Subagent":       mode,
+		"SubagentFork":   fork,
 		"AsSubagent":     false,
 	})
 }

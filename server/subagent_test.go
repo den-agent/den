@@ -69,7 +69,7 @@ func TestSubagent(t *testing.T) {
 	defer hs.Close()
 	var mu sync.Mutex
 	callers := map[string]string{}
-	events, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}}, subagentSource(&mu, callers))
+	events, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", Subagents: &api.Subagents{}, History: []agent.Message{agent.User("go")}}, subagentSource(&mu, callers))
 	if res.Stop != agent.StopDone || res.Error != "" {
 		t.Fatalf("stop %q, error %q", res.Stop, res.Error)
 	}
@@ -137,7 +137,7 @@ func TestSubagentReadsTheUser(t *testing.T) {
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
 	history := []agent.Message{agent.User("Make a list of three fruits."), {Role: agent.RoleAssistant, Content: "Done."}, agent.User("Check it before I send it.")}
-	_, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: history})
+	_, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", Subagents: &api.Subagents{}, History: history})
 	if res.Stop != agent.StopDone {
 		t.Fatalf("stop %q, error %q", res.Stop, res.Error)
 	}
@@ -166,7 +166,7 @@ func TestSubagentSteer(t *testing.T) {
 	}
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
-	_, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}})
+	_, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", Subagents: &api.Subagents{}, History: []agent.Message{agent.User("go")}})
 	if res.Stop != agent.StopDone || res.Error != "" {
 		t.Fatalf("stop %q, error %q", res.Stop, res.Error)
 	}
@@ -206,7 +206,7 @@ func TestSubagentStop(t *testing.T) {
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
 	began := time.Now()
-	_, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}})
+	_, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", Subagents: &api.Subagents{}, History: []agent.Message{agent.User("go")}})
 	if res.Stop != agent.StopDone || res.Error != "" {
 		t.Fatalf("stop %q, error %q", res.Stop, res.Error)
 	}
@@ -246,7 +246,7 @@ func TestSubagentFork(t *testing.T) {
 			}
 			hs := httptest.NewServer(srv)
 			defer hs.Close()
-			_, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}})
+			_, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", Subagents: &api.Subagents{}, History: []agent.Message{agent.User("go")}})
 			if res.Stop != agent.StopDone || res.Error != "" {
 				t.Fatalf("stop %q, error %q", res.Stop, res.Error)
 			}
@@ -300,7 +300,7 @@ func TestSubagentInTheBackground(t *testing.T) {
 	}
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
-	_, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}})
+	_, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", Subagents: &api.Subagents{}, History: []agent.Message{agent.User("go")}})
 	if res.Stop != agent.StopDone || res.Error != "" {
 		t.Fatalf("stop %q, error %q", res.Stop, res.Error)
 	}

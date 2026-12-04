@@ -5,6 +5,7 @@ import (
 	"flag"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/den-agent/harness/api"
@@ -78,8 +79,16 @@ func TestSystemPromptGolden(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		saved := c.name != "prompt-unsaved" // a turn with no workspace.to
-		golden(t, c.name, s.systemPrompt("You are the shop's assistant.", c.sources, c.skills, c.plugins, c.vision, saved, c.egress))
+		saved := c.name != "prompt-unsaved"                       // a turn with no workspace.to
+		subagents := strings.HasPrefix(c.name, "prompt-subagent") // a turn with subagents
+		golden(t, c.name, s.systemPrompt("You are the shop's assistant.", c.sources, c.skills, c.plugins, c.vision, saved, c.egress, subagents))
+	}
+	// A runtime with subagents, on a turn that does not ask for them, reads
+	// as one without.
+	if s, err := New(Config{Model: &script{}, Store: &dirs{}, Subagent: SubagentTask}); err != nil {
+		t.Fatal(err)
+	} else if got := s.systemPrompt("x", nil, nil, nil, false, true, nil, false); strings.Contains(got, "agent-run") {
+		t.Fatalf("a turn without subagents is offered agent-run:\n%s", got)
 	}
 	// What a subagent reads: its own harness section, and only the tools
 	// that change nothing (experiment 0054).

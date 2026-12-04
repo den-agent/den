@@ -511,7 +511,7 @@ func TestToolChoice(t *testing.T) {
 		"bash write edit":      "through 3 tools: bash, write and edit.",
 		"bash write edit view": "through 4 tools: bash, write, edit and view.",
 	} {
-		if got := harnessSection(&Config{Tools: strings.Fields(tools)}, true, true, nil); !strings.Contains(got, want) {
+		if got := harnessSection(&Config{Tools: strings.Fields(tools)}, true, true, nil, false); !strings.Contains(got, want) {
 			t.Errorf("%s: harness does not say %q", tools, want)
 		}
 	}
@@ -533,10 +533,18 @@ func TestRequests(t *testing.T) {
 		}, api.CodeBadRequest},
 		"no conversation":  {api.TurnRequest{Instructions: "x", History: good.History}, api.CodeBadRequest},
 		"bad conversation": {api.TurnRequest{ConversationID: "a/b", Instructions: "x", History: good.History}, api.CodeBadRequest},
-		"bad version": {api.TurnRequest{ConversationID: "c", Instructions: "x", History: good.History,
-			Workspace: &api.Workspace{To: &api.WorkspaceVersion{Version: "a/b", URL: wsOrigin + "/c/x"}}}, api.CodeBadRequest},
-		"workspace elsewhere": {api.TurnRequest{ConversationID: "c", Instructions: "x", History: good.History,
-			Workspace: &api.Workspace{From: &api.WorkspaceVersion{Version: "t1", URL: "http://169.254.169.254/x"}}}, api.CodeBadRequest},
+		"bad version": {api.TurnRequest{
+			ConversationID: "c", Instructions: "x", History: good.History,
+			Workspace: &api.Workspace{To: &api.WorkspaceVersion{Version: "a/b", URL: wsOrigin + "/c/x"}},
+		}, api.CodeBadRequest},
+		"workspace elsewhere": {api.TurnRequest{
+			ConversationID: "c", Instructions: "x", History: good.History,
+			Workspace: &api.Workspace{From: &api.WorkspaceVersion{Version: "t1", URL: "http://169.254.169.254/x"}},
+		}, api.CodeBadRequest},
+		"subagents, none here": {api.TurnRequest{
+			ConversationID: "c", Instructions: "x", History: good.History,
+			Subagents: &api.Subagents{},
+		}, api.CodeBadRequest},
 	} {
 		if code, _ := post(t, hs.URL, c.req); code != c.code {
 			t.Errorf("%s: code %q", name, code)

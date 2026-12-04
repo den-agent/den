@@ -683,7 +683,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		Model: model, Store: localStore(root), Tools: sc.sandboxTools, Vision: *vision || sc.vision,
 		AttachmentOrigins: []string{attachments().URL}, CompactAt: sc.compactAt,
 		WorkspaceOrigins: []string{evalWorkspaces},
-		Subagent: sc.subagentMode, SubagentFork: *subagentFork, SubagentModel: sc.subagent,
+		Subagent:         sc.subagentMode, SubagentFork: *subagentFork, SubagentModel: sc.subagent,
 	}
 	sources := sc.sources
 	if sc.memoryTool {
@@ -777,6 +777,9 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	defer hs.Close()
 	c := &client.Client{URL: hs.URL + "/invocations"}
 	req := api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs, Plugins: plugins, Egress: sc.egress, Workspace: sc.workspace("v1", "v2")}
+	if sc.subagentMode != "" {
+		req.Subagents = &api.Subagents{}
+	}
 	for _, name := range slices.Sorted(maps.Keys(sc.attach)) {
 		req.Attachments = append(req.Attachments, attachment(name, sc.attach[name]))
 	}
