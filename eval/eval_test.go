@@ -26,6 +26,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -92,7 +93,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios(), awaitingScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios(), awaitingScenarios(), researchScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -211,9 +212,13 @@ type scenario struct {
 	// 0060): web is the internet, each page by host and path, served over
 	// HTTPS and HTTP, and decline are the hosts the user declines when
 	// asked, with the reason; any other host asked about is allowed.
-	egress  *api.Egress
-	web     map[string]string
-	decline map[string]string
+	egress *api.Egress
+	web    map[string]string
+	// webQuery, if set, answers a page of web that depends on its query
+	// (a search API): it gets the page's host and path and the query, and
+	// says whether it answers it.
+	webQuery func(page string, q url.Values) (string, bool)
+	decline  map[string]string
 	// noFetch leaves fetch out of a turn with egress, which otherwise has
 	// it on PATH and named in the harness section, as the image does
 	// (experiment 0061).
