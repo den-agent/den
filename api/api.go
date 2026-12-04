@@ -133,6 +133,12 @@ type TurnRequest struct {
 	// the turn takes no Attachments, steer or pause; a stop ends it. A
 	// summary that fails ends it with Error and adds nothing.
 	Compact *Compact `json:"compact,omitempty"`
+	// Decisions are people's decisions on calls that an earlier turn got
+	// as Awaiting. Before the first model call the runtime adds them as a
+	// notice, after the newest message. A turn with decisions may start
+	// from a history that ends with any message but an assistant's tool
+	// calls, such as the answer of the turn that got Awaiting.
+	Decisions []Decision `json:"decisions,omitempty"`
 	// Workspace is where the conversation's workspace comes from and
 	// goes to. The caller keeps it, as it keeps the history: nil, or no
 	// From, starts an empty workspace, and no To leaves the turn's
@@ -442,6 +448,11 @@ type ControlRequest struct {
 	// Meta, for a steer, is the caller's data on the user message, as a
 	// message's (agent.Message.Meta).
 	Meta json.RawMessage `json:"meta,omitempty"`
+	// Decisions, for a steer, are decisions on calls that were Awaiting,
+	// as a turn's (TurnRequest.Decisions), added as a notice before the
+	// next model call. A steer with decisions may have no Content: then
+	// it adds only the notice.
+	Decisions []Decision `json:"decisions,omitempty"`
 }
 
 // The actions of a control. A pause takes effect once the running tool
@@ -525,12 +536,38 @@ type CallResult struct {
 	// it did not run. The model reads that, the reason, and that it must
 	// not do the same another way.
 	Declined *Declined `json:"declined,omitempty"`
+	// Awaiting means a person must decide on the call, and has not yet:
+	// it has not run, and may never run. The model reads that, with
+	// Output if any (such as the request's id), that it must not run it
+	// again, and that the decision comes later; the caller sends the
+	// decision, once it has carried out the call, as a Decision on a
+	// later turn or steer. The command that made the call ends with an
+	// error, so nothing after it in a pipe runs on a placeholder.
+	Awaiting bool `json:"awaiting,omitempty"`
 	// Attachments are files that come with Output, which the runtime
 	// fetches into the workspace before the command that made the call
 	// ends; the model reads where they are after the output. One that is
 	// not allowed or cannot be fetched is not refused: the model reads
 	// why. They are ignored with an Error or Declined.
 	Attachments []Attachment `json:"attachments,omitempty"`
+}
+
+// Decision is a person's decision on a call that was Awaiting, sent once
+// the caller has acted on it: the call as its "call" event gave it, and
+// its outcome, as a CallResult's: Output (with Pending or Attachments if
+// so) for a call that was approved and has run, Error for one approved
+// that failed, Declined for one they said no to. The model reads it as a
+// notice that names the call's command and input.
+type Decision struct {
+	Call Call      `json:"call"`
+	At   time.Time `json:"at,omitzero"` // when it was decided; shown to the model in its zone
+	// Output, Error, Pending, Declined and Attachments are as in a
+	// CallResult.
+	Output      json.RawMessage `json:"output,omitempty"`
+	Error       string          `json:"error,omitempty"`
+	Pending     bool            `json:"pending,omitempty"`
+	Declined    *Declined       `json:"declined,omitempty"`
+	Attachments []Attachment    `json:"attachments,omitempty"`
 }
 
 // Declined is a call a person said no to.

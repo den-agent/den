@@ -190,6 +190,13 @@ type Result struct {
 	// Pending means the call was accepted but has not finished, such as a
 	// job the tool queued: what it asked for may still fail.
 	Pending bool
+	// Awaiting means a person must decide on the call and has not yet:
+	// it has not run, and JSON, if any, says which request it is (an id
+	// the person or a later decision can name). Send the decision once
+	// it is made and acted on, as an api.Decision on a later turn or a
+	// steer (Message.Decisions). A tool that holds the call while a person
+	// may answer at once returns this past its wait.
+	Awaiting bool
 	// Attachments are files that come with the result, such as an image
 	// the tool made, each at a URL the runtime fetches it from into the
 	// workspace (api.Attachment).

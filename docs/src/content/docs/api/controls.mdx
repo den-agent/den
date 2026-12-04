@@ -27,21 +27,23 @@ turn's newest one is, and only a steer takes these fields:
 
 | Field | Meaning |
 |---|---|
-| `content` | What the user wrote. Required. |
+| `content` | What the user wrote. Required, unless the steer brings `decisions`. |
 | `context` | The message's `context`, as on a user message in the history. |
 | `skills` | The skills the user chose for it, each one the turn sends, as a user message's `skills`. |
 | `attachments` | The files the user attached, as a turn's [`attachments`](/api/turns/#request): fetched into `/workspace/attachments` before the steer is added, with a notice after it that says where they are. |
 | `meta` | The caller's data on the steer's message, as a message's [`meta`](/api/turns/#messages): on the message in the step, never shown to the model. |
+| `decisions` | Decisions on calls that were `awaiting`, as a turn's [`decisions`](/api/turns/#request): one notice before the next model call, after the user's message if there is one. A steer with decisions and no content adds only the notice. |
 
 A control answers `{}`, or is refused as `no_turn` when no turn with that
 id is running or the turn is already ending, or as `bad_request` when a
-steer's content is empty, a skill it chooses is not one the turn sends,
-an attachment is not allowed, or the turn only compacts
+steer's content is empty with no decisions, a steer has attachments and
+no content, a skill it chooses is not one the turn sends, an attachment
+is not allowed, a decision is malformed, or the turn only compacts
 ([`compact`](/api/turns/#request)), which takes a stop alone.
 
 | Control | Takes effect | The turn |
 |---|---|---|
-| `pause` | once the running tool calls finish | ends with `stop: paused`; its history ends with tool results |
+| `pause` | once the running tool calls finish; a call that waits for its result ends at once, read as one that may or may not have been done | ends with `stop: paused`; its history ends with tool results |
 | `stop` | at once | running commands are killed; the model reads that the user stopped them; `stop: stopped` |
 | `steer` | before the next model call | goes on, with a new user message in its history, and a notice of how far each running job has got |
 | resume | not a control | the caller sends the stored history again in a new turn |

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -166,11 +167,17 @@ func (e *egressTurn) askCaller(ctx context.Context, host string, port int) (d eg
 	defer span.End()
 	input, _ := json.Marshal(api.EgressAsk{Host: host, Port: port, Commands: e.commands()})
 	id, wait := e.b.send(ctx, api.EgressSource, api.EgressAskTool, input, nil)
-	res, err := e.b.wait(ctx, id, wait)
+	res, err := e.b.wait(ctx, id, wait, e.b.turn.pausing)
 	switch {
+	case errors.Is(err, errPaused):
+		span.SetAttributes(telemetry.Paused.Bool(true))
+		return egress.Decision{Verdict: egress.Refused, Reason: msgEgressTurnPaused}, false
 	case err != nil:
 		telemetry.Fail(span, err)
 		return egress.Decision{Verdict: egress.Refused, Reason: msgEgressTurnEnded}, false
+	case res.Awaiting: // the person has not decided: no connection until they do
+		span.SetAttributes(telemetry.Awaiting.Bool(true))
+		return egress.Decision{Verdict: egress.Refused, Reason: msgEgressUndecided}, false
 	case res.Declined != nil:
 		span.SetAttributes(telemetry.Declined.Bool(true))
 		return egress.Decision{Verdict: egress.Declined, Reason: cmp.Or(strings.TrimSpace(res.Declined.Reason), "no reason given")}, true
@@ -205,8 +212,10 @@ func (e *egressTurn) done(c egress.Conn) {
 
 // The reasons a host is refused.
 const (
-	msgEgressNotListed = "not one of the hosts this conversation may reach"
-	msgEgressTurnEnded = "the turn ended"
+	msgEgressNotListed  = "not one of the hosts this conversation may reach"
+	msgEgressTurnEnded  = "the turn ended"
+	msgEgressTurnPaused = "the turn paused before the user answered"
+	msgEgressUndecided  = "the user has not decided yet"
 )
 
 func msgEgressNotAsked(err string) string { return "the user could not be asked: " + err }

@@ -270,6 +270,39 @@ func TestPauseSteerResume(t *testing.T) {
 	}
 }
 
+// A turn may start from the model's answer when Between adds a message
+// before the first model call, and fails when it adds none.
+func TestStartAfterAnswer(t *testing.T) {
+	a, m := newAgent(t, Config{}, "Refunded.")
+	history := []Message{User("q"), {Role: RoleAssistant, Content: "It waits for approval."}}
+	note := func(context.Context, bool) ([]Message, bool) {
+		return []Message{{Role: RoleUser, Content: "[approved]", Notice: true}}, false
+	}
+	res, err := a.Run(context.Background(), Turn{History: history, Between: once(note)}, nil)
+	if err != nil || res.Stop != StopDone || roles(res.Messages) != "user,assistant" || roles(m.reqs[0].Messages) != "user,assistant,user" {
+		t.Fatalf("err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
+	}
+	nothing := func(context.Context, bool) ([]Message, bool) { return nil, false }
+	if _, err := a.Run(context.Background(), Turn{History: history, Between: nothing}, nil); err == nil {
+		t.Fatal("a turn from an answer with nothing after it ran")
+	}
+	if _, err := a.Run(context.Background(), Turn{History: history}, nil); err == nil {
+		t.Fatal("a turn from an answer with no Between ran")
+	}
+}
+
+// once returns what f returns on the first call, and nothing after.
+func once(f func(context.Context, bool) ([]Message, bool)) func(context.Context, bool) ([]Message, bool) {
+	done := false
+	return func(ctx context.Context, answered bool) ([]Message, bool) {
+		if done {
+			return nil, false
+		}
+		done = true
+		return f(ctx, answered)
+	}
+}
+
 // A context cancelled with ErrStopped ends the turn as stopped.
 func TestStopped(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(context.Background())

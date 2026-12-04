@@ -201,6 +201,7 @@ everything else on stderr, which a pipe never swallows.
 | The handler returned an error | | the error, word for word, secrets removed | 1 |
 | The result breaks the output schema | | that it is a fault in the tool, not in the call | 1 |
 | A person declined it (`declined`) | | that it did not run, the reason, and not to do the same another way | 1 |
+| A person must decide, and has not yet (`awaiting`) | | that it waits for approval and has not run, not to run it again or do the same another way, that the decision will come as a message, and the JSON, if any | 1 |
 | Unknown tool | | the tool does not exist, run `shop` to list them | 1 |
 | A path field's file is not in `/workspace`, does not exist, or is too large | | which, and what to give instead | 1 |
 
@@ -374,7 +375,74 @@ sequenceDiagram
 - **A wait longer than the command's timeout does not cut the call off**:
   the command goes on as a [job](/design/sandbox/#jobs), and its end comes
   to the model as a notice.
-- **A change a person decides on later**, after the conversation has moved
-  on, is not this. It is a tool whose effect is to file a request
-  (`requestRefund → {request_id}`), and its result says so, or it answers
-  `pending`.
+- **A person who does not answer in time** is not waited for: the caller
+  holds the call only for a short while, then answers `awaiting` (see
+  [Decisions that come later](#decisions-that-come-later)).
+
+## Decisions that come later
+
+Holding a call is right while the person is in the chat and answers in
+seconds. It is not when they are not: a manager approves tomorrow, or a
+routine runs with nobody watching. The call lives in a bash process, so
+holding it holds the sandbox for hours, does not outlast a restart, and
+ends with the turn. A turn cannot be suspended at a call and resumed
+there either: the process, and the rest of its pipe, would be gone.
+
+So the caller chooses, per call, to hold it or to answer `awaiting`. The
+expected policy: hold it while a person may answer in the chat, for less
+than the command's timeout, so the model gets the answer in the same
+step; past that, or in a run with no person to ask, answer `awaiting`.
+den has no approval mark and no window of its own.
+
+```mermaid title="A change a person decides on after the turn"
+sequenceDiagram
+  participant M as Model
+  participant D as den
+  participant C as Caller
+  participant P as A person
+  M->>D: shop refundOrder id=SN-7
+  D->>C: call event
+  C-->>D: {"awaiting": true, "output": {"request_id": "A-17"}}
+  D-->>M: waiting for approval, has not run (exit 1)
+  M->>D: answer: the refund waits for approval
+  Note over D: the turn ends
+  P->>C: approve A-17
+  C->>C: run the refund
+  C->>D: next turn, decisions: [{call, output: {refund_id}}]
+  D-->>M: notice: approved and has run, with the output
+  M->>D: answer: refunded, R-552
+```
+
+- **`awaiting` is not `pending`.** `pending` says the change was accepted
+  and will happen; a model reports it as done, which it is about to be.
+  Before this, a call that waited for a person answered at once with a
+  request id and `pending`, and a model reported the queued change as
+  done (experiment 0016). `awaiting` says the change has not run and may
+  never run.
+- **It stops a pipe.** Nothing is on stdout and the exit code is 1, so a
+  command after it in a pipe gets nothing, and one after `&&` does not
+  run: a request id read as the call's result is how `cancelOrder | jq
+  .refund_id` printed `null` (E0016-r1). A command after `&&` that did not
+  depend on the call does not run either, and a model does not always
+  run it again: in one of 15 trials it told the user it could not
+  (E0073-r1).
+- **The turn does not wait for it**, unlike a background call: the model
+  goes on with what does not depend on it, answers, and the turn ends.
+- **The caller carries out the change**, not the model. The decision comes
+  back with the change's real result, so the model never runs the call
+  again to carry out an approval, which would ask for one again. Whether
+  the input is still right hours later, and when a request expires, is the
+  caller's.
+- **The decision comes as a notice**, on a new turn or on a steer of the
+  running one. den keeps nothing between turns: each decision carries the
+  call (its source, tool and input), the outcome and when it was decided,
+  and the notice names the call's command and input, so it stands alone
+  after a compaction and two waiting calls are told apart by their input.
+  A turn with decisions may start from a history that ends with the
+  model's answer; it is the first kind of turn a person did not start.
+- **A declined decision says so in den's words**, as a declined call does:
+  it did not run, the reason, and not to run it again or do the same
+  another way.
+- **A pause does not wait for a held call.** The call's command gets a
+  result that it may or may not have been done; the caller, which still
+  has the request, settles it later with a decision.

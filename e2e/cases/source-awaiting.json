@@ -1,0 +1,15 @@
+{
+  "description": "The model calls a tool whose call waits for a person to decide, and the caller answers awaiting with the request's id. The model reads that it has not run, not to run it again, and that the decision comes later; the command fails, so the pipe after it gets nothing, and the turn ends without waiting.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [{"role": "user", "content": "Refund order SN-7 and tell me the refund id."}],
+    "sources": [{"name": "shop", "tools": [{"name": "refundOrder", "summary": "Refund an order in full.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": false}, "outputSchema": {"type": "object", "properties": {"refund_id": {"type": "string"}}}}]}]
+  },
+  "replies": [
+    {"tool_calls": [{"id": "call_1", "name": "bash", "input": "{\"command\": \"shop refundOrder id=SN-7 | jq -r .refund_id\"}"}]},
+    {"content": "The refund of SN-7 waits for approval (request A-17); I'll tell you the refund id once it is approved."}
+  ],
+  "results": [
+    {"awaiting": true, "output": {"request_id": "A-17"}}
+  ]
+}

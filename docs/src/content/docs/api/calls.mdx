@@ -113,6 +113,7 @@ command, as for any call; one answer holds for the rest of the turn.
 | `pending` | Accepted but not finished, such as a job the source queued. The model reads `<source> <tool>: accepted, not finished yet`. |
 | `attachments` | Files that come with `output`, such as an image the tool made: `[{name, url, digest?}]`, as a turn's [attachments](/api/turns/#request). The runtime fetches them into `/workspace/attachments` before the command ends, and the model reads their paths after the result. One that is not allowed or cannot be fetched is named there with why; the result is not refused. Ignored with `error` or `declined`. |
 | `declined` | `{"reason": "…"}`, reason optional: a person reviewed the call and said no, so it did not run. The model reads that, the reason, and that it must not run the call again or do the same another way, with exit code 1. |
+| `awaiting` | `true`: a person must decide on the call, and has not yet. It has not run, and may never run. The model reads that it waits for approval, not to run it again or do the same another way, that the decision will come as a message, and `output` if any (such as the request's id), with exit code 1 and nothing on stdout, so a command after it in a pipe gets nothing. The turn does not wait for it. Send the decision later as [`decisions`](/api/turns/#request), once you have acted on it. See [Decisions that come later](/design/tool-calls/#decisions-that-come-later). |
 
 Write `error` for the model, not for a log. `409 Conflict: order is in
 state shipped` tells it what to do next; `internal error` does not.
@@ -129,10 +130,17 @@ as the command that made the call runs. A command that outlasts its own
 timeout is not killed: it goes on as a [job](/design/sandbox/#jobs), and
 its calls keep waiting. So a handler can hold a call until a person
 approves it, then run it and send the real result, or send `declined`.
+A handler that holds a call for a person in the chat should stop
+holding it after a while shorter than the command's timeout (120
+seconds unless the model set one) and answer `awaiting`, so the model
+reads it in the same step and goes on.
 
 If the command is killed (a stop, the end of the turn, or the model
 stopping its job), the call is dropped, and a late result is refused as
-`no_call`. A handler that may take long should stop when the turn ends
+`no_call`. A pause does not wait for a call either: the call ends at
+once, and the model reads that it may or may not have been done. Keep a
+request whose call was dropped this way, and send its decision later as
+[`decisions`](/api/turns/#request). A handler that may take long should stop when the turn ends
 (the Go client's handler context ends with the turn's stream), and should
 not carry out a change once its result can no longer be sent.
 

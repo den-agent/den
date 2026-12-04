@@ -1,0 +1,18 @@
+{
+  "description": "A turn that starts from people's decisions on calls that waited: the history ends with the answer of the turn that got awaiting, and the model reads one notice with each decision, its call's command and input, when it was decided, and its outcome, before the first model call.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {"role": "user", "content": "Refund orders SN-7 and SN-8."},
+      {"role": "assistant", "content": "Both refunds wait for approval."}
+    ],
+    "sources": [{"name": "shop", "tools": [{"name": "refundOrder", "summary": "Refund an order in full.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": false}, "outputSchema": {"type": "object", "properties": {"refund_id": {"type": "string"}}}}]}],
+    "decisions": [
+      {"call": {"id": "call-1", "source": "shop", "tool": "refundOrder", "input": {"id": "SN-7"}}, "at": "2026-12-05T09:12:00+07:00", "output": {"refund_id": "R-552"}},
+      {"call": {"id": "call-2", "source": "shop", "tool": "refundOrder", "input": {"id": "SN-8"}}, "at": "2026-12-05T09:13:00+07:00", "declined": {"reason": "over the limit"}}
+    ]
+  },
+  "replies": [
+    {"content": "SN-7 is refunded (R-552). The refund of SN-8 was declined: over the limit."}
+  ]
+}

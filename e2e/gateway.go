@@ -50,6 +50,8 @@ type Control struct {
 	Attachments []File `json:"attachments,omitempty"`
 	// Meta, for a steer, is the caller's data on its message.
 	Meta json.RawMessage `json:"meta,omitempty"`
+	// Decisions, for a steer, are decisions on calls that were awaiting.
+	Decisions []api.Decision `json:"decisions,omitempty"`
 	// OtherTurn names a turn that is not the one running.
 	OtherTurn bool `json:"other_turn,omitempty"`
 }

@@ -1,0 +1,20 @@
+{
+  "description": "A steer that brings a decision and no text while the model writes: the notice is added before the next model call, with no user message, and the model goes on.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [{"role": "user", "content": "What else is open today?"}],
+    "sources": [{"name": "shop", "tools": [{"name": "refundOrder", "summary": "Refund an order in full.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": false}, "outputSchema": {"type": "object", "properties": {"refund_id": {"type": "string"}}}}]}]
+  },
+  "replies": [
+    {
+      "content": "Two orders are open today.",
+      "control": {
+        "action": "steer",
+        "decisions": [
+          {"call": {"id": "call-4", "source": "shop", "tool": "refundOrder", "input": {"id": "SN-7"}}, "error": "the payment provider is down"}
+        ]
+      }
+    },
+    {"content": "Also: the refund of SN-7 was approved but failed, as the payment provider is down."}
+  ]
+}

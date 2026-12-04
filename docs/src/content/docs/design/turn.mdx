@@ -171,7 +171,9 @@ step in progress.
 
 When the runtime gets SIGTERM it stops taking turns (`unavailable`) and waits up
 to `SHUTDOWN_WAIT` for the running ones. Turns still running after that
-are paused: each finishes its running tool calls, saves its workspace and
+are paused: each finishes its running tool calls (a call still waiting for
+the caller's result ends at once, as one that may or may not have been
+done), saves its workspace and
 sends `stop: paused`. The caller resumes them on another runtime by sending
 the stored history again.
 

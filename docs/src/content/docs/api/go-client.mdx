@@ -406,7 +406,13 @@ c.Steer(ctx, conv.ID, turn.ID, client.Message{
 ```
 
 A steer is a user message as the turn's is: its content, context, the
-skills the user chose and the files they attached.
+skills the user chose and the files they attached. `Decisions` brings
+decisions on calls that were awaiting, with or without content.
+
+A handler answers that a person will decide later with
+`client.Result{Awaiting: true, JSON: requestID}`, and the decision goes
+on a later turn's `Decisions`, or on a steer's if the conversation has a
+turn running.
 
 `client.ErrNoTurn` means the turn is not running or is already ending. See
 [Controls](/api/controls/).

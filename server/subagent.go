@@ -409,7 +409,7 @@ func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task s
 	}
 	out, err := a.Run(ctx, agent.Turn{
 		History: history,
-		Between: between(lh.turn, env, nil, func(context.Context, []api.Attachment) []agent.Message { return nil }),
+		Between: between(lh.turn, env, nil, func(context.Context, []api.Attachment) []agent.Message { return nil }, func(context.Context, []api.Decision) []agent.Message { return nil }),
 	}, func(e agent.Event) {
 		if e.Type == agent.EventStep {
 			h.emit(EventSubagentStep, agent.Event{Type: EventSubagentStep, Agent: id, Messages: e.Messages})

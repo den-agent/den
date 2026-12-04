@@ -28,10 +28,13 @@ const (
 	Pending    = attribute.Key("den.call.pending")
 	Background = attribute.Key("den.call.background") // the call's result comes after the answer
 	Declined   = attribute.Key("den.call.declined")   // a person said no to the call
+	Awaiting   = attribute.Key("den.call.awaiting")   // the call waits for a person, whose decision comes later
+	Paused     = attribute.Key("den.call.paused")     // the turn paused before the call's result came
 	Files      = attribute.Key("den.call.files")      // how many workspace files the call's input gives the caller
 	FileBytes  = attribute.Key("den.call.file_bytes") // their bytes, as the caller downloads them
 
 	Attachments     = attribute.Key("den.attachments")      // how many files a turn or a call result attaches
+	Decisions       = attribute.Key("den.decisions")        // how many decisions on awaiting calls a turn or a steer brings
 	AttachmentBytes = attribute.Key("den.attachment.bytes") // the bytes of one, as fetched
 
 	CompactTokens     = attribute.Key("den.compact.tokens")      // how large the request was estimated when it was compacted

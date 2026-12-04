@@ -92,7 +92,10 @@ func New(cfg Config) (*Agent, error) {
 type Turn struct {
 	// History is the whole conversation. It must end with a user message or
 	// with tool results, and Run does not modify it. A history that ends
-	// with tool results resumes a turn that was paused or stopped.
+	// with tool results resumes a turn that was paused or stopped. It may
+	// also end with the model's answer if Between adds a message before
+	// the first model call, such as a notice of something that came after
+	// the answer.
 	History []Message
 	// Between, if set, is called before each model call, after all tool
 	// calls of the previous step have finished. The messages it returns
@@ -211,8 +214,11 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 	switch {
 	case t.Compact && last.Compaction != nil:
 		return res, errors.New("agent: nothing to compact: the history ends with a compaction")
+	case !t.Compact && last.Role == RoleAssistant && len(last.ToolCalls) == 0 && t.Between != nil:
+		// The first Between must add a message; checked below.
 	case !t.Compact && last.Role != RoleUser && last.Role != RoleTool:
 		return res, fmt.Errorf("agent: history ends with a %s message; want user or tool", last.Role)
+	default:
 	}
 	if emit == nil {
 		emit = func(Event) {}
@@ -253,6 +259,9 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 				res.Stop = StopPaused
 				return res, nil
 			}
+		}
+		if msgs[len(msgs)-1].Role == RoleAssistant {
+			return res, errors.New("agent: history ends with an assistant message, and nothing came after it")
 		}
 		// A compaction comes before the call that would reach the limit.
 		// One that fails is tried again before the next call; after
