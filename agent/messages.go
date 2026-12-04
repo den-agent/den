@@ -203,7 +203,7 @@ var compactHeadings = []string{
 // summary, after the request as it is; saved says the full text is kept
 // in a file, asked that the caller asked for the compaction rather than
 // the history reaching its size limit, and focus is what it asked the
-// summary to keep in full (experiment 0060).
+// summary to keep in full (experiment 0066).
 func msgCompactAsk(saved, asked bool, focus string) string {
 	var b strings.Builder
 	if asked {

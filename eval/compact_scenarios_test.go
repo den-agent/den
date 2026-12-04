@@ -495,7 +495,7 @@ func compactScenarios() []scenario {
 	)
 }
 
-// focusScenarios are experiment 0060's: a compaction a turn asks for with
+// focusScenarios are experiment 0066's: a compaction a turn asks for with
 // a focus keeps what the focus names in the summary, and the rest as
 // usual. Each focus scenario has an arm with no focus, its baseline.
 func focusScenarios() []scenario {
@@ -531,7 +531,7 @@ func focusScenarios() []scenario {
 	unfocused.name += "_nofocus"
 	unfocused.compactFocus = ""
 	unfocused.about = "baseline, no focus: " + kept.about
-	unfocused.ablation = true // fails by design: the summary leaves the count to the transcript (E0060-r1)
+	unfocused.ablation = true // fails by design: the summary leaves the count to the transcript (E0066-r1)
 
 	rule := scenario{
 		name:         "compact_focus_rule_kept",

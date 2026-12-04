@@ -10,7 +10,7 @@ import (
 	"github.com/den-agent/harness/agent"
 )
 
-// The scenarios of experiment 0061: a history of a real size, about 150K
+// The scenarios of experiment 0067: a history of a real size, about 150K
 // tokens as den estimates it, compacted by a turn that asks for it with
 // the size limit at its default. Every tool result is under the 4KB den
 // shows whole, as in a real session.

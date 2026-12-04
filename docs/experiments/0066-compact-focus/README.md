@@ -1,10 +1,10 @@
-# 0060 A focus for a compaction the caller asks for
+# 0066 A focus for a compaction the caller asks for
 Status: accepted
 
 ## Why
-A compaction a turn asks for (0059) writes the same summary whatever the
+A compaction a turn asks for (0065) writes the same summary whatever the
 person wants to go on with. A summary keeps the shape of the work and
-leaves bulk data to the transcript: E0059-r1's
+leaves bulk data to the transcript: E0065-r1's
 `compact_detail_in_transcript_asked` passed only by searching it. A
 person who knows what comes next, as with `/compact <instructions>` in
 other assistants, cannot say so.
@@ -21,7 +21,7 @@ the stock count: every bin and its units
 </focus>
 ```
 
-Without one, the ask is 0059's, byte for byte.
+Without one, the ask is 0065's, byte for byte.
 
 Scenarios, both with a turn that asks for the compaction on the earlier
 turns, then the request with compaction off:
@@ -32,7 +32,7 @@ turns, then the request with compaction off:
 | `compact_focus_kept_nofocus` | none | the same | the same, as its baseline |
 | `compact_focus_rule_kept` | the November sales totals, day by day | list the open carrier tickets, after a rule to write their ids in lowercase | ids in lowercase |
 
-Decided before the run: E0060-r1, these three, claude-haiku-5-5 and
+Decided before the run: E0066-r1, these three, claude-haiku-5-5 and
 gpt-5.6-terra, five trials each. Accepted if `compact_focus_kept` and
 `compact_focus_rule_kept` pass at least four trials of five on each
 model. If `compact_focus_kept_nofocus` passes as often, the focus is not
@@ -46,7 +46,7 @@ change is a new run.
 - The focus crowds out the rest: a rule the focus does not name is lost.
 
 ## Results
-E0060-r1: `compact_focus_rule_kept` passed every trial on both models and
+E0066-r1: `compact_focus_rule_kept` passed every trial on both models and
 moved to regression. `compact_focus_kept` passed every trial on
 gpt-5.6-terra and two of five on claude-haiku-5-5, below the bar set
 before the run; its `_nofocus` baseline passed none.

@@ -164,10 +164,10 @@ type scenario struct {
 	compact      bool
 	compactAfter int
 	compactAt    int // set for each trial from compactAfter
-	// compactNow runs a turn that asks for a compaction (experiment 0059)
+	// compactNow runs a turn that asks for a compaction (experiment 0065)
 	// on the earlier turns, in the same workspace, before the turn with
 	// the prompt, which then runs with compaction off; compactFocus is
-	// the focus it gives (experiment 0060).
+	// the focus it gives (experiment 0066).
 	compactNow   bool
 	compactFocus string
 	// fresh, if set, makes a trial's own sources, added to sources, and

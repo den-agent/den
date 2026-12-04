@@ -1,4 +1,4 @@
-# 0059 A compaction the caller asks for
+# 0065 A compaction the caller asks for
 Status: accepted
 
 ## Why
@@ -33,7 +33,7 @@ turns, in the same workspace, then the request runs with compaction
 off. Unlike the size-limit arm, the summary is written before the
 request exists, so it cannot pick out what the request will need.
 
-Decided before the run: E0059-r1, the six text scenarios
+Decided before the run: E0065-r1, the six text scenarios
 (`compact_image_again` needs a model that sees images), their size-limit
 arm and their `_asked` arm, claude-haiku-5-5 and gpt-5.6-terra, five
 trials each. Accepted if every `_asked` arm passes at least four trials
@@ -48,7 +48,7 @@ is read in the transcripts before any change, and a change is a new run.
   may say so in the summary or in the next answer.
 
 ## Results
-E0059-r1: every `_asked` arm passed every trial on both models, as did
+E0065-r1: every `_asked` arm passed every trial on both models, as did
 the size-limit arms; the `_asked` arms moved to regression. No answer or
 summary read the compaction as a fault.
 

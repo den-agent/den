@@ -1,12 +1,12 @@
-# 0060 A focus for a compaction the caller asks for: runs
+# 0066 A focus for a compaction the caller asks for: runs
 
 | Run | Date | What | Code | Models | Scenarios | Result |
 |---|---|---|---|---|---|---|
-| E0060-r1 | 2026-12-04 | The two focus scenarios and the baseline with no focus | uncommitted, on bd8f9bc | claude-haiku-5-5, gpt-5.6-terra; 5 trials | `^compact_focus_` (3) | 17/30; the summary held the focused detail 10/10 with a focus, 0/10 without |
+| E0066-r1 | 2026-12-04 | The two focus scenarios and the baseline with no focus | uncommitted, on bd8f9bc | claude-haiku-5-5, gpt-5.6-terra; 5 trials | `^compact_focus_` (3) | 17/30; the summary held the focused detail 10/10 with a focus, 0/10 without |
 
-Transcripts: `eval/out/E0060-r1/` on the machine that ran them.
+Transcripts: `eval/out/E0066-r1/` on the machine that ran them.
 
-## E0060-r1
+## E0066-r1
 
 ```text
 scenario                    claude-haiku-5-5  gpt-5.6-terra

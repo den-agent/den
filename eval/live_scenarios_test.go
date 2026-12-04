@@ -10,7 +10,7 @@ import (
 	"github.com/den-agent/harness/agent"
 )
 
-// The scenario of experiment 0063: a long history whose work in progress
+// The scenario of experiment 0069: a long history whose work in progress
 // is large and lives only in the conversation. A catalog audit of fifteen
 // batches flagged about four items each, and the user decided each one
 // in the chat: fix its price, ignore it, or ask the supplier. The

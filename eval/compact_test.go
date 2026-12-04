@@ -61,7 +61,7 @@ func (o *outcome) readHistory() bool {
 // arms returns a compaction scenario and its arm with compaction off,
 // whose reference has no summary to write; one that compacts before its
 // first model call also has an arm whose earlier turns a turn that asked
-// for it compacts first (experiment 0059).
+// for it compacts first (experiment 0065).
 func arms(sc scenario) []scenario {
 	sc.compact = true
 	sc.hits = append(slices.Clip(sc.hits), markerStart)

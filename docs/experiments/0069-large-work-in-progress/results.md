@@ -1,12 +1,12 @@
-# 0063 A compaction when the work in progress is large: runs
+# 0069 A compaction when the work in progress is large: runs
 
 | Run | Date | What | Code | Models | Scenarios | Result |
 |---|---|---|---|---|---|---|
-| E0063-r1 | 2026-12-04 | The audit's history compacted on the caller's ask, then its report asked for | uncommitted, on dce16d0 with 0062 | claude-haiku-5-5, gpt-5.6-terra; 5 trials | `^compact_live_large$` (1) | 10/10 |
+| E0069-r1 | 2026-12-04 | The audit's history compacted on the caller's ask, then its report asked for | uncommitted, on dce16d0 with 0068 | claude-haiku-5-5, gpt-5.6-terra; 5 trials | `^compact_live_large$` (1) | 10/10 |
 
-Transcripts: `eval/out/E0063-r1/` on the machine that ran them.
+Transcripts: `eval/out/E0069-r1/` on the machine that ran them.
 
-## E0063-r1
+## E0069-r1
 
 ```text
 model             trial  summary  decisions held  transcript read  check

@@ -1,9 +1,9 @@
-# 0061 A summary weighed by what is still live, sized to what it replaces
+# 0067 A summary weighed by what is still live, sized to what it replaces
 Status: rejected
 
 ## Why
 A compaction's summary is about the same size whatever it replaces:
-1.3 to 3KB in E0059-r1 and E0060-r1, from histories of 5 to 15K tokens.
+1.3 to 3KB in E0065-r1 and E0066-r1, from histories of 5 to 15K tokens.
 Nothing in the ask scales it, so a 300K-token history would likely get
 the same, a ratio near 300 to 1, with a kept tail of 20K tokens. No
 scenario so far compacted a history of a real size, which the
@@ -31,8 +31,8 @@ Weigh it by what is still live: the work in progress and the latest steps in det
   tokens, in words (three quarters of that), rounded to 100: 750 to
   2250 words. The cap stays under the output limits a gateway may set.
 
-Before and after on the same scenarios: E0061-r1 on the code before,
-E0061-r2 after.
+Before and after on the same scenarios: E0067-r1 on the code before,
+E0067-r2 after.
 
 ## Scenarios
 One history of about 150K tokens as den estimates it (about 450KB), every
@@ -64,26 +64,26 @@ either passes more often or searches the transcript less. If neither,
 the summary as it is was enough here, and the change is rejected.
 
 ## Risks
-- A longer summary invents more: E0059-r1 had one made-up decision.
+- A longer summary invents more: E0065-r1 had one made-up decision.
 - A longer summary and tail leave less room before the next compaction.
 - "about N words" is read as a floor and padded with what does not
   matter.
 
 ## Results
-E0061-r1 (before) and E0061-r2 (after): the bar set before the runs is
+E0067-r1 (before) and E0067-r2 (after): the bar set before the runs is
 met on paper, no scenario passing fewer trials and the recent task
 passing more on gpt-5.6-terra, but no failure in either run came from
 what the summary held. At 150K tokens the summary before the change
 already held the whole task in progress in every trial; the change made
 the summary half to three quarters longer and the request after the
-compaction 55 to 75 percent larger, for the same content. E0061-r3 and
-E0061-r4: the regression scenarios still pass. The failures the runs
+compaction 55 to 75 percent larger, for the same content. E0067-r3 and
+E0067-r4: the regression scenarios still pass. The failures the runs
 showed (order ids in lowercase, a turn that did one batch of two, the
 transcript skipped by a search of the workspace) are not the summary's;
-the last is experiment 0062.
+the last is experiment 0068.
 
 ## Decision
 Rejected: the summary kept everything still live without the change,
 and the change cost 55 to 75% more tokens on the first request after a
 compaction with no gain measured. Whether a small summary drops a large
-work in progress that only the conversation holds is experiment 0063.
+work in progress that only the conversation holds is experiment 0069.

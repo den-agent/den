@@ -1,12 +1,12 @@
-# 0059 A compaction the caller asks for: runs
+# 0065 A compaction the caller asks for: runs
 
 | Run | Date | What | Code | Models | Scenarios | Result |
 |---|---|---|---|---|---|---|
-| E0059-r1 | 2026-12-04 | The six text scenarios of 0050, their size-limit arm and their `_asked` arm | uncommitted, on bdf50b1 | claude-haiku-5-5, gpt-5.6-terra; 5 trials | `^compact_(user_rule\|detail_in_transcript\|transcript_not_needed\|skill_followed\|memory_current\|twice)(_asked)?$` (12) | 120/120 |
+| E0065-r1 | 2026-12-04 | The six text scenarios of 0050, their size-limit arm and their `_asked` arm | uncommitted, on bdf50b1 | claude-haiku-5-5, gpt-5.6-terra; 5 trials | `^compact_(user_rule\|detail_in_transcript\|transcript_not_needed\|skill_followed\|memory_current\|twice)(_asked)?$` (12) | 120/120 |
 
-Transcripts: `eval/out/E0059-r1/` on the machine that ran them.
+Transcripts: `eval/out/E0065-r1/` on the machine that ran them.
 
-## E0059-r1
+## E0065-r1
 
 ```text
 scenario                             claude-haiku-5-5  gpt-5.6-terra

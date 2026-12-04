@@ -8,7 +8,7 @@ import (
 	"github.com/den-agent/harness/agent"
 )
 
-// The long history is as experiment 0061 says: about 150K tokens as den
+// The long history is as experiment 0067 says: about 150K tokens as den
 // estimates them, every tool result under the 4KB den shows whole, and
 // the two facts only the conversation holds before the largest kept tail
 // (an eighth of the limit).
@@ -46,7 +46,7 @@ func TestLongHistoryShape(t *testing.T) {
 	t.Logf("%d tokens, %d messages", total, len(h))
 }
 
-// The audit's history is as experiment 0063 says: about 150K tokens, every
+// The audit's history is as experiment 0069 says: about 150K tokens, every
 // tool result shown whole, and every decision but the last three
 // batches' (and the change of mind) before the kept tail of 20K tokens.
 func TestLiveHistoryShape(t *testing.T) {

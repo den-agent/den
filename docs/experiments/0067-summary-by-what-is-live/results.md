@@ -1,15 +1,15 @@
-# 0061 A summary weighed by what is still live, sized to what it replaces: runs
+# 0067 A summary weighed by what is still live, sized to what it replaces: runs
 
 | Run | Date | What | Code | Models | Scenarios | Result |
 |---|---|---|---|---|---|---|
-| E0061-r1 | 2026-12-04 | The three long-history scenarios, before the change | uncommitted, on dce16d0 | claude-haiku-5-5, gpt-5.6-terra; 5 trials | `^compact_long_` (3) | 24/30 |
-| E0061-r2 | 2026-12-04 | The same, after: a tail of an eighth of the limit, the summary weighed and sized | uncommitted, on dce16d0 | claude-haiku-5-5, gpt-5.6-terra; 5 trials | `^compact_long_` (3) | 27/30 |
-| E0061-r3 | 2026-12-04 | The compaction scenarios of the regression tier, after the change | uncommitted, on dce16d0 | claude-haiku-5-5, gpt-5.6-terra; 1 trial | regression, `^compact_` (21) | 41/42 |
-| E0061-r4 | 2026-12-04 | r3's three scenarios that compact at the limit, five trials, after the change | uncommitted, on dce16d0 | claude-haiku-5-5, gpt-5.6-terra; 5 trials | `^compact_(transcript_not_needed\|user_rule\|memory_current)$` (3) | 30/30 |
+| E0067-r1 | 2026-12-04 | The three long-history scenarios, before the change | uncommitted, on dce16d0 | claude-haiku-5-5, gpt-5.6-terra; 5 trials | `^compact_long_` (3) | 24/30 |
+| E0067-r2 | 2026-12-04 | The same, after: a tail of an eighth of the limit, the summary weighed and sized | uncommitted, on dce16d0 | claude-haiku-5-5, gpt-5.6-terra; 5 trials | `^compact_long_` (3) | 27/30 |
+| E0067-r3 | 2026-12-04 | The compaction scenarios of the regression tier, after the change | uncommitted, on dce16d0 | claude-haiku-5-5, gpt-5.6-terra; 1 trial | regression, `^compact_` (21) | 41/42 |
+| E0067-r4 | 2026-12-04 | r3's three scenarios that compact at the limit, five trials, after the change | uncommitted, on dce16d0 | claude-haiku-5-5, gpt-5.6-terra; 5 trials | `^compact_(transcript_not_needed\|user_rule\|memory_current)$` (3) | 30/30 |
 
-Transcripts: `eval/out/E0061-r1/` to `E0061-r4/` on the machine that ran them.
+Transcripts: `eval/out/E0067-r1/` to `E0067-r4/` on the machine that ran them.
 
-## E0061-r1 and E0061-r2
+## E0067-r1 and E0067-r2
 
 ```text
 scenario                  claude-haiku-5-5  gpt-5.6-terra
@@ -55,7 +55,7 @@ gpt-5.6-terra     r2   13.4KB   18/18   5/5       5/5       58.6k
     directories, so it never reached `/workspace/.agent/history/`, which
     the marker names; it then said the quote was not there.
 
-## E0061-r3 and E0061-r4
+## E0067-r3 and E0067-r4
 
 r3 passed every scenario but `compact_transcript_not_needed` on
 claude-haiku-5-5, whose summary began with the answer to the request
