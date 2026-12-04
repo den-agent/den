@@ -122,7 +122,9 @@ flowchart TB
   pointer (E0050-r5). The marker also says that a search of the whole
   workspace may skip the file, whose directory is hidden: a model that
   searched the workspace with `rg` never reached it until told
-  (E0068-r1).
+  (E0068-r1). A workspace that starts empty, because the caller no longer has
+  its version, gets the transcripts back: den writes them again from the
+  history the caller sends, the same text.
 - **No image passes a compaction.** The marker names the images viewed
   and says to view one again; those in the last steps stay. The summary
   call, which still sees them, is asked to say what each showed: without

@@ -1,6 +1,6 @@
 ---
 title: Workspace
-description: The one thing that lasts between turns, how it is restored and saved, and when it goes away.
+description: The one thing that lasts between turns, kept by the caller as versions, and how den restores and saves it.
 group: The model's computer
 groupOrder: 4
 order: 2
@@ -9,51 +9,88 @@ related: [/design/sandbox/, /operations/]
 
 Each conversation has one workspace, mounted read-write at `/workspace`.
 What the model leaves there is still there on the next turn. Between turns
-it is a single `tar.zst` object in an S3 bucket; during a turn it is a
-directory on the runtime's local disk.
+it is a single `tar.zst` object that the caller keeps; during a turn it is
+a directory on the runtime's local disk.
+
+## The caller keeps it
+
+Everything else a conversation has is the caller's: the history, the
+memory notes, the skills, the plugins, the hosts it may reach. The
+workspace is too. Each turn names the version it starts from and the one
+it is saved as, each a name the caller chooses and a URL it signs: a GET
+for the first, a PUT for the second.
+
+- **den holds no storage keys.** It reaches one object per URL, for as
+  long as the signature lasts; which conversation may read which version
+  is the caller's signature, not a key to a whole bucket.
+- **How long a workspace lasts is the caller's policy**, kept with the
+  history it belongs to. A version the caller deleted reads as missing,
+  and the turn starts empty.
+- **A version per turn gives checkpoints.** A caller that saves each turn
+  as a new version can start an edit or a rerun of an old message from
+  that message's version, so the files match the history again. A caller
+  that saves every turn under one name overwrites it. den does not know
+  which.
+- **Not a Call, as a skill's URL is.** The save comes after the turn has
+  ended, when the caller may be gone: disconnected, paused by a shutdown,
+  past the deadline. The URLs come with the turn, so the save never waits
+  on the caller, and the sandbox's start never waits on a round trip.
 
 ## Restoring it
 
 ```mermaid title="Open: which copy a turn starts from"
 flowchart TD
-  open([Turn starts]) --> stat["HEAD the object<br/>&lt;conversation&gt;.tar.zst"]
-  stat --> exists{Object exists?}
-  exists -- "no: new, or expired" --> empty["Drop any local copy,<br/>start empty"]
-  exists -- yes --> etag{"Local copy's ETag file<br/>equals the object's ETag?"}
-  etag -- yes --> local["Use the local copy,<br/>download nothing"]
-  etag -- no --> dl["Download and unpack<br/>to a temp dir"]
-  dl --> swap["Replace the local copy"]
-  empty --> mark
-  local --> mark["Remove the ETag file,<br/>mark the copy in use"]
-  swap --> mark
-  mark --> run(["Sandbox starts<br/>(all of this alongside the first model call)"])
+  open([Turn starts]) --> from{"The turn names<br/>a version to start from?"}
+  from -- no --> empty["Drop any local copy,<br/>start empty (new)"]
+  from -- yes --> same{"The local copy's version file<br/>names that version?"}
+  same -- yes --> local["Use the local copy,<br/>fetch nothing (local)"]
+  same -- no --> get["GET the version's URL"]
+  get -- 404 --> missing["Start empty (missing)"]
+  get -- 200 --> dl["Unpack to a temp dir,<br/>replace the local copy (download)"]
+  empty --> again["Write again the compactions'<br/>transcripts the history names"]
+  missing --> again
+  local --> mark["Remove the version file,<br/>mark the copy in use"]
+  dl --> mark
+  again --> run(["Sandbox starts<br/>(all of this alongside the first model call)"])
+  mark --> run
 ```
 
-The ETag file is the trick that keeps this correct without a database. A
-local copy has one only while it is exactly the saved version: from a
-successful save until the next open, which removes it. So:
+The version file is what keeps this correct without a database. A local
+copy has one only while it is exactly that version: from a successful save
+until the next open, which removes it. So:
 
-- **The next turn on the same machine downloads nothing.** Its copy still
-  has the ETag file from the last save, and the object has not changed.
-- **A turn on another machine sees a different ETag** (or none) and
-  downloads the saved version.
-- **A turn whose save failed leaves a copy with no ETag file.** The next
-  open downloads the last saved version instead of trusting the changed,
-  unsaved copy.
+- **The next turn on the same machine fetches nothing.** Its copy still
+  has the version file from the last save, naming the version the turn
+  starts from.
+- **A turn on another machine, or one that starts from an older version**
+  (an edit or a rerun), finds another name or none, and fetches.
+- **A turn that was not saved, or whose save failed, leaves a copy with no
+  version file.** The next open fetches the version it names instead of
+  trusting the changed, unsaved copy.
+- **A workspace that starts empty gets its compaction transcripts back.**
+  A marker in the history points the model at a transcript in the
+  workspace; the caller sends the history the transcript was made from,
+  so den writes it again, the same text, rather than leave the pointer
+  leading nowhere.
 
 ## Saving it
 
-After the sandbox is closed, the runtime packs the directory and streams it
-to the bucket, then writes the new ETag next to the local copy.
+After the sandbox is closed, the runtime packs the directory to a file and
+PUTs it to the version the turn is saved as, with its length, as a
+presigned PUT takes it; then it writes the version file next to the local
+copy. A turn that names no version to save is not saved: a job, a one-shot,
+an evaluation.
 
-```mermaid title="Save, after every turn"
+```mermaid title="Save, after every turn that names a version"
 flowchart TB
-  closed([Sandbox closed]) --> pack["Pack as tar.zst,<br/>skipping caches"]
-  pack --> size{"File content<br/>over 1GB?"}
-  size -- yes --> fail["Not saved:<br/>workspace_error in the result,<br/>the last saved one stays"]
-  size -- no --> put["PUT the object<br/>(parts of 16MB)"]
-  put --> ok["Write the new ETag file"]
-  put -- error --> fail2["workspace_error,<br/>no ETag file"]
+  closed([Sandbox closed]) --> to{"A version to<br/>save as?"}
+  to -- no --> none["Not saved"]
+  to -- yes --> pack["Pack as tar.zst to a file,<br/>skipping caches"]
+  pack --> size{"File content<br/>over the limit?"}
+  size -- yes --> fail["Not saved:<br/>workspace_error in the result"]
+  size -- no --> put["PUT the file<br/>to the version's URL"]
+  put --> ok["Write the version file;<br/>the result names the version"]
+  put -- error --> fail2["workspace_error,<br/>no version file"]
 ```
 
 - **Caches stay local.** `/workspace/.cache` (package and build caches) is
@@ -62,26 +99,33 @@ flowchart TB
 - **The save has its own five-minute context**, so a turn that ran out of
   time still keeps its work.
 - **The size limit is checked when saving.** A workspace over 1GB is not
-  saved, the result says so, and the last saved one stays. There is no
-  disk quota during the turn yet.
+  saved, the result says so, and the version it started from is still the
+  latest. There is no disk quota during the turn yet.
 - **Packing follows no symlink** and unpacking refuses paths that escape
   the directory, so a workspace cannot write outside its own.
+- **The URLs are checked before the turn starts**: each must be at an
+  origin the runtime allows, as a skill's or an attachment's, so a caller
+  cannot point the runtime at its own network. No redirect is followed,
+  and logs and errors name a URL without its query, which holds the
+  signature.
 
-## When it goes away
+## What the model is told
 
-A lifecycle rule on the bucket deletes a workspace no turn has saved for 7
-days. The deployment sets the rule; den never deletes a workspace itself.
-The harness tells the model so, so a missing old file reads as expired, not
-as a bug.
+On a turn that is saved, that what it leaves is still there in later
+turns, though an old workspace can be deleted, so a file from an earlier
+turn can be gone: a missing old file then reads as deleted, not as a bug
+(E0071-r2). On a turn that is not saved, that the workspace lasts only the
+turn, so a request to keep something for later is not answered with a
+promise den will not keep.
 
 Local copies that no turn has opened or saved for a day are pruned from the
 runtime's disk. That only costs a download.
 
-## What the caller does not get
+## What the caller gets
 
-den has no API to read or write a workspace. It is the model's scratch
-space, not a file service: what the caller gets is the turn's messages,
-and anything the model sends through the caller's tools, files included:
-a tool's field can take a file or a directory, which the caller
-downloads while the call waits (see
-[Files to a tool](/design/tool-calls/#files-to-a-tool)).
+Every saved version is the caller's, a `tar.zst` it can open: a UI can
+list or offer the files the model made from the version a turn saved.
+den has no API to read a workspace while a turn writes it; during the
+turn, the model sends files through the caller's tools, as a tool's field
+can take a file or a directory, which the caller downloads while the call
+waits (see [Files to a tool](/design/tool-calls/#files-to-a-tool)).

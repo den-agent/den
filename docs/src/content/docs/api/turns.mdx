@@ -42,7 +42,11 @@ curl -N http://localhost:8080/invocations \
   "plugins": [{"name": "finance", "digest": "sha256:4b1e…", "skills": [{"name": "invoice-summary", "when": "Use when asked to summarize invoices."}]}],
   "model": "console-agent",
   "model_key": "sk-user-…",
-  "deadline": "2026-11-27T10:30:00+07:00"
+  "deadline": "2026-11-27T10:30:00+07:00",
+  "workspace": {
+    "from": {"version": "t-8", "url": "https://bucket.example.com/c-123/t-8.tar.zst?X-Amz-Signature=…"},
+    "to":   {"version": "t-9", "url": "https://bucket.example.com/c-123/t-9.tar.zst?X-Amz-Signature=…"}
+  }
 }}
 ```
 
@@ -62,6 +66,7 @@ curl -N http://localhost:8080/invocations \
 | `attachments` | no | The files the user attached to the newest message: `[{name, url, digest?}]`, at most 10, at most `MAX_CALL_FILE_BYTES` in all. The runtime fetches each from `url`, which must be at one of its `ATTACHMENT_ORIGINS`, into `/workspace/attachments/<name>` (numbered when the name is taken), checks `digest` (`sha256:<hex>`) if given, and adds a notice after the user's message with the paths. A file that cannot be fetched is named in the notice with why. See [Files from the caller](/design/tool-calls/#files-from-the-caller). |
 | `egress` | no | Lets the turn's commands reach the internet through the runtime's proxy: `{hosts?: [host], ask?: bool}`. A host is a name (`api.example.com`), `*.` and a name for its subdomains, or an IP address, with `:port` for a port other than 443 and 80. With `ask`, a host not in `hosts` is asked of the caller with a call of source `egress`, tool `ask` (see [Calls](/api/calls/)); without it, refused. A private address is refused whatever the turn says. A runtime without `EGRESS=on` refuses the turn. See [The internet](/design/security/#the-internet-when-a-turn-allows-it). |
 | `deadline` | no | When the turn must end. Capped at the runtime's longest, 30 minutes by default. |
+| `workspace` | no | Where the conversation's workspace comes from and goes to, as the caller keeps it: `from`, the version the turn starts from, with a presigned GET; `to`, the version it is saved as, with a presigned PUT of the `tar.zst`, which den sends with its length. A version's name is 1 to 128 letters, digits, `.`, `_` or `-`, and the caller's to choose: one name for every turn overwrites, one per turn keeps checkpoints. No `from`, or a `from` whose URL answers 404, starts an empty workspace; no `to` leaves the turn unsaved, and its harness says the workspace lasts only the turn. Both URLs must be at the runtime's `WORKSPACE_ORIGINS`. Sign the PUT for the deadline and five minutes more, the time the save may take. See [Workspace](/design/workspace/). |
 | `compact` | no | `{}`, or `{"focus": "..."}`: compact the history now, whatever its size, as when a person asks to free the context. The model writes the summary, keeping in full what `focus` names (at most 2000 bytes), and the turn adds the `compaction` notice and ends with stop `done`, with no answer. It takes no `attachments`, steer or pause; a stop ends it. A summary that fails ends it with `error`, and adds nothing. See [Compaction](/design/context/#compaction). |
 | `memory_tool` | no | Offer den's memory tool, `memory update`, whose calls come as calls of source `memory`, tool `update`, input `{delete?: [id], add?: [text]}`, in the background; answer with `{added: [id]}`. See [The memory tool](/design/context/#the-memory-tool). |
 
@@ -111,7 +116,7 @@ status 200 (see [Refusals](/api/#refusals)):
 
 | Code | When | What to do |
 |---|---|---|
-| `bad_request` | a field is wrong, a source or skill is malformed, a skill has no `when`, a skill is named as the group of another, the skills catalog is over its budget, a memory note is empty, more than one line, over 200 characters or without an id, two notes share an id, a source is named `memory` in a turn with `memory_tool`, `skills` in a turn with skills, `plugins` in a turn with plugins, or `egress` in a turn whose egress asks, `egress` is set on a runtime without it, has neither hosts nor ask, or a host that is not one, two plugins share a name, a plugin's name is a skill's of the turn or its group, a plugin's context has no name or no text, the plugins' context is over 8KB, the newest user message's notes are over their budget, the newest user message chooses a skill the turn does not send, one twice, or one left out | fix the request |
+| `bad_request` | a field is wrong, a source or skill is malformed, a skill has no `when`, a skill is named as the group of another, the skills catalog is over its budget, a memory note is empty, more than one line, over 200 characters or without an id, two notes share an id, a source is named `memory` in a turn with `memory_tool`, `skills` in a turn with skills, `plugins` in a turn with plugins, or `egress` in a turn whose egress asks, `egress` is set on a runtime without it, has neither hosts nor ask, or a host that is not one, two plugins share a name, a plugin's name is a skill's of the turn or its group, a plugin's context has no name or no text, the plugins' context is over 8KB, a workspace version's name is not one or its URL is not at `WORKSPACE_ORIGINS`, the newest user message's notes are over their budget, the newest user message chooses a skill the turn does not send, one twice, or one left out | fix the request |
 | `busy` | a turn is already running in this conversation | wait for it, or stop it |
 | `unavailable` | the runtime is full, or shutting down | retry, on another replica if there is one |
 
@@ -163,6 +168,7 @@ A line starting with `:` is a keepalive comment, sent every 15 seconds.
   "usage": {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0},
   "stop": "done",
   "error": "",
+  "workspace": {"restored": "local", "version": "t-9", "bytes": 48213},
   "workspace_error": "",
   "skill_errors": {},
   "egress": [{"host": "api.example.com", "port": 443, "verdict": "listed", "connections": 3, "sent": 1840, "received": 52113}]
@@ -175,7 +181,8 @@ A line starting with `:` is a keepalive comment, sent every 15 seconds.
 | `usage` | Tokens over every model call. `input_tokens` includes `cached_tokens`. |
 | `stop` | Why the turn ended (below). |
 | `error` | A model call failed, or the workspace or sandbox did not start. |
-| `workspace_error` | The workspace was not saved; the last saved one stays. |
+| `workspace` | How the workspace was restored (`local`: the runtime's copy was `from`; `download`: `from` was fetched; `new`: no `from`; `missing`: `from` answered 404, so the turn started empty), and, once saved, the `version` it was saved as and its size. Absent if the turn ended before the workspace was restored. Store `version` with the turn's messages: the next turn starts from it. |
+| `workspace_error` | The workspace was not saved as `to`; `from` is still the latest version. |
 | `skill_errors` | By skill name, why a skill was left out before the turn, or why its last load in the turn failed. |
 | `egress` | The hosts the turn's commands connected to or tried, by host and port: the last `verdict` (`listed`, `asked`, `declined` or `refused`), the connections, and the bytes each way. |
 

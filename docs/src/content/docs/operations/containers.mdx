@@ -39,7 +39,7 @@ services:
       - systempaths=unconfined       # an unmasked /proc
     environment:
       MODEL_BASE_URL: http://gateway:8080/v1
-      S3_ENDPOINT: storage:3900
+      WORKSPACE_ORIGINS: http://storage:3900   # where the caller's signed URLs point
       # ...
 ```
 
@@ -148,8 +148,9 @@ killed with exit 137, and the runtime kept serving.
 
 Both caches are only caches:
 
-- `WORKSPACE_CACHE` holds the local copies of workspaces. An `emptyDir` is
-  enough: a new pod downloads what it needs.
+- `WORKSPACE_CACHE` holds the local copies of workspaces, and a save's
+  packed file until it is put. An `emptyDir` is enough: a new pod fetches
+  the version a turn starts from.
 - `SKILLS_CACHE` holds unpacked bundles, and the skills each running turn
   loaded. A new pod starts empty, and asks its callers for a URL as the
   model loads each skill. Its total is capped by `SKILLS_CACHE_MAX_BYTES`;
@@ -167,4 +168,5 @@ alone.
 The conversation lock is per process. With more than one replica, the
 caller keeps its own rule of one turn per conversation, or routes a
 conversation to one replica. Workspaces move between replicas through
-object storage, so any replica can serve any conversation's next turn.
+the caller's versions, so any replica can serve any conversation's next
+turn.

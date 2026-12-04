@@ -92,6 +92,12 @@ type Case struct {
 	// runner serves each at the Gateway and gives the turn its URL and
 	// digest.
 	Attachments []File `json:"attachments,omitempty"`
+	// Workspace is how the runner gives each turn its workspace: by
+	// default, the version the turn before saved (none for the first)
+	// and a new one to save, at the Gateway. "missing" names, for the
+	// first turn, a version that was never saved; "unsaved" gives no
+	// version to save, so every turn starts empty.
+	Workspace string `json:"workspace,omitempty"`
 }
 
 // File is a file the caller attaches: its name and its content.
@@ -169,6 +175,51 @@ type Result struct {
 	Usage      agent.Usage `json:"usage"`
 	SkillsLeft []string    `json:"skills_left_out,omitempty"`
 	Egress     []Egress    `json:"egress,omitempty"`
+	// Workspace is how the turn's workspace was restored ("from" for a
+	// version restored, whether from a copy the harness kept or fetched)
+	// and the version it was saved as.
+	Workspace *Workspace `json:"workspace,omitempty"`
+}
+
+// Workspace is a turn's api.WorkspaceResult, without what depends on
+// how a harness caches and packs.
+type Workspace struct {
+	Restored string `json:"restored"`
+	Version  string `json:"version,omitempty"`
+}
+
+// workspaceOf is a turn's workspace result as the outcome holds it.
+func workspaceOf(w *api.WorkspaceResult) *Workspace {
+	if w == nil {
+		return nil
+	}
+	out := &Workspace{Restored: w.Restored, Version: w.Version}
+	if w.Restored == api.WorkspaceLocal || w.Restored == api.WorkspaceDownload {
+		out.Restored = "from"
+	}
+	return out
+}
+
+// workspaceFor is turn n's workspace (from 0) in case c's conversation.
+func (g *Gateway) workspaceFor(c Case, conversation string, n int) *api.Workspace {
+	v := func(i int) *api.WorkspaceVersion {
+		name := fmt.Sprintf("v%d", i)
+		return &api.WorkspaceVersion{Version: name, URL: g.workspaceURL(conversation, name)}
+	}
+	ws := &api.Workspace{}
+	switch c.Workspace {
+	case "unsaved":
+		return ws
+	case "missing":
+		if n == 0 {
+			ws.From = v(0) // never saved
+		}
+	}
+	if n > 0 {
+		ws.From = v(n)
+	}
+	ws.To = v(n + 1)
+	return ws
 }
 
 // Egress is a host the turn's commands reached or tried to, without the
@@ -252,6 +303,7 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		urls[ref.Digest] = g.addBundle(ref.Digest, bundle)
 	}
 	turn.Attachments = g.attach(c.Attachments)
+	turn.Workspace = g.workspaceFor(c, turn.ConversationID, 0)
 	cl := &client.Client{URL: target, HTTP: &http.Client{Transport: telemetry.Transport(nil)}}
 
 	// client.Start sends the sources it is given, with their handlers, so
@@ -366,6 +418,7 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		out.Results = append(out.Results, Result{
 			Stop: res.Stop, Failed: res.Error != "", Messages: msgs, Usage: res.Usage,
 			SkillsLeft: slices.Sorted(maps.Keys(res.SkillErrors)), Egress: egressOf(res.Egress),
+			Workspace: workspaceOf(res.Workspace),
 		})
 		if i == len(c.Next) {
 			return out, nil
@@ -374,6 +427,7 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		turn.History = slices.Concat(turn.History, res.Messages, next.Add)
 		turn.TurnID = "turn-" + randomHex()
 		turn.Compact = next.Compact
+		turn.Workspace = g.workspaceFor(c, turn.ConversationID, i+1)
 		g.script(next.Replies, control)
 		calls.mu.Lock()
 		calls.results, calls.offset = next.Results, len(calls.received)

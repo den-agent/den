@@ -67,13 +67,15 @@ func TestSystemPromptGolden(t *testing.T) {
 		{"prompt-egress", Config{Egress: true}, nil, nil, nil, false, &api.Egress{Hosts: []string{"api.example.com"}}},
 		{"prompt-egress-fetch", Config{Egress: true, Fetch: true}, nil, nil, nil, false, &api.Egress{Hosts: []string{"api.example.com"}}},
 		{"prompt-egress-ask", Config{Egress: true, PackageProxy: "http://proxy:4873"}, nil, nil, nil, false, &api.Egress{Ask: true}},
+		{"prompt-unsaved", Config{}, nil, nil, nil, false, nil},
 	} {
 		c.cfg.Model, c.cfg.Store = &script{}, &dirs{}
 		s, err := New(c.cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
-		golden(t, c.name, s.systemPrompt("You are the shop's assistant.", c.sources, c.skills, c.plugins, c.vision, c.egress))
+		saved := c.name != "prompt-unsaved" // a turn with no workspace.to
+		golden(t, c.name, s.systemPrompt("You are the shop's assistant.", c.sources, c.skills, c.plugins, c.vision, saved, c.egress))
 	}
 }
 

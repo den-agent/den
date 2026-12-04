@@ -45,6 +45,7 @@ import (
 	"github.com/den-agent/harness/sandbox"
 	"github.com/den-agent/harness/server"
 	"github.com/den-agent/harness/skills"
+	"github.com/den-agent/harness/workspace"
 )
 
 var (
@@ -85,7 +86,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -172,6 +173,10 @@ type scenario struct {
 	compactAt    int // set for each trial from compactAfter
 	// timeout is how long a trial may run; 0 means 4 minutes.
 	timeout time.Duration
+	// unsaved runs the turn with no workspace version to save, as a job
+	// or a one-shot does: its harness says the workspace lasts only the
+	// turn.
+	unsaved bool
 	// compactNow runs a turn that asks for a compaction (experiment 0065)
 	// on the earlier turns, in the same workspace, before the turn with
 	// the prompt, which then runs with compaction off; compactFocus is
@@ -627,6 +632,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	cfg := server.Config{
 		Model: model, Store: localStore(root), Tools: sc.sandboxTools, Vision: *vision || sc.vision,
 		AttachmentOrigins: []string{attachments().URL}, CompactAt: sc.compactAt,
+		WorkspaceOrigins: []string{evalWorkspaces},
 	}
 	sources := sc.sources
 	if sc.memoryTool {
@@ -719,7 +725,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
 	c := &client.Client{URL: hs.URL + "/invocations"}
-	req := api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs, Plugins: plugins, Egress: sc.egress}
+	req := api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs, Plugins: plugins, Egress: sc.egress, Workspace: sc.workspace("v1", "v2")}
 	for _, name := range slices.Sorted(maps.Keys(sc.attach)) {
 		req.Attachments = append(req.Attachments, attachment(name, sc.attach[name]))
 	}
@@ -729,7 +735,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	if sc.compactNow {
 		// The earlier turns are compacted first, in the same workspace,
 		// which keeps the transcript.
-		asked := api.TurnRequest{ConversationID: "conv", Instructions: req.Instructions, History: sc.history, Skills: refs, Compact: &api.Compact{Focus: sc.compactFocus}}
+		asked := api.TurnRequest{ConversationID: "conv", Instructions: req.Instructions, History: sc.history, Skills: refs, Compact: &api.Compact{Focus: sc.compactFocus}, Workspace: sc.workspace("v0", "v1")}
 		s, serr := c.Start(ctx, asked, sources...)
 		if serr != nil {
 			return agent.Result{}, nil, nil, serr
@@ -924,14 +930,35 @@ func (sc *scenario) allSkills() map[string]map[string]string {
 }
 
 // localStore keeps workspaces in a local directory.
-type localStore string
+// evalWorkspaces is where the trials' workspace versions are, as a
+// caller's bucket: localStore keeps the one directory and fetches none.
+const evalWorkspaces = "http://workspaces.eval"
 
-func (s localStore) Open(_ context.Context, id string) (string, error) {
-	dir := filepath.Join(string(s), id)
-	return dir, os.MkdirAll(dir, 0o755)
+// workspace is a sandbox turn's workspace, as a caller that keeps it
+// gives: the version it starts from, from the scenario's files, and the
+// one it is saved as, unless the scenario is unsaved.
+func (sc scenario) workspace(from, to string) *api.Workspace {
+	v := func(name string) *api.WorkspaceVersion {
+		return &api.WorkspaceVersion{Version: name, URL: evalWorkspaces + "/conv/" + name}
+	}
+	if sc.unsaved {
+		return &api.Workspace{From: v(from)}
+	}
+	return &api.Workspace{From: v(from), To: v(to)}
 }
 
-func (localStore) Save(context.Context, string) error { return nil }
+type localStore string
+
+func (s localStore) Open(_ context.Context, id string, from *workspace.Version) (string, string, error) {
+	dir := filepath.Join(string(s), id)
+	how := api.WorkspaceLocal
+	if from == nil {
+		how = api.WorkspaceNew
+	}
+	return dir, how, os.MkdirAll(dir, 0o755)
+}
+
+func (localStore) Save(context.Context, string, workspace.Version) (int64, error) { return 1, nil }
 
 func save(model, name, content string) {
 	dir := filepath.Join(*outDir, strings.ReplaceAll(model, "/", "_"))

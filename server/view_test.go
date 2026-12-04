@@ -34,7 +34,7 @@ func TestView(t *testing.T) {
 	}
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
-	dir, _ := ws.Open(t.Context(), "c")
+	dir, _, _ := ws.Open(t.Context(), "c", nil)
 	var buf bytes.Buffer
 	png.Encode(&buf, image.NewGray(image.Rect(0, 0, 40, 30)))
 	os.WriteFile(filepath.Join(dir, "chart.png"), buf.Bytes(), 0o644)

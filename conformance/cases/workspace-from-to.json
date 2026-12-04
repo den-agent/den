@@ -1,0 +1,50 @@
+{
+  "description": "The caller keeps the workspace: each turn names the version it starts from and the one it is saved as, each a URL at the caller. The first turn starts empty (no version to start from) and writes a file; it is saved as v1. The next turn starts from v1, whether the harness kept a copy or fetched it, and reads the file back; it is saved as v2. Both turns' harness sections say what is left in the workspace lasts.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Note that the shop opens at 9."
+      }
+    ]
+  },
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "bash",
+          "input": "{\"command\": \"echo 'opens at 9' > /workspace/note.txt\"}"
+        }
+      ]
+    },
+    {
+      "content": "Noted."
+    }
+  ],
+  "next": [
+    {
+      "add": [
+        {
+          "role": "user",
+          "content": "When does the shop open?"
+        }
+      ],
+      "replies": [
+        {
+          "tool_calls": [
+            {
+              "id": "call_2",
+              "name": "bash",
+              "input": "{\"command\": \"cat /workspace/note.txt\"}"
+            }
+          ]
+        },
+        {
+          "content": "At 9."
+        }
+      ]
+    }
+  ]
+}

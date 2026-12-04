@@ -430,3 +430,14 @@ func files(prev *Compaction, seen []Message) (written, attached, viewed []string
 	newest := func(list []string) []string { return list[max(len(list)-maxFiles, 0):] }
 	return newest(written), newest(attached), newest(viewed)
 }
+
+// Transcript returns what the compaction at history[i], a marker, saved
+// of the part it replaced (Turn.Transcript), as it saved it: so a caller
+// whose workspace lost the file can write it again from the history.
+// vision is the turn's, which shows images as the model would see them.
+func Transcript(history []Message, i int, vision bool) string {
+	c := history[i].Compaction
+	old := history[:i-min(c.Keep, i)]
+	text, _ := live(old)
+	return RenderMessages(view(text, vision))
+}

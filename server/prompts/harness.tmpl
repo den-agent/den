@@ -6,7 +6,11 @@ You work in a Linux sandbox through {{len .Tools}} tools: {{list .Tools}}.
 {{- end}}
 
 Workspace
-- /workspace belongs to this conversation. What you leave there is still there in later turns. A workspace that no turn has used for {{.ExpireDays}} days is deleted, so a file from an earlier turn can be gone.
+{{if .Saved -}}
+- /workspace belongs to this conversation. What you leave there is still there in later turns, though an old workspace can be deleted, so a file from an earlier turn can be gone.
+{{else -}}
+- /workspace is for this turn only: nothing you leave there is kept after it.
+{{end -}}
 - The workspace holds at most {{.WorkspaceLimit}}. /tmp is empty at the start of every turn.
 - Processes last until the turn ends. For a process that keeps running while you work, such as a server, set `run_in_background`: you get its job number and output file at once.
 

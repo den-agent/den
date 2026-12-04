@@ -1,0 +1,27 @@
+{
+  "description": "A turn names a version to start from that the caller no longer has: its URL answers 404. The turn starts with an empty workspace instead of failing, the file the model looks for is not there, and the result says the workspace was missing. The turn is saved as v1.",
+  "workspace": "missing",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "When does the shop open? It's in note.txt."
+      }
+    ]
+  },
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_2",
+          "name": "bash",
+          "input": "{\"command\": \"cat /workspace/note.txt\"}"
+        }
+      ]
+    },
+    {
+      "content": "note.txt is gone, so I can't tell."
+    }
+  ]
+}

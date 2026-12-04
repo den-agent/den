@@ -123,6 +123,52 @@ type TurnRequest struct {
 	// the turn takes no Attachments, steer or pause; a stop ends it. A
 	// summary that fails ends it with Error and adds nothing.
 	Compact *Compact `json:"compact,omitempty"`
+	// Workspace is where the conversation's workspace comes from and
+	// goes to. The caller keeps it, as it keeps the history: nil, or no
+	// From, starts an empty workspace, and no To leaves the turn's
+	// workspace unsaved. Both URLs must be at the runtime's
+	// WORKSPACE_ORIGINS.
+	Workspace *Workspace `json:"workspace,omitempty"`
+}
+
+// Workspace is the versions a turn's workspace starts from and is saved
+// as, each a name the caller gives and a URL it signs.
+type Workspace struct {
+	// From is the saved version the turn starts from: its URL is a GET.
+	// A local copy of the same version is used without fetching it. A GET
+	// that answers 404 starts an empty workspace, which the result says
+	// (WorkspaceMissing).
+	From *WorkspaceVersion `json:"from,omitempty"`
+	// To is the version the turn is saved as once it ends: its URL is a
+	// PUT of the workspace as tar.zst, with its length. The same version
+	// as From overwrites it; another one keeps both, so the caller can
+	// start a later turn from either.
+	To *WorkspaceVersion `json:"to,omitempty"`
+}
+
+// WorkspaceVersion is one saved version of a workspace: the caller's
+// name for it, at most 128 letters, digits, '.', '_' or '-', and a URL.
+type WorkspaceVersion struct {
+	Version string `json:"version"`
+	URL     string `json:"url"`
+}
+
+// How a turn's workspace was restored: TurnResult.Workspace.Restored.
+const (
+	WorkspaceLocal    = "local"    // the runtime's copy was From's version
+	WorkspaceDownload = "download" // From was fetched
+	WorkspaceNew      = "new"      // the turn named no From
+	WorkspaceMissing  = "missing"  // From's URL answered 404: the turn started empty
+)
+
+// WorkspaceResult is how a turn's workspace was restored, and the
+// version it was saved as.
+type WorkspaceResult struct {
+	Restored string `json:"restored"`
+	// Version is To's, once saved; empty if the turn had no To or the
+	// save failed (WorkspaceError).
+	Version string `json:"version,omitempty"`
+	Bytes   int64  `json:"bytes,omitempty"` // the saved tar.zst's size
 }
 
 // Egress is which hosts a turn's commands may reach. A connection goes
@@ -338,8 +384,11 @@ type TurnResult struct {
 	// the workspace or sandbox did not start. Messages still holds the
 	// steps that finished.
 	Error string `json:"error,omitempty"`
-	// WorkspaceError is set when the workspace could not be saved. The
-	// previously saved workspace is kept.
+	// Workspace says how the workspace was restored and what it was
+	// saved as; nil if the turn ended before it was restored.
+	Workspace *WorkspaceResult `json:"workspace,omitempty"`
+	// WorkspaceError is set when the workspace could not be saved as To.
+	// Nothing was saved, so From is still the latest version.
 	WorkspaceError string `json:"workspace_error,omitempty"`
 	// SkillErrors says, by skill name, why a skill the turn named was left
 	// out, for a command in Requires that the image lacks, or could not be

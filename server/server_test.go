@@ -29,6 +29,7 @@ import (
 	"github.com/den-agent/harness/skills"
 	"github.com/den-agent/harness/source"
 	"github.com/den-agent/harness/telemetry/telemetrytest"
+	"github.com/den-agent/harness/workspace"
 )
 
 // toolCommand is the path of agent-tool, built for the tests and mounted
@@ -169,16 +170,20 @@ type dirs struct {
 	saved []string
 }
 
-func (d *dirs) Open(_ context.Context, id string) (string, error) {
+func (d *dirs) Open(_ context.Context, id string, from *workspace.Version) (string, string, error) {
 	dir := filepath.Join(d.root, id)
-	return dir, os.MkdirAll(dir, 0o755)
+	how := api.WorkspaceLocal
+	if from == nil {
+		how = api.WorkspaceNew
+	}
+	return dir, how, os.MkdirAll(dir, 0o755)
 }
 
-func (d *dirs) Save(_ context.Context, id string) error {
+func (d *dirs) Save(_ context.Context, id string, to workspace.Version) (int64, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.saved = append(d.saved, id)
-	return nil
+	d.saved = append(d.saved, id+"@"+to.Name)
+	return 1, nil
 }
 
 type event struct {
@@ -238,6 +243,20 @@ func post(t *testing.T, base string, turn api.TurnRequest) (code string, events 
 	return "", events
 }
 
+// wsOrigin is where the test turns' workspace versions are; the dirs
+// store does not fetch them.
+const wsOrigin = "http://workspaces.test"
+
+// savedAs is a turn's workspace that starts from version from ("" for
+// none) and is saved as version to.
+func savedAs(from, to string) *api.Workspace {
+	ws := &api.Workspace{To: &api.WorkspaceVersion{Version: to, URL: wsOrigin + "/c/" + to}}
+	if from != "" {
+		ws.From = &api.WorkspaceVersion{Version: from, URL: wsOrigin + "/c/" + from}
+	}
+	return ws
+}
+
 func setup(t *testing.T, m *script) (*httptest.Server, *dirs) {
 	t.Helper()
 	if _, err := exec.LookPath("bwrap"); err != nil {
@@ -249,7 +268,7 @@ func setup(t *testing.T, m *script) (*httptest.Server, *dirs) {
 
 	ws := &dirs{root: t.TempDir()}
 	srv, err := New(withTools(Config{
-		Model: m, Store: ws,
+		Model: m, Store: ws, WorkspaceOrigins: []string{wsOrigin},
 		PackageProxy: mirror.Addr().String(),
 	}))
 	if err != nil {
@@ -276,6 +295,7 @@ func TestTurn(t *testing.T) {
 		ConversationID: "conv-1",
 		Instructions:   "You are the console assistant.",
 		History:        []agent.Message{{Role: agent.RoleUser, Context: "staff: Lan", Content: "go"}},
+		Workspace:      savedAs("", "t1"),
 	}, shopnexus().Only("listOrders", "getBroken", "closeTicket"))
 	if res.Stop != agent.StopDone || res.Error != "" || len(res.Messages) != 15 {
 		t.Fatalf("result %+v", res)
@@ -301,8 +321,11 @@ func TestTurn(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(ws.root, "conv-1", "note.txt")); string(data) != "hello\n" {
 		t.Fatalf("workspace file %q", data)
 	}
-	if len(ws.saved) != 1 {
+	if len(ws.saved) != 1 || ws.saved[0] != "conv-1@t1" {
 		t.Fatalf("saved %v", ws.saved)
+	}
+	if w := res.Workspace; w == nil || *w != (api.WorkspaceResult{Restored: api.WorkspaceNew, Version: "t1", Bytes: 1}) {
+		t.Fatalf("result's workspace %+v", w)
 	}
 	sys := m.reqs[0].System
 	if !strings.HasPrefix(sys, "You are the console assistant.\n\n<harness>") || !strings.Contains(sys, "\n\n<tools>\n") || !strings.Contains(sys, "\nshopnexus\n- closeTicket: Close a ticket.\n- getBroken → {id}: Answer wrongly.\n- listOrders limit? → {uri}: List orders.\n</tools>") || strings.Contains(sys, "[approval]") || !strings.Contains(sys, "from a package proxy") {
@@ -335,16 +358,16 @@ type gated struct {
 	fail error
 }
 
-func (g *gated) Open(ctx context.Context, id string) (string, error) {
+func (g *gated) Open(ctx context.Context, id string, from *workspace.Version) (string, string, error) {
 	select {
 	case <-g.gate:
 	case <-time.After(5 * time.Second):
-		return "", errors.New("the gate never opened")
+		return "", "", errors.New("the gate never opened")
 	}
 	if g.fail != nil {
-		return "", g.fail
+		return "", "", g.fail
 	}
-	return g.dirs.Open(ctx, id)
+	return g.dirs.Open(ctx, id, from)
 }
 
 // The first model call runs while the workspace is restored: a store that
@@ -364,12 +387,12 @@ func TestSandboxStartsAlongside(t *testing.T) {
 			once.Do(func() { close(store.gate) })
 			return m.Stream(ctx, req, delta)
 		})
-		srv, err := New(Config{Model: model, Store: store})
+		srv, err := New(Config{Model: model, Store: store, WorkspaceOrigins: []string{wsOrigin}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		hs := httptest.NewServer(srv)
-		_, events := post(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}})
+		_, events := post(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Workspace: savedAs("", "t1")})
 		hs.Close()
 		var res api.TurnResult
 		json.Unmarshal([]byte(events[len(events)-1].data), &res)
@@ -488,7 +511,7 @@ func TestToolChoice(t *testing.T) {
 		"bash write edit":      "through 3 tools: bash, write and edit.",
 		"bash write edit view": "through 4 tools: bash, write, edit and view.",
 	} {
-		if got := harnessSection(&Config{Tools: strings.Fields(tools)}, true, nil); !strings.Contains(got, want) {
+		if got := harnessSection(&Config{Tools: strings.Fields(tools)}, true, true, nil); !strings.Contains(got, want) {
 			t.Errorf("%s: harness does not say %q", tools, want)
 		}
 	}
@@ -510,6 +533,10 @@ func TestRequests(t *testing.T) {
 		}, api.CodeBadRequest},
 		"no conversation":  {api.TurnRequest{Instructions: "x", History: good.History}, api.CodeBadRequest},
 		"bad conversation": {api.TurnRequest{ConversationID: "a/b", Instructions: "x", History: good.History}, api.CodeBadRequest},
+		"bad version": {api.TurnRequest{ConversationID: "c", Instructions: "x", History: good.History,
+			Workspace: &api.Workspace{To: &api.WorkspaceVersion{Version: "a/b", URL: wsOrigin + "/c/x"}}}, api.CodeBadRequest},
+		"workspace elsewhere": {api.TurnRequest{ConversationID: "c", Instructions: "x", History: good.History,
+			Workspace: &api.Workspace{From: &api.WorkspaceVersion{Version: "t1", URL: "http://169.254.169.254/x"}}}, api.CodeBadRequest},
 	} {
 		if code, _ := post(t, hs.URL, c.req); code != c.code {
 			t.Errorf("%s: code %q", name, code)
@@ -609,7 +636,7 @@ func TestDeadline(t *testing.T) {
 	m := &script{steps: []string{"$ sleep 30", "never"}}
 	hs, ws := setup(t, m)
 	start := time.Now()
-	_, events := post(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Deadline: time.Now().Add(time.Second)})
+	_, events := post(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Deadline: time.Now().Add(time.Second), Workspace: savedAs("", "t1")})
 	var res api.TurnResult
 	json.Unmarshal([]byte(events[len(events)-1].data), &res)
 	if res.Stop != agent.StopDeadline || len(res.Messages) != 2 || res.Messages[1].Content != "[killed: the turn ended]" || time.Since(start) > 10*time.Second {
@@ -1180,5 +1207,39 @@ func TestChosenSkills(t *testing.T) {
 	want := "<chosen-skills>\nThe user chose these skills for this message. Load each with the skill tool before you start, and follow it:\n- report\n</chosen-skills>"
 	if got := msgs[len(msgs)-1].Content; got != want {
 		t.Fatalf("the newest message: %q", got)
+	}
+}
+
+// A turn starts from the version it names and is saved as its To; one
+// with no To is not saved, and its harness says the workspace lasts only
+// the turn.
+func TestWorkspaceVersions(t *testing.T) {
+	m := &script{steps: []string{"ok", "ok", "ok"}}
+	hs, ws := setup(t, m)
+	result := func(w *api.Workspace) api.TurnResult {
+		t.Helper()
+		_, events := post(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Workspace: w})
+		var res api.TurnResult
+		json.Unmarshal([]byte(events[len(events)-1].data), &res)
+		return res
+	}
+	saved := "What you leave there is still there in later turns"
+	unsaved := "/workspace is for this turn only"
+
+	res := result(savedAs("t1", "t2"))
+	if w := res.Workspace; w == nil || w.Restored != api.WorkspaceLocal || w.Version != "t2" || !slices.Equal(ws.saved, []string{"c@t2"}) {
+		t.Fatalf("from t1 to t2: %+v, saved %v", w, ws.saved)
+	}
+	if sys := m.reqs[0].System; !strings.Contains(sys, saved) || strings.Contains(sys, unsaved) {
+		t.Fatalf("a saved turn's harness:\n%s", sys)
+	}
+	for i, w := range []*api.Workspace{nil, {From: &api.WorkspaceVersion{Version: "t2", URL: wsOrigin + "/c/t2"}}} {
+		res = result(w)
+		if res.Workspace == nil || res.Workspace.Version != "" || len(ws.saved) != 1 {
+			t.Fatalf("turn %d with no To: %+v, saved %v", i, res.Workspace, ws.saved)
+		}
+		if sys := m.reqs[len(m.reqs)-1].System; strings.Contains(sys, saved) || !strings.Contains(sys, unsaved) {
+			t.Fatalf("turn %d with no To, the harness:\n%s", i, sys)
+		}
 	}
 }

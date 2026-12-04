@@ -18,9 +18,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/credentials"
-
 	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/openai"
 	"github.com/den-agent/harness/sandbox"
@@ -73,14 +70,6 @@ func run(log *slog.Logger) error {
 		return v
 	}
 	modelURL := get("MODEL_BASE_URL")
-	s3 := get("S3_ENDPOINT")
-	// The object store's key, or, with neither set, the credentials of
-	// the role the runtime runs as: AgentCore's execution role, an IRSA
-	// service account or an instance profile.
-	s3Key, s3Secret := os.Getenv("S3_ACCESS_KEY"), os.Getenv("S3_SECRET_KEY")
-	if (s3Key == "") != (s3Secret == "") {
-		errs = append(errs, errors.New("S3_ACCESS_KEY and S3_SECRET_KEY: set both, or neither to use the runtime's role"))
-	}
 	maxBytes, err := number("WORKSPACE_MAX_BYTES", int64(1<<30))
 	errs = append(errs, err)
 	memory, err := number("SANDBOX_MEMORY_BYTES", int64(2<<30))
@@ -88,8 +77,6 @@ func run(log *slog.Logger) error {
 	pids, err := number("SANDBOX_PIDS", 512)
 	errs = append(errs, err)
 	cpus, err := number("SANDBOX_CPUS", 2.0)
-	errs = append(errs, err)
-	expireDays, err := number("WORKSPACE_EXPIRE_DAYS", 7)
 	errs = append(errs, err)
 	maxTurns, err := number("MAX_TURNS", 16)
 	errs = append(errs, err)
@@ -131,36 +118,12 @@ func run(log *slog.Logger) error {
 		}
 	}()
 
-	creds := credentials.NewStaticV4(s3Key, s3Secret, "")
-	if s3Key == "" {
-		creds = credentials.NewIAM("")
-	}
-	secure := env("S3_SECURE", "false") == "true"
-	s3Transport, err := minio.DefaultTransport(secure)
-	if err != nil {
-		return err
-	}
-	client, err := minio.New(s3, &minio.Options{
-		Creds:     creds,
-		Region:    os.Getenv("S3_REGION"),
-		Secure:    secure,
-		Transport: telemetry.Transport(s3Transport),
-	})
-	if err != nil {
-		return err
-	}
-	store := &workspace.Store{Client: client, Bucket: env("WORKSPACE_BUCKET", "agent-workspaces"), Cache: env("WORKSPACE_CACHE", "/var/lib/agent/workspaces"), MaxSize: maxBytes}
+	store := &workspace.Store{Cache: env("WORKSPACE_CACHE", "/var/lib/agent/workspaces"), MaxSize: maxBytes}
 	if err = os.MkdirAll(store.Cache, 0o755); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	// The bucket and its lifecycle rule are created before the runtime
-	// starts, so the runtime's key or role needs no permissions on the
-	// bucket itself, only on its objects and to read that it exists.
-	if ok, berr := client.BucketExists(ctx, store.Bucket); berr != nil || !ok {
-		return fmt.Errorf("bucket %s: missing or unreadable: %w", store.Bucket, berr)
-	}
 
 	sb := sandbox.Config{Log: os.Stderr}
 	if cg := os.Getenv("SANDBOX_CGROUP"); cg != "" {
@@ -216,9 +179,9 @@ func run(log *slog.Logger) error {
 		MaxMemoryBytes:    maxMemory,
 		MaxCallFileBytes:  maxCallFile,
 		AttachmentOrigins: origins("ATTACHMENT_ORIGINS"),
+		WorkspaceOrigins:  origins("WORKSPACE_ORIGINS"),
 		MaxTurns:          maxTurns,
 		MaxDeadline:       deadline,
-		ExpireDays:        expireDays,
 		Log:               log,
 	})
 	if err != nil {

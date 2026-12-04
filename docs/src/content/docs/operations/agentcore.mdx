@@ -30,7 +30,7 @@ flowchart LR
     gw -- "session c-…-1" --> vm1["microVM: den<br/>one conversation"]
     gw -- "session c-…-2" --> vm2["microVM: den<br/>one conversation"]
   end
-  p1 --> s3[("Workspaces bucket")]
+  p1 --> s3[("Caller's bucket<br/>by signed URLs")]
   vm1 --> s3
   vm2 --> s3
 ```
@@ -38,7 +38,7 @@ flowchart LR
 | | Cluster | AgentCore |
 |---|---|---|
 | Who lets the caller in | a network policy | AgentCore, by the caller's signature and the runtime's IAM policy |
-| Workspace bucket access | a key (`S3_ACCESS_KEY`, `S3_SECRET_KEY`) | the execution role; leave the key unset |
+| Workspace access | URLs the caller signs | URLs the caller signs; the execution role needs no storage permission |
 | Client URL | `http://den:8080/invocations` | `https://bedrock-agentcore.<region>.amazonaws.com/runtimes/<escaped ARN>/invocations`, with an HTTP client that signs requests |
 | Conversations per runtime | many | one per microVM |
 | Routing a turn's requests | any replica that holds the turn | AgentCore, by the session header |
@@ -61,6 +61,9 @@ flowchart LR
   when the model loads it, with a call on the turn's stream, and fetches
   the bundle from your bucket; a conversation that loads no skill fetches
   none.
+- **Give every turn its workspace versions.** A microVM starts with no
+  local copy, so a turn's first one fetches the version it starts from;
+  later turns on the same session use the copy it kept.
 
 ```mermaid title="A conversation's first turn on a fresh microVM"
 sequenceDiagram
@@ -68,14 +71,13 @@ sequenceDiagram
   participant A as AgentCore
   participant D as den (new microVM)
   participant B as Caller's bucket
-  participant S as Workspaces bucket
-  C->>A: POST /invocations {turn}, session = c-…
+  C->>A: POST /invocations {turn, workspace from/to}, session = c-…
   A->>D: start a microVM, pass the request
   D-->>C: SSE stream starts
   par first model call
     D->>D: call the model
   and
-    D->>S: download the workspace (if any)
+    D->>B: GET the version it starts from (if any)
   end
   opt the model loads a skill
     D-->>C: event: call skills url
@@ -84,7 +86,7 @@ sequenceDiagram
     D->>B: GET the presigned URL
   end
   D-->>C: events…, result
-  D->>S: save the workspace
+  D->>B: PUT the version it ends as
   Note over A,D: /ping answers HealthyBusy during the turn,<br/>so AgentCore keeps the session
 ```
 
@@ -107,7 +109,7 @@ version.
 
 | Variable | Value |
 |---|---|
-| `S3_ENDPOINT` | `s3.<region>.amazonaws.com`, with `S3_SECURE=true` |
+| `WORKSPACE_ORIGINS` | the origin of the bucket where you keep the workspaces |
 | `SKILLS_ORIGINS` | your skill bucket's origin, where the URLs you give point |
 | `ATTACHMENT_ORIGINS` | the origin of the bucket where the files you attach are, often the same |
 | `SKILLS_CACHE` | `/mnt/workspace/skills`, with session storage |
@@ -116,7 +118,7 @@ version.
 
 If `WORKSPACE_CACHE` goes on session storage too, the two share the 1GB, so
 plan `WORKSPACE_MAX_BYTES` with the skill cache in mind. Everything else
-(the model gateway, the workspaces bucket, the package proxy) must be
+(the model gateway, your bucket, the package proxy) must be
 reachable from the microVM's network.
 
 Do not point `SKILLS_CACHE` at a file system that several sessions mount,

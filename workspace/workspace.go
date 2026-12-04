@@ -1,9 +1,9 @@
 // Package workspace keeps one directory per conversation. While the
 // conversation is in use, the directory is on local disk. Between turns it
-// is stored as a single tar.zst object in an S3 bucket (such as Garage).
-// A lifecycle rule on the bucket, set by the deployment (the stack's
-// objectstore-init job), removes a workspace that no turn has saved for 7
-// days.
+// is a single tar.zst object that the caller keeps: each turn names the
+// version it starts from and the one it is saved as, each with a URL the
+// caller signed (api.Workspace). How long a version lasts is the caller's
+// to decide.
 package workspace
 
 import (
@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -23,26 +24,43 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
-	"github.com/minio/minio-go/v7"
 
+	"github.com/den-agent/harness/fetch"
 	"github.com/den-agent/harness/telemetry"
 )
 
-// Store keeps workspaces in an S3 bucket, with local copies in Cache.
+// Store keeps the local copies of workspaces in Cache, and fetches and
+// saves them by the URLs a turn gives.
 type Store struct {
-	Client  *minio.Client
-	Bucket  string
 	Cache   string // local directory that holds the workspaces in use
 	MaxSize int64  // the most file content a workspace may hold, in bytes; 0 means 1GB
 
 	mu sync.Mutex // between Open's use of a local copy and Prune
 }
 
+// Version is a saved version of a workspace: the caller's name for it
+// and its URL, a GET to restore it or a PUT to save it.
+type Version struct {
+	Name string
+	URL  string
+}
+
+// How Open restored a workspace.
+const (
+	Local    = "local"    // the local copy was the version asked for
+	Download = "download" // the version was fetched
+	New      = "new"      // no version was asked for: empty
+	Missing  = "missing"  // the version's URL answered 404: empty
+)
+
 // ErrTooLarge is returned by Save for a workspace larger than MaxSize. The
-// workspace is not saved, and the previously saved one is kept.
+// workspace is not saved.
 var ErrTooLarge = errors.New("workspace: over its size limit")
 
 var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+// ValidVersion is what a version's name may be.
+var ValidVersion = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 // skipped reports whether a directory is left out of the saved workspace.
 // These are caches that can be rebuilt. They stay on local disk as long as
@@ -54,80 +72,97 @@ func skipped(rel string, d fs.DirEntry) bool {
 	return rel == ".cache" || d.Name() == "__pycache__" || d.Name() == ".cache" && path.Base(path.Dir(rel)) == "node_modules"
 }
 
-func (*Store) key(id string) string    { return id + ".tar.zst" }
-func (s *Store) dir(id string) string  { return filepath.Join(s.Cache, id) }
-func (s *Store) etag(id string) string { return filepath.Join(s.Cache, id+".etag") }
+func (s *Store) dir(id string) string     { return filepath.Join(s.Cache, id) }
+func (s *Store) version(id string) string { return filepath.Join(s.Cache, id+".version") }
 
-// A local copy has an etag file, the ETag of the saved version, only while
-// it is that version: from a Save until the next Open, which removes it.
-// A copy changed by a turn whose Save failed then has none, and the next
-// Open downloads the saved version instead of using it.
+// A local copy has a version file, the name of the version it is, only
+// while it is that version: from a Save or a download until the next
+// Open, which removes it. A copy changed by a turn that was not saved, or
+// whose Save failed, then has none, and the next Open fetches the version
+// it asks for instead of using the copy.
 
 // Open returns the local directory of conversation id's workspace, with
-// the same content as the last saved version. If the local copy is that
-// version, it is used; otherwise the workspace is downloaded. A
-// conversation with no saved workspace, or one that expired, gets an empty
-// directory. The span says which of the three it was.
-func (s *Store) Open(ctx context.Context, id string) (_ string, err error) {
+// the content of version from, and how it got it (Local, Download, New or
+// Missing). A local copy of that version is used; otherwise it is fetched.
+// No version, or one whose URL answers 404, gives an empty directory. The
+// span says which it was.
+func (s *Store) Open(ctx context.Context, id string, from *Version) (_ string, restored string, err error) {
 	ctx, span := telemetry.Start(ctx, "open workspace")
-	defer func() { telemetry.End(span, err) }()
+	defer func() {
+		if restored != "" {
+			span.SetAttributes(telemetry.Restore.String(restored))
+		}
+		telemetry.End(span, err)
+	}()
 	if !validID.MatchString(id) {
-		return "", fmt.Errorf("workspace: bad conversation id %q", id)
+		return "", "", fmt.Errorf("workspace: bad conversation id %q", id)
 	}
 	dir := s.dir(id)
-	info, err := s.Client.StatObject(ctx, s.Bucket, s.key(id), minio.StatObjectOptions{})
-	if minio.ToErrorResponse(err).Code == minio.NoSuchKey {
-		span.SetAttributes(telemetry.Restore.String("new"))
-		if err = s.drop(id); err != nil {
-			return "", err
+	empty := func(how string) (string, string, error) {
+		if err := s.drop(id); err != nil {
+			return "", "", err
 		}
-		return dir, errors.Join(os.MkdirAll(dir, 0o755), touch(dir))
+		return dir, how, errors.Join(os.MkdirAll(dir, 0o755), touch(dir))
+	}
+	if from == nil {
+		return empty(New)
+	}
+	if s.useLocal(id, from.Name) {
+		return dir, Local, nil
+	}
+	body, err := fetch.Get(ctx, from.URL)
+	if se, ok := errors.AsType[*fetch.StatusError](err); ok && se.Code == http.StatusNotFound {
+		return empty(Missing)
 	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	span.SetAttributes(telemetry.WorkspaceBytes.Int64(info.Size))
-	if s.useLocal(id, info.ETag) {
-		span.SetAttributes(telemetry.Restore.String("local"))
-		return dir, nil
-	}
-	span.SetAttributes(telemetry.Restore.String("download"))
-
-	obj, err := s.Client.GetObject(ctx, s.Bucket, s.key(id), minio.GetObjectOptions{})
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = obj.Close() }()
+	defer func() { _ = body.Close() }()
 	tmp, err := os.MkdirTemp(s.Cache, id+".restore-")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	// A workspace was uploaded by the runtime itself, so the only limit is
-	// the decoder's window. Lowering MaxSize must not lock a conversation
-	// out of what it saved earlier.
-	if err := Extract(obj, tmp, Limits{}); err != nil {
+	// A saved workspace was packed within MaxSize, but by whichever
+	// runtime saved it, so the only limit is the decoder's window:
+	// lowering MaxSize must not lock a conversation out of what it
+	// saved earlier.
+	n := &counter{r: body}
+	if err := Extract(n, tmp, Limits{}); err != nil {
 		_ = RemoveAll(tmp)
-		return "", fmt.Errorf("workspace: restore %s: %w", id, err)
+		return "", "", fmt.Errorf("workspace: restore %s: %w", fetch.Shown(from.URL), err)
 	}
+	span.SetAttributes(telemetry.WorkspaceBytes.Int64(n.n))
 	if err := s.drop(id); err != nil {
 		_ = RemoveAll(tmp)
-		return "", err
+		return "", "", err
 	}
 	if err := os.Rename(tmp, dir); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return dir, touch(dir)
+	return dir, Download, touch(dir)
 }
 
-// useLocal reports whether the local copy is the saved version etag, and
-// if so takes it: it removes the etag file and marks the copy as in use.
-func (s *Store) useLocal(id, etag string) bool {
+// counter counts the bytes read through it.
+type counter struct {
+	r io.Reader
+	n int64
+}
+
+func (c *counter) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// useLocal reports whether the local copy is version name, and if so
+// takes it: it removes the version file and marks the copy as in use.
+func (s *Store) useLocal(id, name string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if local, err := os.ReadFile(s.etag(id)); err != nil || string(local) != etag {
+	if local, err := os.ReadFile(s.version(id)); err != nil || string(local) != name {
 		return false
 	}
-	if os.Remove(s.etag(id)) != nil || touch(s.dir(id)) != nil {
+	if os.Remove(s.version(id)) != nil || touch(s.dir(id)) != nil {
 		return false
 	}
 	return true
@@ -139,26 +174,36 @@ func touch(dir string) error {
 	return os.Chtimes(dir, now, now)
 }
 
-// Save uploads the workspace, in a span of its own. Call it only when
-// nothing is running in it anymore.
-func (s *Store) Save(ctx context.Context, id string) (err error) {
+// Save packs the workspace and PUTs it as version to, in a span of its
+// own, and returns the size it put. Call it only when nothing is running
+// in it anymore. The workspace is packed to a file first, since a
+// presigned PUT takes its length.
+func (s *Store) Save(ctx context.Context, id string, to Version) (_ int64, err error) {
 	ctx, span := telemetry.Start(ctx, "save workspace")
 	defer func() { telemetry.End(span, err) }()
 	if !validID.MatchString(id) {
-		return fmt.Errorf("workspace: bad conversation id %q", id)
+		return 0, fmt.Errorf("workspace: bad conversation id %q", id)
 	}
-	limit := s.maxSize()
-	pr, pw := io.Pipe()
-	go func() { _ = pw.CloseWithError(Pack(s.dir(id), pw, limit)) }()
-	// Of unknown size, the upload is in parts of PartSize, each held in
-	// memory; without it minio-go plans for 5TB and holds 528MB a part.
-	info, err := s.Client.PutObject(ctx, s.Bucket, s.key(id), pr, -1, minio.PutObjectOptions{ContentType: "application/zstd", PartSize: 16 << 20})
-	_ = pr.CloseWithError(err) // stop Pack if the upload failed first
+	f, err := os.CreateTemp(s.Cache, id+".save-*.tar.zst")
 	if err != nil {
-		return err
+		return 0, err
 	}
-	span.SetAttributes(telemetry.WorkspaceBytes.Int64(info.Size))
-	return os.WriteFile(s.etag(id), []byte(info.ETag), 0o644)
+	defer func() { _ = f.Close(); _ = os.Remove(f.Name()) }()
+	if err = Pack(s.dir(id), f, s.maxSize()); err != nil {
+		return 0, err
+	}
+	size, err := f.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return 0, err
+	}
+	if _, err = f.Seek(0, io.SeekStart); err != nil {
+		return 0, err
+	}
+	span.SetAttributes(telemetry.WorkspaceBytes.Int64(size))
+	if err = fetch.Put(ctx, to.URL, f, size, "application/zstd"); err != nil {
+		return 0, err
+	}
+	return size, os.WriteFile(s.version(id), []byte(to.Name), 0o644)
 }
 
 func (s *Store) maxSize() int64 {
@@ -177,8 +222,8 @@ func humanSize(n int64) string {
 }
 
 // Prune removes local copies that no turn has opened or saved for
-// maxAge, and what restores and failed saves left behind. Saved
-// workspaces stay in the bucket. maxAge must be longer than a turn.
+// maxAge, and what restores and failed saves left behind. Saved versions
+// are the caller's, and stay. maxAge must be longer than a turn.
 func (s *Store) Prune(maxAge time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -189,9 +234,13 @@ func (s *Store) Prune(maxAge time.Duration) error {
 	for _, e := range entries {
 		name := e.Name()
 		if !e.IsDir() {
-			if id, ok := strings.CutSuffix(name, ".etag"); ok {
+			if id, ok := strings.CutSuffix(name, ".version"); ok {
 				if _, err := os.Stat(s.dir(id)); err != nil {
-					_ = os.Remove(s.etag(id)) // its copy is gone
+					_ = os.Remove(s.version(id)) // its copy is gone
+				}
+			} else if strings.Contains(name, ".save-") {
+				if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > maxAge {
+					_ = os.Remove(filepath.Join(s.Cache, name)) // a save that did not finish
 				}
 			}
 			continue
@@ -200,7 +249,7 @@ func (s *Store) Prune(maxAge time.Duration) error {
 		if err != nil {
 			continue
 		}
-		if tag, err := os.Stat(s.etag(name)); err == nil && tag.ModTime().After(last.ModTime()) {
+		if tag, err := os.Stat(s.version(name)); err == nil && tag.ModTime().After(last.ModTime()) {
 			last = tag // saved since it was opened
 		}
 		if time.Since(last.ModTime()) > maxAge {
@@ -215,7 +264,7 @@ func (s *Store) Prune(maxAge time.Duration) error {
 }
 
 func (s *Store) drop(id string) error {
-	_ = os.Remove(s.etag(id)) // there is none unless the copy was saved
+	_ = os.Remove(s.version(id)) // there is none unless the copy is a saved version
 	return RemoveAll(s.dir(id))
 }
 
