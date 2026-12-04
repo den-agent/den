@@ -105,3 +105,13 @@ Not shown, so not in the skill as a rule:
   write them in either place.
 
 Uncertain: one question, one small web, five trials a cell.
+
+Shipped as den's `research` plugin (`plugins/research`): the alone arm's
+skill with the decisions above (every source downloaded first; a
+subagent per source offered for many or long sources, not required;
+footnotes written in either place). Lines added after the runs, not
+measured, and no more runs planned (decided 2026-12-04): a source counts
+only once a command read it (for E0075-r2's citations from memory), the
+organisation's own data as sources and figures worked out with code,
+the report in the user's language with passages in the source's, and
+starting without a plan when the user asks.

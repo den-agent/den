@@ -16,6 +16,7 @@
 !/fetch/
 !/openai/
 !/plugin/
+!/plugins/
 !/sandbox/
 !/server/
 !/skills/
