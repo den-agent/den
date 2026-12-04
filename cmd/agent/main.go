@@ -234,7 +234,7 @@ func origins(name string) []string {
 }
 
 // egressUpstream is, for tests, a dial of every host the egress proxy lets
-// through to one host:port, such as a conformance runner's gateway. ""
+// through to one host:port, such as the end-to-end tests' gateway. ""
 // means the hosts themselves.
 func egressUpstream(addr string) func(ctx context.Context, host string, port int) (net.Conn, error) {
 	if addr == "" {

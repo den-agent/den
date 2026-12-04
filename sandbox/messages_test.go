@@ -16,7 +16,7 @@ var update = flag.Bool("update", false, "rewrite testdata/*.golden")
 // one is a change to what the model reads (CONTRIBUTING.md), and to the
 // harness's version. Every msg name in the package must be here (the
 // module's root test checks it). The tool descriptions are in the
-// conformance cases' requests.
+// end-to-end cases' requests.
 func TestMessagesGolden(t *testing.T) {
 	var s harnesstest.Shown
 	s.Add("msgExit(1)", msgExit(1))

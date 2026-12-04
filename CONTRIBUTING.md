@@ -34,7 +34,7 @@ offers, or how the loop treats a call. A diff in the golden files is the
 sign: the system prompt and the history's view, and in each package's
 `testdata/messages.golden` every other text it shows the model, rewritten
 by `go test ./agent ./server ./sandbox ./cmd/agent-tool ./client/... -update`,
-and the conformance cases', rewritten by `go test ./conformance -update`.
+and the end-to-end cases', rewritten by `go test ./e2e -update`.
 Text the model reads is a template in `server/prompts/`, or a constant or
 function named `msg...` that the package's `messages_test.go` renders; a
 test fails on a `msg` name it leaves out. A change to the golden files is

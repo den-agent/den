@@ -19,7 +19,7 @@ import (
 func TestVersionCoversEveryGolden(t *testing.T) {
 	disk := fstest.MapFS{}
 	patterns := make([]string, 0, 1+len(packages))
-	patterns = append(patterns, "conformance/cases/*")
+	patterns = append(patterns, "e2e/cases/*")
 	for _, dir := range packages {
 		patterns = append(patterns, dir+"/testdata/*.golden")
 	}

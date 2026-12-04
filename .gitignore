@@ -9,8 +9,8 @@
 !/api/
 !/client/
 !/cmd/
-!/conformance/
 !/docs/
+!/e2e/
 !/egress/
 !/eval/
 !/fetch/

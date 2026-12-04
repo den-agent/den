@@ -64,7 +64,7 @@ lift it.
 | `SUBAGENT` | `task` lets a turn that sends `subagents` have `agent-run`, whose subagent reads only its task; `request` lets it read what the user wrote, then its task. Otherwise a turn with `subagents` is refused (see [Subagents](/design/subagents/)) | off |
 | `SUBAGENT_FORK` | with `SUBAGENT`: `always` makes every subagent a fork, which reads the turn so far before its task; `choose` adds `agent-run --fork` | off |
 | `SUBAGENT_MODEL` | the model subagents run on, for a turn whose `subagents` names none | the turn's model |
-| `EGRESS_UPSTREAM` | for tests only: `host:port` the proxy dials for every host it lets through, such as a conformance runner's | |
+| `EGRESS_UPSTREAM` | for tests only: `host:port` the proxy dials for every host it lets through, such as the end-to-end tests' gateway | |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER` | traces over OTLP/HTTP, and the standard OpenTelemetry settings (see [Traces](/operations/traces/)) | no export; service `den` |
 | `SANDBOX_CGROUP` | a writable cgroup v2 directory for per-sandbox limits | |
 | `SANDBOX_MEMORY_BYTES`, `SANDBOX_PIDS`, `SANDBOX_CPUS` | per-sandbox limits, with a cgroup | 2GB, 512, 2 |
