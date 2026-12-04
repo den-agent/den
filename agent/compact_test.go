@@ -66,7 +66,7 @@ func TestCompaction(t *testing.T) {
 	// so the provider's cache holds.
 	before := a.View(Turn{History: history}).Messages
 	ask := m.reqs[0].Messages
-	if !reflect.DeepEqual(ask[:len(before)], before) || ask[len(ask)-1].Content != msgCompactAsk(true) {
+	if !reflect.DeepEqual(ask[:len(before)], before) || ask[len(ask)-1].Content != msgCompactAsk(true, false, "") {
 		t.Errorf("the summary call is not the request plus the ask:\n%s", RenderMessages(ask))
 	}
 	marker := res.Messages[0]
@@ -181,5 +181,60 @@ func TestCompactLimit(t *testing.T) {
 	h := []Message{User("hi"), {Role: RoleAssistant, Content: "hello", Usage: &Usage{InputTokens: 299990, OutputTokens: 5}}, User(strings.Repeat("x", 60))}
 	if n := a.estimate(h); n < 300000 {
 		t.Errorf("estimate %d, want the stored usage plus the new message", n)
+	}
+}
+
+func TestCompactNow(t *testing.T) {
+	// A turn that asks for a compaction compacts a history that ends with
+	// an answer, well under any limit, and ends without another model
+	// call. With no limit the tail keeps its usual size, which this whole
+	// history fits: then none of it is kept, as when the loop compacts.
+	history := append(compactHistory(), Message{Role: RoleAssistant, Content: "SN-1000 and SN-1001 are open."})
+	a, m := newAgent(t, Config{}, summary, "not called")
+	var events []string
+	res, err := a.Run(context.Background(), Turn{History: history, Compact: true}, func(e Event) { events = append(events, e.Type) })
+	if err != nil || res.Stop != StopDone || len(m.reqs) != 1 {
+		t.Fatalf("stop %q, err %v, %d model calls", res.Stop, err, len(m.reqs))
+	}
+	if want := []string{EventCompacting, EventCompacted, EventStep}; !slices.Equal(events, want) {
+		t.Errorf("events %v, want %v", events, want)
+	}
+	ask := m.reqs[0].Messages
+	if got := ask[len(ask)-1].Content; got != msgCompactAsk(false, true, "") {
+		t.Errorf("the ask: %q", got)
+	}
+	if len(res.Messages) != 1 || res.Messages[0].Compaction == nil {
+		t.Fatalf("messages %s", roles(res.Messages))
+	}
+	if c := res.Messages[0].Compaction; c.Keep != 0 || c.Summary != summary || c.Number != 1 {
+		t.Errorf("keep %d, number %d", c.Keep, c.Number)
+	}
+	// The next turn starts from the marker.
+	next := append(append(history, res.Messages...), User("And the closed ones?"))
+	b, m2 := newAgent(t, Config{}, "none")
+	run(t, b, next...)
+	if got := RenderMessages(m2.reqs[0].Messages); !strings.Contains(got, "<summary>") || strings.Contains(got, "Round every amount") {
+		t.Errorf("the next turn does not start from the marker:\n%s", got)
+	}
+
+	// A focus goes at the end of the ask.
+	f, mf := newAgent(t, Config{}, summary)
+	if _, err := f.Run(context.Background(), Turn{History: history, Compact: true, Focus: " the open orders "}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := mf.reqs[0].Messages; got[len(got)-1].Content != msgCompactAsk(false, true, "the open orders") ||
+		!strings.HasSuffix(got[len(got)-1].Content, "<focus>\nthe open orders\n</focus>") {
+		t.Errorf("the ask with a focus: %q", got[len(got)-1].Content)
+	}
+
+	// Nothing to compact, and a summary that fails, end the turn with an
+	// error and add nothing.
+	stored := append(slices.Clone(history), res.Messages...)
+	if _, err := a.Run(context.Background(), Turn{History: stored, Compact: true}, nil); err == nil {
+		t.Error("a history that ends with a marker was compacted again")
+	}
+	c, _ := newAgent(t, Config{}, "no headings", "still none")
+	if res, err := c.Run(context.Background(), Turn{History: history, Compact: true}, nil); err == nil || len(res.Messages) != 0 {
+		t.Errorf("a failed summary: err %v, messages %s", err, roles(res.Messages))
 	}
 }

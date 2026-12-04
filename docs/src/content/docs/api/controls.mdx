@@ -36,7 +36,8 @@ turn's newest one is, and only a steer takes these fields:
 A control answers `{}`, or is refused as `no_turn` when no turn with that
 id is running or the turn is already ending, or as `bad_request` when a
 steer's content is empty, a skill it chooses is not one the turn sends,
-or an attachment is not allowed.
+an attachment is not allowed, or the turn only compacts
+([`compact`](/api/turns/#request)), which takes a stop alone.
 
 | Control | Takes effect | The turn |
 |---|---|---|

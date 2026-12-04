@@ -97,6 +97,11 @@ flowchart TB
   request would read the whole history uncached. Its text is not
   streamed as an answer, a tool call in it is not run, and a summary
   without the headings it is asked for is asked for once more.
+- **No length is asked for.** The summary grows with what is still live:
+  of a 150K-token history it was 5 to 10KB and held each of the 60
+  decisions a user had made one by one in the chat for the task in
+  progress (E0069-r1). Asking for a longer summary weighted toward the
+  latest work kept nothing more and cost more (E0067-r1).
 - **den writes what it can tell from the history**, rather than leaving
   it to the summary, which can drop or change it: the last steps; the
   memory notes as they are now, the first block with every applied
@@ -114,12 +119,32 @@ flowchart TB
   the workspace, and the marker says where, so the model can search it
   for a detail the summary lacks. The summary call is told so too: a
   summary that wrote a detail off as lost was believed over the marker's
-  pointer (E0050-r5).
+  pointer (E0050-r5). The marker also says that a search of the whole
+  workspace may skip the file, whose directory is hidden: a model that
+  searched the workspace with `rg` never reached it until told
+  (E0068-r1).
 - **No image passes a compaction.** The marker names the images viewed
   and says to view one again; those in the last steps stay.
 - **A failure is not fatal.** A summary that fails is tried again before
   the next call, up to three times in a row; the turn goes on meanwhile,
   since the limit is below the window.
+- **The caller can ask for one.** A person may want a long conversation
+  to cost less, or to go on with the same work from a short history,
+  before any limit. A turn that asks for a compaction makes the same
+  summary call, worded as a compaction rather than a limit reached, adds
+  the marker and ends, with no answer: it comes between two requests, so
+  the summary is written before the next one exists. It takes no steer
+  or pause, which would need an answer it does not give. The summary
+  carried what the later requests needed as well as one written at the
+  limit (E0065-r1).
+- **A person can say what comes next.** A compaction asked for may
+  carry a focus, such as "the stock count", which the summary keeps in
+  full and the rest as usual: a summary keeps the shape of the work and
+  leaves bulk data to the transcript, which the person may know the next
+  request needs. A detail the focus named was in the summary every time,
+  and never without a focus; one model still searched the transcript
+  for it now and then, which costs a search and loses nothing
+  (E0066-r1).
 
 ## Turn context
 

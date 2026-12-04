@@ -175,10 +175,11 @@ func messageTokens(m Message) int {
 // compactSummary asks the model for the summary: the request as it is,
 // with the instruction after it, so the provider's cache holds. It asks
 // once more if a heading is missing. saved says the caller keeps the
-// full text, which the ask then says.
-func (a *Agent) compactSummary(ctx context.Context, msgs []Message, saved bool) (string, Usage, error) {
+// full text, asked that the turn asked for the compaction, and focus what
+// the turn asked it to keep in full, which the ask then says.
+func (a *Agent) compactSummary(ctx context.Context, msgs []Message, saved, asked bool, focus string) (string, Usage, error) {
 	var used Usage
-	ask := append(slices.Clip(msgs), Message{Role: RoleUser, Notice: true, Content: msgCompactAsk(saved)})
+	ask := append(slices.Clip(msgs), Message{Role: RoleUser, Notice: true, Content: msgCompactAsk(saved, asked, focus)})
 	quiet := func(Delta) {}
 	for try := 0; ; try++ {
 		resp, err := a.cfg.Model.Stream(ctx, a.request(ask), quiet)
@@ -209,8 +210,14 @@ func missingHeading(text string) string {
 }
 
 // compact makes the marker for msgs: the summary, and what den keeps.
-func (a *Agent) compact(ctx context.Context, t Turn, msgs []Message, size int, emit func(Event)) (marker Message, used Usage, err error) {
-	ctx, span := telemetry.Start(ctx, "compact", telemetry.CompactTokens.Int(size))
+// asked says the turn asked for it (Turn.Compact), with t.Focus.
+func (a *Agent) compact(ctx context.Context, t Turn, msgs []Message, size int, asked bool, emit func(Event)) (marker Message, used Usage, err error) {
+	focus := ""
+	if asked {
+		focus = t.Focus
+	}
+	ctx, span := telemetry.Start(ctx, "compact", telemetry.CompactTokens.Int(size), telemetry.CompactAsked.Bool(asked),
+		telemetry.CompactFocusBytes.Int(len(focus)))
 	defer func() { telemetry.End(span, err) }()
 	emit(Event{Type: EventCompacting})
 	defer func() {
@@ -220,7 +227,7 @@ func (a *Agent) compact(ctx context.Context, t Turn, msgs []Message, size int, e
 		}
 		emit(e)
 	}()
-	summary, used, err := a.compactSummary(ctx, msgs, t.Transcript != nil)
+	summary, used, err := a.compactSummary(ctx, msgs, t.Transcript != nil, asked, focus)
 	if err != nil {
 		return Message{}, used, err
 	}
@@ -242,12 +249,36 @@ func (a *Agent) compact(ctx context.Context, t Turn, msgs []Message, size int, e
 	return marker, used, nil
 }
 
+// compactNow runs a turn that only compacts (Turn.Compact).
+func (a *Agent) compactNow(ctx context.Context, t Turn, emit func(Event)) (Result, error) {
+	var res Result
+	msgs := slices.Clip(t.History)
+	marker, used, err := a.compact(ctx, t, msgs, a.estimate(msgs), true, emit)
+	res.Usage = used
+	if stop := ctxStop(ctx); stop != "" {
+		res.Stop = stop
+		return res, nil
+	}
+	if err != nil {
+		return res, err
+	}
+	res.Messages = []Message{marker}
+	emit(Event{Type: EventStep, Messages: res.Messages})
+	res.Stop = StopDone
+	return res, nil
+}
+
 // plan works out what a compaction of history keeps, all but the summary:
 // the tail, the user's messages, and the state den reads from the
-// history. old is the history the marker replaces, as stored, ending
+// history. limit is the size at which the loop compacts, 0 for none. old is the history the marker replaces, as stored, ending
 // where the tail starts.
 func plan(history []Message, limit int) (c *Compaction, old []Message) {
-	budget := func(n int) int { return min(n, max(limit/8, 1)) }
+	budget := func(n int) int {
+		if limit <= 0 { // no limit: a compaction the turn asked for
+			return n
+		}
+		return min(n, max(limit/8, 1))
+	}
 	p := lastMarker(history)
 	var prev *Compaction
 	if p >= 0 {

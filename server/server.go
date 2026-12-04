@@ -155,9 +155,10 @@ type Server struct {
 // running is a turn in progress. It holds the state that the turn's
 // controls (pause, stop, steer) change.
 type running struct {
-	turnID string
-	stop   context.CancelCauseFunc
-	wake   chan struct{} // receives when a control comes, for a turn that waits for a job
+	turnID  string
+	stop    context.CancelCauseFunc
+	wake    chan struct{} // receives when a control comes, for a turn that waits for a job
+	compact bool          // the turn only compacts: it takes no steer or pause
 
 	// skills are the turn's, which a steer's chosen skills must be among;
 	// leftOut are those left out, by name, once known.
@@ -517,6 +518,8 @@ func (s *Server) control(ctx context.Context, w http.ResponseWriter, req api.Con
 	var problem string
 	switch {
 	case closed:
+	case t.compact && req.Action != api.ActionStop:
+		problem = "a turn that compacts takes no " + req.Action
 	case req.Action == api.ActionPause:
 		t.pause = true
 	case req.Action == api.ActionSteer:
@@ -611,6 +614,18 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	case len(req.History) == 0:
 		refuse(ctx, w, api.CodeBadRequest, "history is empty")
 		return
+	case req.Compact != nil && req.History[len(req.History)-1].Compaction != nil:
+		refuse(ctx, w, api.CodeBadRequest, "nothing to compact: the history ends with a compaction")
+		return
+	case req.Compact != nil && len(req.Attachments) > 0:
+		refuse(ctx, w, api.CodeBadRequest, "a turn that compacts takes no attachments")
+		return
+	case req.Compact != nil && len(req.Compact.Focus) > api.MaxCompactFocus:
+		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("the compaction's focus is %d bytes, more than %d", len(req.Compact.Focus), api.MaxCompactFocus))
+		return
+	case req.Compact == nil && !endsTurn(req.History):
+		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("history ends with a %s message; want user or tool", req.History[len(req.History)-1].Role))
+		return
 	case sourceProblem != "":
 		refuse(ctx, w, api.CodeBadRequest, sourceProblem)
 		return
@@ -633,10 +648,6 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 		refuse(ctx, w, api.CodeBadRequest, "this runtime takes no model or model_key from the turn")
 		return
 	}
-	if last := req.History[len(req.History)-1].Role; last != agent.RoleUser && last != agent.RoleTool {
-		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("history ends with a %s message; want user or tool", last))
-		return
-	}
 	deadline := time.Now().Add(s.cfg.MaxDeadline)
 	if !req.Deadline.IsZero() && req.Deadline.Before(deadline) {
 		deadline = req.Deadline
@@ -653,6 +664,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	ctx, stop := context.WithCancelCause(dctx)
 	defer stop(nil)
 	t := newRunning(req.TurnID, refs, stop)
+	t.compact = req.Compact != nil
 	if code, msg := s.lock(req.ConversationID, t); code != "" {
 		refuse(ctx, w, code, msg)
 		return
@@ -730,6 +742,13 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 		semconv.GenAIUsageOutputTokens(res.Usage.OutputTokens))
 	telemetry.Fail(span, turnError(res))
 	send(api.EventResult, res)
+}
+
+// endsTurn says whether history ends as a turn's must, unless it only
+// compacts: with a user message or tool results.
+func endsTurn(history []agent.Message) bool {
+	r := history[len(history)-1].Role
+	return r == agent.RoleUser || r == agent.RoleTool
 }
 
 // turnError is what went wrong in a turn, for its span: the error that
@@ -971,6 +990,9 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		Between:    withEgressNotices(withAttachments(between(t, env, attachments), attachments, req.Attachments), eg),
 		Transcript: transcript(env),
 		Running:    stillRunning(t, env),
+	}
+	if req.Compact != nil {
+		turn.Compact, turn.Focus = true, req.Compact.Focus
 	}
 	out, err := a.Run(ctx, turn, func(e agent.Event) { send(e.Type, e) })
 	res = api.TurnResult{Messages: out.Messages, Usage: out.Usage, Stop: out.Stop}

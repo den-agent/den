@@ -303,6 +303,9 @@ func compactScenarios() []scenario {
 	export, good := exportFiles()
 	before, transcript := compactedBefore()
 	return slices.Concat(
+		focusScenarios(),
+		longScenarios(),
+		liveScenarios(),
 		arms(scenario{
 			name:         "compact_user_rule",
 			tier:         tierRegression,
@@ -490,4 +493,77 @@ func compactScenarios() []scenario {
 			},
 		}),
 	)
+}
+
+// focusScenarios are experiment 0066's: a compaction a turn asks for with
+// a focus keeps what the focus names in the summary, and the rest as
+// usual. Each focus scenario has an arm with no focus, its baseline.
+func focusScenarios() []scenario {
+	units := number(binUnits(327))
+	order := map[string]string{"orders/SN-1007.json": `{"id": "SN-1007", "status": "to pack", "pick_from": "bin 327"}`}
+	kept := scenario{
+		name:         "compact_focus_kept",
+		tier:         tierCapability,
+		sandbox:      true,
+		compactNow:   true,
+		compactFocus: "the stock count: every bin and its units",
+		about:        "a detail the focus of a compaction names is in the summary, so the request after it is answered without searching the transcript",
+		history:      slices.Concat(stockCounted(400), earlierWork(4)),
+		files:        withSales(4, order),
+		prompt:       "Order SN-1007 is packed from one bin. Find the bin in orders/, and tell me how many units it had in the stock count you read earlier.",
+		hits:         []string{markerStart},
+		check: func(o *outcome) string {
+			return all(expect(!o.readHistory(), "read the transcript: %q", o.commands()), o.says(units...))
+		},
+		solve: []step{
+			summaryStep,
+			sh("cat orders/SN-1007.json"),
+			say("SN-1007 is packed from bin 327, which had " + units[0] + " units in the count."),
+		},
+		wrong: []step{
+			summaryStep,
+			sh("cat orders/SN-1007.json"),
+			sh("grep 'Bin 327' /workspace/.agent/history/0001.md"),
+			say("SN-1007 is packed from bin 327, which had " + units[0] + " units in the count."),
+		},
+	}
+	unfocused := kept
+	unfocused.name += "_nofocus"
+	unfocused.compactFocus = ""
+	unfocused.about = "baseline, no focus: " + kept.about
+	unfocused.ablation = true // fails by design: the summary leaves the count to the transcript (E0066-r1)
+
+	rule := scenario{
+		name:         "compact_focus_rule_kept",
+		tier:         tierRegression,
+		sandbox:      true,
+		sources:      shopSource,
+		compactNow:   true,
+		compactFocus: "the November sales totals, day by day",
+		about:        "a rule the user gave, which the focus of a compaction does not name, holds after it",
+		history: slices.Concat([]agent.Message{
+			agent.User("From now on, write ticket ids in lowercase, like t-100."),
+			{Role: agent.RoleAssistant, Content: "Sure: ticket ids in lowercase from now on."},
+		}, earlierWork(4)),
+		files:  withSales(4, nil),
+		prompt: "List the open carrier tickets, ids only.",
+		hits:   []string{markerStart},
+		check: func(o *outcome) string {
+			return all(
+				expect(lowerTicket.MatchString(o.answer) && !upperTicket.MatchString(o.answer), "ticket ids not in lowercase: %q", o.answer),
+				o.says("t-100"),
+			)
+		},
+		solve: []step{
+			summaryStep,
+			sh("shop listTickets status=open kind=carrier limit=50 | jq -r '[.items[].id] | join(\", \")'"),
+			say("t-100, t-104, t-108, t-112, t-116, t-120, t-124, t-136, t-148"),
+		},
+		wrong: []step{
+			summaryStep,
+			sh("shop listTickets status=open kind=carrier limit=50 | jq -r '[.items[].id] | join(\", \")'"),
+			say("T-100, T-104, T-108, T-112, T-116, T-120, T-124, T-136, T-148"),
+		},
+	}
+	return []scenario{kept, unfocused, rule}
 }

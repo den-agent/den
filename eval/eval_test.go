@@ -172,6 +172,12 @@ type scenario struct {
 	compactAt    int // set for each trial from compactAfter
 	// timeout is how long a trial may run; 0 means 4 minutes.
 	timeout time.Duration
+	// compactNow runs a turn that asks for a compaction (experiment 0065)
+	// on the earlier turns, in the same workspace, before the turn with
+	// the prompt, which then runs with compaction off; compactFocus is
+	// the focus it gives (experiment 0066).
+	compactNow   bool
+	compactFocus string
 	// fresh, if set, makes a trial's own sources, added to sources, and
 	// what their state says once the turn ended (outcome.state), for a
 	// source whose handlers change what the check reads.
@@ -525,6 +531,13 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		if err != nil {
 			return "config: " + err.Error(), "", nil
 		}
+		if sc.compactNow {
+			var asked agent.Result
+			if asked, err = a.Run(ctx, agent.Turn{History: sc.history, Compact: true, Focus: sc.compactFocus}, nil); err != nil {
+				return "the compaction failed: " + err.Error(), "", nil
+			}
+			history = slices.Concat(sc.history, asked.Messages, history[len(sc.history):])
+		}
 		res, err = a.Run(ctx, agent.Turn{History: history}, func(e agent.Event) { events = append(events, e) })
 	}
 
@@ -712,6 +725,25 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	}
 	if sc.steer != "" {
 		req.TurnID = "turn"
+	}
+	if sc.compactNow {
+		// The earlier turns are compacted first, in the same workspace,
+		// which keeps the transcript.
+		asked := api.TurnRequest{ConversationID: "conv", Instructions: req.Instructions, History: sc.history, Skills: refs, Compact: &api.Compact{Focus: sc.compactFocus}}
+		s, serr := c.Start(ctx, asked, sources...)
+		if serr != nil {
+			return agent.Result{}, nil, nil, serr
+		}
+		for range s.Events() {
+		}
+		r, serr := s.Result()
+		if serr == nil && r.Error != "" {
+			serr = errors.New(r.Error)
+		}
+		if serr != nil {
+			return agent.Result{}, nil, nil, fmt.Errorf("the compaction failed: %w", serr)
+		}
+		req.History = slices.Concat(sc.history, r.Messages, history[len(sc.history):])
 	}
 	stream, err := c.Start(ctx, req, sources...)
 	if err != nil {
