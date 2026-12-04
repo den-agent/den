@@ -90,6 +90,8 @@ type shown struct {
 	Lines  int    `json:"lines,omitempty"`
 	Head   string `json:"head,omitempty"`
 	Tail   string `json:"tail,omitempty"`
+	// TailCut: tail starts inside a line.
+	TailCut bool `json:"tail_cut,omitempty"`
 }
 
 // ended is a job that ended: its whole output and its exit code.

@@ -13,12 +13,15 @@ const (
 )
 
 // Excerpt returns the first lines of start and the last lines of end, for
-// SavedOutput. Each part is at most 20 lines and 1.5KB.
+// SavedOutput. Each part is at most 20 lines and 1.5KB. A line longer than
+// that is cut: head then ends inside it (with no newline), and tail starts
+// inside one, which tailCut reports. Neither carries a marker of its own;
+// SavedOutput says what is left out between them.
 //
 // When the whole output is in memory, pass it as start and leave end
 // empty; the tail is then taken from whatever follows the head. For a large
 // file, pass its first and last few KB as start and end.
-func Excerpt(start, end string) (head, tail string) {
+func Excerpt(start, end string) (head, tail string, tailCut bool) {
 	lines := strings.SplitAfter(start, "\n")
 	var b strings.Builder
 	used := 0 // bytes of start included in head
@@ -29,7 +32,7 @@ func Excerpt(start, end string) (head, tail string) {
 		if used+len(l) > excerptBytes {
 			if used == 0 { // a single long line: show its beginning
 				c := cut(l, excerptBytes)
-				b.WriteString(c + "[...]\n")
+				b.WriteString(c)
 				used = len(c)
 			}
 			break
@@ -50,7 +53,8 @@ func Excerpt(start, end string) (head, tail string) {
 		l := lines[i]
 		if size+len(l) > excerptBytes {
 			if len(picked) == 0 {
-				picked = append(picked, "[...]"+cutStart(l, excerptBytes))
+				picked = append(picked, cutStart(l, excerptBytes))
+				tailCut = true
 			}
 			break
 		}
@@ -61,7 +65,7 @@ func Excerpt(start, end string) (head, tail string) {
 	for _, p := range slices.Backward(picked) {
 		t.WriteString(p)
 	}
-	return head, t.String()
+	return head, t.String(), tailCut
 }
 
 // cut returns at most n bytes from the start of s, on a rune boundary.

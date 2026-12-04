@@ -85,15 +85,31 @@ viewed
 == SavedOutput(whole)
 [output is 88KB, 3000 lines: saved to /workspace/.agent/out/1.txt]
 first
-[...]
+[lines 2 to 2999 of the output (88KB) are not shown here; the whole output is in /workspace/.agent/out/1.txt]
 last
 
 == SavedOutput(kept less)
 [output is 921600KB, 30000 lines: its first 65536KB saved to /workspace/.agent/out/1.txt]
 first
+[lines 2 to 30000 of the output (921600KB) are not shown here; /workspace/.agent/out/1.txt holds the output's first 65536KB]
 
 == SavedOutput(small)
 [output is 900 bytes, 3 lines: saved to /workspace/.agent/out/1.txt]
+
+== SavedOutput(one line)
+[output is 11KB, 1 line: saved to /workspace/.agent/out/1.txt]
+"SUPPLY AGREEMENT C-101\nAldine
+[11KB of line 1 of the output is not shown here; the whole output is in /workspace/.agent/out/1.txt]
+and is to be read with it."
+
+== msgNotShown(kept less, no tail)
+[lines 2 to 30000 of the output (921600KB) are not shown here; /workspace/.agent/out/1.txt holds the output's first 65536KB]
+
+== SavedOutput(one line left out)
+[output is 6KB, 3 lines: saved to /workspace/.agent/out/1.txt]
+first
+[line 2 of the output (6KB) is not shown here; the whole output is in /workspace/.agent/out/1.txt]
+last
 
 == msgCompactAsk(true, false)
 [the conversation has reached its size limit: the messages so far will be replaced by a summary you write now, and the work goes on from it]
