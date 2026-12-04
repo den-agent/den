@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -124,7 +125,7 @@ func TestCompactNow(t *testing.T) {
 		t.Errorf("transcript %q, %v", data, err)
 	}
 
-	stored := append(history, res.Messages...)
+	stored := slices.Concat(history, res.Messages)
 	for want, req := range map[string]api.TurnRequest{
 		"nothing to compact":   {History: stored, Compact: &api.Compact{}},
 		"takes no attachments": {History: history, Compact: &api.Compact{}, Attachments: []api.Attachment{{Name: "a.txt", URL: "http://x/a"}}},
@@ -147,8 +148,10 @@ func TestTranscriptsWrittenAgain(t *testing.T) {
 		Number: 1, Keep: 2, Summary: "## Goal\nx", Transcripts: []string{"/workspace/.agent/history/0001.md"},
 	}}
 	history := []agent.Message{
-		agent.User("the old question"), {Role: agent.RoleAssistant, Content: "the old answer"},
-		agent.User("a kept question"), {Role: agent.RoleAssistant, Content: "a kept answer"},
+		agent.User("the old question"),
+		{Role: agent.RoleAssistant, Content: "the old answer"},
+		agent.User("a kept question"),
+		{Role: agent.RoleAssistant, Content: "a kept answer"},
 		marker, agent.User("and now?"),
 	}
 	file := filepath.Join(ws.root, "c", ".agent", "history", "0001.md")

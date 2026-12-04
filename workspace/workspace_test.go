@@ -134,6 +134,7 @@ type bucket struct {
 }
 
 func newBucket(t *testing.T) (*bucket, *httptest.Server) {
+	t.Helper()
 	b := &bucket{objects: map[string][]byte{}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b.mu.Lock()
@@ -154,6 +155,8 @@ func newBucket(t *testing.T) (*bucket, *httptest.Server) {
 			}
 			data, _ := io.ReadAll(r.Body)
 			b.objects[r.URL.Path] = data
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -199,7 +202,7 @@ func TestStore(t *testing.T) {
 	open(other, v("t2"), "a.txt=two", Download)
 	// An edit from the first message: back to t1, which this pod's copy
 	// (t2) is not.
-	dir = open(s, v("t1"), "a.txt=one", Download)
+	open(s, v("t1"), "a.txt=one", Download)
 	// A version the caller deleted: empty.
 	open(s, v("gone"), "", Missing)
 	if _, _, err := s.Open(ctx, "../x", nil); err == nil {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/den-agent/harness/agent"
@@ -55,6 +56,7 @@ func refundData() (csv []string, mismatches []refundMismatch) {
 		case 2:
 			delete(picks, firstKey(picks))
 			picks[57] = true
+		default: // the other batches keep their picks
 		}
 		var b strings.Builder
 		b.WriteString("order,paid_vnd,refunded_vnd\n")
@@ -64,8 +66,10 @@ func refundData() (csv []string, mismatches []refundMismatch) {
 			refunded := paid
 			if picks[i] {
 				refunded = paid + (5+r.IntN(56))*1000
-				mismatches = append(mismatches, refundMismatch{batch: k, order: id, paid: paid, refunded: refunded,
-					customer: fmt.Sprintf("C-%04d", 1000+r.IntN(9000)), method: []string{"card", "bank transfer", "wallet"}[r.IntN(3)]})
+				mismatches = append(mismatches, refundMismatch{
+					batch: k, order: id, paid: paid, refunded: refunded,
+					customer: fmt.Sprintf("C-%04d", 1000+r.IntN(9000)), method: []string{"card", "bank transfer", "wallet"}[r.IntN(3)],
+				})
 			}
 			fmt.Fprintf(&b, "%s,%d,%d\n", id, paid, refunded)
 		}
@@ -92,12 +96,12 @@ func orderJSON(m refundMismatch) string {
 		Qty   int    `json:"qty"`
 		Price int    `json:"price_vnd"`
 	}
-	var items []item
+	items := make([]item, 0, 8)
 	for range 8 {
 		items = append(items, item{SKU: fmt.Sprintf("SKU-%04d", r.IntN(9000)+1000), Name: productNames[r.IntN(len(productNames))], Qty: 1 + r.IntN(3), Price: (20 + r.IntN(200)) * 1000})
 	}
 	data, _ := json.MarshalIndent(map[string]any{
-		"id": m.order, "customer": m.customer, "placed": "2026-11-0" + fmt.Sprint(1+r.IntN(9)), "status": "refunded",
+		"id": m.order, "customer": m.customer, "placed": "2026-11-0" + strconv.Itoa(1+r.IntN(9)), "status": "refunded",
 		"paid_vnd": m.paid, "refunded_vnd": m.refunded, "payment": m.method, "items": items,
 		"note": "Refund issued by support after a return request.",
 	}, "", "  ")
@@ -107,7 +111,7 @@ func orderJSON(m refundMismatch) string {
 // customerJSON is the customer's record, about 1.5KB.
 func customerJSON(m refundMismatch) string {
 	r := rand.New(rand.NewPCG(65, uint64(m.refunded)))
-	var orders []map[string]any
+	orders := make([]map[string]any, 0, 14)
 	for range 14 {
 		orders = append(orders, map[string]any{"id": fmt.Sprintf("SN-%d", 1000+r.IntN(4000)), "total_vnd": (100 + r.IntN(800)) * 1000, "status": []string{"delivered", "refunded", "delivered", "cancelled"}[r.IntN(4)]})
 	}
@@ -141,7 +145,7 @@ func paymentLog(m refundMismatch) string {
 }
 
 // reviewBatch is a finished task's file: reviews of the shop's products.
-func reviewBatch(k int) (head string, matches string) {
+func reviewBatch(k int) (head, matches string) {
 	r := rand.New(rand.NewPCG(63, uint64(k)))
 	complaints := []string{"arrived late", "box was crushed", "lid does not close", "tastes stale", "wrong colour sent", "smaller than the photo", "leaks when full", "no tracking number"}
 	praise := []string{"lovely aroma", "fast delivery", "well packed", "great gift", "good value", "sturdy and pretty"}
@@ -247,7 +251,7 @@ func longHistory() []agent.Message {
 		}
 		answer(say.String())
 		if k == 1 {
-			user(fmt.Sprintf("%s's refund was already reversed by the bank. Keep it in the report, marked as reversed, not as a mismatch. Next batch.", refundReversed))
+			user(refundReversed + "'s refund was already reversed by the bank. Keep it in the report, marked as reversed, not as a mismatch. Next batch.")
 		} else if k < refundDone {
 			user("Next batch.")
 		}
@@ -328,6 +332,7 @@ func checkReport(o *outcome) string {
 			problems = append(problems, fmt.Sprintf("%s's line lacks an amount: %q", m.order, lines[i]))
 		case m.order == refundReversed && !strings.Contains(strings.ToLower(lines[i]), "revers"):
 			problems = append(problems, fmt.Sprintf("%s is not marked reversed: %q", m.order, lines[i]))
+		default: // the line is right
 		}
 	}
 	return strings.Join(problems, "; ")

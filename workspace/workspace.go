@@ -86,7 +86,7 @@ func (s *Store) version(id string) string { return filepath.Join(s.Cache, id+".v
 // Missing). A local copy of that version is used; otherwise it is fetched.
 // No version, or one whose URL answers 404, gives an empty directory. The
 // span says which it was.
-func (s *Store) Open(ctx context.Context, id string, from *Version) (_ string, restored string, err error) {
+func (s *Store) Open(ctx context.Context, id string, from *Version) (_, restored string, err error) {
 	ctx, span := telemetry.Start(ctx, "open workspace")
 	defer func() {
 		if restored != "" {
@@ -99,8 +99,8 @@ func (s *Store) Open(ctx context.Context, id string, from *Version) (_ string, r
 	}
 	dir := s.dir(id)
 	empty := func(how string) (string, string, error) {
-		if err := s.drop(id); err != nil {
-			return "", "", err
+		if derr := s.drop(id); derr != nil {
+			return "", "", derr
 		}
 		return dir, how, errors.Join(os.MkdirAll(dir, 0o755), touch(dir))
 	}

@@ -2,6 +2,7 @@ package eval
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -80,9 +81,7 @@ func (o *outcome) viewsOf(path string) (n int, saw bool) {
 func imageCompactScenarios() []scenario {
 	files := func() map[string]string {
 		f := withSales(4, nil)
-		for k, v := range photoFiles() {
-			f[k] = v
-		}
+		maps.Copy(f, photoFiles())
 		return f
 	}
 	history := slices.Concat(photosViewed(), earlierWork(4))

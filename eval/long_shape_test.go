@@ -25,7 +25,7 @@ func TestLongHistoryShape(t *testing.T) {
 	}
 	for _, fact := range []string{refundExcluded + " out", refundReversed + "'s refund"} {
 		i := len(h) - 1
-		for i >= 0 && !(h[i].Role == agent.RoleUser && strings.Contains(h[i].Content, fact)) {
+		for i >= 0 && (h[i].Role != agent.RoleUser || !strings.Contains(h[i].Content, fact)) {
 			i--
 		}
 		if i < 0 {
@@ -63,7 +63,7 @@ func TestLiveHistoryShape(t *testing.T) {
 	outside := 0
 	for _, it := range auditData() {
 		i := len(h) - 1
-		for i >= 0 && !(h[i].Role == agent.RoleUser && strings.Contains(h[i].Content, decisionText(it))) {
+		for i >= 0 && (h[i].Role != agent.RoleUser || !strings.Contains(h[i].Content, decisionText(it))) {
 			i--
 		}
 		if i < 0 {
@@ -85,7 +85,7 @@ func TestLiveHistoryShape(t *testing.T) {
 		grouped.WriteString(map[string]string{decideFix: "## Fix the price", decideIgnore: "## Ignore", decideAsk: "## Ask the supplier"}[d] + "\n\n")
 		for _, it := range auditData() {
 			if finalDecision(it) == d {
-				grouped.WriteString(fmt.Sprintf("- %s (%s): %d\n", it.sku, it.name, it.newPrice))
+				fmt.Fprintf(&grouped, "- %s (%s): %d\n", it.sku, it.name, it.newPrice)
 			}
 		}
 	}

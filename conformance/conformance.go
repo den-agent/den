@@ -214,6 +214,7 @@ func (g *Gateway) workspaceFor(c Case, conversation string, n int) *api.Workspac
 		if n == 0 {
 			ws.From = v(0) // never saved
 		}
+	default: // saved after every turn
 	}
 	if n > 0 {
 		ws.From = v(n)

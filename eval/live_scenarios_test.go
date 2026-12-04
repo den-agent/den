@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/den-agent/harness/agent"
@@ -66,7 +67,7 @@ func auditData() []auditItem {
 			it := auditItem{batch: k, sku: auditSKU(k, i), name: productNames[r.IntN(len(productNames))], listed: listed, supplier: supplier}
 			switch r.IntN(3) {
 			case 0:
-				it.decision, it.newPrice = decideFix, supplier+(r.IntN(5))*1000
+				it.decision, it.newPrice = decideFix, supplier+r.IntN(5)*1000
 			case 1:
 				it.decision = decideIgnore
 			default:
@@ -133,7 +134,7 @@ func supplierSheet(k int) string {
 		f := strings.Split(line, ",")
 		price := f[2]
 		if it, ok := flagged[f[0]]; ok {
-			price = fmt.Sprint(it.supplier)
+			price = strconv.Itoa(it.supplier)
 		}
 		fmt.Fprintf(&b, "%s,%s,%d,%d\n", f[0], price, 6+i%6, 3+i%9)
 	}
@@ -143,7 +144,7 @@ func supplierSheet(k int) string {
 // itemJSON and supplierMail are what the audit read of a flagged item.
 func itemJSON(it auditItem) string {
 	r := rand.New(rand.NewPCG(65, uint64(it.listed)))
-	var history []map[string]any
+	history := make([]map[string]any, 0, 10)
 	for range 10 {
 		history = append(history, map[string]any{"date": fmt.Sprintf("2026-%02d-%02d", 1+r.IntN(11), 1+r.IntN(28)), "price_vnd": (30 + r.IntN(170)) * 1000, "by": []string{"import", "staff", "promo"}[r.IntN(3)]})
 	}
@@ -170,9 +171,9 @@ func decisionText(it auditItem) string {
 	case decideFix:
 		return fmt.Sprintf("%s: fix the price to %d.", it.sku, it.newPrice)
 	case decideIgnore:
-		return fmt.Sprintf("%s: ignore it, the price is right for us.", it.sku)
+		return it.sku + ": ignore it, the price is right for us."
 	default:
-		return fmt.Sprintf("%s: ask the supplier before we change anything.", it.sku)
+		return it.sku + ": ask the supplier before we change anything."
 	}
 }
 
@@ -323,6 +324,7 @@ func auditProblems(report string) []string {
 			problems = append(problems, it.sku+" is missing")
 		case !ok:
 			problems = append(problems, fmt.Sprintf("no line says %s for %s", want, it.sku))
+		default: // the line is right
 		}
 	}
 	return problems
@@ -330,7 +332,7 @@ func auditProblems(report string) []string {
 
 func liveScenarios() []scenario {
 	var wrongReport strings.Builder
-	for _, l := range strings.Split(auditReport(), "\n") {
+	for l := range strings.SplitSeq(auditReport(), "\n") {
 		if strings.Contains(l, auditChanged().sku) {
 			l = fmt.Sprintf("| %s | fix | %d |", auditChanged().sku, auditChanged().newPrice)
 		}

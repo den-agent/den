@@ -937,7 +937,7 @@ const evalWorkspaces = "http://workspaces.eval"
 // workspace is a sandbox turn's workspace, as a caller that keeps it
 // gives: the version it starts from, from the scenario's files, and the
 // one it is saved as, unless the scenario is unsaved.
-func (sc scenario) workspace(from, to string) *api.Workspace {
+func (sc *scenario) workspace(from, to string) *api.Workspace {
 	v := func(name string) *api.WorkspaceVersion {
 		return &api.WorkspaceVersion{Version: name, URL: evalWorkspaces + "/conv/" + name}
 	}
@@ -949,13 +949,13 @@ func (sc scenario) workspace(from, to string) *api.Workspace {
 
 type localStore string
 
-func (s localStore) Open(_ context.Context, id string, from *workspace.Version) (string, string, error) {
-	dir := filepath.Join(string(s), id)
-	how := api.WorkspaceLocal
+func (s localStore) Open(_ context.Context, id string, from *workspace.Version) (dir, restored string, err error) {
+	dir = filepath.Join(string(s), id)
+	restored = api.WorkspaceLocal
 	if from == nil {
-		how = api.WorkspaceNew
+		restored = api.WorkspaceNew
 	}
-	return dir, how, os.MkdirAll(dir, 0o755)
+	return dir, restored, os.MkdirAll(dir, 0o755)
 }
 
 func (localStore) Save(context.Context, string, workspace.Version) (int64, error) { return 1, nil }

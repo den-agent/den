@@ -170,13 +170,13 @@ type dirs struct {
 	saved []string
 }
 
-func (d *dirs) Open(_ context.Context, id string, from *workspace.Version) (string, string, error) {
-	dir := filepath.Join(d.root, id)
-	how := api.WorkspaceLocal
+func (d *dirs) Open(_ context.Context, id string, from *workspace.Version) (dir, restored string, err error) {
+	dir = filepath.Join(d.root, id)
+	restored = api.WorkspaceLocal
 	if from == nil {
-		how = api.WorkspaceNew
+		restored = api.WorkspaceNew
 	}
-	return dir, how, os.MkdirAll(dir, 0o755)
+	return dir, restored, os.MkdirAll(dir, 0o755)
 }
 
 func (d *dirs) Save(_ context.Context, id string, to workspace.Version) (int64, error) {
@@ -358,7 +358,7 @@ type gated struct {
 	fail error
 }
 
-func (g *gated) Open(ctx context.Context, id string, from *workspace.Version) (string, string, error) {
+func (g *gated) Open(ctx context.Context, id string, from *workspace.Version) (dir, restored string, err error) {
 	select {
 	case <-g.gate:
 	case <-time.After(5 * time.Second):
@@ -533,10 +533,14 @@ func TestRequests(t *testing.T) {
 		}, api.CodeBadRequest},
 		"no conversation":  {api.TurnRequest{Instructions: "x", History: good.History}, api.CodeBadRequest},
 		"bad conversation": {api.TurnRequest{ConversationID: "a/b", Instructions: "x", History: good.History}, api.CodeBadRequest},
-		"bad version": {api.TurnRequest{ConversationID: "c", Instructions: "x", History: good.History,
-			Workspace: &api.Workspace{To: &api.WorkspaceVersion{Version: "a/b", URL: wsOrigin + "/c/x"}}}, api.CodeBadRequest},
-		"workspace elsewhere": {api.TurnRequest{ConversationID: "c", Instructions: "x", History: good.History,
-			Workspace: &api.Workspace{From: &api.WorkspaceVersion{Version: "t1", URL: "http://169.254.169.254/x"}}}, api.CodeBadRequest},
+		"bad version": {api.TurnRequest{
+			ConversationID: "c", Instructions: "x", History: good.History,
+			Workspace: &api.Workspace{To: &api.WorkspaceVersion{Version: "a/b", URL: wsOrigin + "/c/x"}},
+		}, api.CodeBadRequest},
+		"workspace elsewhere": {api.TurnRequest{
+			ConversationID: "c", Instructions: "x", History: good.History,
+			Workspace: &api.Workspace{From: &api.WorkspaceVersion{Version: "t1", URL: "http://169.254.169.254/x"}},
+		}, api.CodeBadRequest},
 	} {
 		if code, _ := post(t, hs.URL, c.req); code != c.code {
 			t.Errorf("%s: code %q", name, code)
