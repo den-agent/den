@@ -1,0 +1,5 @@
+{
+  "name": "research",
+  "version": "1.0.0",
+  "description": "Researches a question across papers, web pages and the data a turn can reach, and writes a report that cites a passage from a source it read for every claim."
+}

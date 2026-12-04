@@ -11,10 +11,12 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /agent ./cmd/agent \
 # read-only into every sandbox, so the toolchain here is the model's. It is
 # a base: a product builds its own image FROM this one and adds what its
 # tasks need (docs: Operations, "Images"). Keep what is here.
+# poppler-utils (pdftotext) is for the plugins den ships (plugins/).
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
       bubblewrap bash coreutils findutils procps ripgrep jq fzf git curl ca-certificates \
       python3 python3-pip python3-venv \
+      poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 # Node 24, not Debian's 20: from 24, fetch and http use HTTPS_PROXY when
 # NODE_USE_ENV_PROXY is set, which is how a turn with egress reaches the

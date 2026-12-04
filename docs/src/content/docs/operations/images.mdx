@@ -25,6 +25,9 @@ is the runtime and the sandbox supervisor, `agent-tool`, and `fetch`,
 which prints a web page's main text as Markdown on a turn that allows the
 internet). The harness
 section names these tools to the model, so a product image must keep them.
+The base also has what the plugins den ships need (`pdftotext`, from
+poppler-utils, for the research plugin); they name it in their skills'
+`metadata.requires`, not the harness section.
 
 ## A product's image
 
