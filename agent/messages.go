@@ -202,9 +202,10 @@ var compactHeadings = []string{
 // msgCompactAsk is the notice that asks the model for a compaction's
 // summary, after the request as it is; saved says the full text is kept
 // in a file, asked that the caller asked for the compaction rather than
-// the history reaching its size limit, and focus is what it asked the
-// summary to keep in full (experiment 0066).
-func msgCompactAsk(saved, asked bool, focus string) string {
+// the history reaching its size limit, images that the part it replaces
+// viewed images (experiment 0070), and focus is what it asked the summary
+// to keep in full (experiment 0066).
+func msgCompactAsk(saved, asked, images bool, focus string) string {
 	var b strings.Builder
 	if asked {
 		b.WriteString("[the conversation is being compacted:")
@@ -216,6 +217,9 @@ func msgCompactAsk(saved, asked bool, focus string) string {
 		"The last steps are kept as they are. ")
 	if saved {
 		b.WriteString("The full text of what the summary replaces is saved to a file you can search later, so a detail left out is not lost. ")
+	}
+	if images {
+		b.WriteString("Images you viewed will not be shown after it: under Critical context, give each one's path and what it showed. ")
 	}
 	b.WriteString("If an earlier summary is above, carry what it holds forward and update it. " +
 		"Do not call a tool. Use these headings:\n\n" + strings.Join(compactHeadings, "\n") + "\n\n" +
@@ -258,7 +262,7 @@ func markerText(c *Compaction) string {
 			b.WriteString("Attached: " + strings.Join(c.Attached, ", ") + "\n")
 		}
 		if len(c.Viewed) > 0 {
-			b.WriteString("Viewed, not shown now: " + strings.Join(c.Viewed, ", ") + " (view one again to see it)\n")
+			b.WriteString("Viewed, not shown now: " + strings.Join(c.Viewed, ", ") + " (the summary says what each showed; view one again for a detail it lacks)\n")
 		}
 		b.WriteString("</files>\n\n")
 	}

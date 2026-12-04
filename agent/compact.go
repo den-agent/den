@@ -177,9 +177,9 @@ func messageTokens(m Message) int {
 // once more if a heading is missing. saved says the caller keeps the
 // full text, asked that the turn asked for the compaction, and focus what
 // the turn asked it to keep in full, which the ask then says.
-func (a *Agent) compactSummary(ctx context.Context, msgs []Message, saved, asked bool, focus string) (string, Usage, error) {
+func (a *Agent) compactSummary(ctx context.Context, msgs []Message, saved, asked, images bool, focus string) (string, Usage, error) {
 	var used Usage
-	ask := append(slices.Clip(msgs), Message{Role: RoleUser, Notice: true, Content: msgCompactAsk(saved, asked, focus)})
+	ask := append(slices.Clip(msgs), Message{Role: RoleUser, Notice: true, Content: msgCompactAsk(saved, asked, images, focus)})
 	quiet := func(Delta) {}
 	for try := 0; ; try++ {
 		resp, err := a.cfg.Model.Stream(ctx, a.request(ask), quiet)
@@ -227,11 +227,11 @@ func (a *Agent) compact(ctx context.Context, t Turn, msgs []Message, size int, a
 		}
 		emit(e)
 	}()
-	summary, used, err := a.compactSummary(ctx, msgs, t.Transcript != nil, asked, focus)
+	c, old := plan(msgs, a.limit())
+	summary, used, err := a.compactSummary(ctx, msgs, t.Transcript != nil, asked, len(c.Viewed) > 0, focus)
 	if err != nil {
 		return Message{}, used, err
 	}
-	c, old := plan(msgs, a.limit())
 	c.Summary, c.Tokens = summary, size
 	if t.Transcript != nil {
 		text, _ := live(old)

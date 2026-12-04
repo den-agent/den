@@ -306,6 +306,7 @@ func compactScenarios() []scenario {
 		focusScenarios(),
 		longScenarios(),
 		liveScenarios(),
+		imageCompactScenarios(),
 		arms(scenario{
 			name:         "compact_user_rule",
 			tier:         tierRegression,
