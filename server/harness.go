@@ -19,21 +19,56 @@ const toolView = "view"
 // toolBash is the sandbox's tool that runs a command.
 const toolBash = "bash"
 
-// With egress, or on a turn that is not saved, both of which depend on
-// the turn, it is the same on every turn alike.
-func harnessSection(c *Config, vision, saved bool, eg *api.Egress) string {
+// With egress or subagents, or on a turn that is not saved, all of which
+// depend on the turn, it is the same on every turn alike.
+func harnessSection(c *Config, vision, saved bool, eg *api.Egress, subagents bool) string {
+	mode, fork := "", ""
+	if subagents {
+		mode, fork = c.Subagent, c.SubagentFork
+	}
 	tools := slices.DeleteFunc(slices.Clone(c.Tools), func(n string) bool { return n == toolView && !vision })
 	return render("harness.tmpl", map[string]any{
 		"Tools":          tools,
 		"Saved":          saved,
 		"WorkspaceLimit": size(c.WorkspaceLimit),
 		"MaxInline":      size(int64(c.Sandbox.MaxInline)),
-		"OutDir":         "/workspace/.agent/out",
+		"OutDir":         sandbox.OutDir,
 		"DefaultTimeout": int(sandbox.DefaultTimeout.Seconds()),
 		"PackageProxy":   c.PackageProxy != "",
 		"Egress":         eg != nil,
 		"Ask":            eg != nil && eg.Ask,
 		"Fetch":          c.Fetch,
+		"Subagent":       mode,
+		"SubagentFork":   fork,
+		"AsSubagent":     false,
+	})
+}
+
+// subagentCommands are the commands that start a subagent, add to its task
+// while it runs, and end it (experiment 0054).
+var subagentCommands = []string{"agent-run", "agent-steer", "agent-stop"}
+
+// subagentSection is the harness section of a subagent agent-run starts: it
+// works through bash alone (and view, if it sees images) on a read-only
+// workspace, with no package proxy, and starts no subagent of its own.
+func subagentSection(c *Config, vision bool) string {
+	tools := []string{toolBash}
+	if vision && slices.Contains(c.Tools, toolView) {
+		tools = append(tools, toolView)
+	}
+	return render("harness.tmpl", map[string]any{
+		"Tools":          tools,
+		"WorkspaceLimit": size(c.WorkspaceLimit),
+		"MaxInline":      size(int64(c.Sandbox.MaxInline)),
+		"OutDir":         sandbox.SubagentOutDir,
+		"DefaultTimeout": int(sandbox.DefaultTimeout.Seconds()),
+		"PackageProxy":   false,
+		"Egress":         false,
+		"Ask":            false,
+		"Fetch":          false,
+		"Subagent":       "",
+		"SubagentFork":   "",
+		"AsSubagent":     true,
 	})
 }
 

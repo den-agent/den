@@ -47,7 +47,10 @@ func MaybeSupervise() {
 }
 
 func supervise(s setup, in io.Reader, out io.Writer) error {
-	for _, d := range []string{stateDir, OutDir, JobDir} {
+	if s.OutDir == "" {
+		s.OutDir = OutDir
+	}
+	for _, d := range []string{stateDir, s.OutDir, JobDir} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err
 		}
@@ -57,7 +60,7 @@ func supervise(s setup, in io.Reader, out io.Writer) error {
 			return err
 		}
 	}
-	sv := &supervisor{enc: json.NewEncoder(out), maxInline: s.MaxInline, running: map[int]*capture{}}
+	sv := &supervisor{enc: json.NewEncoder(out), maxInline: s.MaxInline, outDir: s.OutDir, running: map[int]*capture{}}
 	if err := sv.send(reply{Ready: true}); err != nil {
 		return err
 	}
@@ -103,6 +106,7 @@ func supervise(s setup, in io.Reader, out io.Writer) error {
 // while it serves the next requests.
 type supervisor struct {
 	maxInline int
+	outDir    string     // where long output is saved
 	mu        sync.Mutex // one line at a time on enc
 	enc       *json.Encoder
 	runs      int // commands run so far, which name their state files
@@ -162,7 +166,7 @@ func (sv *supervisor) run(req request) (reply, func(), error) {
 	if err := os.WriteFile(stateDir+"/"+n+".cmd", []byte(req.Command), 0o600); err != nil {
 		return reply{}, nil, err
 	}
-	path := outPath(req.Name)
+	path := outPath(sv.outDir, req.Name)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_EXCL, 0o644)
 	if err != nil {
 		dropState(n)
@@ -479,20 +483,20 @@ func (c *capture) describe(path string, maxInline int, rep *shown, remove bool) 
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
 
-// outPath returns the path of a new file in OutDir, named after the tool
+// outPath returns the path of a new file in dir, named after the tool
 // call.
-func outPath(name string) string {
+func outPath(dir, name string) string {
 	name = strings.Trim(unsafeName.ReplaceAllString(name, "_"), "._")
 	if name == "" {
 		name = "output"
 	}
 	name = name[:min(len(name), 64)]
-	path := filepath.Join(OutDir, name+".txt")
+	path := filepath.Join(dir, name+".txt")
 	for i := 2; ; i++ {
 		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 			return path
 		}
-		path = filepath.Join(OutDir, fmt.Sprintf("%s-%d.txt", name, i))
+		path = filepath.Join(dir, fmt.Sprintf("%s-%d.txt", name, i))
 	}
 }
 

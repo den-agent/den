@@ -127,6 +127,19 @@ type Config struct {
 	// report them as done (experiments 0003 to 0005). view is offered only
 	// to a model that sees images.
 	Tools []string
+	// Subagent lets a turn that asks for subagents (api.TurnRequest's
+	// Subagents) have agent-run, which starts a subagent with a fresh
+	// context (experiments 0054 and 0062): SubagentTask, where it reads
+	// the task only, or SubagentRequest, where it also reads what the user
+	// wrote. "" refuses such a turn. SubagentFork offers forks, which read the turn's
+	// history and finished steps, then the task: SubagentForkAlways makes
+	// every agent-run a fork, SubagentForkChoose adds agent-run --fork; ""
+	// offers none. Subagents run on a turn's subagents.model, or else
+	// SubagentModel, or else the turn's model; only the turn's model is
+	// taken to see images.
+	Subagent      string
+	SubagentFork  string
+	SubagentModel agent.Model
 
 	MaxTurns    int           // turns running at once; 0 means 16. One more is refused with api.CodeUnavailable.
 	MaxDeadline time.Duration // the longest a turn may run; 0 means 30 minutes
@@ -150,8 +163,10 @@ const packageSocket = "packages.sock"
 type Server struct {
 	cfg                  Config
 	system, systemVision string // the harness section, without view and with it
-	mux                  *http.ServeMux
-	slots                chan struct{}
+	// subagentSystem and subagentSystemVision are a subagent's harness section.
+	subagentSystem, subagentSystemVision string
+	mux                                  *http.ServeMux
+	slots                                chan struct{}
 
 	mu       sync.Mutex
 	busy     map[string]*running // conversations with a turn running
@@ -187,6 +202,16 @@ type running struct {
 	// call and file ID, kept until the call has a result.
 	files    map[string]map[string]callFile
 	nextFile int
+	// said are the steers the turn took, for a subagent that reads what the
+	// user wrote.
+	said []string
+}
+
+// steered returns the text of the steers the turn took.
+func (t *running) steered() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.said)
 }
 
 // steer is a steer that waits for the next model call: the user's
@@ -271,6 +296,11 @@ func (t *running) take(closing bool) ([]steer, bool) {
 	defer t.mu.Unlock()
 	add := t.steers
 	t.steers = nil
+	for _, st := range add {
+		if c := strings.TrimSpace(st.msg.Content); c != "" {
+			t.said = append(t.said, c)
+		}
+	}
 	if closing && len(add) == 0 {
 		t.closed = true
 	}
@@ -293,7 +323,7 @@ func (t *running) poke() {
 //
 // A steer's attachments are fetched with attachments before the steer is
 // added, and their notice follows it.
-func between(t *running, env *turnSandbox, attachments func(context.Context, []api.Attachment) []agent.Message) func(ctx context.Context, answered bool) ([]agent.Message, bool) {
+func between(t *running, env *turnSandbox, subs *subagents, attachments func(context.Context, []api.Attachment) []agent.Message) func(ctx context.Context, answered bool) ([]agent.Message, bool) {
 	var wake chan struct{}
 	if t != nil {
 		wake = t.wake
@@ -309,6 +339,13 @@ func between(t *running, env *turnSandbox, attachments func(context.Context, []a
 			if t != nil && t.backgroundWaiting() {
 				waiting = true
 			}
+			// Subagents run as jobs do (experiment 0072): their answers
+			// come between steps while the model works, and once it has
+			// answered, all together when the last one ends.
+			subsWaiting := subs != nil && subs.waiting()
+			if subsWaiting {
+				waiting = true
+			}
 			var notices []agent.Message
 			note := func(texts ...string) {
 				for _, n := range texts {
@@ -321,6 +358,9 @@ func between(t *running, env *turnSandbox, attachments func(context.Context, []a
 			if t != nil && answered {
 				notices = append(notices, t.takeEnded()...)
 			}
+			if subs != nil && (!answered || !subsWaiting) {
+				notices = append(notices, subs.takeEnded()...)
+			}
 			var steers []steer
 			pause := false
 			if t != nil {
@@ -330,6 +370,13 @@ func between(t *running, env *turnSandbox, attachments func(context.Context, []a
 			// the model can answer from it without looking.
 			if len(steers) > 0 && !pause && sb != nil {
 				note(sb.Running(ctx)...)
+			}
+			if len(steers) > 0 && !pause && subs != nil {
+				notices = append(notices, subs.takeEnded()...)
+				note(subs.running(msgSubagentRunning)...)
+			}
+			if pause && subs != nil {
+				note(subs.running(msgSubagentPaused)...)
 			}
 			if pause && sb != nil {
 				note(sb.Paused()...)
@@ -405,6 +452,16 @@ func New(cfg Config) (*Server, error) {
 	if cfg.ToolCommand == "" {
 		cfg.ToolCommand = DefaultToolCommand
 	}
+	if cfg.Subagent != "" && cfg.Subagent != SubagentTask && cfg.Subagent != SubagentRequest {
+		return nil, fmt.Errorf("server: subagent %q: want %q, %q or none", cfg.Subagent, SubagentTask, SubagentRequest)
+	}
+	switch {
+	case cfg.SubagentFork != "" && cfg.SubagentFork != SubagentForkAlways && cfg.SubagentFork != SubagentForkChoose:
+		return nil, fmt.Errorf("server: subagent fork %q: want %q, %q or none", cfg.SubagentFork, SubagentForkAlways, SubagentForkChoose)
+	case cfg.SubagentFork != "" && cfg.Subagent == "":
+		return nil, errors.New("server: subagent fork needs subagent set")
+	default:
+	}
 	s := &Server{cfg: cfg, slots: make(chan struct{}, cfg.MaxTurns), busy: map[string]*running{}}
 	env := map[string]string{}
 	maps.Copy(env, cfg.Sandbox.Env)
@@ -416,7 +473,8 @@ func New(cfg Config) (*Server, error) {
 	env[toolSocketEnv] = sandbox.SocketDir + "/" + toolSocket
 	s.cfg.Sandbox.Env, s.cfg.Sandbox.Forwards = env, forwards
 	s.mux = s.routes()
-	s.system, s.systemVision = harnessSection(&s.cfg, false, true, nil), harnessSection(&s.cfg, true, true, nil)
+	s.system, s.systemVision = harnessSection(&s.cfg, false, true, nil, false), harnessSection(&s.cfg, true, true, nil, false)
+	s.subagentSystem, s.subagentSystemVision = subagentSection(&s.cfg, false), subagentSection(&s.cfg, true)
 	return s, nil
 }
 
@@ -652,8 +710,11 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	case s.cfg.Model == nil && req.Model == "":
 		refuse(ctx, w, api.CodeBadRequest, "model is empty, and the runtime has no default")
 		return
-	case s.cfg.NewModel == nil && (req.Model != "" || req.ModelKey != ""):
-		refuse(ctx, w, api.CodeBadRequest, "this runtime takes no model or model_key from the turn")
+	case req.Subagents != nil && s.cfg.Subagent == "":
+		refuse(ctx, w, api.CodeBadRequest, "subagents: this runtime has no subagents")
+		return
+	case s.cfg.NewModel == nil && (req.Model != "" || req.ModelKey != "" || req.Subagents != nil && req.Subagents.Model != ""):
+		refuse(ctx, w, api.CodeBadRequest, "this runtime takes no model, model_key or subagents.model from the turn")
 		return
 	}
 	deadline := time.Now().Add(s.cfg.MaxDeadline)
@@ -843,12 +904,23 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		}
 	}()
 	cfg := s.cfg.Sandbox
+	base := cfg // a subagent's sandbox starts from it, without the turn's sockets and commands
 	var b *broker
-	asks := req.Egress != nil && req.Egress.Ask
-	if t != nil && (len(sources) > 0 || len(skillList) > 0 || asks) {
-		b = &broker{sources: sources, turn: t, ctx: ctx, span: trace.SpanFromContext(ctx), emit: send, log: log, maxFileBytes: s.cfg.MaxCallFileBytes, origins: s.cfg.AttachmentOrigins}
+	var h *subagents
+	if t != nil && req.Subagents != nil {
+		hctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		h = &subagents{
+			s: s, ctx: hctx, cancel: cancel, slots: make(chan struct{}, maxSubagents), turn: t, live: map[string]*liveSubagent{}, history: req.History,
+			instructions: req.Instructions, sources: readOnlySources(sources), skillList: skillList, plugins: req.Plugins, base: base,
+			emit: send, log: log, span: trace.SpanFromContext(ctx),
+		}
 	}
-	if len(sources) > 0 {
+	asks := req.Egress != nil && req.Egress.Ask
+	if t != nil && (len(sources) > 0 || len(skillList) > 0 || asks || h != nil) {
+		b = &broker{sources: sources, turn: t, ctx: ctx, span: trace.SpanFromContext(ctx), emit: send, log: log, maxFileBytes: s.cfg.MaxCallFileBytes, origins: s.cfg.AttachmentOrigins, subagents: h}
+	}
+	if len(sources) > 0 || h != nil {
 		// The files calls give the caller are kept apart from the
 		// sockets, which the sandbox sees.
 		files, ferr := os.MkdirTemp("", "agent-files-")
@@ -871,6 +943,11 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		}
 		for _, o := range sources {
 			cfg.Commands[o.name] = s.cfg.ToolCommand
+		}
+		if h != nil {
+			for _, c := range subagentCommands {
+				cfg.Commands[c] = s.cfg.ToolCommand
+			}
 		}
 	}
 	if s.cfg.PackageProxy != "" {
@@ -973,6 +1050,9 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		if env.sb != nil {
 			_ = env.sb.Close()
 		}
+		if h != nil {
+			h.stop() // no subagent writes to the workspace while it is saved
+		}
 		if !env.restored {
 			return
 		}
@@ -1000,9 +1080,19 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		vision, window = req.Vision, req.ContextWindow
 	}
 	tools := slices.DeleteFunc(sandbox.ToolsOf(get), func(t agent.Tool) bool { return !s.offers(t.Name, vision) })
+	if h != nil {
+		h.env, h.loader, h.model, h.vision, h.window = env, loader, model, vision, window
+		switch {
+		case req.Subagents.Model != "":
+			h.model, h.vision, h.window = s.cfg.NewModel(req.Subagents.Model, req.ModelKey), false, 0
+		case s.cfg.SubagentModel != nil:
+			h.model, h.vision, h.window = s.cfg.SubagentModel, false, 0
+		default:
+		}
+	}
 	a, err := agent.New(agent.Config{
 		Model:        model,
-		Instructions: s.systemPrompt(req.Instructions, sources, skillList, req.Plugins, vision, req.Workspace != nil && req.Workspace.To != nil, req.Egress),
+		Instructions: s.systemPrompt(req.Instructions, sources, skillList, req.Plugins, vision, req.Workspace != nil && req.Workspace.To != nil, req.Egress, h != nil),
 		Tools:        turnTools(withEgressLines(tools, eg), loader),
 		Vision:       vision,
 		CompactAt:    s.cfg.CompactAt,
@@ -1015,14 +1105,23 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	attachments := attacher(env, s.cfg.AttachmentOrigins, s.cfg.MaxCallFileBytes)
 	turn := agent.Turn{
 		History:    req.History,
-		Between:    withEgressNotices(withAttachments(between(t, env, attachments), attachments, req.Attachments), eg),
+		Between:    withEgressNotices(withAttachments(between(t, env, h, attachments), attachments, req.Attachments), eg),
 		Transcript: transcript(env),
-		Running:    stillRunning(t, env),
+		Running:    stillRunning(t, env, h),
 	}
 	if req.Compact != nil {
 		turn.Compact, turn.Focus = true, req.Compact.Focus
 	}
-	out, err := a.Run(ctx, turn, func(e agent.Event) { send(e.Type, e) })
+	out, err := a.Run(ctx, turn, func(e agent.Event) {
+		if h != nil && e.Type == agent.EventStep {
+			h.stepped(e.Messages) // for a fork
+		}
+		send(e.Type, e)
+	})
+	if h != nil {
+		h.stop() // only a turn that did not end done leaves one running: a pause, the deadline, an error
+		out.Usage.Add(h.used())
+	}
 	res = api.TurnResult{Messages: out.Messages, Usage: out.Usage, Stop: out.Stop}
 	if errors.Is(context.Cause(ctx), errStart) {
 		<-env.done
@@ -1125,11 +1224,11 @@ func (e *turnSandbox) get(ctx context.Context) (*sandbox.Sandbox, error) {
 
 // systemPrompt is a turn's whole system prompt: the caller's instructions,
 // then the harness, tools, skills and memory sections.
-func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []api.Skill, plugins []api.Plugin, vision, saved bool, eg *api.Egress) string {
+func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []api.Skill, plugins []api.Plugin, vision, saved bool, eg *api.Egress, subagents bool) string {
 	system := s.system
 	switch {
-	case eg != nil || !saved:
-		system = harnessSection(&s.cfg, vision, saved, eg)
+	case eg != nil || !saved || subagents:
+		system = harnessSection(&s.cfg, vision, saved, eg, subagents)
 	case vision:
 		system = s.systemVision
 	default:

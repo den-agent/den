@@ -148,6 +148,11 @@ type broker struct {
 	filesDir     string
 	maxFileBytes int64
 	origins      []string // where a result's attachments may be fetched from
+	// agent is the subagent whose sandbox the broker serves, which its calls
+	// name; "" for the turn's own. subagents, if set, runs agent-run's
+	// subagents (experiment 0054).
+	agent     string
+	subagents *subagents
 }
 
 func (b *broker) serve(path string) (func(), error) {
@@ -173,6 +178,11 @@ func (b *broker) serve(path string) (func(), error) {
 		return o
 	}
 	mux := http.NewServeMux()
+	if b.subagents != nil {
+		mux.HandleFunc("POST /v1/agents", b.subagents.serve)
+		mux.HandleFunc("POST /v1/agents/{id}/steer", b.subagents.steer)
+		mux.HandleFunc("POST /v1/agents/{id}/stop", b.subagents.stopOne)
+	}
 	mux.HandleFunc("GET /v1/sources/{source}", func(w http.ResponseWriter, r *http.Request) {
 		o := find(w, r)
 		if o == nil {
@@ -290,7 +300,7 @@ func (b *broker) send(ctx context.Context, src, tool string, input json.RawMessa
 	}
 	t.mu.Unlock()
 	trace.SpanFromContext(ctx).SetAttributes(semconv.GenAIToolCallID(id))
-	b.emit(api.EventCall, api.Call{ID: id, Source: src, Tool: tool, Input: input, TraceContext: telemetry.Inject(ctx)})
+	b.emit(api.EventCall, api.Call{ID: id, Source: src, Tool: tool, Input: input, Agent: b.agent, TraceContext: telemetry.Inject(ctx)})
 	return id, wait
 }
 

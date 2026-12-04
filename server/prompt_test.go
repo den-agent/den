@@ -5,6 +5,7 @@ import (
 	"flag"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/den-agent/harness/api"
@@ -68,15 +69,37 @@ func TestSystemPromptGolden(t *testing.T) {
 		{"prompt-egress-fetch", Config{Egress: true, Fetch: true}, nil, nil, nil, false, &api.Egress{Hosts: []string{"api.example.com"}}},
 		{"prompt-egress-ask", Config{Egress: true, PackageProxy: "http://proxy:4873"}, nil, nil, nil, false, &api.Egress{Ask: true}},
 		{"prompt-unsaved", Config{}, nil, nil, nil, false, nil},
+		{"prompt-subagent-task", Config{Subagent: SubagentTask}, []*opened{list}, nil, nil, false, nil},
+		{"prompt-subagent-request", Config{Subagent: SubagentRequest}, nil, nil, nil, false, nil},
+		{"prompt-subagent-fork", Config{Subagent: SubagentTask, SubagentFork: SubagentForkAlways}, nil, nil, nil, false, nil},
+		{"prompt-subagent-choose", Config{Subagent: SubagentTask, SubagentFork: SubagentForkChoose}, nil, nil, nil, false, nil},
 	} {
 		c.cfg.Model, c.cfg.Store = &script{}, &dirs{}
 		s, err := New(c.cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
-		saved := c.name != "prompt-unsaved" // a turn with no workspace.to
-		golden(t, c.name, s.systemPrompt("You are the shop's assistant.", c.sources, c.skills, c.plugins, c.vision, saved, c.egress))
+		saved := c.name != "prompt-unsaved"                       // a turn with no workspace.to
+		subagents := strings.HasPrefix(c.name, "prompt-subagent") // a turn with subagents
+		golden(t, c.name, s.systemPrompt("You are the shop's assistant.", c.sources, c.skills, c.plugins, c.vision, saved, c.egress, subagents))
 	}
+	// A runtime with subagents, on a turn that does not ask for them, reads
+	// as one without.
+	if s, err := New(Config{Model: &script{}, Store: &dirs{}, Subagent: SubagentTask}); err != nil {
+		t.Fatal(err)
+	} else if got := s.systemPrompt("x", nil, nil, nil, false, true, nil, false); strings.Contains(got, "agent-run") {
+		t.Fatalf("a turn without subagents is offered agent-run:\n%s", got)
+	}
+	// What a subagent reads: its own harness section, and only the tools
+	// that change nothing (experiment 0054).
+	s, err := New(Config{Model: &script{}, Store: &dirs{}, Subagent: SubagentTask})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := mk("listOrders", "List orders.", `{"type":"object","properties":{"status":{"type":"string","enum":["open","paid"]}}}`)
+	read.ReadOnly = true
+	mixed := shop(read, mk("cancelOrder", "Cancel a pending order.", `{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`))
+	golden(t, "prompt-subagent", "You are the shop's assistant.\n\n"+s.subagentSystem+section(toolsSection(readOnlySources([]*opened{mixed}))))
 }
 
 func golden(t *testing.T, name, got string) {

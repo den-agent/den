@@ -511,7 +511,7 @@ func TestToolChoice(t *testing.T) {
 		"bash write edit":      "through 3 tools: bash, write and edit.",
 		"bash write edit view": "through 4 tools: bash, write, edit and view.",
 	} {
-		if got := harnessSection(&Config{Tools: strings.Fields(tools)}, true, true, nil); !strings.Contains(got, want) {
+		if got := harnessSection(&Config{Tools: strings.Fields(tools)}, true, true, nil, false); !strings.Contains(got, want) {
 			t.Errorf("%s: harness does not say %q", tools, want)
 		}
 	}
@@ -540,6 +540,10 @@ func TestRequests(t *testing.T) {
 		"workspace elsewhere": {api.TurnRequest{
 			ConversationID: "c", Instructions: "x", History: good.History,
 			Workspace: &api.Workspace{From: &api.WorkspaceVersion{Version: "t1", URL: "http://169.254.169.254/x"}},
+		}, api.CodeBadRequest},
+		"subagents, none here": {api.TurnRequest{
+			ConversationID: "c", Instructions: "x", History: good.History,
+			Subagents: &api.Subagents{},
 		}, api.CodeBadRequest},
 	} {
 		if code, _ := post(t, hs.URL, c.req); code != c.code {
@@ -826,7 +830,7 @@ func TestControls(t *testing.T) {
 	t.Run("closed", func(t *testing.T) {
 		r := newRunning("t1", nil, nil)
 		env := &turnSandbox{done: make(chan struct{})}
-		if add, _ := between(r, env, attacher(env, nil, 0))(t.Context(), true); len(add) != 0 || !r.closed {
+		if add, _ := between(r, env, nil, attacher(env, nil, 0))(t.Context(), true); len(add) != 0 || !r.closed {
 			t.Fatalf("closed %v after an answer", r.closed)
 		}
 	})

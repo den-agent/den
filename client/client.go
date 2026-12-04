@@ -322,7 +322,7 @@ func (s *Stream) runCall(c api.Call) {
 		semconv.GenAIOperationNameExecuteTool, semconv.GenAIToolName(c.Tool), telemetry.Source.String(c.Source))
 	defer span.End()
 	ctx = context.WithValue(ctx, callKey{}, Call{
-		ConversationID: s.req.ConversationID, TurnID: s.req.TurnID, ID: c.ID, Source: c.Source, Tool: c.Tool,
+		ConversationID: s.req.ConversationID, TurnID: s.req.TurnID, ID: c.ID, Source: c.Source, Tool: c.Tool, Agent: c.Agent,
 	})
 	ctx = context.WithValue(ctx, clientKey{}, s.c)
 	res, err := run(ctx, s.sources, c)

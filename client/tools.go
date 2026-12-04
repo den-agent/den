@@ -296,6 +296,7 @@ type Call struct {
 	ID             string // the call's ID in the turn
 	Source         string
 	Tool           string
+	Agent          string // the subagent that made the call; "" means the turn's own model
 }
 
 type (

@@ -107,3 +107,21 @@ Input, one JSON object (JSON Schema):
 }
 
 
+== msgSubagentUsage
+usage: agent-run '<task>', or the task on stdin
+
+== msgSubagentStarted
+subagent-1 started: its answer comes to you when it ends
+
+== msgSteerUsage
+usage: agent-steer <id> '<message>', or the message on stdin
+
+== msgSteered
+agent-steer: subagent-1 reads it before its next step
+
+== msgStopUsage
+usage: agent-stop <id>
+
+== msgSubagentEnded
+agent-stop: subagent-1 ended
+

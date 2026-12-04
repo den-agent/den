@@ -161,6 +161,14 @@ func run(log *slog.Logger) error {
 	if defaultModel != "" {
 		model = newModel("", "")
 	}
+	// SUBAGENT lets a turn that asks for subagents have agent-run
+	// (experiments 0054 and 0072), SUBAGENT_FORK its forks
+	// (always or choose, experiment 0062); SUBAGENT_MODEL is the model
+	// its subagents run on, for a turn that names none.
+	var subagentModel agent.Model
+	if m := os.Getenv("SUBAGENT_MODEL"); m != "" {
+		subagentModel = newModel(m, "")
+	}
 	srv, err := server.New(server.Config{
 		Model:             model,
 		NewModel:          newModel,
@@ -180,6 +188,9 @@ func run(log *slog.Logger) error {
 		MaxCallFileBytes:  maxCallFile,
 		AttachmentOrigins: origins("ATTACHMENT_ORIGINS"),
 		WorkspaceOrigins:  origins("WORKSPACE_ORIGINS"),
+		Subagent:          os.Getenv("SUBAGENT"),
+		SubagentFork:      os.Getenv("SUBAGENT_FORK"),
+		SubagentModel:     subagentModel,
 		MaxTurns:          maxTurns,
 		MaxDeadline:       deadline,
 		Log:               log,

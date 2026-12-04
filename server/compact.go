@@ -64,7 +64,7 @@ func writeTranscripts(dir string, history []agent.Message, vision bool) error {
 
 // stillRunning returns a turn's agent.Turn.Running: a notice for each of
 // the sandbox's jobs and each background call that has not ended.
-func stillRunning(t *running, env *turnSandbox) func(ctx context.Context) []string {
+func stillRunning(t *running, env *turnSandbox, subs *subagents) func(ctx context.Context) []string {
 	return func(ctx context.Context) []string {
 		var out []string
 		if sb := env.started(); sb != nil {
@@ -72,6 +72,9 @@ func stillRunning(t *running, env *turnSandbox) func(ctx context.Context) []stri
 		}
 		if t != nil {
 			out = append(out, t.runningBackground()...)
+		}
+		if subs != nil {
+			out = append(out, subs.running(msgSubagentRunning)...)
 		}
 		return out
 	}

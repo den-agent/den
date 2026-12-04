@@ -117,7 +117,7 @@ func convert(t *mcp.Tool) (tool client.Tool, why string) {
 	if !source.ValidName(t.Name) {
 		return client.Tool{}, "its name is not one agent-tool can run: letters, digits, _, . and -, starting with a letter, at most 64, and not help"
 	}
-	spec := source.Tool{Name: t.Name}
+	spec := source.Tool{Name: t.Name, ReadOnly: t.Annotations != nil && t.Annotations.ReadOnlyHint}
 	desc := strings.TrimSpace(t.Description)
 	if desc == "" {
 		desc = strings.TrimSpace(t.Title)

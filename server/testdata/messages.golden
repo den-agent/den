@@ -83,6 +83,24 @@ b.pdf, which could not be fetched: 404 Not Found]
 == msgBackgroundRunning(id, call)
 [background call 1 has not ended: shop exportOrders]
 
+== msgSubagentEnded(answer)
+[subagent-2 ended: Read contract C-108 ...]
+Brightwater Textiles: $250
+
+== msgSubagentEnded(stopped)
+[subagent-2 stopped before it finished, agent-stop ended it: Read contract C-108 ...]
+(no answer)
+
+== msgSubagentEnded(limit)
+[subagent-2 stopped before it finished, loop: Read contract C-108 ...]
+Partly read.
+
+== msgSubagentRunning(id, task)
+[subagent-2 is still running: Read contract C-108 ...]
+
+== msgSubagentPaused(id, task)
+[subagent-2 was stopped before it ended, because the turn was paused: Read contract C-108 ...]
+
 == msgEgress(declined)
 [egress: rates.example.net was declined: use the rates on file]
 
@@ -94,4 +112,42 @@ the turn ended
 
 == msgEgressNotAsked(err)
 the user could not be asked: the console is offline
+
+== msgSubagentTask(task, none)
+Check report.md against what the user asked.
+
+== msgSubagentTask(task, said)
+What the user wrote in this conversation, oldest first:
+
+<user>
+Total the paid orders of May, refunds left out.
+</user>
+
+<user>
+Check it before I send it.
+</user>
+
+Your task:
+
+Check report.md against what the user asked.
+
+== msgSubagentNoTask
+agent-run needs a task: agent-run '<task>', or the task on stdin
+
+== msgSubagentNoFork
+agent-run has no --fork here: run it without, and give the subagent all it needs in the task
+
+== msgSubagentFork(task)
+The conversation above is the one you were started from, by the agent that worked in it. Your task:
+
+Read contracts 11 to 20 and give each supplier's fee.
+
+== msgSubagentNoMessage
+agent-steer needs a message: agent-steer <id> '<message>', or the message on stdin
+
+== msgSubagentStoppedByAgent
+agent-stop ended it
+
+== msgSubagentNotRunning
+no subagent "subagent-2" is running: it has ended, or agent-run never printed that id
 
