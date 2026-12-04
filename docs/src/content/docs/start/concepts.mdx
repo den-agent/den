@@ -39,8 +39,9 @@ is a `step` event whose messages the caller stores.
 the image's toolchain, the workspace, the skills, and no network. The
 model works in it with three tools: `bash`, `write` and `edit`.
 
-**Workspace.** `/workspace`, one per conversation, saved to object storage
-after every turn and kept 7 days after the last one. The only thing that
+**Workspace.** `/workspace`, one per conversation, saved after every turn
+as a version the caller keeps, by URLs it signs, for as long as it
+chooses. The only thing that
 lasts between turns.
 
 **Tool source.** A group of the caller's tools, sent with the turn. In the

@@ -137,3 +137,31 @@ func TestCompactNow(t *testing.T) {
 		}
 	}
 }
+
+// A workspace that starts empty gets back the transcripts its history's
+// markers name, as they were saved; one that has them keeps its own.
+func TestTranscriptsWrittenAgain(t *testing.T) {
+	m := &script{steps: []string{"ok", "ok"}}
+	hs, ws := setup(t, m)
+	marker := agent.Message{Role: agent.RoleUser, Notice: true, Compaction: &agent.Compaction{
+		Number: 1, Keep: 2, Summary: "## Goal\nx", Transcripts: []string{"/workspace/.agent/history/0001.md"},
+	}}
+	history := []agent.Message{
+		agent.User("the old question"), {Role: agent.RoleAssistant, Content: "the old answer"},
+		agent.User("a kept question"), {Role: agent.RoleAssistant, Content: "a kept answer"},
+		marker, agent.User("and now?"),
+	}
+	file := filepath.Join(ws.root, "c", ".agent", "history", "0001.md")
+	// Started empty (no version to start from): written again.
+	start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: history})
+	data, err := os.ReadFile(file)
+	if err != nil || string(data) != agent.Transcript(history, 4, false) || !strings.Contains(string(data), "the old answer") || strings.Contains(string(data), "a kept answer") {
+		t.Fatalf("transcript %q, %v", data, err)
+	}
+	// Restored from a version: what it has stays.
+	os.WriteFile(file, []byte("kept"), 0o644)
+	start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: history, Workspace: savedAs("t1", "t2")})
+	if data, _ := os.ReadFile(file); string(data) != "kept" {
+		t.Fatalf("a restored transcript was written again: %q", data)
+	}
+}

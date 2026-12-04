@@ -7,8 +7,9 @@ order: 1
 related: [/operations/containers/, /operations/images/]
 ---
 
-A deployment is the runtime's image plus three things it talks to: a model
-gateway, an S3 bucket for workspaces, and optionally a package proxy. The
+A deployment is the runtime's image plus what it talks to: a model
+gateway, the caller's bucket, where the workspaces, skills and attachments
+are, by URLs the caller signs, and optionally a package proxy. The
 image speaks AgentCore Runtime's HTTP contract (`POST /invocations`,
 `GET /ping` on port 8080), so the same image runs in a cluster, as below,
 or as an Amazon Bedrock AgentCore runtime, where each session is a microVM
@@ -26,13 +27,12 @@ flowchart TB
     den --- sc
   end
   den -- "MODEL_BASE_URL" --> gw["Model gateway<br/>OpenAI-compatible"]
-  den -- "S3_ENDPOINT" --> s3[("Bucket: WORKSPACE_BUCKET<br/>7-day lifecycle rule")]
   den -- "PACKAGE_PROXY" --> pp["package-proxy<br/>7-day cooldown"]
-  den -. "SKILLS_ORIGINS, ATTACHMENT_ORIGINS" .-> bucket[("Caller's bucket:<br/>skills, attachments")]
+  den -. "WORKSPACE_ORIGINS, SKILLS_ORIGINS,<br/>ATTACHMENT_ORIGINS" .-> bucket[("Caller's bucket:<br/>workspaces, skills, attachments")]
 ```
 
-The bucket's lifecycle rule (delete objects 7 days after their last write)
-is the deployment's to set; den never deletes a workspace itself.
+den holds no key to any bucket. How long a workspace version lasts is the
+caller's to decide; den never deletes one.
 
 ## Settings
 
@@ -48,12 +48,9 @@ lift it.
 | `MODEL_VISION` | `true` when `MODEL` sees images, so its turns offer `view`; a turn that names its model says it with `vision` | `false` |
 | `MODEL_CONTEXT` | `MODEL`'s context window in tokens, which caps `COMPACT_AT` with room for the summary; a turn that names its model gives `context_window` | unknown |
 | `COMPACT_AT` | the request size in tokens at which a turn compacts its history; `0` turns compaction off | `300000` |
-| `S3_ENDPOINT`, `S3_SECURE`, `S3_REGION` | the object store; `S3_REGION` only where the endpoint does not say it | `S3_SECURE=false` |
-| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | the object store's key. Leave both unset to use the runtime's role: AgentCore's execution role, an IRSA service account or an instance profile | |
-| `WORKSPACE_BUCKET` | the workspaces' bucket | `agent-workspaces` |
+| `WORKSPACE_ORIGINS` | where a turn's workspace URLs may point, to fetch the version it starts from and save the one it ends as: scheme and host, optional port, separated by commas or spaces; unset means a turn that names a version is refused | |
 | `WORKSPACE_CACHE` | local copies of workspaces | `/var/lib/agent/workspaces` |
 | `WORKSPACE_MAX_BYTES` | the largest workspace that is saved | 1GB |
-| `WORKSPACE_EXPIRE_DAYS` | what the harness tells the model; match the bucket's rule | 7 |
 | `SKILLS_CACHE` | unpacked skill bundles; the runtime creates it and does not start if it cannot write there | `/var/lib/agent/skills` |
 | `SKILLS_ORIGINS` | where the URL a caller gives for a skill's bundle may point: scheme and host, optional port, separated by commas or spaces; unset means no bundle can be fetched, so every load of a skill the runtime lacks fails | |
 | `SKILLS_CACHE_MAX_BYTES` | how much the unpacked bundles may take together; past it the bundles used longest ago go, never the new one, each logged as `skill evicted` | 2GB |

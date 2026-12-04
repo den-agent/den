@@ -46,7 +46,7 @@ flowchart TB
 |---|---|---|---|
 | Credentials to the caller's services | yes | no | no |
 | The model gateway key | per turn, if it sends one | default key, if configured | no |
-| Object storage access (a key, or the runtime's role) | no | yes | no |
+| The workspaces' storage | yes, and signs one URL per version for a turn | only those URLs | no |
 | Network | its own | gateway, storage, package proxy, and the internet for a turn that allows it | none of its own: the runtime's proxies |
 
 ## den checks no caller

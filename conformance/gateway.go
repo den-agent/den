@@ -89,6 +89,7 @@ type Gateway struct {
 
 	mu       sync.Mutex
 	bundles  map[string][]byte // by sha256 hex
+	saved    map[string][]byte // workspaces, by conversation/version
 	replies  []Reply
 	control  func(context.Context, Control) bool // reports whether the runtime took it
 	requests []Request
@@ -124,8 +125,44 @@ func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/chat/completions", g.complete)
 	mux.HandleFunc("GET /bundles/{sum}", g.bundle)
+	mux.HandleFunc("GET /workspaces/{conversation}/{version}", g.workspace)
+	mux.HandleFunc("PUT /workspaces/{conversation}/{version}", g.workspace)
 	mux.HandleFunc("GET /egress/{path...}", egressHost)
 	return telemetry.Handler("gateway", mux)
+}
+
+// workspaceURL is where the gateway keeps a conversation's version, as a
+// caller's bucket does: GET it, or PUT it with its length.
+func (g *Gateway) workspaceURL(conversation, version string) string {
+	return strings.TrimSuffix(g.URL, "/") + "/workspaces/" + conversation + "/" + version + "?signature=conformance"
+}
+
+func (g *Gateway) workspace(w http.ResponseWriter, r *http.Request) {
+	key := r.PathValue("conversation") + "/" + r.PathValue("version")
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if r.Method == http.MethodPut {
+		if r.ContentLength < 0 {
+			http.Error(w, "a PUT needs its length", http.StatusLengthRequired)
+			return
+		}
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if g.saved == nil {
+			g.saved = map[string][]byte{}
+		}
+		g.saved[key] = data
+		return
+	}
+	data, ok := g.saved[key]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	_, _ = w.Write(data)
 }
 
 // addBundle serves a bundle, and returns its URL.

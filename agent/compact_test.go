@@ -266,3 +266,37 @@ func TestCompactAsksForImages(t *testing.T) {
 		}
 	}
 }
+
+// Transcript gives again the text a compaction saved, from the history
+// with its marker.
+func TestTranscriptAgain(t *testing.T) {
+	a, _ := newAgent(t, Config{CompactAt: 4000}, summary, "done", summary, "done")
+	var saved []string
+	turn := Turn{History: compactHistory(), Transcript: func(_ context.Context, n int, text string) (string, error) {
+		saved = append(saved, text)
+		return fmt.Sprintf("/workspace/.agent/history/%04d.md", n), nil
+	}}
+	res, err := a.Run(context.Background(), turn, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := slices.Concat(turn.History, res.Messages)
+	// A second compaction, with the first marker before it.
+	big := strings.Repeat("another long answer\n", 600)
+	history = append(history, Message{Role: RoleAssistant, Content: big}, User("And now?"))
+	turn.History = history
+	res, err = a.Run(context.Background(), turn, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history = slices.Concat(history, res.Messages)
+	var again []string
+	for i, m := range history {
+		if m.Compaction != nil {
+			again = append(again, Transcript(history, i, false))
+		}
+	}
+	if len(saved) != 2 || !slices.Equal(again, saved) {
+		t.Fatalf("again:\n%q\nsaved:\n%q", again, saved)
+	}
+}

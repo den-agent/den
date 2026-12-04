@@ -6,7 +6,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 
+	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/sandbox"
 )
 
@@ -31,6 +33,33 @@ func transcript(env *turnSandbox) func(ctx context.Context, number int, text str
 		}
 		return path.Join(sandbox.Workspace, historyDir, name), nil
 	}
+}
+
+// writeTranscripts writes again each compaction transcript of history
+// that the workspace at dir lacks: one that started empty, because the
+// caller has no version of it any more, still has what each marker names.
+func writeTranscripts(dir string, history []agent.Message, vision bool) error {
+	for i, m := range history {
+		c := m.Compaction
+		if c == nil {
+			continue
+		}
+		name := fmt.Sprintf("%04d.md", c.Number)
+		if !slices.Contains(c.Transcripts, path.Join(sandbox.Workspace, historyDir, name)) {
+			continue // this compaction saved none
+		}
+		file := filepath.Join(dir, filepath.FromSlash(historyDir), name)
+		if _, err := os.Stat(file); err == nil {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(file, []byte(agent.Transcript(history, i, vision)), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // stillRunning returns a turn's agent.Turn.Running: a notice for each of

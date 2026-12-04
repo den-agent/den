@@ -1,6 +1,7 @@
 // Package fetch gets what a caller gives the runtime by URL, such as a
-// presigned GET on the caller's bucket: a skill's bundle, or a file for
-// the workspace. A URL must be at one of the origins the runtime allows,
+// presigned GET on the caller's bucket: a skill's bundle, a file for the
+// workspace, or the workspace itself, which it also puts back by a
+// presigned PUT. A URL must be at one of the origins the runtime allows,
 // so a caller cannot point the runtime at its own network, and no
 // redirect is followed, so a URL cannot lead elsewhere.
 package fetch
@@ -66,9 +67,38 @@ func Get(ctx context.Context, raw string) (io.ReadCloser, error) {
 	}
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
-		return nil, fmt.Errorf("fetch %s: %w", shown, &StatusError{Status: resp.Status})
+		return nil, fmt.Errorf("fetch %s: %w", shown, &StatusError{Status: resp.Status, Code: resp.StatusCode})
 	}
 	return resp.Body, nil
+}
+
+// Put PUTs size bytes of body to raw, which Check has passed, as a
+// presigned PUT takes them: with their length, and the content type.
+// Any status but 2xx is a StatusError.
+func Put(ctx context.Context, raw string, body io.Reader, size int64, contentType string) error {
+	if _, err := url.Parse(raw); err != nil {
+		return errors.New("fetch: the url does not parse")
+	}
+	shown := Shown(raw)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, raw, body)
+	if err != nil {
+		return fmt.Errorf("put %s: %w", shown, err)
+	}
+	req.ContentLength = size
+	req.Header.Set("Content-Type", contentType)
+	resp, err := client.Do(req)
+	if err != nil {
+		if ue, ok := errors.AsType[*url.Error](err); ok {
+			err = ue.Err
+		}
+		return fmt.Errorf("put %s: %w", shown, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("put %s: %w", shown, &StatusError{Status: resp.Status, Code: resp.StatusCode})
+	}
+	return nil
 }
 
 // Shown is raw as errors name it: without its query, which holds a
@@ -81,9 +111,11 @@ func Shown(raw string) string {
 	return u.Scheme + "://" + u.Host + u.EscapedPath()
 }
 
-// StatusError is a GET that was answered with another status than 200.
+// StatusError is a GET that was answered with another status than 200,
+// or a PUT with another than 2xx.
 type StatusError struct {
 	Status string // such as "403 Forbidden"
+	Code   int    // such as 403
 }
 
 func (e *StatusError) Error() string { return e.Status }

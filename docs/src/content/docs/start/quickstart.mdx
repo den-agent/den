@@ -7,9 +7,11 @@ order: 2
 related: [/api/turns/, /api/go-client/, /operations/containers/]
 ---
 
-You need Linux with Docker, an OpenAI-compatible model endpoint, and an S3
-bucket for workspaces (any S3-compatible store, such as Garage or MinIO,
-works).
+You need Linux with Docker and an OpenAI-compatible model endpoint. To keep
+a conversation's files between turns you also need a bucket where your
+server signs URLs (any S3-compatible store, such as Garage or MinIO); the
+turns below name no workspace version, so each starts empty and is not
+saved.
 
 <Steps>
 <Step title="Get the seccomp profile">
@@ -29,8 +31,7 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   --security-opt systempaths=unconfined \
   -e MODEL_BASE_URL=https://gateway.example.com/v1 \
   -e MODEL=claude-sonnet-5-5 -e MODEL_API_KEY=$MODEL_API_KEY \
-  -e S3_ENDPOINT=storage.example.com -e S3_ACCESS_KEY=… -e S3_SECRET_KEY=… -e S3_SECURE=true \
-  -e WORKSPACE_BUCKET=den-workspaces \
+  -e WORKSPACE_ORIGINS=https://storage.example.com \
   ghcr.io/den-agent/harness:main
 ```
 

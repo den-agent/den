@@ -1,0 +1,51 @@
+{
+  "description": "Turns that name no version to save: the harness section says the workspace lasts only the turn, nothing is saved, and the next turn, which names none to start from either, starts empty.",
+  "workspace": "unsaved",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Note that the shop opens at 9."
+      }
+    ]
+  },
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "bash",
+          "input": "{\"command\": \"echo 'opens at 9' > /workspace/note.txt\"}"
+        }
+      ]
+    },
+    {
+      "content": "Noted for this turn only: nothing in the workspace is kept after it."
+    }
+  ],
+  "next": [
+    {
+      "add": [
+        {
+          "role": "user",
+          "content": "When does the shop open?"
+        }
+      ],
+      "replies": [
+        {
+          "tool_calls": [
+            {
+              "id": "call_2",
+              "name": "bash",
+              "input": "{\"command\": \"cat /workspace/note.txt\"}"
+            }
+          ]
+        },
+        {
+          "content": "I don't have it any more."
+        }
+      ]
+    }
+  ]
+}

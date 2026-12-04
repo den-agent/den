@@ -18,17 +18,17 @@ nothing in memory between turns. The workspace is the only thing that lasts.
   actors={[
     { id: "caller", label: "Caller's server", note: "owns history, tools, skills" },
     { id: "rt", label: "den runtime" },
-    { id: "store", label: "Object storage", note: "workspaces" },
+    { id: "store", label: "Caller's bucket", note: "workspace versions" },
     { id: "sb", label: "Sandbox", note: "one per turn" },
     { id: "model", label: "Model gateway" },
   ]}
   steps={[
-    { from: "caller", to: "rt", label: "POST /invocations {turn}", detail: "history, instructions, `sources`, `skills`, deadline" },
+    { from: "caller", to: "rt", label: "POST /invocations {turn}", detail: "history, instructions, `sources`, `skills`, deadline, workspace versions" },
     { from: "rt", to: "rt", label: "Check the request", detail: "`bad_request` on a bad field, source or skill reference" },
     { from: "rt", to: "rt", label: "Take a slot, lock the conversation", detail: "`unavailable` when full, `busy` when a turn already runs here" },
     { from: "rt", to: "caller", label: "200, the stream starts", back: true },
     { from: "rt", to: "model", label: "First model call", detail: "system prompt + history; does not wait for the sandbox" },
-    { from: "rt", to: "store", label: "Meanwhile: open the workspace", detail: "local copy if it is the saved version, else download" },
+    { from: "rt", to: "store", label: "Meanwhile: open the workspace", detail: "local copy if it is the version the turn starts from, else GET its URL" },
     { from: "rt", to: "sb", label: "Meanwhile: start bubblewrap", detail: "workspace, the turn's `/skills`, broker socket, package forward; load again the skills earlier turns loaded" },
     { from: "model", to: "rt", label: "Text and tool calls", back: true },
     { from: "rt", to: "sb", label: "Run bash, write or edit", detail: "the first one waits until the sandbox is up" },
@@ -40,7 +40,7 @@ nothing in memory between turns. The workspace is the only thing that lasts.
     { from: "rt", to: "model", label: "Next request: the last one plus what is new" },
     { from: "model", to: "rt", label: "Final answer, no tool calls", back: true },
     { from: "rt", to: "sb", label: "Close: kill every process" },
-    { from: "rt", to: "store", label: "Save the workspace", detail: "tar.zst, its own 5 minute context" },
+    { from: "rt", to: "store", label: "Save the workspace", detail: "PUT the tar.zst to the version it ends as, its own 5 minute context" },
     { from: "rt", to: "caller", label: "result event", detail: "`messages`, `usage`, `stop`, errors" },
   ]}
 />

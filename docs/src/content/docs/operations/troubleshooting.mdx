@@ -87,6 +87,19 @@ attachments are never refused; the model reads the same line after the
 result.
 
 </Accordion>
+<Accordion title="A turn with a workspace is refused, does not start, or is not saved">
+
+- *workspace.from.url: … not an origin this runtime fetches workspaces
+  from*, before the turn: `WORKSPACE_ORIGINS` is not set, or the URL's
+  scheme and host are not in it.
+- The turn ends at once with *workspace: fetch …: 403 Forbidden*: the
+  GET's signature expired or does not match. A 404 is not an error: the
+  turn starts empty and the result says `missing`.
+- *workspace_error: put …: 403 Forbidden*: the PUT's signature expired
+  before the save. Sign it for the turn's deadline and five minutes more.
+  The version the turn started from is still the latest.
+
+</Accordion>
 <Accordion title="A skill could not be loaded">
 
 The `skill` call failed, the model read why, and `skill_errors` says it
@@ -130,7 +143,7 @@ that return large results without paging.
 <Accordion title="workspace_error: the workspace is too large">
 
 The workspace is over `WORKSPACE_MAX_BYTES` (1GB) and was not saved; the
-last saved one stays. Caches under `/workspace/.cache` do not count. Ask
+version the turn started from is still the latest. Caches under `/workspace/.cache` do not count. Ask
 the model to clean up, or raise the limit.
 
 </Accordion>

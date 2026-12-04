@@ -18,6 +18,7 @@ import (
 	"github.com/den-agent/harness/sandbox"
 	"github.com/den-agent/harness/server"
 	"github.com/den-agent/harness/skills"
+	"github.com/den-agent/harness/workspace"
 )
 
 var update = flag.Bool("update", false, "rewrite cases/*.golden.json from den")
@@ -98,7 +99,8 @@ func den(t *testing.T, gateway string) string {
 		NewModel: func(model, key string) agent.Model {
 			return &openai.Model{BaseURL: gateway + "/v1", APIKey: key, Model: model}
 		},
-		Store:             localStore(filepath.Join(root, "workspaces")),
+		Store:             &workspace.Store{Cache: filepath.Join(root, "workspaces")},
+		WorkspaceOrigins:  []string{gateway},
 		ToolCommand:       toolCommand,
 		Sandbox:           sandbox.Config{ReadOnly: []string{filepath.Dir(toolCommand)}},
 		WorkspaceLimit:    1 << 30,
@@ -110,7 +112,6 @@ func den(t *testing.T, gateway string) string {
 		},
 		MaxTurns:    16,
 		MaxDeadline: 30 * time.Minute,
-		ExpireDays:  7,
 		Log:         slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
@@ -122,11 +123,3 @@ func den(t *testing.T, gateway string) string {
 }
 
 // localStore keeps workspaces in a local directory.
-type localStore string
-
-func (s localStore) Open(_ context.Context, id string) (string, error) {
-	dir := filepath.Join(string(s), id)
-	return dir, os.MkdirAll(dir, 0o755)
-}
-
-func (localStore) Save(context.Context, string) error { return nil }

@@ -17,7 +17,7 @@ is built is on [Status](/start/status/), and the measured changes in
   dark="/den-overview-dark.png"
   width={1600}
   height={860}
-  alt="One turn: your server sends it to den's HTTP API; the agent loop calls the LLM and runs bash in a sandbox with no network; a tool call goes through the broker back to your server's handlers; the workspace is saved to S3."
+  alt="One turn: your server sends it to den's HTTP API; the agent loop calls the LLM and runs bash in a sandbox with no network; a tool call goes through the broker back to your server's handlers; the workspace is saved as a version the caller keeps."
   caption="One turn, from your server through den and back"
 />
 
@@ -40,7 +40,7 @@ flowchart TB
     fs["/workspace, /skills"]
   end
   gateway["Model gateway<br/>OpenAI-compatible"]
-  storage[("Object storage<br/>workspaces")]
+  storage[("Caller's bucket<br/>workspace versions")]
   proxy["package-proxy<br/>npm, PyPI, Go"]
 
   caller -- "turn, call results,<br/>controls" --> api
@@ -77,7 +77,7 @@ flowchart TB
 | Caller's tools | Sent with each turn, already filtered to what this turn may use. Each source is a command in the sandbox. The caller runs every call, with its own rights, so den holds no credential. | [Tool calls](/design/tool-calls/) |
 | Sandbox | One per turn, with no network and no secrets, so background processes live until the turn ends. | [Sandbox](/design/sandbox/) |
 | Toolchain | den's image is a base. A product builds its own image from it and adds what its tasks need. | [Images](/operations/images/) |
-| Workspace | Saved between turns, kept 7 days after the last one, 1GB at most. | [Workspace](/design/workspace/) |
+| Workspace | Saved between turns as versions the caller keeps, by URLs it signs, 1GB at most. | [Workspace](/design/workspace/) |
 | Skills | Agent Skills, unchanged. The caller sends them by digest and a line each; den lists them in the system prompt, and the model loads one when it needs it, read-only under `/skills`. | [Skills](/design/skills/) |
 | Plugins | The caller manages them, den runs them: a turn names a plugin by its bundle's digest, its skills are listed as `plugin:skill`, and the first load of one places the whole plugin under `/skills`. Tool servers that need credentials stay the caller's sources. | [Plugins](/design/skills/#plugins) |
 | Changes | den never holds a change itself: the caller's handler holds the call until a person decides, and den waits for it; a declined call reads as declined. | [Approval](/design/tool-calls/#changes-that-need-a-person) |

@@ -18,7 +18,7 @@ calls and back into the caller's code.
 flowchart TD
   caller["caller's span<br/>(its request)"] --> req["POST /invocations<br/>den.invocation = turn"]
   req --> turn["invoke_agent<br/>conversation, turn, stop, tokens"]
-  turn --> open["open workspace<br/>local / download / new"] --> s3a["GET garage"]
+  turn --> open["open workspace<br/>local / download / new / missing"] --> s3a["GET garage"]
   turn --> sb["start sandbox"]
   turn --> chat["chat model<br/>tokens, finish reason,<br/>first token event"] --> post["POST gateway"]
   turn --> bash["execute_tool bash"]

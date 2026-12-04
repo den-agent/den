@@ -31,20 +31,24 @@ import (
 	"github.com/den-agent/harness"
 	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/api"
+	"github.com/den-agent/harness/fetch"
 	"github.com/den-agent/harness/sandbox"
 	"github.com/den-agent/harness/skills"
 	"github.com/den-agent/harness/telemetry"
 	"github.com/den-agent/harness/workspace"
 )
 
-// Workspaces keeps each conversation's workspace between turns.
-// *workspace.Store is the production implementation.
+// Workspaces keeps each conversation's workspace between turns, as the
+// versions the turns name (api.Workspace). *workspace.Store is the
+// production implementation.
 type Workspaces interface {
-	// Open returns the local directory of the conversation's workspace.
-	Open(ctx context.Context, conversation string) (string, error)
-	// Save stores the workspace until the next turn. By the time Save is
-	// called, nothing is running in it anymore.
-	Save(ctx context.Context, conversation string) error
+	// Open returns the local directory of the conversation's workspace,
+	// with the content of version from (empty if nil), and how it got it:
+	// one of the api.Workspace* restore values.
+	Open(ctx context.Context, conversation string, from *workspace.Version) (dir, restored string, err error)
+	// Save stores the workspace as version to, and returns its size. By
+	// the time Save is called, nothing is running in it anymore.
+	Save(ctx context.Context, conversation string, to workspace.Version) (int64, error)
 }
 
 var _ Workspaces = (*workspace.Store)(nil)
@@ -108,6 +112,10 @@ type Config struct {
 	// skills.Store.Origins are for bundles. With none, a turn or a call
 	// result that attaches a file is refused.
 	AttachmentOrigins []string
+	// WorkspaceOrigins are where a turn's workspace may be fetched from
+	// and saved to (api.Workspace). With none, a turn that names a
+	// version is refused.
+	WorkspaceOrigins []string
 	// MaxMemoryBytes is how many bytes the newest user message's memory
 	// notes may take, one line each; 0 means 4KB. A turn whose notes take
 	// more is refused with api.CodeBadRequest: choosing which notes to send
@@ -122,7 +130,6 @@ type Config struct {
 
 	MaxTurns    int           // turns running at once; 0 means 16. One more is refused with api.CodeUnavailable.
 	MaxDeadline time.Duration // the longest a turn may run; 0 means 30 minutes
-	ExpireDays  int           // days the bucket's lifecycle rule keeps an unused workspace, stated in the harness section; 0 means 7
 	Log         *slog.Logger
 }
 
@@ -371,9 +378,6 @@ func New(cfg Config) (*Server, error) {
 	if cfg.MaxDeadline <= 0 {
 		cfg.MaxDeadline = 30 * time.Minute
 	}
-	if cfg.ExpireDays <= 0 {
-		cfg.ExpireDays = 7
-	}
 	if cfg.WorkspaceLimit <= 0 {
 		cfg.WorkspaceLimit = 1 << 30
 	}
@@ -412,7 +416,7 @@ func New(cfg Config) (*Server, error) {
 	env[toolSocketEnv] = sandbox.SocketDir + "/" + toolSocket
 	s.cfg.Sandbox.Env, s.cfg.Sandbox.Forwards = env, forwards
 	s.mux = s.routes()
-	s.system, s.systemVision = harnessSection(&s.cfg, false, nil), harnessSection(&s.cfg, true, nil)
+	s.system, s.systemVision = harnessSection(&s.cfg, false, true, nil), harnessSection(&s.cfg, true, true, nil)
 	return s, nil
 }
 
@@ -591,6 +595,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	skillProblem := cmp.Or(s.checkPlugins(req.Plugins, req.Skills, req.Sources), s.checkSkills(refs, req.Sources), chosenProblem(chosen, refs))
 	withMemory, sourceProblem := withMemoryTool(req.Sources, req.MemoryTool)
 	egressProblem := s.checkEgress(req.Egress, req.Sources)
+	workspaceProblem := checkWorkspace(s.cfg.WorkspaceOrigins, req.Workspace)
 	if req.Egress != nil {
 		span.SetAttributes(telemetry.EgressHosts.Int(len(req.Egress.Hosts)))
 	}
@@ -640,6 +645,9 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 		return
 	case egressProblem != "":
 		refuse(ctx, w, api.CodeBadRequest, egressProblem)
+		return
+	case workspaceProblem != "":
+		refuse(ctx, w, api.CodeBadRequest, workspaceProblem)
 		return
 	case s.cfg.Model == nil && req.Model == "":
 		refuse(ctx, w, api.CodeBadRequest, "model is empty, and the runtime has no default")
@@ -922,7 +930,20 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	}
 	ctx, fail := context.WithCancelCause(ctx)
 	defer fail(nil)
-	env := s.startSandbox(ctx, log, req.ConversationID, cfg, fail)
+	var from *api.WorkspaceVersion
+	if req.Workspace != nil {
+		from = req.Workspace.From
+	}
+	// A workspace that starts empty gets back the compactions' transcripts
+	// the history names, so the markers' pointers still lead somewhere.
+	prepare := func(dir string) error {
+		vision := s.cfg.Vision
+		if req.Model != "" {
+			vision = req.Vision
+		}
+		return writeTranscripts(dir, req.History, vision)
+	}
+	env := s.startSandbox(ctx, log, req.ConversationID, version(from), prepare, cfg, fail)
 	started.Store(env)
 	get := env.get
 	if loader != nil {
@@ -955,12 +976,19 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		if !env.restored {
 			return
 		}
+		res.Workspace = &api.WorkspaceResult{Restored: env.how}
+		if req.Workspace == nil || req.Workspace.To == nil {
+			return
+		}
 		// Saving has a deadline of its own, so a turn that ran out of
 		// time still keeps its work; it stays in the turn's trace.
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 		defer cancel()
-		if serr := s.cfg.Store.Save(saveCtx, req.ConversationID); serr != nil {
+		to := req.Workspace.To
+		if n, serr := s.cfg.Store.Save(saveCtx, req.ConversationID, *version(to)); serr != nil {
 			res.WorkspaceError = serr.Error()
+		} else {
+			res.Workspace.Version, res.Workspace.Bytes = to.Version, n
 		}
 	}()
 
@@ -974,7 +1002,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	tools := slices.DeleteFunc(sandbox.ToolsOf(get), func(t agent.Tool) bool { return !s.offers(t.Name, vision) })
 	a, err := agent.New(agent.Config{
 		Model:        model,
-		Instructions: s.systemPrompt(req.Instructions, sources, skillList, req.Plugins, vision, req.Egress),
+		Instructions: s.systemPrompt(req.Instructions, sources, skillList, req.Plugins, vision, req.Workspace != nil && req.Workspace.To != nil, req.Egress),
 		Tools:        turnTools(withEgressLines(tools, eg), loader),
 		Vision:       vision,
 		CompactAt:    s.cfg.CompactAt,
@@ -1034,6 +1062,7 @@ var errStart = errors.New("the workspace or the sandbox did not start")
 type turnSandbox struct {
 	done     chan struct{} // closed once both have started, or one failed
 	restored bool          // the workspace was restored, so it is saved at the end
+	how      string        // how: one of the api.Workspace* restore values
 	dir      string        // the workspace's directory, once restored
 	sb       *sandbox.Sandbox
 	err      error
@@ -1042,19 +1071,24 @@ type turnSandbox struct {
 // startSandbox restores the conversation's workspace and starts the
 // sandbox on it, in the background. If either fails, it ends the turn
 // through fail.
-func (s *Server) startSandbox(ctx context.Context, log *slog.Logger, conversation string, cfg sandbox.Config, fail context.CancelCauseFunc) *turnSandbox {
+func (s *Server) startSandbox(ctx context.Context, log *slog.Logger, conversation string, from *workspace.Version, prepare func(dir string) error, cfg sandbox.Config, fail context.CancelCauseFunc) *turnSandbox {
 	env := &turnSandbox{done: make(chan struct{})}
 	go func() {
 		defer close(env.done)
 		start := time.Now()
-		dir, err := s.cfg.Store.Open(ctx, conversation)
+		dir, how, err := s.cfg.Store.Open(ctx, conversation, from)
 		restored := time.Since(start)
 		if err != nil {
 			env.err = fmt.Errorf("workspace: %w", err)
 			fail(errStart)
 			return
 		}
-		env.restored, env.dir = true, dir
+		env.restored, env.how, env.dir = true, how, dir
+		if how == api.WorkspaceNew || how == api.WorkspaceMissing {
+			_, span := telemetry.Start(ctx, "write transcripts")
+			perr := prepare(dir)
+			telemetry.End(span, perr) // on failure the markers' pointers lead nowhere, and the turn goes on
+		}
 		cfg.Workspace = dir
 		_, span := telemetry.Start(ctx, "start sandbox")
 		env.sb, err = sandbox.Start(cfg)
@@ -1091,11 +1125,11 @@ func (e *turnSandbox) get(ctx context.Context) (*sandbox.Sandbox, error) {
 
 // systemPrompt is a turn's whole system prompt: the caller's instructions,
 // then the harness, tools, skills and memory sections.
-func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []api.Skill, plugins []api.Plugin, vision bool, eg *api.Egress) string {
+func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []api.Skill, plugins []api.Plugin, vision, saved bool, eg *api.Egress) string {
 	system := s.system
 	switch {
-	case eg != nil:
-		system = harnessSection(&s.cfg, vision, eg)
+	case eg != nil || !saved:
+		system = harnessSection(&s.cfg, vision, saved, eg)
 	case vision:
 		system = s.systemVision
 	default:
@@ -1196,4 +1230,35 @@ func pipe(a, b net.Conn) {
 	go cp(b, a)
 	<-done
 	<-done
+}
+
+// checkWorkspace says what is wrong with a turn's workspace versions, or
+// "" if nothing is: each must have a name and a URL at origins.
+func checkWorkspace(origins []string, ws *api.Workspace) string {
+	if ws == nil {
+		return ""
+	}
+	for _, v := range []struct {
+		field string
+		v     *api.WorkspaceVersion
+	}{{"from", ws.From}, {"to", ws.To}} {
+		if v.v == nil {
+			continue
+		}
+		if !workspace.ValidVersion.MatchString(v.v.Version) {
+			return fmt.Sprintf("workspace.%s.version must be 1 to 128 letters, digits, '.', '_' or '-'", v.field)
+		}
+		if problem := fetch.Check(origins, v.v.URL, "workspaces", "WORKSPACE_ORIGINS"); problem != "" {
+			return fmt.Sprintf("workspace.%s.url: %s", v.field, problem)
+		}
+	}
+	return ""
+}
+
+// version is a turn's workspace version as the store takes it, or nil.
+func version(v *api.WorkspaceVersion) *workspace.Version {
+	if v == nil {
+		return nil
+	}
+	return &workspace.Version{Name: v.Version, URL: v.URL}
 }

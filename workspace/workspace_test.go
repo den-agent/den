@@ -5,15 +5,17 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
-	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
 func files(t *testing.T, dir string, fs map[string]string) {
@@ -123,86 +125,121 @@ func TestExtractStaysInside(t *testing.T) {
 	}
 }
 
-// TestStore runs against a real S3 store, with a bucket the key can write
-// to:
-//
-//	WORKSPACE_TEST_S3=host:3900 WORKSPACE_TEST_BUCKET=... WORKSPACE_TEST_KEY=... WORKSPACE_TEST_SECRET=... go test ./workspace
+// bucket is a store of objects by path, as a caller's bucket answers
+// presigned URLs: GET or 404, and PUT with its length.
+type bucket struct {
+	mu      sync.Mutex
+	objects map[string][]byte
+	gets    int
+}
+
+func newBucket(t *testing.T) (*bucket, *httptest.Server) {
+	b := &bucket{objects: map[string][]byte{}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		switch r.Method {
+		case http.MethodGet:
+			b.gets++
+			data, ok := b.objects[r.URL.Path]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			w.Write(data)
+		case http.MethodPut:
+			if r.ContentLength < 0 {
+				http.Error(w, "no length", http.StatusLengthRequired)
+				return
+			}
+			data, _ := io.ReadAll(r.Body)
+			b.objects[r.URL.Path] = data
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return b, srv
+}
+
 func TestStore(t *testing.T) {
-	endpoint := os.Getenv("WORKSPACE_TEST_S3")
-	if endpoint == "" {
-		t.Skip("set WORKSPACE_TEST_S3, WORKSPACE_TEST_BUCKET, WORKSPACE_TEST_KEY and WORKSPACE_TEST_SECRET")
-	}
-	client, err := minio.New(endpoint, &minio.Options{Creds: credentials.NewStaticV4(os.Getenv("WORKSPACE_TEST_KEY"), os.Getenv("WORKSPACE_TEST_SECRET"), ""), Region: "us-east-1"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	b, srv := newBucket(t)
 	ctx := context.Background()
-	s := &Store{Client: client, Bucket: os.Getenv("WORKSPACE_TEST_BUCKET"), Cache: t.TempDir()}
-	t.Cleanup(func() {
-		client.RemoveObject(ctx, s.Bucket, "conv-1.tar.zst", minio.RemoveObjectOptions{})
-	})
+	v := func(name string) *Version { return &Version{Name: name, URL: srv.URL + "/conv-1/" + name + "?sig=x"} }
+	s := &Store{Cache: t.TempDir()}
 
-	dir, err := s.Open(ctx, "conv-1")
-	if err != nil || list(t, dir) != "" {
-		t.Fatalf("new: %v %q", err, list(t, dir))
+	open := func(s *Store, from *Version, want, how string) string {
+		t.Helper()
+		dir, got, err := s.Open(ctx, "conv-1", from)
+		if err != nil || got != how || list(t, dir) != want {
+			t.Fatalf("open %v: %v, %s %q; want %s %q", from, err, got, list(t, dir), how, want)
+		}
+		return dir
 	}
+	save := func(s *Store, to *Version) {
+		t.Helper()
+		if _, err := s.Save(ctx, "conv-1", *to); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	dir := open(s, nil, "", New)
 	files(t, dir, map[string]string{"a.txt": "one", ".cache/x": "cache"})
-	if err = s.Save(ctx, "conv-1"); err != nil {
-		t.Fatal(err)
-	}
+	save(s, v("t1"))
 
-	// Same pod, next turn: the local copy is used, including the cache.
-	if dir, err = s.Open(ctx, "conv-1"); err != nil || list(t, dir) != ".cache/ .cache/x=cache a.txt=one" {
-		t.Fatalf("cached: %v %q", err, list(t, dir))
+	// Same pod, next turn from t1: the local copy is used, with its cache.
+	gets := b.gets
+	dir = open(s, v("t1"), ".cache/ .cache/x=cache a.txt=one", Local)
+	if b.gets != gets {
+		t.Fatal("fetched a version the local copy is")
 	}
-	// Another pod: the workspace is downloaded, without the cache.
-	other := &Store{Client: client, Bucket: s.Bucket, Cache: t.TempDir()}
-	if dir, err = other.Open(ctx, "conv-1"); err != nil || list(t, dir) != "a.txt=one" {
-		t.Fatalf("downloaded: %v %q", err, list(t, dir))
-	}
-	// The other pod saves a change, so the first pod's copy is now stale.
-	os.WriteFile(filepath.Join(other.dir("conv-1"), "a.txt"), []byte("two"), 0o644)
-	if err = other.Save(ctx, "conv-1"); err != nil {
-		t.Fatal(err)
-	}
-	if dir, err = s.Open(ctx, "conv-1"); err != nil || list(t, dir) != "a.txt=two" {
-		t.Fatalf("stale: %v %q", err, list(t, dir))
-	}
-	// Expired (removed from the bucket): the workspace is empty.
-	client.RemoveObject(ctx, s.Bucket, "conv-1.tar.zst", minio.RemoveObjectOptions{})
-	if dir, err = s.Open(ctx, "conv-1"); err != nil || list(t, dir) != "" {
-		t.Fatalf("expired: %v %q", err, list(t, dir))
-	}
-	if _, err := s.Open(ctx, "../x"); err == nil {
+	files(t, dir, map[string]string{"a.txt": "two"})
+	save(s, v("t2"))
+
+	// Another pod: t2 is downloaded, without the cache.
+	other := &Store{Cache: t.TempDir()}
+	open(other, v("t2"), "a.txt=two", Download)
+	// An edit from the first message: back to t1, which this pod's copy
+	// (t2) is not.
+	dir = open(s, v("t1"), "a.txt=one", Download)
+	// A version the caller deleted: empty.
+	open(s, v("gone"), "", Missing)
+	if _, _, err := s.Open(ctx, "../x", nil); err == nil {
 		t.Fatal("bad id accepted")
 	}
 
-	// A turn whose Save failed leaves its changes in the local copy; the
-	// next turn gets the saved version, not them.
-	files(t, dir, map[string]string{"a.txt": "saved"})
-	if err := s.Save(ctx, "conv-1"); err != nil {
-		t.Fatal(err)
-	}
-	dir, _ = s.Open(ctx, "conv-1")
+	// A turn not saved, or whose Save failed, leaves its changes in the
+	// local copy; the next turn gets the version it names, not them.
+	dir = open(s, v("t1"), "a.txt=one", Download)
 	files(t, dir, map[string]string{"a.txt": "unsaved"})
-	small := &Store{Client: client, Bucket: s.Bucket, Cache: s.Cache, MaxSize: 1}
-	if err := small.Save(ctx, "conv-1"); !errors.Is(err, ErrTooLarge) {
+	small := &Store{Cache: s.Cache, MaxSize: 1}
+	if _, err := small.Save(ctx, "conv-1", *v("t3")); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("save over the limit: %v", err)
 	}
-	if dir, err := s.Open(ctx, "conv-1"); err != nil || list(t, dir) != "a.txt=saved" {
-		t.Fatalf("after a failed save: %v %q", err, list(t, dir))
+	if _, ok := b.objects["/conv-1/t3"]; ok {
+		t.Fatal("a save over the limit was put")
+	}
+	open(s, v("t1"), "a.txt=one", Download)
+	// A PUT that is refused is the save's error, and leaves no version.
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "denied", http.StatusForbidden) }))
+	defer bad.Close()
+	if _, err := s.Save(ctx, "conv-1", Version{Name: "t5", URL: bad.URL + "/x"}); err == nil || !strings.Contains(err.Error(), "403") {
+		t.Fatalf("a refused put: %v", err)
+	}
+	if _, err := os.Stat(s.version("conv-1")); err == nil {
+		t.Fatal("a refused put left a version")
 	}
 
 	// Prune removes copies not used for maxAge, saved or not, and leftover
-	// restores, and keeps the rest.
+	// restores and saves, and keeps the rest.
 	old := time.Now().Add(-48 * time.Hour)
-	s.Save(ctx, "conv-1")
-	os.Chtimes(s.etag("conv-1"), old, old)
+	save(s, v("t6"))
+	os.Chtimes(s.version("conv-1"), old, old)
 	os.Chtimes(s.dir("conv-1"), old, old)
-	os.MkdirAll(s.dir("conv-2"), 0o755) // its first save failed
+	os.MkdirAll(s.dir("conv-2"), 0o755) // never saved
 	os.Chtimes(s.dir("conv-2"), old, old)
 	os.MkdirAll(filepath.Join(s.Cache, "conv-3.restore-1"), 0o755)
 	os.Chtimes(filepath.Join(s.Cache, "conv-3.restore-1"), old, old)
+	os.WriteFile(filepath.Join(s.Cache, "conv-5.save-1.tar.zst"), nil, 0o644)
+	os.Chtimes(filepath.Join(s.Cache, "conv-5.save-1.tar.zst"), old, old)
 	os.MkdirAll(s.dir("conv-4"), 0o755) // in use
 	s.Prune(24 * time.Hour)
 	if got := list(t, s.Cache); got != "conv-4/" {
