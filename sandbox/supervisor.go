@@ -432,7 +432,7 @@ func (c *capture) describe(path string, maxInline int, rep *shown, remove bool) 
 		head, tail = head[:chunk], string(c.tail)
 	}
 	rep.Saved, rep.Size, rep.Kept, rep.Lines = path, c.size, min(c.size, c.max), lines
-	rep.Head, rep.Tail = agent.Excerpt(string(head), tail)
+	rep.Head, rep.Tail, rep.TailCut = agent.Excerpt(string(head), tail)
 	return nil
 }
 

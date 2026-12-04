@@ -60,7 +60,7 @@ var editSchema = func() *jsonschema.ForOptions {
 // where it was saved and an excerpt. It is "" for no output.
 func shownText(sh shown) string {
 	if sh.Saved != "" {
-		return agent.SavedOutput(sh.Saved, sh.Size, sh.Kept, sh.Lines, sh.Head, sh.Tail)
+		return agent.SavedOutput(sh.Saved, sh.Size, sh.Kept, sh.Lines, sh.Head, sh.Tail, sh.TailCut)
 	}
 	return strings.TrimSuffix(sh.Output, "\n")
 }

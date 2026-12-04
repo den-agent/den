@@ -267,7 +267,7 @@ model it is.
 | What happens | What the model reads |
 |---|---|
 | A command's output is short (up to 4KB) | the output and `[exit code N]` |
-| The output is long | its size, the file it was saved to, and its first and last lines |
+| The output is long | its size, the file it was saved to, its first and last lines, and between them a line that says which lines are left out |
 | A command fails | its errors and exit code, even through a pipe (`set -o pipefail`, stderr is not piped) |
 | A command runs past its timeout (120 seconds by default), or the turn ends | what it printed, and why it was killed |
 | A tool's input breaks its schema | every problem at once, in schema order |
@@ -284,6 +284,14 @@ flowchart TB
   file --> excerpt["Model reads: path, size,<br/>first lines … last lines"]
   excerpt --> search["Model searches the file:<br/>rg FAIL /workspace/.agent/out/…"]
 ```
+
+Between the first and last lines, a line in den's own brackets says
+which lines are not shown, how much that is, and where they are
+(`[lines 21 to 4981 of the output (24KB) are not shown here; the whole
+output is in ...]`). A bare `[...]` there was read as the output's own
+text: a model told to read a contract in full reported clauses
+"replaced with `[...]`" and no fee, in 17 of 30 trials; with the line, 3
+of 30 (E0064-r3).
 
 The saved file lives in the workspace, so it survives into later turns.
 The harness tells the model to search it rather than run the command

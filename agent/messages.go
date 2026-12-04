@@ -149,24 +149,64 @@ func withContext(context, content string) string {
 // to show. It says where the full output was saved and how big it is, and
 // shows its first and last lines (the end matters because that is usually
 // where a failure shows up). kept is how much of it the file holds. head
-// and tail may be empty, and they should not overlap.
-func SavedOutput(path string, size, kept, lines int, head, tail string) string {
+// and tail may be empty, and they should not overlap; tailCut says that
+// tail starts inside a line (see Excerpt).
+//
+// Between head and tail a line says which lines are not shown and where
+// they are. A bare "[...]" there was read as the output's own text, a gap
+// in a file or a contract (experiments 0050 and 0063).
+func SavedOutput(path string, size, kept, lines int, head, tail string, tailCut bool) string {
 	var b strings.Builder
 	if kept < size {
-		fmt.Fprintf(&b, "[output is %s, %d lines: its first %s saved to %s]\n", kb(size), lines, kb(kept), path)
+		fmt.Fprintf(&b, "[output is %s, %s: its first %s saved to %s]\n", kb(size), plural(lines, "line"), kb(kept), path)
 	} else {
-		fmt.Fprintf(&b, "[output is %s, %d lines: saved to %s]\n", kb(size), lines, path)
+		fmt.Fprintf(&b, "[output is %s, %s: saved to %s]\n", kb(size), plural(lines, "line"), path)
 	}
-	if head != "" {
-		b.WriteString(strings.TrimSuffix(head, "\n"))
+	if head == "" && tail == "" {
+		return strings.TrimSuffix(b.String(), "\n")
+	}
+	b.WriteString(head)
+	if head != "" && !strings.HasSuffix(head, "\n") {
 		b.WriteString("\n")
 	}
-	if tail != "" {
-		b.WriteString("[...]\n")
-		b.WriteString(strings.TrimSuffix(tail, "\n"))
-		b.WriteString("\n")
-	}
+	b.WriteString(msgNotShown(path, size, kept, lines, head, tail, tailCut) + "\n")
+	b.WriteString(strings.TrimSuffix(tail, "\n"))
 	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// msgNotShown is the line between an output's head and tail: the lines it
+// leaves out, how much that is, and where they are.
+func msgNotShown(path string, size, kept, lines int, head, tail string, tailCut bool) string {
+	first := strings.Count(head, "\n") + 1 // a cut last line of head counts as left out
+	last := lines
+	if tail != "" {
+		last -= strings.Count(strings.TrimSuffix(tail, "\n"), "\n") + 1
+		if tailCut {
+			last++
+		}
+	}
+	last = max(last, first)
+	left := kb(max(size-len(head)-len(tail), 0))
+	var what string
+	switch {
+	case first == last && (tailCut || head != "" && !strings.HasSuffix(head, "\n")):
+		what = fmt.Sprintf("%s of line %d of the output is not shown here", left, first)
+	case first == last:
+		what = fmt.Sprintf("line %d of the output (%s) is not shown here", first, left)
+	default:
+		what = fmt.Sprintf("lines %d to %d of the output (%s) are not shown here", first, last, left)
+	}
+	if kept < size {
+		return fmt.Sprintf("[%s; %s holds the output's first %s]", what, path, kb(kept))
+	}
+	return fmt.Sprintf("[%s; the whole output is in %s]", what, path)
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
 }
 
 // Input problems, used as the second half of msgInvalidInput. The wording

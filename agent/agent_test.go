@@ -318,16 +318,16 @@ func TestExcerpt(t *testing.T) {
 		lines = append(lines, fmt.Sprint("line ", i))
 	}
 	all := strings.Join(lines, "\n") + "\n"
-	head, tail := Excerpt(all, "")
+	head, tail, cut := Excerpt(all, "")
 	if !strings.HasPrefix(head, "line 0\n") || !strings.HasSuffix(head, "line 19\n") || strings.Count(head, "\n") != 20 {
 		t.Errorf("head %q", head)
 	}
-	if !strings.HasPrefix(tail, "line 80\n") || !strings.HasSuffix(tail, "line 99") {
+	if !strings.HasPrefix(tail, "line 80\n") || !strings.HasSuffix(tail, "line 99") || cut {
 		t.Errorf("tail %q", tail)
 	}
 	one := strings.Repeat("é", 2000) // one long line, two bytes per rune
-	head, tail = Excerpt(one, "")
-	if len(head) > excerptBytes+10 || !strings.HasSuffix(head, "[...]\n") || !strings.HasPrefix(tail, "[...]é") || !utf8.ValidString(head+tail) {
+	head, tail, cut = Excerpt(one, "")
+	if len(head) > excerptBytes || strings.HasSuffix(head, "\n") || !cut || !strings.HasPrefix(tail, "é") || !utf8.ValidString(head+tail) {
 		t.Errorf("long line: head %d bytes, tail %d bytes", len(head), len(tail))
 	}
 }

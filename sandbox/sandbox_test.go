@@ -94,7 +94,7 @@ func TestLongOutputIsSaved(t *testing.T) {
 	_, tools := startSandbox(t, Config{Workspace: ws})
 	out, _ := tools["bash"].Run(context.WithValue(context.Background(), ctxKey{}, 0), `{"command":"seq 1 5000; echo boom >&2; exit 1"}`)
 	if !strings.HasPrefix(out, "[output is 24KB, 5001 lines: saved to /workspace/.agent/out/output.txt]\n1\n2\n") ||
-		!strings.HasSuffix(out, "\n4999\n5000\nboom\n[exit code 1]") || !strings.Contains(out, "\n20\n[...]\n4982\n") {
+		!strings.HasSuffix(out, "\n4999\n5000\nboom\n[exit code 1]") || !strings.Contains(out, "\n20\n[lines 21 to 4981 of the output (24KB) are not shown here; the whole output is in /workspace/.agent/out/output.txt]\n4982\n") {
 		t.Fatalf("got:\n%s", out)
 	}
 	data, err := os.ReadFile(filepath.Join(ws, ".agent", "out", "output.txt"))
