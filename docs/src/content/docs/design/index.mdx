@@ -80,6 +80,7 @@ flowchart TB
 | Workspace | Saved between turns as versions the caller keeps, by URLs it signs, 1GB at most. | [Workspace](/design/workspace/) |
 | Skills | Agent Skills, unchanged. The caller sends them by digest and a line each; den lists them in the system prompt, and the model loads one when it needs it, read-only under `/skills`. | [Skills](/design/skills/) |
 | Plugins | The caller manages them, den runs them: a turn names a plugin by its bundle's digest, its skills are listed as `plugin:skill`, and the first load of one places the whole plugin under `/skills`. Tool servers that need credentials stay the caller's sources. | [Plugins](/design/skills/#plugins) |
+| Subagents | The caller turns them on per turn; the model starts one only when the user, the instructions or a skill asks. A subagent reads the workspace and changes nothing, and its answer comes as a notice, as a job's does. | [Subagents](/design/subagents/) |
 | Changes | den never holds a change itself: the caller's handler holds the call until a person decides, and den waits for it; a declined call reads as declined. | [Approval](/design/tool-calls/#changes-that-need-a-person) |
 | Context | The history is never trimmed, so the prompt cache keeps working. A full context window ends the turn. | [What the model reads](/design/context/) |
 | Steps | No step limit. A deadline and a loop check stop a runaway turn. | [The agent loop](/design/agent-loop/) |
@@ -90,7 +91,8 @@ flowchart TB
 
 The **Flows** pages follow a turn in time: [the turn](/design/turn/),
 [the loop](/design/agent-loop/) inside it, [a tool call](/design/tool-calls/)
-inside a step, and [the skills](/design/skills/) a turn names. Then
+inside a step, [the skills](/design/skills/) a turn names, and
+[the subagents](/design/subagents/) a turn may start. Then
 [what the model reads](/design/context/), and the model's computer:
 [sandbox](/design/sandbox/), [workspace](/design/workspace/),
 [network and secrets](/design/security/).

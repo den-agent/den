@@ -48,7 +48,7 @@ a turn can name.
 | Output styles | `Context` | text for every turn: send it as the plugin's `context` on the turn, only once a person has read it, and not where your instructions rule out what it asks ([Plugins](/design/skills/#plugins)) |
 | Settings (`userConfig`) | `Settings` | what the plugin asks its user for |
 | `bin/` | `Bin`, in the bundle as it is | its programs are on the sandbox's PATH, after the system's commands and your sources', once one of the plugin's skills is loaded |
-| Subagents, hooks, language servers | `Unsupported` | den runs none |
+| Agents, hooks, language servers | `Unsupported` | den runs none of a plugin's; a skill that asks for a subagent gets one on a turn with [subagents](/design/subagents/) |
 
 `Needs` lists what the plugin needs of the runtime: commands its skills
 run, hosts they reach and secrets its servers read. Some are declared
@@ -61,10 +61,12 @@ found.
 Send them as they are. A skill that loads another with the Skill tool,
 gives work to a subagent with Task, asks with AskUserQuestion, searches
 with Grep or takes the user's words as `$ARGUMENTS` is followed in den
-with bash and the answer: the model reads the other skill, does the
-subagent's work itself, asks in its answer. The report notes such a skill
-under "works differently" so a reviewer knows: a review a skill wanted
-from a second agent is done by the same one.
+with bash and the answer: the model reads the other skill, asks in its
+answer. A skill that asks for a subagent gets one with `agent-run` on a
+turn with [subagents](/design/subagents/); on any other, the model does
+the subagent's work itself. The report notes such a skill under "works
+differently" so a reviewer knows that a review a skill wanted from a
+second agent may be done by the same one.
 
 A skill that reads the web works on a turn that allows its hosts (see
 [The internet](/api/go-client/#the-internet)): the model reads a page

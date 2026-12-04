@@ -61,6 +61,9 @@ lift it.
 | `MEMORY_MAX_BYTES` | the newest user message's memory notes, each counted as the line the model reads; more is refused as `bad_request` | 4KB |
 | `PACKAGE_PROXY` | `host:port` of package-proxy; unset means no package installs | |
 | `EGRESS` | `on` lets a turn's commands reach the hosts it allows, through a proxy in the runtime; the runtime's pod then needs outbound internet. Otherwise a turn with `egress` is refused | off |
+| `SUBAGENT` | `task` lets a turn that sends `subagents` have `agent-run`, whose subagent reads only its task; `request` lets it read what the user wrote, then its task. Otherwise a turn with `subagents` is refused (see [Subagents](/design/subagents/)) | off |
+| `SUBAGENT_FORK` | with `SUBAGENT`: `always` makes every subagent a fork, which reads the turn so far before its task; `choose` adds `agent-run --fork` | off |
+| `SUBAGENT_MODEL` | the model subagents run on, for a turn whose `subagents` names none | the turn's model |
 | `EGRESS_UPSTREAM` | for tests only: `host:port` the proxy dials for every host it lets through, such as a conformance runner's | |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER` | traces over OTLP/HTTP, and the standard OpenTelemetry settings (see [Traces](/operations/traces/)) | no export; service `den` |
 | `SANDBOX_CGROUP` | a writable cgroup v2 directory for per-sandbox limits | |

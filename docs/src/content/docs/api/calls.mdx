@@ -35,6 +35,10 @@ sequenceDiagram
 the span of your handler from it, and the call joins the turn's trace (see
 [Traces](/operations/traces/)). It is absent when den traces nothing.
 
+`agent` is set, such as `"agent": "subagent-1"`, on a call a
+[subagent](/design/subagents/) made, and absent on the turn's own. A
+subagent calls only the tools marked read-only that answer at once.
+
 The input has already been checked against the tool's input schema. A
 call that broke it never reaches the caller: the model read the problem
 and can try again.
