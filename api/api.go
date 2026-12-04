@@ -205,8 +205,8 @@ type Subagents struct {
 // metadata service) whatever the turn allows.
 type Egress struct {
 	// Hosts are reached without asking: a name such as api.example.com,
-	// "*." and a name for any of its subdomains, or an IP address, with
-	// ":port" for a port other than 443 and 80.
+	// "*." and a name for any of its subdomains, an IP address, or "*" for
+	// every host, with ":port" for a port other than 443 and 80.
 	Hosts []string `json:"hosts,omitempty"`
 	// Ask says a host not in Hosts is asked of the caller, with a Call of
 	// EgressSource and EgressAskTool, rather than refused at once. The
