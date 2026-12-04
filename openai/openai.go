@@ -69,6 +69,10 @@ func (m *Model) Stream(ctx context.Context, req agent.Request, delta func(agent.
 	if len(req.Tools) > 0 {
 		body["tools"] = wireTools(req.Tools)
 	}
+	if req.Effort != "" {
+		body["reasoning_effort"] = req.Effort
+		span.SetAttributes(telemetry.Effort.String(req.Effort))
+	}
 	maps.Copy(body, m.Extra)
 	data, err := json.Marshal(body)
 	if err != nil {

@@ -76,6 +76,7 @@ type subagents struct {
 	model        agent.Model
 	vision       bool
 	window       int
+	effort       string    // the turn's: a subagent thinks as its parent does
 	sources      []*opened // the tools a subagent may call: ReadOnly, not Background
 	skillList    []api.Skill
 	plugins      []api.Plugin // the turn's, for its skills' lines and its context
@@ -391,6 +392,7 @@ func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task s
 		Vision:       h.vision,
 		CompactAt:    h.s.cfg.CompactAt,
 		Window:       h.window,
+		Effort:       h.effort,
 		Harness:      harness.Version,
 	})
 	if err != nil {

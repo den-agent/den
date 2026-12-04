@@ -138,6 +138,7 @@ type Request struct {
 	System   string
 	Messages []Message
 	Tools    []ToolSpec
+	Effort   string // how much the model thinks, such as "low" or "high"; "" leaves it to the model
 }
 
 // ToolSpec describes one tool to the model.

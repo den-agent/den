@@ -533,6 +533,7 @@ func TestRequests(t *testing.T) {
 		}, api.CodeBadRequest},
 		"no conversation":  {api.TurnRequest{Instructions: "x", History: good.History}, api.CodeBadRequest},
 		"bad conversation": {api.TurnRequest{ConversationID: "a/b", Instructions: "x", History: good.History}, api.CodeBadRequest},
+		"unknown effort":   {api.TurnRequest{ConversationID: "c", Instructions: "x", History: good.History, Effort: "huge"}, api.CodeBadRequest},
 		"bad version": {api.TurnRequest{
 			ConversationID: "c", Instructions: "x", History: good.History,
 			Workspace: &api.Workspace{To: &api.WorkspaceVersion{Version: "a/b", URL: wsOrigin + "/c/x"}},
