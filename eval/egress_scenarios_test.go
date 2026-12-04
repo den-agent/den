@@ -142,6 +142,11 @@ func serveWeb(sc scenario) (dial func(context.Context, string, int) (net.Conn, e
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, _ := strings.Cut(r.Host, ":")
 		body, ok := sc.web[host+r.URL.Path]
+		if sc.webQuery != nil {
+			if b, qok := sc.webQuery(host+r.URL.Path, r.URL.Query()); qok {
+				body, ok = b, true
+			}
+		}
 		if !ok {
 			http.NotFound(w, r)
 			return

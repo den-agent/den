@@ -23,9 +23,15 @@ func Normalize(host string) string {
 	return strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 }
 
+// Any is the pattern for every host: a turn that lists it reaches any
+// public host without asking (a research run, whose sources are not known
+// before it starts). A private address is still refused.
+const Any = "*"
+
 // CheckPattern reports what is wrong with one of a turn's allowed hosts,
-// or nil: a host name or an IP address, or "*." and a name for any of its
-// subdomains, with ":port" for a port other than 443 and 80.
+// or nil: a host name or an IP address, "*." and a name for any of its
+// subdomains, or Any for every host, with ":port" for a port other than
+// 443 and 80.
 func CheckPattern(pattern string) error {
 	host, port, err := splitPattern(pattern)
 	if err != nil {
@@ -33,6 +39,9 @@ func CheckPattern(pattern string) error {
 	}
 	if port == 0 && strings.Contains(pattern, "]:") {
 		return fmt.Errorf("host %q: a port must be 1 to 65535", pattern)
+	}
+	if host == Any {
+		return nil
 	}
 	name, wild := strings.CutPrefix(host, "*.")
 	if _, aerr := netip.ParseAddr(name); aerr == nil {
@@ -62,6 +71,9 @@ func Match(pattern, host string, port int) bool {
 	}
 	if pp == 0 && port != 443 && port != 80 || pp != 0 && pp != port {
 		return false
+	}
+	if ph == Any {
+		return true
 	}
 	if suffix, ok := strings.CutPrefix(ph, "*."); ok {
 		return strings.HasSuffix(host, "."+suffix)

@@ -19,12 +19,12 @@ import (
 )
 
 func TestCheckPattern(t *testing.T) {
-	for _, p := range []string{"api.example.com", "API.Example.com.", "*.supabase.co", "host.example.com:8443", "1.2.3.4", "[2001:db8::1]:8443", "2001:db8::1", "*.com"} {
+	for _, p := range []string{"api.example.com", "API.Example.com.", "*.supabase.co", "host.example.com:8443", "1.2.3.4", "[2001:db8::1]:8443", "2001:db8::1", "*.com", "*", "*:8443"} {
 		if err := CheckPattern(p); err != nil {
 			t.Errorf("%q: %v", p, err)
 		}
 	}
-	for _, p := range []string{"", "localhost", "*.1.2.3.4", "a..b", "-a.com", "a.com:0", "a.com:x", "a.com:70000", "http://a.com", "a.com/x", "a_b.com", "*a.com", "[2001:db8::1]:"} {
+	for _, p := range []string{"", "localhost", "*.1.2.3.4", "a..b", "-a.com", "a.com:0", "a.com:x", "a.com:70000", "http://a.com", "a.com/x", "a_b.com", "*a.com", "[2001:db8::1]:", "**", "*:0"} {
 		if err := CheckPattern(p); err == nil {
 			t.Errorf("%q: no error", p)
 		}
@@ -50,6 +50,11 @@ func TestMatch(t *testing.T) {
 		{"host.example.com:8443", "host.example.com", 443, false},
 		{"[2001:db8::1]:8443", "2001:db8::1", 8443, true},
 		{"2001:db8::1", "2001:db8::1", 443, true},
+		{"*", "api.example.com", 443, true},
+		{"*", "1.2.3.4", 80, true},
+		{"*", "api.example.com", 8443, false},
+		{"*:8443", "api.example.com", 8443, true},
+		{"*:8443", "api.example.com", 443, false},
 	} {
 		if got := Match(c.pattern, c.host, c.port); got != c.want {
 			t.Errorf("Match(%q, %q, %d) = %v", c.pattern, c.host, c.port, got)
