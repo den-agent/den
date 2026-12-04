@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -89,6 +90,9 @@ type subagents struct {
 	usage agent.Usage
 	live  map[string]*liveSubagent // the subagents running, by id
 	steps []agent.Message          // what the turn's finished steps added, for a fork
+	// ended are the notices of the subagents that ended, with their
+	// answers, which the turn reads between steps (experiment 0072).
+	ended []agent.Message
 }
 
 // stepped keeps what a step of the turn added, which a fork reads.
@@ -110,6 +114,7 @@ func (h *subagents) forkHistory() []agent.Message {
 // liveSubagent is a subagent while it runs: turn holds the steers agent-steer
 // sends it, and its stop, which agent-stop calls.
 type liveSubagent struct {
+	task    string // the task's first line, for the notices
 	turn    *running
 	done    chan struct{} // closed once it has ended
 	span    trace.Span    // set once it has started
@@ -150,8 +155,12 @@ func (h *subagents) used() agent.Usage {
 	return h.usage
 }
 
-// serve answers agent-run's POST /v1/agents: it runs a subagent on the task
-// for as long as the command waits.
+// serve answers agent-run's POST /v1/agents: it starts a subagent on the
+// task and answers with its id at once. The subagent runs on its own, as
+// a job does: its answer comes to the turn as a notice when it ends, and
+// the turn does not end while one runs (experiment 0072). agent-run
+// does not wait, so a subagent cannot be lost with the command that
+// started it (E0063, E0064-r3).
 func (h *subagents) serve(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Task string `json:"task"`
@@ -170,39 +179,81 @@ func (h *subagents) serve(w http.ResponseWriter, r *http.Request) {
 	if h.s.cfg.SubagentFork == SubagentForkAlways || in.Fork {
 		prior = h.forkHistory()
 	}
+	task := strings.TrimSpace(in.Task)
 	ctx, cancel := context.WithCancelCause(h.ctx)
-	defer cancel(nil)
-	stop := context.AfterFunc(r.Context(), func() { cancel(context.Cause(r.Context())) })
-	defer stop()
-	h.wg.Add(1)
-	defer h.wg.Done()
 	h.mu.Lock()
 	h.next++
 	id := "subagent-" + strconv.Itoa(h.next)
-	lh := &liveSubagent{turn: newRunning(id, nil, cancel), done: make(chan struct{})}
+	lh := &liveSubagent{task: firstLine(task), turn: newRunning(id, nil, cancel), done: make(chan struct{})}
 	h.live[id] = lh
+	h.wg.Add(1)
 	h.mu.Unlock()
-	defer func() {
+	go func() {
+		defer h.wg.Done()
+		defer cancel(nil)
+		ans := h.run(ctx, id, lh, task, prior)
 		h.mu.Lock()
+		if lh.stopped {
+			ans.Error = msgSubagentStoppedByAgent
+		}
 		delete(h.live, id)
+		h.ended = append(h.ended, agent.Message{Role: agent.RoleUser, Notice: true, Content: msgSubagentEnded(id, lh.task, ans)})
 		h.mu.Unlock()
 		close(lh.done)
+		h.turn.poke()
 	}()
-	// The id goes first, as soon as the subagent exists, so a command that
-	// becomes a job shows it before the answer.
-	w.Header().Set("Content-Type", "application/x-ndjson")
-	enc := json.NewEncoder(w)
-	_ = enc.Encode(subagentStarted{ID: id})
-	if f, ok := w.(http.Flusher); ok {
-		f.Flush()
-	}
-	ans := h.run(ctx, id, lh, strings.TrimSpace(in.Task), prior)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(subagentStarted{ID: id})
+}
+
+// waiting says whether a subagent is still running.
+func (h *subagents) waiting() bool {
 	h.mu.Lock()
-	if lh.stopped {
-		ans.Error = msgSubagentStoppedByAgent
+	defer h.mu.Unlock()
+	return len(h.live) > 0
+}
+
+// takeEnded returns the notices of the subagents that ended since the last
+// call.
+func (h *subagents) takeEnded() []agent.Message {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := h.ended
+	h.ended = nil
+	return out
+}
+
+// running returns a notice for each subagent still running, in the order
+// they started.
+func (h *subagents) running(msg func(id, task string) string) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ids := slices.SortedFunc(maps.Keys(h.live), func(a, b string) int {
+		return cmp.Compare(subagentNumber(a), subagentNumber(b))
+	})
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, msg(id, h.live[id].task))
 	}
-	h.mu.Unlock()
-	_ = enc.Encode(ans)
+	return out
+}
+
+func subagentNumber(id string) int {
+	n, _ := strconv.Atoi(strings.TrimPrefix(id, "subagent-"))
+	return n
+}
+
+// firstLine is a task's first line, cut to 120 bytes, for a notice.
+func firstLine(task string) string {
+	l, _, more := strings.Cut(task, "\n")
+	if len(l) > 120 {
+		l = strings.ToValidUTF8(l[:120], "")
+		more = true
+	}
+	if more {
+		l += " ..."
+	}
+	return l
 }
 
 // subagentStarted is the first line of the answer to POST /v1/agents.
@@ -261,7 +312,8 @@ func (h *subagents) steer(w http.ResponseWriter, r *http.Request) {
 }
 
 // stopOne answers agent-stop's POST /v1/agents/{id}/stop: it ends the
-// subagent and waits until it has, so agent-run has printed what it got.
+// subagent and waits until it has, so its notice is there for the next
+// step.
 func (h *subagents) stopOne(w http.ResponseWriter, r *http.Request) {
 	lh := h.find(w, r)
 	if lh == nil {
@@ -281,8 +333,8 @@ func (h *subagents) stopOne(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// subagentAnswer is what agent-run prints: the subagent's last text, and why
-// it stopped if it did not finish.
+// subagentAnswer is how a subagent ended: its last text, and why it stopped
+// if it did not finish.
 type subagentAnswer struct {
 	Answer string `json:"answer"`
 	Stop   string `json:"stop,omitempty"`
@@ -355,7 +407,7 @@ func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task s
 	}
 	out, err := a.Run(ctx, agent.Turn{
 		History: history,
-		Between: between(lh.turn, env, func(context.Context, []api.Attachment) []agent.Message { return nil }),
+		Between: between(lh.turn, env, nil, func(context.Context, []api.Attachment) []agent.Message { return nil }),
 	}, func(e agent.Event) {
 		if e.Type == agent.EventStep {
 			h.emit(EventSubagentStep, agent.Event{Type: EventSubagentStep, Agent: id, Messages: e.Messages})
@@ -514,6 +566,33 @@ const (
 	msgSubagentNoMessage      = "agent-steer needs a message: agent-steer <id> '<message>', or the message on stdin"
 	msgSubagentStoppedByAgent = "agent-stop ended it"
 )
+
+// msgSubagentEnded is the notice of a subagent that ended: its answer, or
+// why it stopped before it finished.
+func msgSubagentEnded(id, task string, ans subagentAnswer) string {
+	why := ans.Error
+	if why == "" && ans.Stop != "" && ans.Stop != agent.StopDone {
+		why = ans.Stop
+	}
+	text := strings.TrimSpace(ans.Answer)
+	if text == "" {
+		text = "(no answer)"
+	}
+	if why != "" {
+		return fmt.Sprintf("[%s stopped before it finished, %s: %s]\n%s", id, agent.Redact(why), task, text)
+	}
+	return fmt.Sprintf("[%s ended: %s]\n%s", id, task, text)
+}
+
+// msgSubagentRunning is a subagent that has not ended yet.
+func msgSubagentRunning(id, task string) string {
+	return fmt.Sprintf("[%s is still running: %s]", id, task)
+}
+
+// msgSubagentPaused is a subagent a pause stops before it ended.
+func msgSubagentPaused(id, task string) string {
+	return fmt.Sprintf("[%s was stopped before it ended, because the turn was paused: %s]", id, task)
+}
 
 // msgSubagentNotRunning is the broker's answer to agent-steer or agent-stop
 // for a subagent that is not running.

@@ -24,8 +24,9 @@
 //
 //	agent-run '<task>'   the task as its words; it can also come on stdin
 //
-// The broker runs the subagent outside the sandbox and answers with its last
-// text, which goes to stdout.
+// The broker runs the subagent outside the sandbox and answers with its id
+// at once; the subagent's answer comes to the turn as a notice when it
+// ends (experiment 0072).
 package main
 
 import (
@@ -86,7 +87,7 @@ func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *ht
 	}
 	switch cmd {
 	case agentRun:
-		return runSubagent(args, stdin, notes, out, c)
+		return runSubagent(args, stdin, out, c)
 	case agentSteer:
 		return steerSubagent(args, stdin, notes, c)
 	case agentStop:
@@ -165,15 +166,6 @@ const (
 	agentStop  = "agent-stop"
 )
 
-// subagentAnswer is the second line of the broker's answer to POST
-// /v1/agents; the first gives the subagent's id.
-type subagentAnswer struct {
-	ID     string `json:"id,omitempty"`
-	Answer string `json:"answer"`
-	Stop   string `json:"stop,omitempty"`
-	Error  string `json:"error,omitempty"`
-}
-
 // isHelp says whether arg asks for help.
 func isHelp(arg string) bool { return arg == "-h" || arg == "--help" }
 
@@ -194,7 +186,7 @@ func textArg(args []string, stdin io.Reader) (string, error) {
 // id on stderr once it has started, and prints its answer. A subagent that
 // ended without answering is an error; one that answered but stopped
 // short says so on stderr.
-func runSubagent(args []string, stdin io.Reader, notes, out io.Writer, c *http.Client) error {
+func runSubagent(args []string, stdin io.Reader, out io.Writer, c *http.Client) error {
 	fork := len(args) > 0 && args[0] == "--fork" // a subagent that reads the turn so far (experiment 0062)
 	if fork {
 		args = args[1:]
@@ -219,30 +211,13 @@ func runSubagent(args []string, stdin io.Reader, notes, out io.Writer, c *http.C
 		data, _ := io.ReadAll(resp.Body)
 		return errors.New(strings.TrimSpace(string(data)))
 	}
-	dec := json.NewDecoder(resp.Body)
-	var started, a subagentAnswer
-	if err = dec.Decode(&started); err != nil {
+	var started struct {
+		ID string `json:"id"`
+	}
+	if err = json.NewDecoder(resp.Body).Decode(&started); err != nil {
 		return err
 	}
-	if _, err = fmt.Fprintf(notes, msgSubagentStarted+"\n", started.ID); err != nil {
-		return err
-	}
-	if err = dec.Decode(&a); err != nil {
-		return fmt.Errorf(msgSubagentNoAnswer, err)
-	}
-	why := a.Error
-	if why == "" && a.Stop != "" && a.Stop != "done" {
-		why = a.Stop
-	}
-	if strings.TrimSpace(a.Answer) == "" {
-		return fmt.Errorf(msgSubagentNoAnswer, why)
-	}
-	if _, err = fmt.Fprintln(out, strings.TrimSpace(a.Answer)); err != nil {
-		return err
-	}
-	if why != "" {
-		_, err = fmt.Fprintf(notes, msgSubagentStopped+"\n", why)
-	}
+	_, err = fmt.Fprintf(out, msgSubagentStarted+"\n", started.ID)
 	return err
 }
 
@@ -281,14 +256,12 @@ func stopSubagent(args []string, notes io.Writer, c *http.Client) error {
 
 // What agent-run, agent-steer and agent-stop say.
 const (
-	msgSubagentUsage    = "usage: agent-run '<task>', or the task on stdin"
-	msgSubagentStarted  = "agent-run: %s started"
-	msgSubagentNoAnswer = "the subagent ended without an answer: %s"
-	msgSubagentStopped  = "the subagent stopped before it finished: %s"
-	msgSteerUsage       = "usage: agent-steer <id> '<message>', or the message on stdin"
-	msgSteered          = "agent-steer: %s reads it before its next step"
-	msgStopUsage        = "usage: agent-stop <id>"
-	msgSubagentEnded    = "agent-stop: %s ended"
+	msgSubagentUsage   = "usage: agent-run '<task>', or the task on stdin"
+	msgSubagentStarted = "%s started: its answer comes to you when it ends"
+	msgSteerUsage      = "usage: agent-steer <id> '<message>', or the message on stdin"
+	msgSteered         = "agent-steer: %s reads it before its next step"
+	msgStopUsage       = "usage: agent-stop <id>"
+	msgSubagentEnded   = "agent-stop: %s ended"
 )
 
 // What agent-tool says about how it was run and how the input was given.

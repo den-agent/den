@@ -322,7 +322,7 @@ func (t *running) poke() {
 //
 // A steer's attachments are fetched with attachments before the steer is
 // added, and their notice follows it.
-func between(t *running, env *turnSandbox, attachments func(context.Context, []api.Attachment) []agent.Message) func(ctx context.Context, answered bool) ([]agent.Message, bool) {
+func between(t *running, env *turnSandbox, subs *subagents, attachments func(context.Context, []api.Attachment) []agent.Message) func(ctx context.Context, answered bool) ([]agent.Message, bool) {
 	var wake chan struct{}
 	if t != nil {
 		wake = t.wake
@@ -338,6 +338,13 @@ func between(t *running, env *turnSandbox, attachments func(context.Context, []a
 			if t != nil && t.backgroundWaiting() {
 				waiting = true
 			}
+			// Subagents run as jobs do (experiment 0072): their answers
+			// come between steps while the model works, and once it has
+			// answered, all together when the last one ends.
+			subsWaiting := subs != nil && subs.waiting()
+			if subsWaiting {
+				waiting = true
+			}
 			var notices []agent.Message
 			note := func(texts ...string) {
 				for _, n := range texts {
@@ -350,6 +357,9 @@ func between(t *running, env *turnSandbox, attachments func(context.Context, []a
 			if t != nil && answered {
 				notices = append(notices, t.takeEnded()...)
 			}
+			if subs != nil && (!answered || !subsWaiting) {
+				notices = append(notices, subs.takeEnded()...)
+			}
 			var steers []steer
 			pause := false
 			if t != nil {
@@ -359,6 +369,13 @@ func between(t *running, env *turnSandbox, attachments func(context.Context, []a
 			// the model can answer from it without looking.
 			if len(steers) > 0 && !pause && sb != nil {
 				note(sb.Running(ctx)...)
+			}
+			if len(steers) > 0 && !pause && subs != nil {
+				notices = append(notices, subs.takeEnded()...)
+				note(subs.running(msgSubagentRunning)...)
+			}
+			if pause && subs != nil {
+				note(subs.running(msgSubagentPaused)...)
 			}
 			if pause && sb != nil {
 				note(sb.Paused()...)
@@ -1084,9 +1101,9 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	attachments := attacher(env, s.cfg.AttachmentOrigins, s.cfg.MaxCallFileBytes)
 	turn := agent.Turn{
 		History:    req.History,
-		Between:    withEgressNotices(withAttachments(between(t, env, attachments), attachments, req.Attachments), eg),
+		Between:    withEgressNotices(withAttachments(between(t, env, h, attachments), attachments, req.Attachments), eg),
 		Transcript: transcript(env),
-		Running:    stillRunning(t, env),
+		Running:    stillRunning(t, env, h),
 	}
 	if req.Compact != nil {
 		turn.Compact, turn.Focus = true, req.Compact.Focus
@@ -1098,7 +1115,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		send(e.Type, e)
 	})
 	if h != nil {
-		h.stop() // a subagent still running when the turn answered is not waited for
+		h.stop() // only a turn that did not end done leaves one running: a pause, the deadline, an error
 		out.Usage.Add(h.used())
 	}
 	res = api.TurnResult{Messages: out.Messages, Usage: out.Usage, Stop: out.Stop}

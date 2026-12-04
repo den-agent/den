@@ -48,8 +48,6 @@ func TestMessagesGolden(t *testing.T) {
 	s.Add("msgHelp(shop, listOrders)", msgHelp("shop", list))
 	s.Add("msgHelp(shop, cancelOrder)", msgHelp("shop", cancel))
 	s.Add("msgSubagentUsage", msgSubagentUsage)
-	s.Add("msgSubagentNoAnswer", fmt.Sprintf(msgSubagentNoAnswer, "deadline"))
-	s.Add("msgSubagentStopped", fmt.Sprintf(msgSubagentStopped, "length"))
 	s.Add("msgSubagentStarted", fmt.Sprintf(msgSubagentStarted, "subagent-1"))
 	s.Add("msgSteerUsage", msgSteerUsage)
 	s.Add("msgSteered", fmt.Sprintf(msgSteered, "subagent-1"))

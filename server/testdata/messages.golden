@@ -83,6 +83,24 @@ b.pdf, which could not be fetched: 404 Not Found]
 == msgBackgroundRunning(id, call)
 [background call 1 has not ended: shop exportOrders]
 
+== msgSubagentEnded(answer)
+[subagent-2 ended: Read contract C-108 ...]
+Brightwater Textiles: $250
+
+== msgSubagentEnded(stopped)
+[subagent-2 stopped before it finished, agent-stop ended it: Read contract C-108 ...]
+(no answer)
+
+== msgSubagentEnded(limit)
+[subagent-2 stopped before it finished, loop: Read contract C-108 ...]
+Partly read.
+
+== msgSubagentRunning(id, task)
+[subagent-2 is still running: Read contract C-108 ...]
+
+== msgSubagentPaused(id, task)
+[subagent-2 was stopped before it ended, because the turn was paused: Read contract C-108 ...]
+
 == msgEgress(declined)
 [egress: rates.example.net was declined: use the rates on file]
 

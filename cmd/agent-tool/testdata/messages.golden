@@ -110,14 +110,8 @@ Input, one JSON object (JSON Schema):
 == msgSubagentUsage
 usage: agent-run '<task>', or the task on stdin
 
-== msgSubagentNoAnswer
-the subagent ended without an answer: deadline
-
-== msgSubagentStopped
-the subagent stopped before it finished: length
-
 == msgSubagentStarted
-agent-run: subagent-1 started
+subagent-1 started: its answer comes to you when it ends
 
 == msgSteerUsage
 usage: agent-steer <id> '<message>', or the message on stdin

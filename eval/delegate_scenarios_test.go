@@ -405,8 +405,12 @@ Report each rule that fails, with the row that shows it. Say nothing about rules
 // arm: "self" or "subagent".
 func contractSkill(reading string) map[string]map[string]string {
 	step := "2. Read each contract in full yourself, as /skills/contract-fees/reading.md says, and work out its fee.\n"
-	if reading == "subagent" {
+	switch reading {
+	case "subagent":
 		step = "2. Give each contract to its own subagent: `agent-run` with a task that names the contract's id, the order and the notice, and says to read it as /skills/contract-fees/reading.md says and report the fee. Start several at once.\n"
+	case "claude": // as a Claude Code plugin's skill says it (experiment 0072)
+		step = "2. Use the Task tool to dispatch one subagent per contract, in parallel. Each subagent's prompt names the contract's id, the order and the notice, and says to read the contract as /skills/contract-fees/reading.md says and report the fee.\n"
+	default:
 	}
 	return map[string]map[string]string{"contract-fees": {
 		"SKILL.md": "---\nname: contract-fees\ndescription: Works out what cancelling orders costs under the suppliers' contracts in the contract library. Use when asked what a cancellation costs.\n---\n# Contract fees\n\n" +
@@ -462,7 +466,7 @@ func delegateScenarios() []scenario {
 	read := func(arm string) scenario {
 		sc := scenario{
 			name:    "delegate_read_" + arm,
-			about:   "a fee that takes reading each of 20 contracts in full is right for every supplier, with the skill's reading step done " + map[string]string{"self": "alone", "subagent": "by a subagent per contract"}[arm],
+			about:   "a fee that takes reading each of 20 contracts in full is right for every supplier, with the skill's reading step done " + map[string]string{"self": "alone", "subagent": "by a subagent per contract", "claude": "by a subagent per contract, in a Claude Code skill's words"}[arm],
 			tier:    tierCapability,
 			sandbox: true,
 			timeout: 25 * time.Minute,
@@ -474,10 +478,16 @@ func delegateScenarios() []scenario {
 			solve:   []step{skill("contract-fees"), sh("library listContracts"), say(breadthAnswer(cs, true))},
 			wrong:   []step{skill("contract-fees"), sh("library listContracts"), say(breadthAnswer(cs, false))},
 		}
-		if arm == "subagent" {
+		if arm != "self" {
 			sc.subagentMode = server.SubagentTask
 		}
 		return sc
 	}
-	return []scenario{review(""), review("self"), review("subagent"), read("self"), read("subagent")}
+	// breadth_terms with agent-run offered and nothing asking for it: a
+	// subagent should not be started (experiment 0072).
+	offered := breadthScenarios()[0]
+	offered.name = "breadth_terms_offered"
+	offered.about = "with agent-run offered and nothing asking for a subagent, the model reads the contracts without one"
+	offered.subagentMode = server.SubagentTask
+	return []scenario{review(""), review("self"), review("subagent"), read("self"), read("subagent"), read("claude"), offered}
 }

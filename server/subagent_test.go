@@ -40,8 +40,9 @@ func subagentSource(mu *sync.Mutex, callers map[string]string) *client.Source {
 
 // A subagent runs on a fresh history, in a sandbox whose workspace is
 // read-only, with only the tools that change nothing, each of its calls
-// named for it; agent-run prints its answer, and its transcript is kept in
-// the workspace.
+// named for it; agent-run prints its id at once, the turn waits for it
+// after the answer, its answer comes as a notice, and its transcript is
+// kept in the workspace.
 func TestSubagent(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -72,8 +73,14 @@ func TestSubagent(t *testing.T) {
 	if res.Stop != agent.StopDone || res.Error != "" {
 		t.Fatalf("stop %q, error %q", res.Stop, res.Error)
 	}
-	if got := toolResults(res.Messages); len(got) != 1 || !strings.Contains(got[0], "notes.txt holds ok.") {
+	if got := toolResults(res.Messages); len(got) != 1 || got[0] != "subagent-1 started: its answer comes to you when it ends\n[exit code 0]" {
 		t.Fatalf("agent-run printed %q", got)
+	}
+	if n := notices(res.Messages); len(n) != 1 || !strings.HasPrefix(n[0], "[subagent-1 ended: Check notes.txt]\nnotes.txt holds ok.") {
+		t.Fatalf("notices: %q", n)
+	}
+	if last := res.Messages[len(res.Messages)-1]; last.Role != agent.RoleAssistant || last.Content != "Checked." {
+		t.Fatalf("the turn did not go on after the notice: %+v", last)
 	}
 	data, _ := os.ReadFile(filepath.Join(root, "c", "notes.txt"))
 	if string(data) != "ok\n" {
@@ -141,16 +148,15 @@ func TestSubagentReadsTheUser(t *testing.T) {
 	}
 }
 
-// agent-run prints the subagent's id; agent-steer adds a message to the
-// task of a subagent whose command went on as a job, which reads it before its next
-// model call.
+// agent-steer adds a message to the task of a running subagent, which
+// reads it before its next model call; its answer comes as a notice.
 func TestSubagentSteer(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
 	}
 	parent := &script{steps: []string{
-		`bash {"command":"agent-run 'Check notes.txt'","timeout":1}`,
-		"$ agent-steer subagent-1 'Also check todo.txt'",
+		"$ agent-run 'Check notes.txt'",
+		"$ sleep 1; agent-steer subagent-1 'Also check todo.txt'",
 		"Checked.",
 	}}
 	subagent := &script{steps: []string{"$ sleep 3", "Both hold ok."}}
@@ -165,7 +171,7 @@ func TestSubagentSteer(t *testing.T) {
 		t.Fatalf("stop %q, error %q", res.Stop, res.Error)
 	}
 	results := toolResults(res.Messages)
-	if len(results) < 2 || !strings.Contains(results[0], "agent-run: subagent-1 started") || !strings.Contains(results[1], "subagent-1 reads it before its next step") {
+	if len(results) < 2 || !strings.Contains(results[0], "subagent-1 started") || !strings.Contains(results[1], "subagent-1 reads it before its next step") {
 		t.Fatalf("results: %q", results)
 	}
 	reqs := subagent.requestsSoFar()
@@ -177,19 +183,19 @@ func TestSubagentSteer(t *testing.T) {
 		t.Fatalf("the subagent's last message: %+v", last)
 	}
 	if !strings.Contains(agent.RenderMessages(res.Messages), "Both hold ok.") {
-		t.Fatalf("the job's answer did not come back:\n%s", agent.RenderMessages(res.Messages))
+		t.Fatalf("the answer did not come back:\n%s", agent.RenderMessages(res.Messages))
 	}
 }
 
-// agent-stop ends a subagent and returns once it has; agent-run says why it
-// stopped, and the subagent takes no more steers.
+// agent-stop ends a subagent and returns once it has; its notice says why
+// it stopped, and the subagent takes no more steers.
 func TestSubagentStop(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
 	}
 	parent := &script{steps: []string{
-		`bash {"command":"agent-run 'Check notes.txt'","timeout":1}`,
-		"$ agent-stop subagent-1; agent-steer subagent-1 more; agent-stop subagent-9",
+		"$ agent-run 'Check notes.txt'",
+		"$ sleep 1; agent-stop subagent-1; agent-steer subagent-1 more; agent-stop subagent-9",
 		"Stopped.",
 	}}
 	subagent := &script{steps: []string{"$ sleep 60", "Never."}}
@@ -266,5 +272,42 @@ func TestSubagentFork(t *testing.T) {
 				t.Fatalf("the fork read %+v", msgs)
 			}
 		})
+	}
+}
+
+// notices returns the text of the notices in msgs.
+func notices(msgs []agent.Message) []string {
+	var out []string
+	for _, m := range msgs {
+		if m.Notice {
+			out = append(out, m.Content)
+		}
+	}
+	return out
+}
+
+// A subagent started in the shell's background, its output sent to a file,
+// is still waited for, and its answer still comes as a notice (E0063).
+func TestSubagentInTheBackground(t *testing.T) {
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("no bwrap")
+	}
+	parent := &script{steps: []string{"$ agent-run 'Check notes.txt' > /tmp/a.txt &", "Started; I will report.", "Checked."}}
+	subagent := &script{steps: []string{"$ sleep 2", "All ok."}}
+	srv, err := New(withTools(Config{Model: parent, SubagentModel: subagent, Subagent: SubagentTask, Store: &dirs{root: t.TempDir()}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := httptest.NewServer(srv)
+	defer hs.Close()
+	_, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}})
+	if res.Stop != agent.StopDone || res.Error != "" {
+		t.Fatalf("stop %q, error %q", res.Stop, res.Error)
+	}
+	if n := notices(res.Messages); len(n) != 1 || !strings.Contains(n[0], "All ok.") {
+		t.Fatalf("notices: %q", n)
+	}
+	if last := res.Messages[len(res.Messages)-1]; last.Content != "Checked." {
+		t.Fatalf("last message: %+v", last)
 	}
 }

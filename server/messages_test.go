@@ -43,6 +43,11 @@ func TestMessagesGolden(t *testing.T) {
 		{name: "b.pdf", err: errors.New("404 Not Found")},
 	}))
 	s.Add("msgBackgroundRunning(id, call)", msgBackgroundRunning("call 1", "shop exportOrders"))
+	s.Add("msgSubagentEnded(answer)", msgSubagentEnded("subagent-2", "Read contract C-108 ...", subagentAnswer{Answer: "Brightwater Textiles: $250", Stop: "done"}))
+	s.Add("msgSubagentEnded(stopped)", msgSubagentEnded("subagent-2", "Read contract C-108 ...", subagentAnswer{Error: msgSubagentStoppedByAgent}))
+	s.Add("msgSubagentEnded(limit)", msgSubagentEnded("subagent-2", "Read contract C-108 ...", subagentAnswer{Answer: "Partly read.", Stop: "loop"}))
+	s.Add("msgSubagentRunning(id, task)", msgSubagentRunning("subagent-2", "Read contract C-108 ..."))
+	s.Add("msgSubagentPaused(id, task)", msgSubagentPaused("subagent-2", "Read contract C-108 ..."))
 	s.Add("msgEgress(declined)", msgEgress(egress.Conn{Host: "rates.example.net", Port: 443, Verdict: egress.Declined, Reason: "use the rates on file"}))
 	s.Add("msgEgress(refused, port)", msgEgress(egress.Conn{Host: "db.example.com", Port: 5432, Verdict: egress.Refused, Reason: msgEgressNotListed}))
 	s.Add("msgEgressTurnEnded", msgEgressTurnEnded)

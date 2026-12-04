@@ -822,7 +822,7 @@ func TestControls(t *testing.T) {
 	t.Run("closed", func(t *testing.T) {
 		r := newRunning("t1", nil, nil)
 		env := &turnSandbox{done: make(chan struct{})}
-		if add, _ := between(r, env, attacher(env, nil, 0))(t.Context(), true); len(add) != 0 || !r.closed {
+		if add, _ := between(r, env, nil, attacher(env, nil, 0))(t.Context(), true); len(add) != 0 || !r.closed {
 			t.Fatalf("closed %v after an answer", r.closed)
 		}
 	})
