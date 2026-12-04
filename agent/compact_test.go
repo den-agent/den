@@ -66,7 +66,7 @@ func TestCompaction(t *testing.T) {
 	// so the provider's cache holds.
 	before := a.View(Turn{History: history}).Messages
 	ask := m.reqs[0].Messages
-	if !reflect.DeepEqual(ask[:len(before)], before) || ask[len(ask)-1].Content != msgCompactAsk(true, false, "") {
+	if !reflect.DeepEqual(ask[:len(before)], before) || ask[len(ask)-1].Content != msgCompactAsk(true, false, false, "") {
 		t.Errorf("the summary call is not the request plus the ask:\n%s", RenderMessages(ask))
 	}
 	marker := res.Messages[0]
@@ -200,7 +200,7 @@ func TestCompactNow(t *testing.T) {
 		t.Errorf("events %v, want %v", events, want)
 	}
 	ask := m.reqs[0].Messages
-	if got := ask[len(ask)-1].Content; got != msgCompactAsk(false, true, "") {
+	if got := ask[len(ask)-1].Content; got != msgCompactAsk(false, true, false, "") {
 		t.Errorf("the ask: %q", got)
 	}
 	if len(res.Messages) != 1 || res.Messages[0].Compaction == nil {
@@ -222,7 +222,7 @@ func TestCompactNow(t *testing.T) {
 	if _, err := f.Run(context.Background(), Turn{History: history, Compact: true, Focus: " the open orders "}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := mf.reqs[0].Messages; got[len(got)-1].Content != msgCompactAsk(false, true, "the open orders") ||
+	if got := mf.reqs[0].Messages; got[len(got)-1].Content != msgCompactAsk(false, true, false, "the open orders") ||
 		!strings.HasSuffix(got[len(got)-1].Content, "<focus>\nthe open orders\n</focus>") {
 		t.Errorf("the ask with a focus: %q", got[len(got)-1].Content)
 	}
@@ -236,5 +236,33 @@ func TestCompactNow(t *testing.T) {
 	c, _ := newAgent(t, Config{}, "no headings", "still none")
 	if res, err := c.Run(context.Background(), Turn{History: history, Compact: true}, nil); err == nil || len(res.Messages) != 0 {
 		t.Errorf("a failed summary: err %v, messages %s", err, roles(res.Messages))
+	}
+}
+
+// A compaction whose part replaced viewed an image asks for what each
+// showed (experiment 0070); one with none does not.
+func TestCompactAsksForImages(t *testing.T) {
+	big := strings.Repeat("a line of a long answer\n", 600)
+	history := []Message{
+		{Role: RoleUser, Content: "What is on receipt.png?"},
+		{Role: RoleAssistant, ToolCalls: []ToolCall{{ID: "v1", Name: "view", Input: `{"path":"receipt.png"}`}}},
+		{Role: RoleTool, ToolCallID: "v1", Content: "[viewed /workspace/receipt.png: 60x30]", Images: []Image{{Path: "/workspace/receipt.png", MediaType: "image/png", Width: 60, Height: 30, Data: []byte("png")}}},
+		{Role: RoleAssistant, Content: big},
+		{Role: RoleUser, Content: "Thanks. Now the next one."},
+	}
+	for _, images := range []bool{true, false} {
+		h := slices.Clone(history)
+		if !images {
+			h = slices.Concat([]Message{h[0]}, h[3:])
+		}
+		a, m := newAgent(t, Config{CompactAt: 2000, Vision: true}, summary, "done")
+		res, err := a.Run(context.Background(), Turn{History: h}, nil)
+		if err != nil || res.Stop != StopDone {
+			t.Fatalf("stop %q, err %v", res.Stop, err)
+		}
+		ask := m.reqs[0].Messages
+		if got, want := ask[len(ask)-1].Content, msgCompactAsk(false, false, images, ""); got != want {
+			t.Errorf("images %v: the ask is\n%s\nwant\n%s", images, got, want)
+		}
 	}
 }

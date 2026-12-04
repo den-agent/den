@@ -124,7 +124,11 @@ flowchart TB
   searched the workspace with `rg` never reached it until told
   (E0068-r1).
 - **No image passes a compaction.** The marker names the images viewed
-  and says to view one again; those in the last steps stay.
+  and says to view one again; those in the last steps stay. The summary
+  call, which still sees them, is asked to say what each showed: without
+  it a quarter of the summaries left out which image was which, and a
+  model looked through up to twelve images for one; with it none did,
+  and no summary got an amount wrong (E0070-r2, E0070-r4).
 - **A failure is not fatal.** A summary that fails is tried again before
   the next call, up to three times in a row; the turn goes on meanwhile,
   since the limit is below the window.
