@@ -244,6 +244,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			steers, pause := t.Between(ctx, false)
 			if len(steers) > 0 {
 				add(steers)
+				lastStep = "" // something came in: the next step, even the same, is not a loop (experiment 0072)
 			}
 			if pause {
 				res.Stop = StopPaused

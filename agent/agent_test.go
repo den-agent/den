@@ -177,6 +177,20 @@ func TestLoopStops(t *testing.T) {
 	if err != nil || res.Stop != StopLoop || roles(res.Messages) != "assistant,tool,assistant,tool,assistant,tool" {
 		t.Fatalf("err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
 	}
+	// The same call with something new after each, a job's or a
+	// subagent's notice, is not a loop: the model waits for it.
+	a, _ = newAgent(t, Config{}, `tool:echo:{"text":"same"}`, `tool:echo:{"text":"same"}`, `tool:echo:{"text":"same"}`, `tool:echo:{"text":"same"}`, "done")
+	n := 0
+	notices := func(context.Context, bool) ([]Message, bool) {
+		n++
+		if n > 1 && n < 6 {
+			return []Message{{Role: RoleUser, Notice: true, Content: "[a job ended]"}}, false
+		}
+		return nil, false
+	}
+	if res, err := a.Run(t.Context(), Turn{History: []Message{User("go")}, Between: notices}, nil); err != nil || res.Stop != StopDone {
+		t.Fatalf("err %v stop %q", err, res.Stop)
+	}
 	// Calls that keep changing are not a loop.
 	a, _ = newAgent(t, Config{}, `tool:echo:{"text":"a"}`, `tool:echo:{"text":"b"}`, `tool:echo:{"text":"a"}`, `tool:echo:{"text":"b"}`, "done")
 	if res, _, _ := run(t, a, User("go")); res.Stop != StopDone {
