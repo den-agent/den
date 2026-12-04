@@ -91,7 +91,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -189,8 +189,11 @@ type scenario struct {
 	compactNow   bool
 	compactFocus string
 	// subagent is the model agent-run's subagents run on, set for each trial
-	// when -subagent is.
+	// when -subagent or subagentMode is.
 	subagent agent.Model
+	// subagentMode offers agent-run in this scenario, whatever -subagent
+	// says: an arm of experiment 0063 that is one scenario of a run.
+	subagentMode string
 	// fresh, if set, makes a trial's own sources, added to sources, and
 	// what their state says once the turn ended (outcome.state), for a
 	// source whose handlers change what the check reads.
@@ -520,7 +523,10 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		srcs, state = sc.fresh()
 		sc.sources = append(slices.Clone(sc.sources), srcs...)
 	}
-	if *subagentMode != "" {
+	if sc.subagentMode == "" {
+		sc.subagentMode = *subagentMode
+	}
+	if sc.subagentMode != "" {
 		sc.subagent = model
 		if *subagentModel != "" {
 			sc.subagent = &openai.Model{BaseURL: os.Getenv("EVAL_BASE_URL"), APIKey: os.Getenv("EVAL_API_KEY"), Model: *subagentModel}
@@ -677,7 +683,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		Model: model, Store: localStore(root), Tools: sc.sandboxTools, Vision: *vision || sc.vision,
 		AttachmentOrigins: []string{attachments().URL}, CompactAt: sc.compactAt,
 		WorkspaceOrigins: []string{evalWorkspaces},
-		Subagent: *subagentMode, SubagentFork: *subagentFork, SubagentModel: sc.subagent,
+		Subagent: sc.subagentMode, SubagentFork: *subagentFork, SubagentModel: sc.subagent,
 	}
 	sources := sc.sources
 	if sc.memoryTool {
