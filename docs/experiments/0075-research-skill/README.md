@@ -1,5 +1,5 @@
-# 0074 A research skill: reading alone or with subagents, footnotes first or last
-Status: accepted in part
+# 0075 A research skill: reading alone or with subagents, footnotes first or last
+Status: accepted
 
 ## Why
 A research feature for den's callers, like AWS Quick Research: a plan
@@ -75,12 +75,12 @@ show a direction. One question, one web: a skill that passes here can
 still fail on a larger web where the sources do not fit in the context.
 
 ## Results
-Runs: E0074-r1 and E0074-r2, in results.md. r1's web looked made up
+Runs: E0075-r1 and E0075-r2, in results.md. r1's web looked made up
 and the GPT models set its sources aside, so it measured nothing of the
 skill; r2 is the measure.
 
 ## Decision
-Accepted for the skill, on E0074-r2:
+Accepted for the skill, on E0075-r2:
 
 - **Footnotes with a passage copied from the source**, and a caller that
   checks each one (the source was read in the turn, the passage is in

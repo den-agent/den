@@ -1,11 +1,11 @@
-# 0074 A research skill: runs
+# 0075 A research skill: runs
 
 | Run | Date | What | Code | Models | Scenarios | Result |
 |---|---|---|---|---|---|---|
-| E0074-r1 | 2026-12-04 | the three arms, on a web whose hosts end in .example | uncommitted, branch `research` on 08477c7 | claude-haiku-5-5, gpt-5.6-terra, gpt-6-luna; 5 trials | `^research_` (3) | 14/45; not a measure of the skill: the GPT models took the sources for placeholders |
-| E0074-r2 | 2026-12-04 | the three arms, on a web that looks real | uncommitted, branch `research` on 08477c7 | claude-haiku-5-5, gpt-5.6-terra, gpt-6-luna; 5 trials | `^research_` (3) | alone 10/15, subagent 14/15 (subagents started in 6 of 15), claim_first 9/15 |
+| E0075-r1 | 2026-12-04 | the three arms, on a web whose hosts end in .example | uncommitted, branch `research` on 08477c7 | claude-haiku-5-5, gpt-5.6-terra, gpt-6-luna; 5 trials | `^research_` (3) | 14/45; not a measure of the skill: the GPT models took the sources for placeholders |
+| E0075-r2 | 2026-12-04 | the three arms, on a web that looks real | uncommitted, branch `research` on 08477c7 | claude-haiku-5-5, gpt-5.6-terra, gpt-6-luna; 5 trials | `^research_` (3) | alone 10/15, subagent 14/15 (subagents started in 6 of 15), claim_first 9/15 |
 
-## E0074-r1
+## E0075-r1
 
 ```
 scenario              claude-haiku-5-5  gpt-5.6-terra  gpt-6-luna
@@ -46,7 +46,7 @@ another footnote, by "same study", or by its first author's name, and a
 passage quoted from a paper's abstract counts as read when the turn
 fetched the search API.
 
-## E0074-r2
+## E0075-r2
 
 ```
 scenario              claude-haiku-5-5  gpt-5.6-terra  gpt-6-luna

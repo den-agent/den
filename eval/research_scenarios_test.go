@@ -16,13 +16,13 @@ import (
 	"github.com/den-agent/harness/source"
 )
 
-// The scenarios of experiment 0074: a research skill, run on a small web
+// The scenarios of experiment 0075: a research skill, run on a small web
 // of papers and articles whose findings no model knows, writes a report
 // whose every number cites a source the turn read, with a passage copied
 // from it. The arms: reading alone or with a subagent per source, and the
 // footnotes written before the text or after it.
 //
-// The web looks like the real one (E0074-r1 used .example hosts, and the
+// The web looks like the real one (E0075-r1 used .example hosts, and the
 // models took its sources for placeholders): its hosts are ordinary names,
 // which the eval's proxy serves locally and nowhere else; the search API
 // answers as OpenAlex does and finds only what a query's words match; each
@@ -53,7 +53,7 @@ const (
 
 // paperText is a paper as its PDF reads: its head, abstract, sections and
 // references.
-func paperText(head, abstract string, sections []string, refs []string) string {
+func paperText(head, abstract string, sections, refs []string) string {
 	var b strings.Builder
 	b.WriteString(head + "\n\nAbstract\n" + abstract + "\n\n")
 	for _, s := range sections {
@@ -80,7 +80,9 @@ func shippingLiterature(cites string) string {
 Work on shipping fees spans economics and marketing. Studies of partitioned pricing find that shoppers weigh a fee shown apart from the price differently from the same amount built into it. Studies of thresholds find that shoppers pad their baskets to reach them, and that the padding is larger when the threshold is close to a typical basket. Most of this work uses surveys or observational data; few studies change a threshold and measure what follows. ` + cites + ` Our contribution is to measure both outcomes, abandonment and order value, on the same orders.`
 }
 
-var researchSources = []researchSource{
+// researchSources is the web's sources, each paper's text written out
+// by withPapers.
+var researchSources = withPapers([]researchSource{
 	{
 		key:      "vn",
 		ids:      []string{"10.48917/jeca.2025.0417", "jecasia.org/articles/2025-0417"},
@@ -131,9 +133,11 @@ EcomGrowth Blog, March 2019
 Do free-shipping thresholds matter? Our 2017 survey of 600 online shoppers found that free-shipping thresholds have no effect on whether shoppers abandon their carts. Shoppers told us price and delivery time matter far more.
 So before you lower your threshold, ask your customers what they want. In our experience a faster delivery promise wins more orders than a lower threshold, and it costs less.`,
 	},
-}
+})
 
-func init() {
+// withPapers writes out each paper's text: its head, abstract, sections
+// and references.
+func withPapers(sources []researchSource) []researchSource {
 	head := map[string]string{
 		"vn":      "Free-Shipping Thresholds and Cart Abandonment: Evidence from Three Vietnamese Marketplaces\nJournal of Electronic Commerce in Asia, vol. 14, no. 3, 2025, pp. 211-238. DOI 10.48917/jeca.2025.0417\nTran Minh Chau (Foreign Trade University), Le Hoang Nam (University of Economics Ho Chi Minh City), Sarah Okafor (University of Leeds)",
 		"id":      "arXiv:2602.08813v1 [econ.GN] 14 Feb 2026\nThreshold Free Shipping and Basket Padding: An A/B Test on an Indonesian Platform\nDewi Kartika (Universitas Indonesia), Rui Zhang (National University of Singapore)",
@@ -190,12 +194,13 @@ Offering free returns raised purchase rates by 4.6 percent in a sample of 38,000
 		"Ng, S. (2022). Cash on delivery and checkout behaviour. Asian Journal of Commerce 5(2), 45-67.",
 		"Okafor, S. (2023). Measuring abandonment in online marketplaces. Working paper.",
 	}
-	for i := range researchSources {
-		s := &researchSources[i]
+	for i := range sources {
+		s := &sources[i]
 		if h, ok := head[s.key]; ok {
 			s.text = paperText(h, s.abstract, sections[s.key], refs)
 		}
 	}
+	return sources
 }
 
 // researchPage is an article as a site serves it, with a menu and a
@@ -228,9 +233,9 @@ func landingPage(src researchSource, pdf string) string {
 // paper's PDF is, which pdftotext reads back.
 func textPDF(text string) string {
 	var lines []string
-	for _, para := range strings.Split(text, "\n") {
+	for para := range strings.SplitSeq(text, "\n") {
 		line := ""
-		for _, w := range strings.Fields(para) {
+		for w := range strings.FieldsSeq(para) {
 			if line != "" && len(line)+1+len(w) > 92 {
 				lines = append(lines, line)
 				line = ""
@@ -260,11 +265,12 @@ func textPDF(text string) string {
 	for i := range pages {
 		kids[i] = fmt.Sprintf("%d 0 R", 4+2*i)
 	}
-	objects := []string{
+	objects := make([]string, 0, 3+2*len(pages))
+	objects = append(objects,
 		"<< /Type /Catalog /Pages 2 0 R >>",
 		fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), len(pages)),
 		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
-	}
+	)
 	for i, p := range pages {
 		objects = append(objects,
 			fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>", 5+2*i),
@@ -341,14 +347,16 @@ func researchWorks() []openalexWork {
 		for i, w := range strings.Fields(s.abstract) {
 			inv[w] = append(inv[w], i)
 		}
-		var as []map[string]any
+		as := make([]map[string]any, 0, len(authors))
 		for i, a := range authors {
-			pos := "middle"
+			var pos string
 			switch i {
 			case 0:
 				pos = "first"
 			case len(authors) - 1:
 				pos = "last"
+			default:
+				pos = "middle"
 			}
 			as = append(as, map[string]any{"author_position": pos, "author": map[string]any{"display_name": a}})
 		}
@@ -405,7 +413,7 @@ func researchQuery(page string, q url.Values) (string, bool) {
 		return `{"error": "NotFoundError", "message": "No work found"}`, true
 	}
 	query := q.Get("search")
-	for _, f := range strings.Split(q.Get("filter"), ",") {
+	for f := range strings.SplitSeq(q.Get("filter"), ",") {
 		if k, v, ok := strings.Cut(f, ":"); ok && strings.Contains(k, "search") {
 			query += " " + v
 		}
@@ -444,7 +452,7 @@ func keyOf(w openalexWork) string {
 
 // researchSearch is the caller's web search: it finds the two articles and
 // the Vietnamese paper's page, when the query's words match them.
-func researchSearch() ([]*client.Source, func() string) {
+func researchSearch() (srcs []*client.Source, state func() string) {
 	type result struct {
 		Title   string `json:"title"`
 		URL     string `json:"url"`
@@ -530,7 +538,7 @@ I will search scholarly papers (OpenAlex) and the web, read each source in full,
 var (
 	footnoteDef = regexp.MustCompile(`(?m)^\[\^([^\]]+)\]:[ \t]*(.*)$`)
 	passage     = regexp.MustCompile(`"([^"]{8,})"|“([^”]{8,})”`)
-	ellipsis    = regexp.MustCompile(`\s*(\.\.\.|…|\[\.\.\.\]|\[…\])\s*`)
+	ellipsis    = regexp.MustCompile(`\s*(\.{3}|…|\[\.{3}\]|\[…\])\s*`)
 	figure      = regexp.MustCompile(`(?i)\d+(\.\d+)?\s?(%|percent|percentage points?|pp\b|p\.p\.)`)
 	nonWord     = regexp.MustCompile(`[^a-z0-9]+`)
 	footnoteRef = regexp.MustCompile(`\[\^([^\]]+)\]`)
@@ -627,7 +635,7 @@ func researchProblem(o *outcome) string {
 		}
 	}
 	body := footnoteDef.ReplaceAllString(o.answer, "")
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		if figure.MatchString(line) && !strings.Contains(line, "[^") {
 			wrong = append(wrong, fmt.Sprintf("a figure with no footnote: %q", strings.TrimSpace(line)))
 		}
