@@ -97,6 +97,11 @@ flowchart TB
   request would read the whole history uncached. Its text is not
   streamed as an answer, a tool call in it is not run, and a summary
   without the headings it is asked for is asked for once more.
+- **No length is asked for.** The summary grows with what is still live:
+  of a 150K-token history it was 5 to 10KB and held each of the 60
+  decisions a user had made one by one in the chat for the task in
+  progress (E0063-r1). Asking for a longer summary weighted toward the
+  latest work kept nothing more and cost more (E0061-r1).
 - **den writes what it can tell from the history**, rather than leaving
   it to the summary, which can drop or change it: the last steps; the
   memory notes as they are now, the first block with every applied
@@ -114,7 +119,10 @@ flowchart TB
   the workspace, and the marker says where, so the model can search it
   for a detail the summary lacks. The summary call is told so too: a
   summary that wrote a detail off as lost was believed over the marker's
-  pointer (E0050-r5).
+  pointer (E0050-r5). The marker also says that a search of the whole
+  workspace may skip the file, whose directory is hidden: a model that
+  searched the workspace with `rg` never reached it until told
+  (E0062-r1).
 - **No image passes a compaction.** The marker names the images viewed
   and says to view one again; those in the last steps stay.
 - **A failure is not fatal.** A summary that fails is tried again before

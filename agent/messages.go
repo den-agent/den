@@ -237,9 +237,9 @@ func markerText(c *Compaction) string {
 	b.WriteString("[the conversation was compacted: what came before is replaced by the summary below.")
 	switch n := len(c.Transcripts); {
 	case n == 1:
-		fmt.Fprintf(&b, " The full text of what was compacted is in %s; search it for a detail the summary lacks.", c.Transcripts[0])
+		fmt.Fprintf(&b, " The full text of what was compacted is in %s; search it for a detail the summary lacks. A search of the whole workspace may skip it, since its directory is hidden: search the file by its path.", c.Transcripts[0])
 	case n > 1:
-		fmt.Fprintf(&b, " The full text of what was compacted is in %s, the newest last; search them for a detail the summary lacks.", strings.Join(c.Transcripts, ", "))
+		fmt.Fprintf(&b, " The full text of what was compacted is in %s, the newest last; search them for a detail the summary lacks. A search of the whole workspace may skip them, since their directory is hidden: search the files by their paths.", strings.Join(c.Transcripts, ", "))
 	default:
 	}
 	b.WriteString("]\n\n")

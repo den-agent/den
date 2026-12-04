@@ -304,6 +304,8 @@ func compactScenarios() []scenario {
 	before, transcript := compactedBefore()
 	return slices.Concat(
 		focusScenarios(),
+		longScenarios(),
+		liveScenarios(),
 		arms(scenario{
 			name:         "compact_user_rule",
 			tier:         tierRegression,
