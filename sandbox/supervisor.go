@@ -21,6 +21,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/den-agent/harness/agent"
 )
 
@@ -192,16 +194,17 @@ func (sv *supervisor) run(req request) (reply, func(), error) {
 	out := &capture{file: f, max: maxSaved}
 	done := make(chan finished, 1)
 	go func() {
-		exited := make(chan error, 1)
+		gone := make(chan struct{})
+		var werr error
 		go func() {
-			werr := cmd.Wait()
-			// Once bash is gone, what it wrote is in the pipe, at most the
-			// pipe's capacity. Reading stops after that, or 200ms later.
-			_ = pr.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
-			exited <- werr
+			werr = cmd.Wait()
+			// Wake a read that waits, so it takes what bash left in the
+			// pipe and stops; the deadline is set before gone is closed.
+			_ = pr.SetReadDeadline(time.Now())
+			close(gone)
 		}()
-		readErr := out.read(pr, exited)
-		werr := <-exited
+		readErr := out.read(pr, gone)
+		<-gone
 		if readErr != nil {
 			_ = pr.Close()
 		} else {
@@ -317,7 +320,8 @@ func dropState(n string) {
 // counted, and its end shown, but not stored.
 const maxSaved = 64 << 20
 
-// pipeCapacity is what a pipe holds unread: Linux's default.
+// pipeCapacity is what a pipe holds unread when its size cannot be
+// read: Linux's default.
 const pipeCapacity = 64 << 10
 
 const chunk = 8 << 10 // the most of each end of a long output that is shown
@@ -335,35 +339,72 @@ type capture struct {
 	writeErr error
 }
 
-// read copies r until it ends, or, once bash has exited, until what bash
-// wrote is read: at most pipeCapacity more bytes, or until the deadline
-// that exiting set.
-func (c *capture) read(r *os.File, exited <-chan error) error {
+// read copies r until it ends, or until bash has exited (gone is closed)
+// and what it left in the pipe is read. Exiting sets a deadline that has
+// passed, to wake a read that waits.
+func (c *capture) read(r *os.File, gone <-chan struct{}) error {
 	buf := make([]byte, 32<<10)
-	left := -1 // once bash has exited, how much more to read
 	for {
-		if left < 0 && len(exited) > 0 {
-			left = pipeCapacity
+		select {
+		case <-gone:
+			return c.drain(r, buf)
+		default:
 		}
-		if left == 0 {
+		n, err := r.Read(buf)
+		c.add(buf[:n])
+		if err == io.EOF {
 			return c.writeErr
 		}
-		p := buf
-		if left > 0 {
-			p = buf[:min(len(buf), left)]
-		}
-		n, err := r.Read(p)
-		c.add(p[:n])
-		if left > 0 {
-			left -= n
-		}
-		if err == io.EOF || errors.Is(err, os.ErrDeadlineExceeded) {
-			return c.writeErr
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			<-gone // set only on exit, just before gone is closed
+			continue
 		}
 		if err != nil {
 			return err
 		}
 	}
+}
+
+// drain reads what is in r without waiting for more: until it is empty or
+// ends. Once bash has exited, what it wrote is all in the pipe, so this
+// takes all of it however late it runs. It reads at most the pipe's size,
+// so a background process that goes on writing cannot keep it.
+func (c *capture) drain(r *os.File, buf []byte) error {
+	if err := r.SetReadDeadline(time.Time{}); err != nil {
+		return err
+	}
+	rc, err := r.SyscallConn()
+	if err != nil {
+		return err
+	}
+	left := pipeCapacity
+	_ = rc.Control(func(fd uintptr) {
+		if size, err := unix.FcntlInt(fd, unix.F_GETPIPE_SZ, 0); err == nil && size > 0 {
+			left = size
+		}
+	})
+	for left > 0 {
+		var n int
+		var rerr error
+		if err := rc.Read(func(fd uintptr) bool {
+			n, rerr = syscall.Read(int(fd), buf[:min(len(buf), left)])
+			return true // never wait for the pipe
+		}); err != nil {
+			return err
+		}
+		if rerr == syscall.EINTR {
+			continue
+		}
+		if rerr == syscall.EAGAIN || (rerr == nil && n == 0) { // empty, or ended
+			return c.writeErr
+		}
+		if rerr != nil {
+			return rerr
+		}
+		c.add(buf[:n])
+		left -= n
+	}
+	return c.writeErr
 }
 
 func (c *capture) add(p []byte) {

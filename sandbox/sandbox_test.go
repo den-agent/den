@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -255,6 +256,38 @@ func TestCaptureEnd(t *testing.T) {
 	c.size = 100 // the tail kept in memory is only the end
 	if _, cut := c.end(10); !cut {
 		t.Fatal("cut not set for output before the kept tail")
+	}
+}
+
+// TestCaptureLateRead checks that what a command wrote before it ended is
+// all read however late the reader gets to it, and that a process still
+// holding the pipe does not keep the read going.
+func TestCaptureLateRead(t *testing.T) {
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Close()
+	defer pw.Close() // still open during the read, as a background process keeps it
+	data := bytes.Repeat([]byte("y\n"), 20000)
+	if _, err := pw.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	// bash has exited, as the waiter marks it; the reader comes later.
+	gone := make(chan struct{})
+	_ = pr.SetReadDeadline(time.Now())
+	close(gone)
+	time.Sleep(300 * time.Millisecond)
+	c := &capture{}
+	done := make(chan error, 1)
+	go func() { done <- c.read(pr, gone) }()
+	select {
+	case err := <-done:
+		if err != nil || c.size != len(data) || c.lines != 20000 {
+			t.Fatalf("read %d bytes, %d lines: %v", c.size, c.lines, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the read waits for a pipe still held open")
 	}
 }
 
