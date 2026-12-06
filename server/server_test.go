@@ -179,6 +179,8 @@ func (d *dirs) Open(_ context.Context, id string, from *workspace.Version) (dir,
 	return dir, restored, os.MkdirAll(dir, 0o755)
 }
 
+func (*dirs) Release(context.Context, string) error { return nil }
+
 func (d *dirs) Save(_ context.Context, id string, to workspace.Version) (int64, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

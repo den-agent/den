@@ -1053,6 +1053,8 @@ func (s localStore) Open(_ context.Context, id string, from *workspace.Version) 
 
 func (localStore) Save(context.Context, string, workspace.Version) (int64, error) { return 1, nil }
 
+func (localStore) Release(context.Context, string) error { return nil }
+
 func save(model, name, content string) {
 	dir := filepath.Join(*outDir, strings.ReplaceAll(model, "/", "_"))
 	os.MkdirAll(dir, 0o755)

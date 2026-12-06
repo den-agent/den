@@ -71,4 +71,7 @@ const (
 
 	Restore        = attribute.Key("den.workspace.restore") // local, download or new
 	WorkspaceBytes = attribute.Key("den.workspace.bytes")   // as stored, compressed
+
+	WorkspaceLocalBytes = attribute.Key("den.workspace.local_bytes") // a local copy's file content, as last measured
+	WorkspaceCacheBytes = attribute.Key("den.workspace.cache_bytes") // all local copies together, once brought within the cap
 )

@@ -118,8 +118,20 @@ turn can be gone: a missing old file then reads as deleted, not as a bug
 turn, so a request to keep something for later is not answered with a
 promise den will not keep.
 
-Local copies that no turn has opened or saved for a day are pruned from the
-runtime's disk. That only costs a download.
+## Local copies on the runtime's disk
+
+A local copy outlives its turn, so the conversation's next turn on the
+same runtime fetches nothing. Copies of many conversations add up on one
+disk, and the saved size limit does not bound that: it bounds one
+workspace, and only when it is saved. So the copies together have a cap
+of their own. When a turn opens or ends and they are over it, the copies
+released longest ago are removed, never one a turn has open. Copies that
+no turn has opened or saved for a day are pruned too. Either way it only
+costs a download: the caller holds every saved version.
+
+The cap does not bound what a running turn writes. A command that fills
+the disk while its turn runs is not stopped by it; the volume needs room
+beyond the cap for the workspaces in use to grow.
 
 ## What the caller gets
 

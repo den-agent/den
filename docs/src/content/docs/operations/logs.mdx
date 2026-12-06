@@ -31,6 +31,8 @@ has those.
 | `skill not loaded` | WARN | the model's load of a skill failed: the caller's URL, the fetch, the bundle (in `skill_errors`) | `skill`, `error` |
 | `skill not loaded again` | WARN | a skill an earlier turn loaded failed to load again before the turn's commands | `skill`, `error` |
 | `skill evicted` | INFO | the skill cache went over its cap | `digest`, `bytes`, `cache_bytes`, `max_bytes`, `for` |
+| `workspace evicted` | INFO | the workspace cache went over its cap | `conversation`, `bytes`, `cache_bytes`, `max_bytes` |
+| `workspace` | WARN | releasing a turn's workspace, or removing a copy to make room, failed | `release` or `evict` |
 | `egress` | WARN | the package proxy could not be reached | `error` |
 | `tool broker` | WARN | the broker's socket failed | `error` |
 | `agent` | WARN | pruning local workspace copies failed | `prune` |
@@ -43,6 +45,7 @@ flowchart LR
   sb["workspace_took high"] --> c2["Workspace downloads:<br/>turns move between replicas"]
   tool["tool took long,<br/>and it asks no person"] --> c3["Slow handlers:<br/>fix them"]
   ev["skill evicted, often"] --> c4["Raise SKILLS_CACHE_MAX_BYTES"]
+  wev["workspace evicted, often"] --> c6["Raise WORKSPACE_CACHE_MAX_BYTES,<br/>and the volume with it"]
   stop["stop = loop / length / context_full"] --> c5["Read that conversation's<br/>transcript in the caller"]
 ```
 

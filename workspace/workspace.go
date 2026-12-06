@@ -8,34 +8,62 @@ package workspace
 
 import (
 	"archive/tar"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/den-agent/harness/fetch"
 	"github.com/den-agent/harness/telemetry"
 )
 
 // Store keeps the local copies of workspaces in Cache, and fetches and
-// saves them by the URLs a turn gives.
+// saves them by the URLs a turn gives. A turn opens its workspace with
+// Open and gives it back with Release; the copy stays, so the next turn
+// of the conversation on this runtime need not fetch it.
 type Store struct {
 	Cache   string // local directory that holds the workspaces in use
 	MaxSize int64  // the most file content a workspace may hold, in bytes; 0 means 1GB
+	// MaxTotal is how much the local copies may take together, in bytes
+	// (0 means 8GB). When an Open or a Release finds them over it, the
+	// copies released longest ago are removed; a copy a turn has open is
+	// counted but never removed. A removed copy is only a copy: the next
+	// turn fetches the version it starts from. The disk under Cache needs
+	// room beyond MaxTotal for what the open workspaces write during
+	// their turns, one download as it is unpacked and one save as packed.
+	MaxTotal int64
+	// Log receives a line for each copy removed to make room, the sign
+	// that the workspaces in use outgrow MaxTotal. nil means slog.Default().
+	Log *slog.Logger
 
-	mu sync.Mutex // between Open's use of a local copy and Prune
+	mu    sync.Mutex       // between Open's use of a local copy, Release, eviction and Prune
+	open  map[string]int   // how many turns have each workspace open; under mu
+	sizes map[string]int64 // each copy's size when last measured: on download and on release; under mu
+}
+
+// CheckLimits reports limits that cannot work together: one workspace
+// must fit in the cache.
+func (s *Store) CheckLimits() error {
+	if s.maxSize() > s.maxTotal() {
+		return fmt.Errorf("a workspace may hold %dMB, over the cache's %dMB", s.maxSize()>>20, s.maxTotal()>>20)
+	}
+	return nil
 }
 
 // Version is a saved version of a workspace: the caller's name for it
@@ -98,11 +126,20 @@ func (s *Store) Open(ctx context.Context, id string, from *Version) (_, restored
 		return "", "", fmt.Errorf("workspace: bad conversation id %q", id)
 	}
 	dir := s.dir(id)
+	defer func() {
+		if err == nil {
+			s.fit(ctx, id)
+		}
+	}()
 	empty := func(how string) (string, string, error) {
 		if derr := s.drop(id); derr != nil {
 			return "", "", derr
 		}
-		return dir, how, errors.Join(os.MkdirAll(dir, 0o755), touch(dir))
+		if merr := errors.Join(os.MkdirAll(dir, 0o755), touch(dir)); merr != nil {
+			return "", "", merr
+		}
+		s.opened(id, 0)
+		return dir, how, nil
 	}
 	if from == nil {
 		return empty(New)
@@ -127,11 +164,16 @@ func (s *Store) Open(ctx context.Context, id string, from *Version) (_, restored
 	// lowering MaxSize must not lock a conversation out of what it
 	// saved earlier.
 	n := &counter{r: body}
-	if err := Extract(n, tmp, Limits{}); err != nil {
+	if xerr := Extract(n, tmp, Limits{}); xerr != nil {
 		_ = RemoveAll(tmp)
-		return "", "", fmt.Errorf("workspace: restore %s: %w", fetch.Shown(from.URL), err)
+		return "", "", fmt.Errorf("workspace: restore %s: %w", fetch.Shown(from.URL), xerr)
 	}
 	span.SetAttributes(telemetry.WorkspaceBytes.Int64(n.n))
+	size, err := dirSize(tmp)
+	if err != nil {
+		_ = RemoveAll(tmp)
+		return "", "", err
+	}
 	if err := s.drop(id); err != nil {
 		_ = RemoveAll(tmp)
 		return "", "", err
@@ -139,7 +181,174 @@ func (s *Store) Open(ctx context.Context, id string, from *Version) (_, restored
 	if err := os.Rename(tmp, dir); err != nil {
 		return "", "", err
 	}
-	return dir, Download, touch(dir)
+	if err := touch(dir); err != nil {
+		return "", "", err
+	}
+	s.opened(id, size)
+	return dir, Download, nil
+}
+
+// opened marks a fresh copy, of the given size, as open.
+func (s *Store) opened(id string, size int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.markOpen(id)
+	s.sizes[id] = size
+}
+
+// markOpen counts one more turn that has the workspace open. The caller
+// holds s.mu.
+func (s *Store) markOpen(id string) {
+	if s.open == nil {
+		s.open, s.sizes = map[string]int{}, map[string]int64{}
+	}
+	s.open[id]++
+}
+
+// Release gives back a workspace a turn opened, once nothing runs in it
+// and it is saved, if it is. Its copy stays for the next turn: it is
+// measured, marked as just used, and the copies are brought within
+// MaxTotal.
+func (s *Store) Release(ctx context.Context, id string) error {
+	if !validID.MatchString(id) {
+		return fmt.Errorf("workspace: bad conversation id %q", id)
+	}
+	size, err := dirSize(s.dir(id)) // outside s.mu: no turn writes in it now
+	s.mu.Lock()
+	if s.open[id] > 1 {
+		s.open[id]--
+	} else {
+		delete(s.open, id)
+	}
+	if err == nil {
+		s.sizes[id] = size
+		err = touch(s.dir(id))
+	}
+	s.mu.Unlock()
+	s.fit(ctx, id)
+	return err
+}
+
+func (s *Store) maxTotal() int64 {
+	if s.MaxTotal <= 0 {
+		return 8 << 30
+	}
+	return s.MaxTotal
+}
+
+// fit removes the copies released longest ago until the copies take at
+// most MaxTotal. Open copies count at the size they had when last
+// measured, and are never removed; nor is the copy of id, the one just
+// opened or released. Each removal is an event on ctx's span, and a log
+// line. It fails nothing: a copy it could not remove is logged and tried
+// again on the next call, or by Prune.
+func (s *Store) fit(ctx context.Context, id string) {
+	log := cmp.Or(s.Log, slog.Default())
+	s.mu.Lock()
+	entries, err := os.ReadDir(s.Cache)
+	if err != nil {
+		s.mu.Unlock()
+		log.WarnContext(ctx, "workspace", "evict", err)
+		return
+	}
+	type copyInfo struct {
+		id   string
+		size int64
+		used time.Time
+	}
+	var copies []copyInfo
+	var total int64
+	for _, e := range entries {
+		name := e.Name()
+		if !e.IsDir() || !validID.MatchString(name) {
+			continue
+		}
+		used, err := s.lastUsed(name)
+		if err != nil {
+			continue
+		}
+		size, ok := s.sizes[name]
+		if !ok { // left by an earlier run of the runtime: measured once
+			if size, err = dirSize(s.dir(name)); err != nil {
+				continue
+			}
+			if s.sizes == nil {
+				s.sizes, s.open = map[string]int64{}, map[string]int{}
+			}
+			s.sizes[name] = size
+		}
+		copies = append(copies, copyInfo{name, size, used})
+		total += size
+	}
+	limit := s.maxTotal()
+	slices.SortFunc(copies, func(a, b copyInfo) int { return a.used.Compare(b.used) })
+	var aside []string
+	for _, c := range copies {
+		if total <= limit {
+			break
+		}
+		if c.id == id || s.open[c.id] > 0 {
+			continue
+		}
+		p, err := s.moveAside(c.id)
+		if err != nil {
+			continue
+		}
+		aside = append(aside, p)
+		total -= c.size
+		trace.SpanFromContext(ctx).AddEvent("workspace evicted", trace.WithAttributes(telemetry.WorkspaceLocalBytes.Int64(c.size)))
+		log.InfoContext(ctx, "workspace evicted", "conversation", c.id, "bytes", c.size, "cache_bytes", total, "max_bytes", limit)
+	}
+	trace.SpanFromContext(ctx).SetAttributes(telemetry.WorkspaceCacheBytes.Int64(total))
+	s.mu.Unlock()
+	for _, p := range aside { // outside s.mu: a large tree takes a while
+		if err := RemoveAll(p); err != nil {
+			log.WarnContext(ctx, "workspace", "evict", err) // Prune tries again
+		}
+	}
+}
+
+// lastUsed is when a copy was last opened, released or saved. The
+// caller holds s.mu.
+func (s *Store) lastUsed(id string) (time.Time, error) {
+	info, err := os.Stat(s.dir(id))
+	if err != nil {
+		return time.Time{}, err
+	}
+	last := info.ModTime()
+	if tag, err := os.Stat(s.version(id)); err == nil && tag.ModTime().After(last) {
+		last = tag.ModTime() // saved since it was opened
+	}
+	return last, nil
+}
+
+// moveAside takes a copy out of use, with its version file, by renaming
+// it to a name Prune removes, and returns that name. Removing it is then
+// the caller's, outside s.mu. The caller holds s.mu.
+func (s *Store) moveAside(id string) (string, error) {
+	_ = os.Remove(s.version(id))
+	p := s.dir(id) + ".evict-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	if err := os.Rename(s.dir(id), p); err != nil {
+		return "", err
+	}
+	delete(s.sizes, id)
+	return p, nil
+}
+
+// dirSize is the total size of the files under dir.
+func dirSize(dir string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err == nil {
+			total += info.Size()
+		}
+		return err
+	})
+	return total, err
 }
 
 // counter counts the bytes read through it.
@@ -165,6 +374,7 @@ func (s *Store) useLocal(id, name string) bool {
 	if os.Remove(s.version(id)) != nil || touch(s.dir(id)) != nil {
 		return false
 	}
+	s.markOpen(id)
 	return true
 }
 
@@ -223,7 +433,7 @@ func humanSize(n int64) string {
 
 // Prune removes local copies that no turn has opened or saved for
 // maxAge, and what restores and failed saves left behind. Saved versions
-// are the caller's, and stay. maxAge must be longer than a turn.
+// are the caller's, and stay. A copy a turn has open is kept.
 func (s *Store) Prune(maxAge time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -245,18 +455,19 @@ func (s *Store) Prune(maxAge time.Duration) error {
 			}
 			continue
 		}
-		last, err := os.Stat(filepath.Join(s.Cache, name))
+		if s.open[name] > 0 {
+			continue
+		}
+		last, err := s.lastUsed(name)
 		if err != nil {
 			continue
 		}
-		if tag, err := os.Stat(s.version(name)); err == nil && tag.ModTime().After(last.ModTime()) {
-			last = tag // saved since it was opened
-		}
-		if time.Since(last.ModTime()) > maxAge {
+		if time.Since(last) > maxAge {
 			if validID.MatchString(name) {
 				_ = s.drop(name) // the next prune tries again
+				delete(s.sizes, name)
 			} else {
-				_ = RemoveAll(filepath.Join(s.Cache, name)) // a restore that did not finish
+				_ = RemoveAll(filepath.Join(s.Cache, name)) // a restore that did not finish, or an eviction
 			}
 		}
 	}

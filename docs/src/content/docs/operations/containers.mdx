@@ -159,9 +159,11 @@ Both caches are only caches:
   root filesystem it needs a volume of its own, or the runtime does not
   start.
 
-Size the workspace cache for the workspaces in use at once: local copies
-are pruned after a day without use. The skill cache is bounded by its cap
-alone.
+The workspace cache is capped by `WORKSPACE_CACHE_MAX_BYTES`, and copies
+are also pruned after a day without use. The cap counts a workspace in use
+at its size when its turn started, so give the volume room beyond it for
+what the turns running at once write, one download as unpacked and one
+save as packed. The skill cache is bounded by its cap alone.
 
 ## Replicas
 

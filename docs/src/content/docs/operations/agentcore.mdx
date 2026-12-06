@@ -117,7 +117,8 @@ version.
 | `SKILLS_MAX_UNPACKED_BYTES` | 300MB, with session storage (at most half the cache, or the runtime does not start) |
 
 If `WORKSPACE_CACHE` goes on session storage too, the two share the 1GB, so
-plan `WORKSPACE_MAX_BYTES` with the skill cache in mind. Everything else
+plan `WORKSPACE_MAX_BYTES` and `WORKSPACE_CACHE_MAX_BYTES` (8GB unless
+set) with the skill cache in mind. Everything else
 (the model gateway, your bucket, the package proxy) must be
 reachable from the microVM's network.
 

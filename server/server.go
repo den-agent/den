@@ -49,6 +49,10 @@ type Workspaces interface {
 	// Save stores the workspace as version to, and returns its size. By
 	// the time Save is called, nothing is running in it anymore.
 	Save(ctx context.Context, conversation string, to workspace.Version) (int64, error)
+	// Release gives back a workspace that Open returned, at the turn's
+	// end, after Save if there is one. Its local copy may then be
+	// removed to make room.
+	Release(ctx context.Context, conversation string) error
 }
 
 var _ Workspaces = (*workspace.Store)(nil)
@@ -1088,6 +1092,11 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		if !env.restored {
 			return
 		}
+		defer func() {
+			if rerr := s.cfg.Store.Release(context.WithoutCancel(ctx), req.ConversationID); rerr != nil {
+				log.WarnContext(ctx, "workspace", "release", rerr)
+			}
+		}()
 		res.Workspace = &api.WorkspaceResult{Restored: env.how}
 		if req.Workspace == nil || req.Workspace.To == nil {
 			return

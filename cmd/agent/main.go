@@ -92,6 +92,8 @@ func run(log *slog.Logger) error {
 	errs = append(errs, err)
 	skillCache, err := number("SKILLS_CACHE_MAX_BYTES", int64(0))
 	errs = append(errs, err)
+	workspaceCache, err := number("WORKSPACE_CACHE_MAX_BYTES", int64(0))
+	errs = append(errs, err)
 	maxCatalog, err := number("SKILLS_MAX_CATALOG_BYTES", 0)
 	errs = append(errs, err)
 	maxMemory, err := number("MEMORY_MAX_BYTES", 0)
@@ -118,7 +120,10 @@ func run(log *slog.Logger) error {
 		}
 	}()
 
-	store := &workspace.Store{Cache: env("WORKSPACE_CACHE", "/var/lib/agent/workspaces"), MaxSize: maxBytes}
+	store := &workspace.Store{Cache: env("WORKSPACE_CACHE", "/var/lib/agent/workspaces"), MaxSize: maxBytes, MaxTotal: workspaceCache, Log: log}
+	if err = store.CheckLimits(); err != nil {
+		return fmt.Errorf("WORKSPACE_MAX_BYTES, WORKSPACE_CACHE_MAX_BYTES: %w", err)
+	}
 	if err = os.MkdirAll(store.Cache, 0o755); err != nil {
 		return err
 	}

@@ -51,6 +51,7 @@ lift it.
 | `WORKSPACE_ORIGINS` | where a turn's workspace URLs may point, to fetch the version it starts from and save the one it ends as: scheme and host, optional port, separated by commas or spaces; unset means a turn that names a version is refused | |
 | `WORKSPACE_CACHE` | local copies of workspaces | `/var/lib/agent/workspaces` |
 | `WORKSPACE_MAX_BYTES` | the largest workspace that is saved | 1GB |
+| `WORKSPACE_CACHE_MAX_BYTES` | how much the local copies may take together; past it the copies released longest ago go, never one a turn has open, each logged as `workspace evicted`; at least `WORKSPACE_MAX_BYTES` | 8GB |
 | `SKILLS_CACHE` | unpacked skill bundles; the runtime creates it and does not start if it cannot write there | `/var/lib/agent/skills` |
 | `SKILLS_ORIGINS` | where the URL a caller gives for a skill's bundle may point: scheme and host, optional port, separated by commas or spaces; unset means no bundle can be fetched, so every load of a skill the runtime lacks fails | |
 | `SKILLS_CACHE_MAX_BYTES` | how much the unpacked bundles may take together; past it the bundles used longest ago go, never the new one, each logged as `skill evicted` | 2GB |

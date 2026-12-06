@@ -169,11 +169,16 @@ func TestStore(t *testing.T) {
 	v := func(name string) *Version { return &Version{Name: name, URL: srv.URL + "/conv-1/" + name + "?sig=x"} }
 	s := &Store{Cache: t.TempDir()}
 
+	// Each open stands for a turn, released at once: what the test writes
+	// after it does not matter to Release.
 	open := func(s *Store, from *Version, want, how string) string {
 		t.Helper()
 		dir, got, err := s.Open(ctx, "conv-1", from)
 		if err != nil || got != how || list(t, dir) != want {
 			t.Fatalf("open %v: %v, %s %q; want %s %q", from, err, got, list(t, dir), how, want)
+		}
+		if err = s.Release(ctx, "conv-1"); err != nil {
+			t.Fatal(err)
 		}
 		return dir
 	}
@@ -247,6 +252,59 @@ func TestStore(t *testing.T) {
 	s.Prune(24 * time.Hour)
 	if got := list(t, s.Cache); got != "conv-4/" {
 		t.Fatalf("after Prune: %q", got)
+	}
+}
+
+// The local copies are kept within MaxTotal: the copies released longest
+// ago go first, a copy a turn has open never does, and a copy left by an
+// earlier run counts too.
+func TestStoreEvicts(t *testing.T) {
+	_, srv := newBucket(t)
+	ctx := context.Background()
+	s := &Store{Cache: t.TempDir(), MaxTotal: 10}
+	base := time.Now().Add(-time.Hour)
+	files(t, s.dir("conv-old"), map[string]string{"x": "12345678"})
+	os.Chtimes(s.dir("conv-old"), base.Add(-time.Hour), base.Add(-time.Hour))
+	turn := func(id, content string, at time.Time) {
+		t.Helper()
+		dir, _, err := s.Open(ctx, id, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files(t, dir, map[string]string{"f": content})
+		if err = s.Release(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		os.Chtimes(dir, at, at)
+	}
+	turn("conv-a", "aaaa", base) // 12 bytes with conv-old: it goes
+	if _, err := os.Stat(s.dir("conv-old")); err == nil {
+		t.Fatal("a copy from an earlier run was not counted")
+	}
+	turn("conv-b", "bbbb", base.Add(time.Minute))
+
+	// conv-c, 12 bytes with a and b: conv-a goes. Then conv-c is open
+	// again, as the oldest copy.
+	v := &Version{Name: "c1", URL: srv.URL + "/conv-c/c1"}
+	turn("conv-c", "cccc", base)
+	if _, err := s.Save(ctx, "conv-c", *v); err != nil {
+		t.Fatal(err)
+	}
+	if _, how, err := s.Open(ctx, "conv-c", v); err != nil || how != Local {
+		t.Fatalf("reopen: %s %v", how, err)
+	}
+	os.Chtimes(s.dir("conv-c"), base.Add(-2*time.Hour), base.Add(-2*time.Hour))
+
+	turn("conv-d", "dddd", time.Now()) // 12 bytes: conv-c is older but open, so conv-b goes
+	if got := list(t, s.Cache); got != "conv-c/ conv-c/f=cccc conv-d/ conv-d/f=dddd" {
+		t.Fatalf("after eviction: %q", got)
+	}
+	s.Prune(time.Minute)
+	if _, err := os.Stat(s.dir("conv-c")); err != nil {
+		t.Fatal("Prune removed a copy a turn has open")
+	}
+	if err := (&Store{MaxTotal: 1}).CheckLimits(); err == nil {
+		t.Fatal("a cache smaller than one workspace was accepted")
 	}
 }
 
