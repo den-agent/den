@@ -1,0 +1,1 @@
+{"harness":"6d7628dae74a","model":"claude-haiku-5-5","scenario":"done_xlsx","tier":"capability","trial":1,"pass":true,"calls":5,"peak_input_tokens":6280,"failed_calls":0,"input_tokens":26610,"uncached_tokens":3668,"output_tokens":3070,"answer_words":137,"seconds":145.001308857}

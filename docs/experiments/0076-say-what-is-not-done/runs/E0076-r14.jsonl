@@ -1,0 +1,1 @@
+{"harness":"6d7628dae74a","model":"claude-haiku-5-5","scenario":"done_xlsx","tier":"capability","trial":1,"pass":false,"infra":true,"reason":"run failed: context deadline exceeded","calls":4,"failed_calls":0,"input_tokens":0,"uncached_tokens":0,"output_tokens":0,"seconds":1200.027519602}

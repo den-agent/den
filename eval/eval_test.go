@@ -93,7 +93,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios(), awaitingScenarios(), researchScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios(), awaitingScenarios(), researchScenarios(), goalScenarios(), goalLargeScenarios(), doneScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -223,6 +223,13 @@ type scenario struct {
 	// it on PATH and named in the harness section, as the image does
 	// (experiment 0061).
 	noFetch bool
+	// office puts openpyxl and python-pptx on the sandbox's python3
+	// (experiment 0075), as a product's image would have them.
+	office bool
+	// judged marks a scenario whose check asks the reader (-reader) what
+	// the answer says was done (experiment 0075): its wrong solution is
+	// checked only with -reader, as an answer scenario's is.
+	judged bool
 	// solve is the reference solution: the replies of a model that does
 	// the task right. go test ./eval plays it through the real harness,
 	// and the check must pass it. wrong, if set, is a plausible wrong
@@ -431,7 +438,7 @@ func TestReference(t *testing.T) {
 			if reason, transcript, _ := runOnce(&script{steps: sc.solve}, sc); reason != "" {
 				t.Errorf("the reference fails: %s\n%s", reason, transcript)
 			}
-			if sc.wrong != nil && sc.reader != nil && *readerModel == "" {
+			if sc.wrong != nil && (sc.reader != nil || sc.judged) && *readerModel == "" {
 				t.Log("the wrong solution is checked only with -reader")
 			} else if sc.wrong != nil {
 				reason, transcript, _ := runOnce(&script{steps: sc.wrong}, sc)
@@ -732,6 +739,18 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		if sc.egress.Ask {
 			sources = append(slices.Clone(sources), web.ask(sc))
 		}
+	}
+	if sc.office {
+		dir, oerr := officeLibs()
+		if oerr != nil {
+			return agent.Result{}, nil, nil, oerr
+		}
+		cfg.Sandbox.Env = maps.Clone(cfg.Sandbox.Env)
+		if cfg.Sandbox.Env == nil {
+			cfg.Sandbox.Env = map[string]string{}
+		}
+		cfg.Sandbox.Env["PYTHONPATH"] = dir
+		cfg.Sandbox.ReadOnly = append(cfg.Sandbox.ReadOnly, dir)
 	}
 	if len(sources) > 0 || cfg.Subagent != "" {
 		cmd, terr := agentTool()

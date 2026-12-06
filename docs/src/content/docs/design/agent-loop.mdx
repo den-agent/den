@@ -60,6 +60,9 @@ flowchart TD
   anywhere: `stop: loop`. A step after which something came in, such as
   a job's or a subagent's notice, starts the count again: a model that
   checks between notices is getting somewhere (E0072-r1).
+- **An answer after work says what remains undone.** It names the parts
+  of the request the model did not do or could not finish, and why; it
+  does not call the work complete when part of it is not (E0076-r5/r6).
 - **A cut tool call is not run.** When the output token limit cuts the
   model off inside a tool call's input, what is left is not JSON. den
   stores the input as `{}` (a provider refuses any later request that
