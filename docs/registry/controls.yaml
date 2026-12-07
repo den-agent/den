@@ -73,7 +73,7 @@ flows:
     main:
       1: "den checks the control: the question is not empty."
       2: "den finds the turn the control names, as for any control (R-CTL-01)."
-      3: "den takes the turn's history as it stands: the messages so far and, while a step's calls run, the step with a result for each call: the real one for each that finished, and for the rest one that says the call is still running, and for how long, or has not started (R-CTL-07)."
+      3: "den takes the turn's history as it stands: the messages so far and, while a step's calls run, the step with a result for each call: the real one for each that finished, and for the rest one that says the call is still running, for how long and, for a command, with the end of its output so far, or has not started (R-CTL-07)."
       4: "den adds a notice with the question and what still runs (the jobs, background calls and subagents), and calls the model once, with the turn's system prompt and tools, so the request starts as the turn's last did (R-CTL-08). The question, the notices and the answer are masked as any message ([F-SEC-02](/design/secrets/))."
       5: "den answers with the model's answer and what its call used. Nothing is added to the turn's history, and no event is sent on the turn's stream."
     exc:
@@ -178,7 +178,7 @@ rules:
   - id: R-CTL-06
     text: "A background call's notice comes only once the model has answered, so it never comes in the middle of the work. Subagents run as jobs do: their answers come between steps while the model works, and once it has answered, all together when the last one ends (E0072-r1)."
   - id: R-CTL-07
-    text: "An aside sees the turn as it stands, not only what the model last read: a call still running gets a result that says so, and for how long, so the model does not report it as done or failed (E0090-r2). The request stays valid for every provider: each tool call has a result."
+    text: "An aside sees the turn as it stands, not only what the model last read: a call still running gets a result that says so, and for how long, so the model does not report it as done or failed (E0090-r2). A command still running comes with the end of its output so far, at most {sandbox.progressMax|bytes}, so the model can say how far it has got. The request stays valid for every provider: each tool call has a result."
   - id: R-CTL-08
     text: "An aside's request is the turn's last request with one notice after it: the same system prompt, tools and messages, so the provider's prompt cache serves all but the notice. It calls no tool: one model call, which reads the sandbox and the workspace only through what the turn has already read."
   - id: R-RUN-01

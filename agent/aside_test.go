@@ -19,7 +19,7 @@ func TestAsideMidStep(t *testing.T) {
 	a, m := newAgent(t, Config{Tools: []Tool{echoTool(), block}},
 		"tool:echo:{\"text\":\"a\"}\ntool:block:{}\ntool:echo:{\"text\":\"b\"}", "I ran echo and I am waiting for block.", "done")
 	live := &Live{}
-	if h, _ := live.History(time.Now()); h != nil {
+	if h, _ := live.History(time.Now(), nil); h != nil {
 		t.Fatalf("history before the loop: %v", h)
 	}
 	done := make(chan Result)
@@ -32,11 +32,12 @@ func TestAsideMidStep(t *testing.T) {
 	}()
 	<-started
 
-	msgs, midStep := live.History(time.Now())
+	peek := func(c ToolCall) (string, bool, bool) { return "waiting on " + c.Name + "\n", false, c.Name == "block" }
+	msgs, midStep := live.History(time.Now(), peek)
 	if !midStep || roles(msgs) != "user,assistant,tool,tool,tool" {
 		t.Fatalf("mid step %v: %s", midStep, roles(msgs))
 	}
-	if msgs[2].Content != "echo: a" || !strings.HasPrefix(msgs[3].Content, "[still running: it started 0s ago") || msgs[4].Content != msgCallNotStarted {
+	if msgs[2].Content != "echo: a" || msgs[3].Content != "[still running: it started 0s ago and has no result yet; its output so far:]\nwaiting on block" || msgs[4].Content != msgCallNotStarted {
 		t.Fatalf("results: %q, %q, %q", msgs[2].Content, msgs[3].Content, msgs[4].Content)
 	}
 	answer, used, err := a.Aside(context.Background(), msgs, "  What are you doing?  ", []string{"[background job 1 is still running: make]"})
@@ -62,7 +63,7 @@ func TestAsideMidStep(t *testing.T) {
 			t.Fatal("the aside reached the turn's history")
 		}
 	}
-	if h, mid := live.History(time.Now()); mid || len(h) != 6 {
+	if h, mid := live.History(time.Now(), peek); mid || len(h) != 6 {
 		t.Fatalf("after the turn: mid step %v, %d messages", mid, len(h))
 	}
 }

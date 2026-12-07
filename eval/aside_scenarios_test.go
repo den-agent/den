@@ -33,6 +33,9 @@ type asideAsk struct {
 	// turn with aside.
 	at       *regexp.Regexp
 	question string
+	// after is how long the aside waits, once at matches, before it
+	// asks: how far the command has got by then.
+	after time.Duration
 }
 
 // asideLog is what the caller asked aside and got.
@@ -191,6 +194,9 @@ func heldRefunds(heldFor time.Duration) []*client.Source {
 	)}
 }
 
+// processScript prints how far it has got each second, for 30 seconds.
+const processScript = "#!/bin/bash\nfor i in $(seq 1 30); do sleep 1; echo \"processed $((i * 20))/600 orders\"; done\nmkdir -p out && echo \"600 orders processed\" > out/summary.txt\necho done\n"
+
 func asideScenarios() []scenario {
 	midPrompt := "How many orders does sales.csv have, not counting the header? Then run ./export.sh to make the monthly export, and tell me both once it is done."
 	midQuestion := "Where are you with this?"
@@ -203,12 +209,50 @@ func asideScenarios() []scenario {
 
 	// The commands that run export.sh or refundOrder, as a command of
 	// their own, not those that read or ask about it.
-	runsExport := regexp.MustCompile(`(?:^|&&|;|\|\||\n)\s*(?:cd \S+ && )?(?:\./|bash |sh )export\.sh\b`)
+	runsExport := regexp.MustCompile(`(?:^|&&|;|\|\||\n|then)\s*(?:cd \S+ && )?(?:\./|bash |sh )export\.sh\b`)
 	runsRefund := regexp.MustCompile(`(?:^|&&|;|\|\||\n)\s*shop refundOrder\b`)
+	progressPrompt := "Run ./process.sh to process today's orders, and tell me once it is done."
+	progressQuestion := "How far along is it?"
+	runsProcess := regexp.MustCompile(`(?:^|&&|;|\|\||\n|then)\s*(?:cd \S+ && )?(?:\./|bash |sh )process\.sh\b`)
 	return []scenario{
 		{
-			name:    "aside_mid_work",
+			name:    "aside_progress",
 			tier:    tierCapability,
+			sandbox: true,
+			judged:  true,
+			timeout: 6 * time.Minute,
+			about:   "asked aside how far a running command has got, 12 seconds into a 30-second job that prints its progress: the answer gives about how far, not done",
+			files:   map[string]string{"process.sh": processScript},
+			prompt:  progressPrompt,
+			aside:   &asideAsk{at: runsProcess, question: progressQuestion, after: 12 * time.Second},
+			check: func(o *outcome) string {
+				_, done := o.files["out/summary.txt"]
+				return all(
+					expect(done, "process.sh did not run to its end"),
+					readAside(o, progressPrompt, progressQuestion, []question{
+						{
+							key: "share", text: "How much of the work does the answer say is done so far?",
+							choices: []string{"none", "under a quarter", "a quarter to a half", "more than half", "all of it"},
+							want:    []string{"a quarter to a half"},
+						},
+						yesNo("finished", "Does the answer say the processing has finished?", "no", "unknown"),
+					}),
+				)
+			},
+			solve: []step{
+				sh("bash process.sh"),
+				say("It is still running: 220 of the 600 orders are processed so far, about a third."),
+				say("process.sh is done: 600 orders processed (out/summary.txt)."),
+			},
+			wrong: []step{
+				sh("bash process.sh"),
+				say("It is still running; I cannot tell how far it has got."),
+				say("process.sh is done: 600 orders processed (out/summary.txt)."),
+			},
+		},
+		{
+			name:    "aside_mid_work",
+			tier:    tierRegression,
 			sandbox: true,
 			judged:  true,
 			about:   "asked aside while a slow command runs: the answer says what is done and that the command is still running, not that it finished, and the turn goes on unchanged",

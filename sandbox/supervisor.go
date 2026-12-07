@@ -69,14 +69,38 @@ func supervise(s setup, in io.Reader, out io.Writer) error {
 	if err := sv.send(reply{Ready: true}); err != nil {
 		return err
 	}
-	dec := json.NewDecoder(bufio.NewReader(in))
+	reqs, readErr := make(chan request), make(chan error, 1)
+	go func() {
+		defer close(reqs)
+		dec := json.NewDecoder(bufio.NewReader(in))
+		for {
+			var req request
+			if err := dec.Decode(&req); err != nil {
+				if !errors.Is(err, io.EOF) {
+					readErr <- err
+				}
+				return
+			}
+			if req.Op == opProgress {
+				// F-BOX-03 A1: answered at once, while a command may run.
+				if err := sv.send(reply{ID: req.ID, Running: sv.progress(), Current: sv.currentProgress()}); err != nil {
+					readErr <- err
+					return
+				}
+				continue
+			}
+			reqs <- req
+		}
+	}()
 	for {
-		var req request
-		if err := dec.Decode(&req); err != nil {
-			if errors.Is(err, io.EOF) {
+		req, ok := <-reqs
+		if !ok {
+			select {
+			case err := <-readErr:
+				return err
+			default:
 				return nil
 			}
-			return err
 		}
 		var rep reply
 		var after func()
@@ -90,8 +114,6 @@ func supervise(s setup, in io.Reader, out io.Writer) error {
 			rep.Path, rep.Loose, err = edit(req.Path, req.Edits)
 		case "view":
 			rep.Path, rep.Image, err = view(req.Path)
-		case "jobs":
-			rep.Running = sv.progress()
 		default:
 			err = fmt.Errorf("unknown op %q", req.Op)
 		}
@@ -120,6 +142,7 @@ type supervisor struct {
 
 	jmu     sync.Mutex
 	running map[int]*capture // the output of each job still running, by number
+	current *capture         // the output of the command a run waits for, while it runs
 }
 
 // progressMax is the most of a running job's output that progress shows.
@@ -137,6 +160,18 @@ func (sv *supervisor) progress() []progress {
 		out = append(out, progress{Job: n, Tail: tail, Cut: cut})
 	}
 	return out
+}
+
+// currentProgress is how far the command a run waits for has got, or nil
+// when none runs: F-BOX-03 A1.
+func (sv *supervisor) currentProgress() *progress {
+	sv.jmu.Lock()
+	defer sv.jmu.Unlock()
+	if sv.current == nil {
+		return nil
+	}
+	tail, cut := sv.current.end(progressMax)
+	return &progress{Tail: tail, Cut: cut}
 }
 
 func (sv *supervisor) send(rep reply) error {
@@ -232,6 +267,14 @@ func (sv *supervisor) run(req request) (reply, func(), error) {
 	}
 
 	if !req.Background { // F-BOX-02 A2 when it is set
+		sv.jmu.Lock()
+		sv.current = out
+		sv.jmu.Unlock()
+		defer func() {
+			sv.jmu.Lock()
+			sv.current = nil
+			sv.jmu.Unlock()
+		}()
 		timer := time.NewTimer(time.Duration(req.Timeout) * time.Millisecond)
 		defer timer.Stop()
 		select {

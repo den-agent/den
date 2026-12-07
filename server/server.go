@@ -1231,7 +1231,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	running := stillRunning(t, env, h)
 	if t != nil {
 		t.mu.Lock()
-		t.ask = asker(a, live, req.History, running)
+		t.ask = asker(a, live, req.History, env, running)
 		t.mu.Unlock()
 	}
 	turn := agent.Turn{

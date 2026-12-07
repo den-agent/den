@@ -80,7 +80,7 @@ flows:
       5: "The runtime ends the job's span, keeps its notice (`[background job N ended: ...]`, the output, the exit code), and signals that a job ended."
       6: "The turn adds the notices before the next model call ([F-LOOP-01](/design/agent-loop/) step 2). Once the model has answered, the turn stays open while a job it waits for runs, and a job's end wakes it."
     alt:
-      A1: { at: 3, rules: [R-BOX-09], text: "The user steers while jobs run: the turn asks the supervisor how far each has got, and the steer comes with a notice for each, with the end of its output so far." }
+      A1: { at: 3, rules: [R-BOX-09], text: "The user steers or asks aside while jobs run: the turn asks the supervisor how far each has got, and the steer or the aside comes with a notice for each, with the end of its output so far. The supervisor answers at once, even while a command runs, and gives the end of that command's output so far too, for an aside ([F-CTL-03](/api/controls/))." }
       A2: { at: 3, rules: [R-BOX-11], text: "The model stops a job with the command its result gave, which kills its process group: it ends with 128 plus the signal's number, and its notice comes as any end's." }
       A3: { at: 3, text: "The turn is paused: a notice for each job still running says it was killed before it ended, since closing the sandbox kills it, so the turn that resumes knows." }
       A4: { at: 6, rules: [R-BOX-10], text: "A command the model started in the background is not waited for: the turn may end while it runs, and its notice comes only if it ends first." }

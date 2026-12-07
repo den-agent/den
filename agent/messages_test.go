@@ -63,7 +63,10 @@ func TestMessagesGolden(t *testing.T) {
 	}))
 	s.Add("msgAside(question)", msgAside("What have you checked so far?", nil))
 	s.Add("msgAside(question, running)", msgAside("Why did you change the price?", []string{"[background job 1 is still running: npm run build]"}))
-	s.Add("msgCallRunning(42s)", msgCallRunning(42*time.Second+300*time.Millisecond))
+	s.Add("msgCallRunning(42s)", msgCallRunning(42*time.Second+300*time.Millisecond, "", false, false))
+	s.Add("msgCallRunning(42s, no output)", msgCallRunning(42*time.Second, "", false, true))
+	s.Add("msgCallRunning(42s, output)", msgCallRunning(42*time.Second, "processed 200/600 orders\nprocessed 220/600 orders\n", false, true))
+	s.Add("msgCallRunning(42s, cut output)", msgCallRunning(42*time.Second, "processed 220/600 orders\n", true, true))
 	s.Add("msgCallNotStarted", msgCallNotStarted)
 	s.Check(t, "testdata/messages.golden", *update)
 }

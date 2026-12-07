@@ -609,3 +609,38 @@ func TestPrepareCgroupFails(t *testing.T) {
 		t.Fatal("prepared a directory that is not a cgroup")
 	}
 }
+
+// While a command runs, how far it and the jobs have got is read at once,
+// without waiting for the command.
+// F-BOX-03 A1.
+func TestProgressWhileRunning(t *testing.T) {
+	s, tools := startSandbox(t, Config{})
+	if _, _, ok := s.Output(t.Context()); ok {
+		t.Fatal("output of a command while none runs")
+	}
+	if _, err := call(t, tools["bash"], map[string]any{"command": "echo job; sleep 30", "run_in_background": true}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan string)
+	go func() {
+		done <- bash(t, tools, `for i in 1 2 3; do echo "step $i"; sleep 0.3; done; sleep 3; echo end`)
+	}()
+	time.Sleep(1500 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	tail, cut, ok := s.Output(ctx)
+	running := s.Running(ctx)
+	if !ok || cut || tail != "step 1\nstep 2\nstep 3\n" {
+		t.Fatalf("output %q, cut %v, ok %v", tail, cut, ok)
+	}
+	if len(running) != 1 || !strings.Contains(running[0], "background job") {
+		t.Fatalf("running %q", running)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("progress waited %s for the command", took)
+	}
+	if out := <-done; !strings.HasSuffix(out, "end\n[exit code 0]") {
+		t.Fatalf("the command's result: %q", out)
+	}
+}

@@ -67,9 +67,12 @@ func (l *Live) endCall(result Message) {
 // to ask a question aside of. While a step's calls run, it ends with
 // that step and a result for each of its calls: the real one for each
 // that finished, and for the rest one that says the call is still
-// running or has not started (R-CTL-07), and midStep is true. It is nil
-// before the turn's loop has started.
-func (l *Live) History(now time.Time) (msgs []Message, midStep bool) {
+// running, and for how long, with the end of its output so far when
+// peek gives it, or has not started (R-CTL-07); midStep is then true.
+// peek, which may be nil, returns the end of a running call's output so
+// far, with cut set when earlier output is left out, and ok false when it
+// has none to give. History is nil before the turn's loop has started.
+func (l *Live) History(now time.Time, peek func(ToolCall) (tail string, cut, ok bool)) (msgs []Message, midStep bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.msgs == nil || l.step == nil {
@@ -79,7 +82,12 @@ func (l *Live) History(now time.Time) (msgs []Message, midStep bool) {
 	for i := len(l.results); i < len(l.step.ToolCalls); i++ {
 		content := msgCallNotStarted
 		if i == len(l.results) {
-			content = msgCallRunning(now.Sub(l.since))
+			var tail string
+			var cut, ok bool
+			if peek != nil {
+				tail, cut, ok = peek(l.step.ToolCalls[i])
+			}
+			content = msgCallRunning(now.Sub(l.since), tail, cut, ok)
 		}
 		out = append(out, Message{Role: RoleTool, ToolCallID: l.step.ToolCalls[i].ID, Content: content})
 	}
@@ -146,9 +154,21 @@ func msgAside(question string, running []string) string {
 	return b.String()
 }
 
-// msgCallRunning is the result an aside sees for the call running now.
-func msgCallRunning(d time.Duration) string {
-	return fmt.Sprintf("[still running: it started %s ago and has no result yet]", d.Round(time.Second))
+// msgCallRunning is the result an aside sees for the call running now:
+// how long it has run and, when output says how far it has got (ok), the
+// end of its output so far; cut says earlier output is left out.
+func msgCallRunning(d time.Duration, output string, cut, ok bool) string {
+	head := fmt.Sprintf("[still running: it started %s ago and has no result yet", d.Round(time.Second))
+	switch {
+	case !ok:
+		return head + "]"
+	case output == "":
+		return head + ", and no output so far]"
+	case cut:
+		return head + "; the end of its output so far:]\n…\n" + strings.TrimSuffix(output, "\n")
+	default:
+		return head + "; its output so far:]\n" + strings.TrimSuffix(output, "\n")
+	}
 }
 
 // msgCallNotStarted is the result an aside sees for a call of the step

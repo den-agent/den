@@ -158,7 +158,12 @@ type Sandbox struct {
 	child   chan int // the PID of bwrap's child, which is PID 1 in the sandbox
 
 	mu        sync.Mutex // allows one request at a time
+	wmu       sync.Mutex // one line at a time on stdin
 	closeOnce sync.Once
+
+	pmu     sync.Mutex
+	nextID  int                // the last progress request's id
+	pending map[int]chan reply // progress requests waiting for their reply, by id
 
 	jmu     sync.Mutex
 	serving served       // the request being served, for the job its reply may start
@@ -324,6 +329,15 @@ func Start(cfg Config) (*Sandbox, error) {
 				s.end(*r.Ended)
 				continue
 			}
+			if r.ID != 0 {
+				s.pmu.Lock()
+				if ch := s.pending[r.ID]; ch != nil {
+					ch <- r // buffered: one reply per id
+					delete(s.pending, r.ID)
+				}
+				s.pmu.Unlock()
+				continue
+			}
 			if r.Job > 0 {
 				s.begin(r) // F-BOX-03 2.
 			}
@@ -369,8 +383,7 @@ func (s *Sandbox) do(ctx context.Context, req request) (reply, error) {
 		s.serving.busy = false
 		s.jmu.Unlock()
 	}()
-	data, _ := json.Marshal(req)
-	if _, err := s.stdin.Write(append(data, '\n')); err != nil {
+	if err := s.write(req); err != nil {
 		return reply{}, errClosed // E4
 	}
 	select {
@@ -498,10 +511,72 @@ func (s *Sandbox) Waiting() bool {
 	return false
 }
 
+// write sends a request line to the supervisor.
+func (s *Sandbox) write(req request) error {
+	data, _ := json.Marshal(req)
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	_, err := s.stdin.Write(append(data, '\n'))
+	return err
+}
+
+// progress asks the supervisor how far the running command and jobs have
+// got. It does not wait for the request being served: the supervisor
+// answers it at once, so it may be called while a command runs.
+func (s *Sandbox) progress(ctx context.Context) (reply, error) {
+	ch := make(chan reply, 1)
+	s.pmu.Lock()
+	s.nextID++
+	id := s.nextID
+	if s.pending == nil {
+		s.pending = map[int]chan reply{}
+	}
+	s.pending[id] = ch
+	s.pmu.Unlock()
+	defer func() {
+		s.pmu.Lock()
+		delete(s.pending, id)
+		s.pmu.Unlock()
+	}()
+	if err := s.write(request{Op: opProgress, ID: id}); err != nil {
+		return reply{}, errClosed
+	}
+	select {
+	case r := <-ch:
+		return r, nil
+	case <-s.exited:
+		return reply{}, errClosed
+	case <-s.closing:
+		return reply{}, errClosed
+	case <-ctx.Done():
+		return reply{}, ctx.Err()
+	}
+}
+
+// Output returns the end of the output so far of the command a bash call
+// waits for: at most 2KB, from the start of a line, with cut set when
+// earlier output is left out. ok is false when no such command runs. It
+// may be called while the command runs (F-BOX-03 A1).
+func (s *Sandbox) Output(ctx context.Context) (tail string, cut, ok bool) {
+	s.jmu.Lock()
+	busy := s.serving.busy && s.serving.req.Op == opRun && !s.serving.req.Background
+	s.jmu.Unlock()
+	if !busy {
+		return "", false, false
+	}
+	ctx, span := telemetry.Start(ctx, "bash command progress")
+	r, err := s.progress(ctx)
+	telemetry.End(span, err)
+	if err != nil || r.Current == nil {
+		return "", false, false
+	}
+	return r.Current.Tail, r.Current.Cut, true
+}
+
 // Running returns a notice for each job still running, with the end of
 // its output so far: F-BOX-03 A1. It asks the supervisor only if a job
-// runs; call it between tool calls, since the supervisor serves one
-// request at a time.
+// runs, and may be called while a command runs: the supervisor answers
+// it at once.
 func (s *Sandbox) Running(ctx context.Context) []string {
 	// A1
 	s.jmu.Lock()
@@ -511,7 +586,7 @@ func (s *Sandbox) Running(ctx context.Context) []string {
 		return nil
 	}
 	ctx, span := telemetry.Start(ctx, "bash job progress", telemetry.JobCount.Int(n))
-	r, err := s.do(ctx, request{Op: "jobs"})
+	r, err := s.progress(ctx)
 	telemetry.End(span, err)
 	if err != nil {
 		return nil // E3

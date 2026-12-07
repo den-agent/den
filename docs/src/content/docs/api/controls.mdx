@@ -84,6 +84,10 @@ its answer:
 {"answer": "I have read the March orders and ...", "usage": {"input_tokens": 41200, "cached_tokens": 40960, "output_tokens": 90}}
 ```
 
+The model sees the turn as it stands: a command still running comes with
+how long it has run and the end of its output so far, so "how far along
+is it?" has an answer when the command prints its progress.
+
 The turn goes on as it was. Its model never learns it was asked, and
 nothing is added to its history or sent on its stream, so a caller shows
 the answer apart from the conversation and does not store it. What the

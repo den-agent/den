@@ -19,10 +19,17 @@ var errNoSandbox = errors.New("a turn that asks aside starts no sandbox")
 // asker answers a question asked aside of a running turn: F-CTL-03's
 // steps 3 to 5. Before the turn's loop has started, the history is the
 // one the turn was sent.
-func asker(a *agent.Agent, live *agent.Live, history []agent.Message, running func(context.Context) []string) func(context.Context, string) api.AsideAnswer {
+func asker(a *agent.Agent, live *agent.Live, history []agent.Message, env *turnSandbox, running func(context.Context) []string) func(context.Context, string) api.AsideAnswer {
 	return func(ctx context.Context, question string) api.AsideAnswer {
 		// 3. · R-CTL-07
-		msgs, midStep := live.History(time.Now())
+		peek := func(c agent.ToolCall) (string, bool, bool) {
+			sb := env.started()
+			if c.Name != "bash" || sb == nil {
+				return "", false, false
+			}
+			return sb.Output(ctx)
+		}
+		msgs, midStep := live.History(time.Now(), peek)
 		if msgs == nil {
 			msgs = history
 		}

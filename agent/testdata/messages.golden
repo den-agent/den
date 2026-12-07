@@ -271,6 +271,19 @@ Why did you change the price?
 == msgCallRunning(42s)
 [still running: it started 42s ago and has no result yet]
 
+== msgCallRunning(42s, no output)
+[still running: it started 42s ago and has no result yet, and no output so far]
+
+== msgCallRunning(42s, output)
+[still running: it started 42s ago and has no result yet; its output so far:]
+processed 200/600 orders
+processed 220/600 orders
+
+== msgCallRunning(42s, cut output)
+[still running: it started 42s ago and has no result yet; the end of its output so far:]
+…
+processed 220/600 orders
+
 == msgCallNotStarted
 [not started yet: it runs once the calls before it end]
 
