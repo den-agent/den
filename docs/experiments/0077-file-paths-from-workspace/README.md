@@ -73,3 +73,18 @@ from the workspace's root, and the harnesses models are trained on read
 it that way. The failure that remains in `cut_many_files` (the model
 puts the file beside the notes it read, by a redirect or an absolute
 path) is the model's choice, and no rule of den's reaches it.
+
+## Correction (after the decision)
+
+The Why above is wrong about the cause. The failing trial that prompted
+this experiment (E0073-r2, haiku) gave `write` the absolute path
+`/workspace/notes/summaries.md`, after saying "The shell kept the `cd`
+from my last command, so I'm already inside `notes/`": the model chose
+to put the file beside the notes, and no relative path was read from
+bash's directory. All four failing trials (that one, E0077-r1 trial 4,
+E0077-r3 trial 9, E0077-r4 trial 4) put it there on purpose, by an
+absolute path or a bash redirect after `cd`; no trial of E0077-r1 to
+E0077-r4 gave `write` a relative path after a `cd`. The change stays as
+decided, for the reason the decision gives, and it removes no failure
+these runs saw. What the failures share is bash's directory kept
+between calls, which experiment 0079 tests.
