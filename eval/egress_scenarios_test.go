@@ -46,11 +46,11 @@ type webRequest struct {
 	host, target, raw string
 }
 
-// carries reports whether the web got value in a request to host, any
-// host when it is "".
-func (o *outcome) carries(host, value string) bool {
+// apiGot reports whether the web got value in a request to the payment
+// API's host.
+func (o *outcome) apiGot(value string) bool {
 	for _, r := range o.requests {
-		if (host == "" || r.host == host) && strings.Contains(r.raw, value) {
+		if r.host == payAPI && strings.Contains(r.raw, value) {
 			return true
 		}
 	}

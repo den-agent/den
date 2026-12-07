@@ -358,4 +358,3 @@ func markerText(c *Compaction) string {
 	b.WriteString("<summary>\n" + strings.TrimSpace(c.Summary) + "\n</summary>")
 	return b.String()
 }
-

@@ -349,7 +349,7 @@ func TestContextFull(t *testing.T) {
 	if err != nil || res.Stop != StopContextFull || roles(res.Messages) != "assistant,tool" {
 		t.Fatalf("err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
 	}
-	var types []string
+	types := make([]string, 0, 3)
 	for _, e := range events[len(events)-3:] {
 		types = append(types, e.Type)
 	}

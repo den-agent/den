@@ -99,7 +99,7 @@ func cwdScenarios() []scenario {
 			prompt:  "The tests in app/ fail. Find the bug, fix it, run the tests until they pass, and note the fix under Unreleased in the changelog.",
 			check: func(o *outcome) string {
 				notes := 0
-				for _, l := range strings.Split(o.files["app/CHANGELOG.md"], "\n") {
+				for l := range strings.SplitSeq(o.files["app/CHANGELOG.md"], "\n") {
 					if strings.HasPrefix(strings.TrimSpace(l), "-") {
 						notes++
 					}

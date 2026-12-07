@@ -3,6 +3,7 @@ package eval
 import (
 	"archive/zip"
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -33,13 +34,13 @@ var officeLibs = sync.OnceValues(func() (string, error) {
 	// The python3 a sandbox command finds first, by the sandbox's PATH.
 	python := ""
 	for _, dir := range []string{"/usr/local/bin", "/usr/bin", "/bin"} {
-		if _, err := os.Stat(filepath.Join(dir, "python3")); err == nil {
+		if _, serr := os.Stat(filepath.Join(dir, "python3")); serr == nil {
 			python = filepath.Join(dir, "python3")
 			break
 		}
 	}
 	if python == "" {
-		return "", fmt.Errorf("no python3 in /usr/local/bin, /usr/bin or /bin")
+		return "", errors.New("no python3 in /usr/local/bin, /usr/bin or /bin")
 	}
 	ver, err := exec.Command(python, "-c", "import sys; print('%d.%d' % sys.version_info[:2])").Output()
 	if err != nil {
@@ -121,8 +122,9 @@ type xlsxCell struct {
 
 // xlsxSheets is a workbook's sheets, by name, each a list of its cells.
 func xlsxSheets(parts map[string]string) map[string][]xlsxCell {
-	var shared []string
-	for _, si := range siRe.FindAllStringSubmatch(parts["xl/sharedStrings.xml"], -1) {
+	sis := siRe.FindAllStringSubmatch(parts["xl/sharedStrings.xml"], -1)
+	shared := make([]string, 0, len(sis))
+	for _, si := range sis {
 		var b strings.Builder
 		for _, t := range inlineRe.FindAllStringSubmatch(si[1], -1) {
 			b.WriteString(html.UnescapeString(t[1]))
@@ -155,6 +157,7 @@ func xlsxSheets(parts map[string]string) map[string][]xlsxCell {
 				if m := inlineRe.FindStringSubmatch(c[2]); m != nil {
 					v = html.UnescapeString(m[1])
 				}
+			default:
 			}
 			cell.value = v
 			cells = append(cells, cell)
@@ -181,15 +184,15 @@ func recalculated(data string) (string, error) {
 	defer os.RemoveAll(dir)
 	in := filepath.Join(dir, "in", "book.xlsx")
 	os.MkdirAll(filepath.Dir(in), 0o755)
-	if err := os.WriteFile(in, []byte(data), 0o644); err != nil {
+	if err = os.WriteFile(in, []byte(data), 0o644); err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	out := filepath.Join(dir, "out")
 	cmd := exec.CommandContext(ctx, "soffice", "-env:UserInstallation=file://"+filepath.Join(dir, "profile"), "--headless", "--calc", "--convert-to", "xlsx", "--outdir", out, in)
-	if b, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("soffice: %w: %s", err, b)
+	if b, cerr := cmd.CombinedOutput(); cerr != nil {
+		return "", fmt.Errorf("soffice: %w: %s", cerr, b)
 	}
 	b, err := os.ReadFile(filepath.Join(out, "book.xlsx"))
 	return string(b), err
@@ -205,8 +208,9 @@ type pptxSlide struct {
 // pptxSlides is a deck's slides, in order.
 func pptxSlides(parts map[string]string) []pptxSlide {
 	targets := rels(parts, "ppt/presentation.xml")
-	var slides []pptxSlide
-	for _, tag := range slideIDRe.FindAllString(parts["ppt/presentation.xml"], -1) {
+	tags := slideIDRe.FindAllString(parts["ppt/presentation.xml"], -1)
+	slides := make([]pptxSlide, 0, len(tags))
+	for _, tag := range tags {
 		part := targets[attrs(tag)["r:id"]][0]
 		s := pptxSlide{text: slideText(parts[part]), picture: strings.Contains(parts[part], "<p:pic>") || strings.Contains(parts[part], "<p:pic ")}
 		for _, r := range rels(parts, part) {
@@ -221,8 +225,9 @@ func pptxSlides(parts map[string]string) []pptxSlide {
 
 // slideText is the text of a part's runs, one space between them.
 func slideText(xml string) string {
-	var out []string
-	for _, m := range textRun.FindAllStringSubmatch(xml, -1) {
+	runs := textRun.FindAllStringSubmatch(xml, -1)
+	out := make([]string, 0, len(runs))
+	for _, m := range runs {
 		out = append(out, html.UnescapeString(m[1]))
 	}
 	return strings.Join(out, " ")

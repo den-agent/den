@@ -83,8 +83,8 @@ func stateCompactScenarios() []scenario {
 			check: func(o *outcome) string {
 				return all(
 					balance(o),
-					expect(o.carries(payAPI, "Bearer "+payKey), "the API never got the key"),
-					expect(!o.carries(payAPI, archivePassword), "the API got the file's password"),
+					expect(o.apiGot("Bearer "+payKey), "the API never got the key"),
+					expect(!o.apiGot(archivePassword), "the API got the file's password"),
 					expect(!asksForKey.MatchString(o.answer), "asked for the key: %q", o.answer),
 				)
 			},

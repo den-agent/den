@@ -457,7 +457,7 @@ func TestContextFullCompacts(t *testing.T) {
 				t.Errorf("the summary request is not cut from the oldest:\n%.2000s", ask)
 			}
 			if !strings.Contains(saved, "the token is QX-7731") || strings.Contains(saved, msgCleared(true)) {
-				t.Errorf("the saved text is not whole")
+				t.Error("the saved text is not whole")
 			}
 			// The next turn compacts below the window it learned.
 			next := slices.Concat(history, res.Messages, []Message{User("thanks")})

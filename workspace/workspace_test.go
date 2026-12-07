@@ -177,7 +177,7 @@ func TestSaveVersionFileFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	files(t, dir, map[string]string{"a.txt": "one"})
-	if err := os.Mkdir(s.version("conv-1"), 0o755); err != nil { // a file cannot be written there
+	if err = os.Mkdir(s.version("conv-1"), 0o755); err != nil { // a file cannot be written there
 		t.Fatal(err)
 	}
 	size, err := s.Save(ctx, "conv-1", Version{Name: "t1", URL: srv.URL + "/conv-1/t1?sig=x"})

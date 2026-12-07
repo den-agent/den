@@ -354,6 +354,7 @@ func TestCallUnread(t *testing.T) {
 			t.Errorf("%s: the call was not answered: %+v, %v", name, res, err)
 		case !c.answer && err == nil:
 			t.Errorf("%s: the stream went on: %+v", name, res)
+		default:
 		}
 		hs.Close()
 	}
