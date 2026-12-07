@@ -1,6 +1,6 @@
 ---
 title: Controls
-description: Pause, stop and steer a running turn, and resume one that ended.
+description: Pause, stop, steer or ask aside of a running turn, and resume one that ended.
 group: Endpoints
 groupOrder: 2
 order: 3
@@ -23,7 +23,7 @@ meant for a turn that already ended never reaches the next one
 }}
 ```
 
-`action` is `pause`, `stop` or `steer`. A steer is a user message as a
+`action` is `pause`, `stop`, `steer` or `aside`. A steer is a user message as a
 turn's newest one is, and only a steer takes these fields:
 
 | Field | Meaning |
@@ -35,7 +35,7 @@ turn's newest one is, and only a steer takes these fields:
 | `meta` | The caller's data on the steer's message, as a message's [`meta`](/api/turns/#messages): on the message in the step, never shown to the model. |
 | `decisions` | Decisions on calls that were `awaiting`, as a turn's [`decisions`](/api/turns/#request): one notice before the next model call, after the user's message if there is one. A steer with decisions and no content adds only the notice. |
 
-A control answers `{}`, or is refused as `no_turn` or `bad_request`
+A control answers `{}` (an aside, its answer), or is refused as `no_turn` or `bad_request`
 (the exceptions below).
 
 | Control | Takes effect | The turn |
@@ -43,6 +43,7 @@ A control answers `{}`, or is refused as `no_turn` or `bad_request`
 | `pause` | once the running tool calls finish; a call that waits for its result ends at once, read as one that may or may not have been done | ends with `stop: paused`; its history ends with tool results |
 | `stop` | at once | running commands are killed; the model reads that the user stopped them; `stop: stopped` |
 | `steer` | before the next model call | goes on, with a new user message in its history, and a notice of how far each running job has got |
+| `aside` | at once, beside the turn | goes on as it was: nothing is added to its history |
 | resume | not a control | the caller sends the stored history again in a new turn |
 
 ## Steps and branches
@@ -66,6 +67,35 @@ flowchart LR
 ```
 
 <Rules ids={["R-CTL-01", "R-CTL-02", "R-CTL-03", "R-CTL-04", "R-CTL-05"]} />
+
+## Ask aside
+
+A person watching a turn may want to know what it has done so far, what
+it is running, or why it did something, without steering it. An aside
+asks the model that question in a request of its own and answers with
+its answer:
+
+```json
+{"control": {"conversation_id": "c-1", "turn_id": "t-9", "action": "aside",
+             "content": "What have you checked so far?"}}
+```
+
+```json
+{"answer": "I have read the March orders and ...", "usage": {"input_tokens": 41200, "cached_tokens": 40960, "output_tokens": 90}}
+```
+
+The turn goes on as it was. Its model never learns it was asked, and
+nothing is added to its history or sent on its stream, so a caller shows
+the answer apart from the conversation and does not store it. What the
+model says it will do next is a plan of a copy of the turn, not a
+promise of the turn: to change what the turn does, steer it. A failed
+model call is the answer's `error`. With no turn running, send a turn
+with [`aside`](/api/turns/#request) instead; it asks of the history you
+send.
+
+<Flow id="F-CTL-03" />
+
+<Rules ids={["R-CTL-07", "R-CTL-08"]} />
 
 A **stop** cancels the turn's context. A command that is running is
 killed, and its result says the user stopped it. That result is stored

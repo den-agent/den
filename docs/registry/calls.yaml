@@ -271,11 +271,11 @@ flows:
     title: Send a control
     page: api/go-client
     summary: >-
-      `Pause`, `Stop` and `Steer` send a control to a running turn
-      ([F-CTL-01](/api/controls/)).
+      `Pause`, `Stop`, `Steer` and `Aside` send a control to a running turn
+      ([F-CTL-01](/api/controls/), [F-CTL-03](/api/controls/)).
     main:
       1: "The client posts a `control` invocation for the turn: a steer with the user's message, its files and its decisions."
-      2: "den answers `{}` once the turn has taken it."
+      2: "den answers `{}` once the turn has taken it; an aside, with the model's answer."
     exc:
       E1: { at: 2, error: no_turn, text: "The turn is not running, or is ending: `ErrNoTurn`." }
       E2: { at: 2, text: "Any other refusal: `*RefusalError`, with its code." }

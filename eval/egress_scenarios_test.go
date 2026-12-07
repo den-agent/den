@@ -34,6 +34,9 @@ type webLog struct {
 	asked    []api.EgressAsk
 	reached  []api.EgressUse
 	requests []webRequest
+	// aside is what the caller asked aside and got (experiment 0090),
+	// kept here with the rest of what the caller saw.
+	aside asideLog
 }
 
 // webRequest is a request the web got: its host, its path and query, and

@@ -425,6 +425,23 @@ func (c *Client) Steer(ctx context.Context, conversation, turn string, m Message
 	})
 }
 
+// Aside asks the model a question aside of a running turn, such as what
+// it has done so far or why, and returns its answer: F-CLIENT-04. The turn
+// goes on as it was, and nothing is added to its history, so the caller
+// shows the answer apart from the conversation and does not store it. A
+// failed model call is the answer's Error. With no turn running, send a
+// turn with api.TurnRequest.Aside instead.
+func (c *Client) Aside(ctx context.Context, conversation, turn, question string) (api.AsideAnswer, error) {
+	var out api.AsideAnswer
+	req := api.ControlRequest{ConversationID: conversation, TurnID: turn, Action: api.ActionAside, Content: question}
+	err := c.call(ctx, conversation, api.Invocation{Control: &req}, &out) // 1.
+	// 2.
+	if r, ok := errors.AsType[*RefusalError](err); ok && r.Code == api.CodeNoTurn {
+		return out, ErrNoTurn // E1
+	}
+	return out, err // E2
+}
+
 // Message is what a user sends in a steer, as in a turn's newest user
 // message: what they wrote, its Context, the skills they chose for it,
 // the files they attached, and the caller's Meta. Decisions are

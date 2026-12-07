@@ -25,12 +25,12 @@ flows:
       A2: { at: 3, text: "A stop: the turn's context is cancelled at once, running commands are killed, and the model reads that the user stopped them; `stop: stopped` ([F-LOOP-01](/design/agent-loop/) E3)." }
       A3: { at: 3, text: "A steer with decisions and no content adds only the decisions' notice, with no user message." }
     exc:
-      E1: { at: 1, error: bad_request, text: "The action is none of `pause`, `stop` and `steer`." }
+      E1: { at: 1, error: bad_request, text: "The action is none of `pause`, `stop`, `steer` and `aside` (an aside is [F-CTL-03](/api/controls/))." }
       E2: { at: 1, error: bad_request, text: "A steer's content is empty and it brings no decisions, or it has attachments and no content: a steer's files are the user's, with what they wrote." }
       E3: { at: 1, error: bad_request, text: "A steer's attachment is not at an allowed origin, or a decision is malformed." }
       E4: { at: 2, error: no_turn, text: "No turn is running in the conversation, or the one running has another `turn_id`." }
       E5: { at: 3, error: no_turn, text: "The turn is ending: the model answered with nothing left to add or wait for ([F-CTL-02](/design/agent-loop/) A5), or its loop has returned (R-CTL-04)." }
-      E6: { at: 3, error: bad_request, text: "The turn only compacts (`compact`), which takes a stop alone." }
+      E6: { at: 3, error: bad_request, text: "The turn only compacts (`compact`) or asks aside (`aside`), which takes a stop alone." }
       E7: { at: 3, error: bad_request, text: "A steer chooses a skill the turn does not send, one twice, or one left out." }
 
   - id: F-CTL-02
@@ -58,6 +58,30 @@ flows:
       A5: { at: 3, rules: [R-CTL-04], text: "The model has answered, nothing runs and nothing came: the turn closes to controls in the same step, so a later steer is refused as `no_turn` ([F-CTL-01](/api/controls/) E5)." }
     exc:
       E1: { at: 5, text: "The turn's context ends while `Between` waits (the deadline, a stop, the caller leaving): it adds nothing, and the loop ends the turn with the context's stop." }
+
+  - id: F-CTL-03
+    status: done
+    title: Ask aside
+    page: api/controls
+    summary: >-
+      The caller sends a control with action `aside` and a question, such
+      as what the turn has done so far or why, while the turn runs. den
+      asks the model in a request of its own, which starts as the turn's
+      last request did, and answers with the model's answer. The turn
+      goes on as it was: nothing is added to its history, and the model
+      of the turn never learns it was asked.
+    main:
+      1: "den checks the control: the question is not empty."
+      2: "den finds the turn the control names, as for any control (R-CTL-01)."
+      3: "den takes the turn's history as it stands: the messages so far and, while a step's calls run, the step with a result for each call: the real one for each that finished, and for the rest one that says the call is still running, and for how long, or has not started (R-CTL-07)."
+      4: "den adds a notice with the question and what still runs (the jobs, background calls and subagents), and calls the model once, with the turn's system prompt and tools, so the request starts as the turn's last did (R-CTL-08). The question, the notices and the answer are masked as any message ([F-SEC-02](/design/secrets/))."
+      5: "den answers with the model's answer and what its call used. Nothing is added to the turn's history, and no event is sent on the turn's stream."
+    exc:
+      E1: { at: 1, error: bad_request, text: "The question is empty." }
+      E2: { at: 2, error: no_turn, text: "No turn is running in the conversation, the one running has another `turn_id`, or it is ending: the caller sends a turn with `aside` instead ([F-TURN-01](/design/turn/) A7)." }
+      E3: { at: 3, error: unavailable, text: "The turn has not built its agent yet: the caller asks again in a moment." }
+      E4: { at: 4, text: "The history is empty or ends with an assistant's tool calls (a turn with `aside` refuses this before its stream): den answers with the error." }
+      E5: { at: 5, text: "The model call fails, or the model calls a tool and writes no answer: den answers with the error and what the call used." }
 
   - id: F-RUN-01
     status: done
@@ -153,6 +177,10 @@ rules:
     text: "A pause does not wait on a person: a call held for the caller's result ends at once, and the model reads it as one that may or may not have been done. The caller, which still has the request, settles it later with a decision."
   - id: R-CTL-06
     text: "A background call's notice comes only once the model has answered, so it never comes in the middle of the work. Subagents run as jobs do: their answers come between steps while the model works, and once it has answered, all together when the last one ends (E0072-r1)."
+  - id: R-CTL-07
+    text: "An aside sees the turn as it stands, not only what the model last read: a call still running gets a result that says so, and for how long, so the model does not report it as done or failed (E0090-r2). The request stays valid for every provider: each tool call has a result."
+  - id: R-CTL-08
+    text: "An aside's request is the turn's last request with one notice after it: the same system prompt, tools and messages, so the provider's prompt cache serves all but the notice. It calls no tool: one model call, which reads the sandbox and the workspace only through what the turn has already read."
   - id: R-RUN-01
     text: "The runtime reads its settings from the environment, and none comes with a turn: a limit is the operator's, and a caller that could send one could lift it."
   - id: R-RUN-02

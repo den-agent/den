@@ -144,6 +144,14 @@ type TurnRequest struct {
 	// the turn takes no Attachments, steer or pause; a stop ends it. A
 	// summary that fails ends it with Error and adds nothing.
 	Compact *Compact `json:"compact,omitempty"`
+	// Aside, if set, asks the model a question aside of the history, as
+	// a person does to learn what was done or why, when no turn runs (a
+	// running turn takes it as a control, ActionAside): one model call,
+	// with no tool, no sandbox and no workspace, whose answer is the
+	// result's Aside. The turn adds no message and ends with stop "done".
+	// History may end with any message but an assistant's tool calls, and
+	// the turn takes no Compact, Attachments, Decisions, steer or pause.
+	Aside *Aside `json:"aside,omitempty"`
 	// Decisions are people's decisions on calls that an earlier turn got
 	// as Awaiting. Before the first model call the runtime adds them as a
 	// notice, after the newest message. A turn with decisions may start
@@ -262,6 +270,20 @@ type Compact struct {
 	// such as "the stock count": the rest is summed up as usual. At most
 	// MaxCompactFocus bytes.
 	Focus string `json:"focus,omitempty"`
+}
+
+// Aside is a question asked aside: TurnRequest.Aside.
+type Aside struct {
+	Question string `json:"question"`
+}
+
+// AsideAnswer is den's answer to a control with action aside: the
+// model's answer, and what its call used. Error is set when the model
+// call failed or the model wrote no answer.
+type AsideAnswer struct {
+	Answer string      `json:"answer,omitempty"`
+	Usage  agent.Usage `json:"usage"`
+	Error  string      `json:"error,omitempty"`
 }
 
 // MaxCompactFocus is the longest Compact.Focus, in bytes.
@@ -443,6 +465,8 @@ type TurnResult struct {
 	// the workspace or sandbox did not start. Messages still holds the
 	// steps that finished.
 	Error string `json:"error,omitempty"`
+	// Aside is the model's answer to the turn's Aside.
+	Aside string `json:"aside,omitempty"`
 	// Workspace says how the workspace was restored and what it was
 	// saved as; nil if the turn ended before it was restored.
 	Workspace *WorkspaceResult `json:"workspace,omitempty"`
@@ -459,7 +483,7 @@ type TurnResult struct {
 	Egress []EgressUse `json:"egress,omitempty"`
 }
 
-// ControlRequest pauses, stops or steers a running turn:
+// ControlRequest pauses, stops, steers or asks aside of a running turn:
 // Invocation.Control. TurnID must name the turn that is running, so a
 // control meant for a turn that has already ended never affects the next
 // one.
@@ -467,7 +491,7 @@ type ControlRequest struct {
 	ConversationID string `json:"conversation_id"`
 	TurnID         string `json:"turn_id"`
 	Action         string `json:"action"`            // one of the Action constants
-	Content        string `json:"content,omitempty"` // steer: what the user wrote
+	Content        string `json:"content,omitempty"` // steer: what the user wrote; aside: the question
 	Context        string `json:"context,omitempty"` // steer: used as the user message's Context
 	// Skills, for a steer, are the skills the user chose for it, as a
 	// user message's (agent.Message.Skills): each one the turn sends.
@@ -489,11 +513,14 @@ type ControlRequest struct {
 // The actions of a control. A pause takes effect once the running tool
 // calls finish, and the turn ends with stop "paused". A stop takes effect
 // at once and kills running commands. A steer adds a user message before
-// the next model call.
+// the next model call. An aside asks the model a question of the turn as
+// it stands, and is answered with an AsideAnswer; the turn goes on as it
+// was, and nothing is added to its history.
 const (
 	ActionPause = "pause"
 	ActionStop  = "stop"
 	ActionSteer = "steer"
+	ActionAside = "aside"
 )
 
 // Call is the data of a "call" event: the model called one of the turn's

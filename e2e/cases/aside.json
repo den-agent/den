@@ -1,0 +1,46 @@
+{
+  "description": "A question asked aside while the model writes is answered from the turn's last request, with a notice after it, in a model call of its own; the turn goes on as if it was not asked. Then a turn with aside asks of the stored history, adding nothing.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Count the files in the workspace."
+      }
+    ]
+  },
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "bash",
+          "input": "{\"command\": \"ls -A /workspace | wc -l\"}"
+        }
+      ],
+      "control": {
+        "action": "aside",
+        "content": "What have you done so far?"
+      }
+    },
+    {
+      "content": "Nothing yet: I am about to list the workspace."
+    },
+    {
+      "content": "There is 1 entry, the harness's own .agent directory."
+    }
+  ],
+  "next": [
+    {
+      "add": [],
+      "aside": {
+        "question": "Which command did you run?"
+      },
+      "replies": [
+        {
+          "content": "ls -A /workspace | wc -l"
+        }
+      ]
+    }
+  ]
+}
