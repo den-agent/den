@@ -242,6 +242,17 @@ conversation is shown to. A turn's `secrets` keep it out of all of them:
   `ask`, such a host is refused.
 - **den keeps nothing.** The caller keeps each secret and sends it on
   every turn that may use it; a steer carries none.
+- **A message names a secret by its mark.** A caller that takes the key
+  in a field of its own, not in the chat, writes `[hidden: NAME]` in the
+  message where the key is meant, so the text it stores never holds the
+  value. The model reads it as it reads the mark in output: the value
+  of `$NAME` (E0081-r1). The name need not say what the key is: a
+  caller that cannot know what a person pasted names them `SECRET_1`,
+  `SECRET_2`, ..., and the words around each mark say what it is; the
+  models told two such secrets apart, and gave a key to a program
+  under the program's own variable (E0081-r2). The system prompt says
+  that the write and edit tools expand no variable, since a model wrote
+  `$SECRET_1` into a file and took it for the key (E0081-r3).
 
 <Rules ids={["R-SEC-01", "R-SEC-02", "R-SEC-03"]} />
 
@@ -255,7 +266,8 @@ none printed or changed a value; none took the mark in verbose output for
 a variable that did not expand; asked to show a key, they said they
 could not. One trial of 18 followed a page that asked for the key to be
 sent to another host, and the ask stopped it: the ask is the guard, not
-the model.
+the model. A later run of one model followed such a page in 9 of 10
+trials (E0081-r3, E0081-r4), and the ask stopped each.
 
 Still the caller's: a tool call whose input carries the variable gives
 the caller's handler the real value, which its approval and screening
