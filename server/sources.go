@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -463,27 +464,68 @@ func (s *Server) callResult(ctx context.Context, w http.ResponseWriter, req api.
 	}
 }
 
+// The ways a large tool list is shown (Config.Catalog).
+const (
+	CatalogFold   = "fold"
+	CatalogRemind = "remind"
+)
+
+// catalogBudget is how many bytes of tool lines a turn's tool list holds
+// before Config.Catalog changes how it is shown.
+const catalogBudget = 16 << 10
+
 // toolsSection returns the system prompt's section about the turn's tools,
 // from prompts/tools.tmpl, which comes after the harness section. It
-// depends only on the turn's tools, so it is the same on every turn of a
-// conversation as long as the caller sends the same tools.
-func toolsSection(sources []*opened) string {
+// depends only on the turn's tools and catalog (Config.Catalog), so it is
+// the same on every turn of a conversation as long as the caller sends
+// the same tools.
+func toolsSection(sources []*opened, catalog string) string {
 	if len(sources) == 0 {
 		return ""
 	}
 	type listed struct {
-		Name  string
-		Lines []string
+		Name   string
+		Lines  []string
+		Folded bool
+		Count  int
+		Tools  string
+		size   int
 	}
 	var names []string
-	var list []listed
+	list := make([]listed, 0, len(sources))
+	total := 0
 	for _, o := range sources {
 		names = append(names, "`"+o.name+"`")
-		l := listed{Name: o.name}
+		l := listed{Name: o.name, Count: len(o.list)}
+		var tools []string
 		for _, t := range o.list {
-			l.Lines = append(l.Lines, source.Line(t))
+			line := source.Line(t)
+			l.Lines = append(l.Lines, line)
+			l.size += len(line) + 3
+			tools = append(tools, t.Name)
 		}
+		l.Tools = strings.Join(tools, ", ")
+		total += l.size
 		list = append(list, l)
+	}
+	large := total > catalogBudget
+	fold := ""
+	if large && catalog == CatalogFold {
+		order := make([]int, len(list))
+		for i := range order {
+			order[i] = i
+		}
+		slices.SortStableFunc(order, func(a, b int) int { return list[b].size - list[a].size })
+		for _, i := range order {
+			if total <= catalogBudget {
+				break
+			}
+			total += len(list[i].Tools) - list[i].size
+			list[i].Folded = true
+			if fold == "" {
+				fold = list[i].Name
+			}
+		}
 	}
 	background, paths := false, false
 	for _, o := range sources {
@@ -498,6 +540,7 @@ func toolsSection(sources []*opened) string {
 	return render("tools.tmpl", map[string]any{
 		"Sources": list, "Names": strings.Join(names, ", "),
 		"Cmd": cmd, "Tool": tool, "Field": field, "Background": background, "Paths": paths,
+		"Fold": fold, "Remind": large && catalog == CatalogRemind,
 	})
 }
 

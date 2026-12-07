@@ -6,14 +6,25 @@ These commands call tools that run outside the sandbox: {{.Names}}. Each tool is
 {{- if .Paths}}
 - A field marked =path takes a file or a directory in /workspace: give its path, not its content. The tool gets a copy of it as it is when you call, so finish writing it first.
 {{- end}}
+{{- if .Fold}}
+- A source with many tools lists only its tools' names: `{{.Fold}}` alone prints each of its tools' lines, `{{.Fold}} | grep -i <word>` finds one, and `{{.Fold}} help <tool>` shows its description and full schemas.
+{{- end}}
 {{- if .Background}}
 - A tool marked [background] goes on in the background: the call returns before the tool has run, and its result comes after you answer.
 {{- end}}
 {{- range .Sources}}
 
 {{.Name}}
+{{- if .Folded}}
+- {{.Count}} tools: {{.Tools}}
+{{- else}}
 {{- range .Lines}}
 - {{.}}
 {{- end}}
+{{- end}}
+{{- end}}
+{{- if .Remind}}
+
+Each of {{.Names}} is a command in bash, and every tool listed above is one of its subcommands. To find a tool, run `<command> | grep -i <word>`; `<command> help <tool>` shows its fields.
 {{- end}}
 </tools>

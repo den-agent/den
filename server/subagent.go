@@ -423,7 +423,7 @@ func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task s
 	}
 	a, err := agent.New(agent.Config{
 		Model:        h.model,
-		Instructions: strings.TrimSpace(h.instructions) + "\n\n" + system + section(toolsSection(h.sources)) + section(skillsSection(h.skillList, hasPluginSkill(h.skillList, h.plugins))) + section(contextSection(h.plugins)) + section(secretsSection(h.secrets)),
+		Instructions: strings.TrimSpace(h.instructions) + "\n\n" + system + section(toolsSection(h.sources, h.s.cfg.Catalog)) + section(skillsSection(h.skillList, hasPluginSkill(h.skillList, h.plugins))) + section(contextSection(h.plugins)) + section(secretsSection(h.secrets)),
 		Tools:        turnTools(tools, h.loader),
 		Vision:       h.vision,
 		CompactAt:    h.s.cfg.CompactAt,
