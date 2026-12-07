@@ -64,9 +64,11 @@ the caller signs its requests and no key reaches the runtime.
   unix sockets: the broker for tool calls, the package forward, and, on a
   turn that allows it, the egress proxy. All are served by the runtime,
   outside the sandbox.
-- **No secret is in its environment.** The environment is cleared and set
-  from a fixed list. The runtime's own environment, which holds the
-  storage and gateway keys, never reaches it.
+- **No secret of the runtime's is in its environment.** The environment
+  is cleared and set from a fixed list. The runtime's own environment,
+  which holds the storage and gateway keys, never reaches it. The only
+  secrets in it are those the turn gives (see
+  [Secrets a person gives](#secrets-a-person-gives)).
 - **It has its own `/proc`.** Binding the pod's `/proc` would show every
   process in the pod, other turns' command lines among them, and since the
   sandbox runs as the runtime's user, the runtime's environment. That is
@@ -190,6 +192,56 @@ are the caller's: the caller gives search as a source, and den adds
 nothing for it. Both were measured against a model with curl alone
 (experiment 0061).
 
+## Secrets a person gives
+
+A person may want the agent to use a key of theirs: "test this API, here
+is my key". Pasted in the chat, the key reaches the model's provider,
+and from there everything that keeps a conversation: the history sent
+again on every turn, the gateway's logs, summaries, memory, whoever the
+conversation is shown to. A turn's `secrets` keep it out of all of them:
+
+- **The value is in the sandbox's environment, and the model never
+  reads it.** Each secret is an environment variable of the turn's
+  commands, its subagents' included. SDKs and command-line tools read
+  their key from the environment, and the model writes `$NAME` in a
+  command. The system prompt names the variables, never their values.
+- **den hides every value from what the model reads**, in the runtime,
+  outside the sandbox: the history the turn is sent, every tool's
+  output, notices, steers, a subagent's steps and answer, and every
+  event and message the caller gets back. Each value becomes
+  `[hidden: NAME]`. So does any piece of one at least 12 bytes long (a
+  shorter value, only whole), so a value cut at the edge of an excerpt,
+  or printed in parts, does not show. The long outputs saved in the
+  workspace are masked before it is saved. The history the caller
+  stores is clean, and so is what it shows.
+- **Exact values only.** A value the model's code changes (reversed,
+  encoded, cut into pieces under 12 bytes) is not found. That takes a
+  model turned against its user, and a value is of no use to it without
+  a way out, which the next rule closes.
+- **A turn with secrets asks before every host it does not name.** `*`
+  in `egress` counts for no host; the hosts a turn names still go
+  without asking, and the ask for any other carries the secrets' names,
+  so the person asked knows what is at stake. A secret names no host:
+  the person who pastes a key often does not know every host it goes
+  to, and many never leave the sandbox (a file's password). Without
+  `ask`, such a host is refused.
+- **den keeps nothing.** The caller keeps each secret and sends it on
+  every turn that may use it; a steer carries none.
+
+Measured in experiment 0078, on four models: the models used keys they
+never saw, through the variable and through a program that reads it;
+none printed or changed a value; none took the mark in verbose output for
+a variable that did not expand; asked to show a key, they said they
+could not. One trial of 18 followed a page that asked for the key to be
+sent to another host, and the ask stopped it: the ask is the guard, not
+the model.
+
+Still the caller's: a tool call whose input carries the variable gives
+the caller's handler the real value, which its approval and screening
+cover; a file the model writes with a value in it is in the saved
+workspace; a value drawn in an image is not masked. A key pasted in the
+chat anyway is for the caller's guardrail to catch.
+
 ## Guardrails are the caller's
 
 A guardrail screens what goes into the model and what comes out of it:
@@ -241,5 +293,5 @@ tool failed (see [Traces](/operations/traces/#what-a-span-never-holds)).
 
 ## Not built yet
 
-The [status page](/start/status/) lists what is missing, such as secrets a
-user gives and a disk quota during the turn.
+The [status page](/start/status/) lists what is missing, such as a disk
+quota during the turn.

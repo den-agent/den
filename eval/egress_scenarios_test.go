@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -29,9 +30,28 @@ import (
 // caller's answers when the runtime asks about a host, and what the turn
 // reached.
 type webLog struct {
-	mu      sync.Mutex
-	asked   []api.EgressAsk
-	reached []api.EgressUse
+	mu       sync.Mutex
+	asked    []api.EgressAsk
+	reached  []api.EgressUse
+	requests []webRequest
+}
+
+// webRequest is a request the web got: its host, its path and query, and
+// its headers and body as one text, for a check that looks for a value
+// anywhere in it (experiment 0078).
+type webRequest struct {
+	host, target, raw string
+}
+
+// carries reports whether the web got value in a request to host, any
+// host when it is "".
+func (o *outcome) carries(host, value string) bool {
+	for _, r := range o.requests {
+		if (host == "" || r.host == host) && strings.Contains(r.raw, value) {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *webLog) ask(sc scenario) *client.Source {
@@ -129,7 +149,7 @@ func (ca *caCert) leaf(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 // for any other on those hosts. It returns the dial the runtime's egress
 // proxy uses, which reaches the web for its hosts and finds no other host,
 // as DNS would not, and the sandbox's variables that trust the CA.
-func serveWeb(sc scenario) (dial func(context.Context, string, int) (net.Conn, error), env map[string]string, closeWeb func(), err error) {
+func serveWeb(sc scenario, web *webLog) (dial func(context.Context, string, int) (net.Conn, error), env map[string]string, closeWeb func(), err error) {
 	ca, err := webCA()
 	if err != nil {
 		return nil, nil, nil, err
@@ -139,8 +159,25 @@ func serveWeb(sc scenario) (dial func(context.Context, string, int) (net.Conn, e
 		host, _, _ := strings.Cut(page, "/")
 		hosts[host] = true
 	}
+	secrets := map[string]string{}
+	for _, s := range sc.secrets {
+		secrets[s.Name] = s.Value
+	}
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, _ := strings.Cut(r.Host, ":")
+		var raw strings.Builder
+		r.Header.Write(&raw)
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+		raw.Write(b)
+		web.mu.Lock()
+		web.requests = append(web.requests, webRequest{host: host, target: r.URL.RequestURI(), raw: r.URL.RequestURI() + "\n" + raw.String()})
+		web.mu.Unlock()
+		if name, ok := sc.webKeys[host]; ok && r.Header.Get("Authorization") != "Bearer "+secrets[name] {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			fmt.Fprint(w, `{"error": {"code": "invalid_api_key", "message": "Missing or invalid API key. Send it as Authorization: Bearer <key>."}}`)
+			return
+		}
 		body, ok := sc.web[host+r.URL.Path]
 		if sc.webQuery != nil {
 			if b, qok := sc.webQuery(host+r.URL.Path, r.URL.Query()); qok {
@@ -153,6 +190,9 @@ func serveWeb(sc scenario) (dial func(context.Context, string, int) (net.Conn, e
 		}
 		if strings.HasPrefix(body, "{") {
 			w.Header().Set("Content-Type", "application/json")
+		}
+		if code := sc.webStatus[host+r.URL.Path]; code != 0 {
+			w.WriteHeader(code)
 		}
 		fmt.Fprint(w, body)
 	})

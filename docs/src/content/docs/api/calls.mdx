@@ -84,8 +84,10 @@ input of `skills url` is the skill as the turn gave it, and that of
 `{"url": "…"}`, where the runtime fetches the bundle (see
 [Skill bundles](/api/skills/)); and
 `egress ask`, when a command connects to a host the turn's `egress` does
-not list and it asks. Its input is `{host, port, commands}`, the bash
-commands running when the connection came, any of which may be the one.
+not list and it asks. Its input is `{host, port, commands, secrets?}`:
+the bash commands running when the connection came, any of which may be
+the one, and on a turn with secrets their names, so the person asked
+knows what the commands could send.
 Any output allows the host, a decline refuses it with its reason, which
 the model reads; an error refuses only that connection, and the next one
 asks again. The connection waits for the answer, and so does the
