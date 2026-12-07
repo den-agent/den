@@ -135,9 +135,14 @@ must be longer, and its response buffering off for den's route.
 </Accordion>
 <Accordion title="Turns end with stop = context_full">
 
-The conversation no longer fits the model's window. den does not trim or
-summarise; start a new conversation. If it happens early, look for tools
-that return large results without paging.
+The provider refused a request as too long, den compacted and asked the
+step again, and that failed too: the summary request did not fit even
+with the old tool results cleared, or the step was refused right after.
+Send a turn with `compact`, or start a new conversation. If it happens
+early, look for a user message or a step too large on its own (many tool
+calls at once, a large file written in one call). A `compact` span with
+`den.compact.refused` means the model's window is not configured: set
+`MODEL_CONTEXT`, or send `context_window` on turns that name a model.
 
 </Accordion>
 <Accordion title="workspace_error: the workspace is too large">

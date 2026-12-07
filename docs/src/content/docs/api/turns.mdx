@@ -213,7 +213,7 @@ A line starting with `:` is a keepalive comment, sent every 15 seconds.
 | `stopped` | a stop control | wait for the user |
 | `cancelled` | the caller disconnected | |
 | `loop` | the same calls gave the same results three steps in a row | tell the user |
-| `context_full` | the history no longer fits the model's window, even after compaction (or with it off) | start a new conversation |
+| `context_full` | the history no longer fits the model's window, even after the compaction den made when the provider refused it | send a turn with `compact`, or start a new conversation |
 | `budget` | the gateway said the budget is spent (402) | |
 
 Every stop leaves a valid history the next turn can continue from.

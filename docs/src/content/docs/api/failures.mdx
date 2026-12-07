@@ -21,7 +21,7 @@ never retry something whose second attempt would differ from the first.
 | The model stream breaks | the turn ends with `error`, finished steps kept; not retried, since the model would write a different reply | stores the steps, may resume |
 | The deadline passes | `stop: deadline`, with the finished steps | resumes, or tells the user |
 | The same calls give the same results too many steps in a row ([R-LOOP-05](/design/agent-loop/#r-loop-05)) | `stop: loop` | tells the user |
-| The context window is full | `stop: context_full` | starts a new conversation |
+| The provider refuses a request as too long | den compacts and asks the step again; only if that fails, `stop: context_full` | sends `compact`, or starts a new conversation; sends `context_window` for its models |
 | The gateway says the budget is spent | `stop: budget` | |
 | The caller disconnects | `stop: cancelled`; the sandbox is closed and the workspace saved | |
 | The caller does not answer a call in time | the call fails; the model reads that it may still have run, so it checks before calling again | |

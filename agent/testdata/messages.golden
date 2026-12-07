@@ -208,6 +208,15 @@ the stock count: every bin and its units
 == msgCompactAgain("## Next steps")
 [the summary has no "## Next steps" heading; write it again with every heading]
 
+== msgCleared(saved)
+[cleared from this request to fit the model's window; the saved full text has it]
+
+== msgCleared(not saved)
+[cleared from this request to fit the model's window]
+
+== clearedInput(saved)
+{"cleared":"[cleared from this request to fit the model's window; the saved full text has it]"}
+
 == markerText(summary only)
 [the conversation was compacted: what came before is replaced by the summary below.]
 

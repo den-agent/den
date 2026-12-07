@@ -51,6 +51,10 @@ type Compaction struct {
 	Transcripts []string `json:"transcripts,omitempty"`
 	// Tokens is how large the request was estimated when it was compacted.
 	Tokens int `json:"tokens,omitempty"`
+	// Window is the most the model's context window can hold, as den
+	// learned it: the estimated size of a request the provider refused as
+	// too long. Later markers carry it, and it caps the size limit.
+	Window int `json:"window,omitempty"`
 }
 
 // MemoryChange is what one applied memory update changed.
@@ -74,17 +78,28 @@ const (
 // before the loop stops trying (R-LOOP-06).
 const maxCompactFails = 3
 
-// limit returns the request size at which the loop compacts, or 0 for
-// never (R-CTX-07).
-func (a *Agent) limit() int {
-	limit := a.cfg.CompactAt
-	if w := a.cfg.Window; w > 0 {
-		room := max(w-compactReserve, w/2)
-		if limit <= 0 || room < limit {
-			limit = room
-		}
+// limit returns the request size at which the loop compacts history, or
+// 0 for never (R-CTX-07): COMPACT_AT, capped by the model's window as the
+// turn gives it and as the newest marker learned it (R-CTX-17).
+func (a *Agent) limit(history []Message) int {
+	limit := capLimit(a.cfg.CompactAt, a.cfg.Window)
+	if i := lastMarker(history); i >= 0 {
+		limit = capLimit(limit, history[i].Compaction.Window)
 	}
 	return max(limit, 0)
+}
+
+// capLimit caps limit, 0 for none, to what a window of w tokens leaves
+// room for; w is 0 when it is not known.
+func capLimit(limit, w int) int {
+	if w <= 0 {
+		return limit
+	}
+	room := max(w-compactReserve, w/2)
+	if limit <= 0 || room < limit {
+		return room
+	}
+	return limit
 }
 
 // live returns the history as a request sees it, from its newest marker
@@ -169,34 +184,95 @@ func messageTokens(m Message) int {
 	return n
 }
 
+// fitShares are the shares of a request's size its copy for the summary
+// is cut to, one after another, while the provider says it is too long
+// (F-CTX-03 A7).
+var fitShares = []int{60, 35, 20}
+
 // compactSummary asks the model for the summary: F-CTX-03's steps 3 and 4
 // (R-CTX-08). saved says the caller keeps the full text, asked that the
 // turn asked for the compaction, images that the part replaced viewed
-// images, and focus what the turn asked it to keep in full.
-func (a *Agent) compactSummary(ctx context.Context, msgs []Message, saved, asked, images bool, focus string) (string, Usage, error) {
-	var used Usage
+// images, and focus what the turn asked it to keep in full. refused says
+// the provider has just refused msgs as too long, so the summary is asked
+// of a cut copy from the start. cleared is how many results and inputs
+// the request the summary came from left out.
+func (a *Agent) compactSummary(ctx context.Context, msgs []Message, saved, asked, images, refused bool, focus string) (summary string, cleared int, used Usage, err error) {
 	// 3.
-	ask := append(slices.Clip(msgs), Message{Role: RoleUser, Notice: true, Content: msgCompactAsk(saved, asked, images, focus)})
+	sent, cut := msgs, 0
+	size := RequestTokens(a.request(msgs))
+	if refused {
+		// A7
+		sent, cleared = a.clearOld(msgs, size*fitShares[0]/100, saved)
+		cut = 1
+	}
+	var again []Message // A4: the first summary and the ask to write it again
 	quiet := func(Delta) {}
-	for try := 0; ; try++ {
+	for try := 0; ; {
+		ask := slices.Concat(sent, []Message{{Role: RoleUser, Notice: true, Content: msgCompactAsk(saved, asked, images, focus)}}, again)
 		resp, err := a.cfg.Model.Stream(ctx, a.request(ask), quiet)
 		used.Add(resp.Usage)
+		if errors.Is(err, ErrContextFull) && cut < len(fitShares) {
+			// A7 · R-CTX-17
+			sent, cleared = a.clearOld(msgs, size*fitShares[cut]/100, saved)
+			cut++
+			continue
+		}
 		if err != nil {
-			return "", used, err // E1
+			return "", cleared, used, err // E1
 		}
 		// 4.
 		text := strings.TrimSpace(resp.Message.Content)
 		missing := missingHeading(text)
 		switch {
 		case missing == "":
-			return text, used, nil
+			return text, cleared, used, nil
 		case try > 0 || text == "":
-			return "", used, errors.New("the summary lacks the heading " + missing) // E2
+			return "", cleared, used, errors.New("the summary lacks the heading " + missing) // E2
 		}
 		// A4
-		ask = append(ask, Message{Role: RoleAssistant, Content: text}, Message{Role: RoleUser, Notice: true, Content: msgCompactAgain(missing)})
+		try++
+		again = []Message{{Role: RoleAssistant, Content: text}, {Role: RoleUser, Notice: true, Content: msgCompactAgain(missing)}}
 	}
 }
+
+// clearOld returns a copy of msgs whose request is estimated at no more
+// than target tokens, or as close as it gets: from the oldest message a
+// request sees on, each tool result, and each tool call input over
+// clearInput bytes, is replaced by a line that says it was cleared, and a
+// tool result's images are dropped (F-CTX-03 A7). The messages are those
+// the summary replaces, so the saved transcript keeps them whole. n is
+// how many were cleared.
+func (a *Agent) clearOld(msgs []Message, target int, saved bool) (out []Message, n int) {
+	out = slices.Clone(msgs)
+	size := RequestTokens(a.request(out))
+	start := lastMarker(out) + 1
+	for i := start; i < len(out) && size > target; i++ {
+		m := out[i]
+		before := messageTokens(m)
+		switch {
+		case m.Role == RoleTool && (len(m.Content) > len(msgCleared(saved)) || len(m.Images) > 0):
+			m.Content, m.Images = msgCleared(saved), nil
+			n++
+		case m.Role == RoleAssistant && len(m.ToolCalls) > 0:
+			m.ToolCalls = slices.Clone(m.ToolCalls)
+			for j, c := range m.ToolCalls {
+				if len(c.Input) > clearInput {
+					m.ToolCalls[j].Input = clearedInput(saved)
+					n++
+				}
+			}
+		default:
+			continue
+		}
+		m.Usage = nil
+		out[i] = m
+		size += messageTokens(m) - before
+	}
+	return out, n
+}
+
+// clearInput is the size over which clearOld clears a tool call's input.
+const clearInput = 1 << 10
 
 func missingHeading(text string) string {
 	lines := strings.Split(text, "\n")
@@ -208,15 +284,17 @@ func missingHeading(text string) string {
 	return ""
 }
 
-// compact makes the marker for msgs: F-CTX-03's steps 2 to 7. asked says
-// the turn asked for it (Turn.Compact), with t.Focus.
-func (a *Agent) compact(ctx context.Context, t Turn, msgs []Message, size int, asked bool, emit func(Event)) (marker Message, used Usage, err error) {
+// compact makes the marker for msgs, which the loop estimated at size
+// tokens: F-CTX-03's steps 2 to 7. asked says the turn asked for it
+// (Turn.Compact), with t.Focus; refused that the provider has just refused
+// msgs as too long for the model's window.
+func (a *Agent) compact(ctx context.Context, t Turn, msgs []Message, size int, asked, refused bool, emit func(Event)) (marker Message, used Usage, err error) {
 	focus := ""
 	if asked {
 		focus = t.Focus // F-CTX-04 A1 · R-CTX-12
 	}
 	ctx, span := telemetry.Start(ctx, "compact", telemetry.CompactTokens.Int(size), telemetry.CompactAsked.Bool(asked),
-		telemetry.CompactFocusBytes.Int(len(focus)))
+		telemetry.CompactFocusBytes.Int(len(focus)), telemetry.CompactRefused.Bool(refused))
 	defer func() { telemetry.End(span, err) }()
 	emit(Event{Type: EventCompacting}) // 2.
 	defer func() {
@@ -226,10 +304,18 @@ func (a *Agent) compact(ctx context.Context, t Turn, msgs []Message, size int, a
 		}
 		emit(e)
 	}()
-	c, old := plan(msgs, a.limit())
+	limit := a.limit(msgs)
+	if refused {
+		limit = capLimit(limit, size) // R-CTX-17
+	}
+	c, old := plan(msgs, limit)
+	if refused && (c.Window == 0 || size < c.Window) {
+		c.Window = size // R-CTX-17
+	}
 	// 3.
 	// A3: len(c.Viewed) · R-CTX-11
-	summary, used, err := a.compactSummary(ctx, msgs, t.Transcript != nil, asked, len(c.Viewed) > 0, focus)
+	summary, cleared, used, err := a.compactSummary(ctx, msgs, t.Transcript != nil, asked, len(c.Viewed) > 0, refused, focus)
+	span.SetAttributes(telemetry.CompactCleared.Int(cleared))
 	if err != nil {
 		return Message{}, used, err // E1, E2
 	}
@@ -259,7 +345,7 @@ func (a *Agent) compactNow(ctx context.Context, t Turn, emit func(Event)) (Resul
 	var res Result
 	// 1.
 	msgs := a.maskHistory(t.History, &res)
-	marker, used, err := a.compact(ctx, t, msgs, a.estimate(msgs), true, emit)
+	marker, used, err := a.compact(ctx, t, msgs, a.estimate(msgs), true, false, emit)
 	res.Usage = used
 	if stop := ctxStop(ctx); stop != "" {
 		res.Stop = stop // E1
@@ -321,6 +407,7 @@ func plan(history []Message, limit int) (c *Compaction, old []Message) {
 		// A1
 		c.Number = prev.Number + 1
 		c.Transcripts = slices.Clone(prev.Transcripts)
+		c.Window = prev.Window
 	}
 
 	// The notes as they are now: the last marker's, which counted its

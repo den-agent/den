@@ -50,6 +50,9 @@ func TestMessagesGolden(t *testing.T) {
 	s.Add("msgCompactAsk(true, false, images)", msgCompactAsk(true, false, true, ""))
 	s.Add("msgCompactAsk(true, true, focus)", msgCompactAsk(true, true, false, "the stock count: every bin and its units"))
 	s.Add(`msgCompactAgain("## Next steps")`, msgCompactAgain("## Next steps"))
+	s.Add("msgCleared(saved)", msgCleared(true))
+	s.Add("msgCleared(not saved)", msgCleared(false))
+	s.Add("clearedInput(saved)", clearedInput(true))
 	s.Add("markerText(summary only)", markerText(&Compaction{Number: 1, Summary: "## Goal\nRefund order 7."}))
 	s.Add("markerText(full)", markerText(&Compaction{
 		Number: 2, Summary: "## Goal\nRefund order 7.", Memory: notes, Skills: []string{"refunds"},

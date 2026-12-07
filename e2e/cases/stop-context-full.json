@@ -1,5 +1,5 @@
 {
-  "description": "The gateway refuses the call because the conversation no longer fits the model's context window. The turn ends with stop context_full, without failing.",
+  "description": "The gateway refuses the call because the conversation no longer fits the model's context window, and refuses every summary request too, however much it is cut. The turn ends with stop context_full, without failing.",
   "turn": {
     "instructions": "You are the shop's assistant.",
     "history": [
@@ -10,6 +10,18 @@
     ]
   },
   "replies": [
+    {
+      "status": 400,
+      "error": "This model's maximum context length is 128000 tokens."
+    },
+    {
+      "status": 400,
+      "error": "This model's maximum context length is 128000 tokens."
+    },
+    {
+      "status": 400,
+      "error": "This model's maximum context length is 128000 tokens."
+    },
     {
       "status": 400,
       "error": "This model's maximum context length is 128000 tokens."
