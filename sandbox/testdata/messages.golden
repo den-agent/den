@@ -7,6 +7,9 @@
 == msgMoved(2m, 1, no file)
 [still running after 2m0s, so it went on in the background as job 1. Its output could not be saved: open /workspace/.agent/out/1.txt: permission denied. You are told when it ends, even after you answer, so do not wait for it or check whether it is still running. To stop it: kill -- -$(cat /run/agent/jobs/1.pid)]
 
+== msgNoFile(reason)
+Its output could not be saved: open /workspace/.agent/out/2.txt: permission denied.
+
 == msgStarted(2, file)
 [started in the background as job 2. Its output goes to /workspace/.agent/out/2.txt. You are told if it ends during this turn; the end of the turn kills it. To stop it: kill -- -$(cat /run/agent/jobs/2.pid)]
 
