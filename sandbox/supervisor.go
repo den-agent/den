@@ -55,7 +55,7 @@ func supervise(s setup, in io.Reader, out io.Writer) error {
 	if s.OutDir == "" {
 		s.OutDir = OutDir
 	}
-	for _, d := range []string{stateDir, s.OutDir, JobDir} {
+	for _, d := range []string{stateDir, JobDir} { // the output's directory is made when a file is needed
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err // F-BOX-01 E5
 		}
@@ -168,18 +168,10 @@ func (sv *supervisor) run(req request) (reply, func(), error) {
 	if err := os.WriteFile(stateDir+"/"+n+".cmd", []byte(req.Command), 0o600); err != nil {
 		return reply{}, nil, err // F-BOX-02 E5
 	}
-	path := outPath(sv.outDir, req.Name)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_EXCL, 0o644)
-	if err != nil {
-		dropState(n)
-		return reply{}, nil, err // F-BOX-02 E5
-	}
 	// A pipe given as an *os.File lets Wait return as soon as bash exits,
 	// even if a background process still holds it.
 	pr, pw, err := os.Pipe()
 	if err != nil {
-		_ = f.Close()
-		_ = os.Remove(path)
 		dropState(n)
 		return reply{}, nil, err // F-BOX-02 E5
 	}
@@ -191,13 +183,11 @@ func (sv *supervisor) run(req request) (reply, func(), error) {
 	_ = pw.Close()
 	if err != nil {
 		_ = pr.Close()
-		_ = f.Close()
-		_ = os.Remove(path)
 		dropState(n)
 		return reply{}, nil, err // F-BOX-02 E5
 	}
 	// F-BOX-02 4.
-	out := &capture{file: f, max: maxSaved}
+	out := &capture{dir: sv.outDir, name: req.Name, inline: sv.maxInline, max: maxSaved}
 	done := make(chan finished, 1)
 	go func() {
 		gone := make(chan struct{})
@@ -227,19 +217,18 @@ func (sv *supervisor) run(req request) (reply, func(), error) {
 	// result is the command's whole output and its exit code, once it has
 	// ended.
 	result := func(fin finished) (shown, int, error) {
-		defer func() { _ = f.Close() }()
 		if fin.read != nil {
-			_ = os.Remove(path)
+			out.drop()
 			return shown{}, 0, fin.read // F-BOX-02 E5
 		}
 		code, err := exitCode(fin.wait)
 		if err != nil {
-			_ = os.Remove(path)
+			out.drop()
 			return shown{}, 0, err // F-BOX-02 E5
 		}
 		var sh shown
-		err = out.describe(path, sv.maxInline, &sh, true)
-		return sh, code, err
+		out.describe(&sh, true)
+		return sh, code, nil
 	}
 
 	if !req.Background { // F-BOX-02 A2 when it is set
@@ -265,9 +254,10 @@ func (sv *supervisor) run(req request) (reply, func(), error) {
 	sv.jmu.Unlock()
 	pidFile := filepath.Join(JobDir, strconv.Itoa(job)+".pid")
 	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o644)
-	rep := reply{Job: job, File: path, Moved: !req.Background}
+	rep := reply{Job: job, Moved: !req.Background}
+	rep.File, rep.NoFile = out.keep()
 	if rep.Moved {
-		_ = out.describe(path, sv.maxInline, &rep.shown, false) // so far
+		out.describe(&rep.shown, false) // so far
 	}
 	after := func() {
 		go func() {
@@ -329,17 +319,25 @@ const pipeCapacity = 64 << 10
 
 const chunk = 8 << 10 // the most of each end of a long output that is shown
 
-// capture is a command's output as it is read: the first max bytes go to
-// file; all of it is counted; its last chunk is kept.
+// capture is a command's output as it is read: all of it counted, its
+// start and its last chunk kept, and, once it is longer than inline or the
+// command is a job, the first max bytes saved to a file in dir.
 type capture struct {
-	mu       sync.Mutex // the reading goroutine adds while a job's output so far is described
-	file     *os.File
-	max      int
-	size     int
-	lines    int
-	last     byte
-	tail     []byte
-	writeErr error
+	mu     sync.Mutex // the reading goroutine adds while a job's output so far is described
+	dir    string
+	name   string // the tool call's, which names the file
+	inline int
+	max    int
+	size   int
+	lines  int
+	last   byte
+	head   []byte // the first max(inline, 2*chunk) bytes
+	tail   []byte
+
+	file    *os.File
+	path    string
+	saved   int   // what the file holds
+	saveErr error // why the file has stopped, or never started
 }
 
 // read copies r until it ends, or until bash has exited (gone is closed)
@@ -357,7 +355,7 @@ func (c *capture) read(r *os.File, gone <-chan struct{}) error {
 		n, err := r.Read(buf)
 		c.add(buf[:n])
 		if err == io.EOF {
-			return c.writeErr
+			return nil
 		}
 		if errors.Is(err, os.ErrDeadlineExceeded) {
 			<-gone // set only on exit, just before gone is closed
@@ -400,7 +398,7 @@ func (c *capture) drain(r *os.File, buf []byte) error {
 			continue
 		}
 		if rerr == syscall.EAGAIN || (rerr == nil && n == 0) { // empty, or ended
-			return c.writeErr
+			return nil
 		}
 		if rerr != nil {
 			return rerr
@@ -408,7 +406,7 @@ func (c *capture) drain(r *os.File, buf []byte) error {
 		c.add(buf[:n])
 		left -= n
 	}
-	return c.writeErr
+	return nil
 }
 
 // add takes the next of a command's output: F-BOX-02's step 4.
@@ -418,10 +416,13 @@ func (c *capture) add(p []byte) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	// A4 · R-BOX-06: past c.max, counted only.
-	if room := c.max - c.size; room > 0 && c.writeErr == nil {
-		_, c.writeErr = c.file.Write(p[:min(len(p), room)])
+	if c.size+len(p) > c.inline {
+		c.open() // R-BOX-06: longer than inline, so saved
 	}
+	if room := max(c.inline, 2*chunk) - len(c.head); room > 0 {
+		c.head = append(c.head, p[:min(len(p), room)]...)
+	}
+	c.save(p)
 	c.size += len(p)
 	c.lines += bytes.Count(p, []byte{'\n'})
 	c.last = p[len(p)-1]
@@ -429,6 +430,70 @@ func (c *capture) add(p []byte) {
 	if len(c.tail) > chunk {
 		c.tail = c.tail[len(c.tail)-chunk:]
 	}
+}
+
+// open makes the file the output is saved to, once, with what the output
+// holds so far (all of it in head, as it is no longer than inline). The
+// directory is made again if it is gone. When the file cannot be made,
+// the output goes on unsaved: F-BOX-02 A6.
+func (c *capture) open() {
+	if c.file != nil || c.saveErr != nil {
+		return
+	}
+	// A7
+	if err := os.MkdirAll(c.dir, 0o755); err != nil {
+		c.saveErr = err // A6
+		return
+	}
+	f, path, err := createOut(c.dir, c.name)
+	if err != nil {
+		c.saveErr = err // A6
+		return
+	}
+	c.file, c.path = f, path
+	c.save(c.head)
+}
+
+// save adds p to the file, up to c.max (F-BOX-02 A4); a write that fails
+// stops the file where it is (A6).
+func (c *capture) save(p []byte) {
+	room := c.max - c.saved
+	if c.file == nil || c.saveErr != nil || room <= 0 {
+		return // A4 · R-BOX-06 once room is gone: counted only.
+	}
+	n, err := c.file.Write(p[:min(len(p), room)])
+	c.saved += n
+	c.saveErr = err
+}
+
+// keep saves a job's output from now on, as its result names the file:
+// F-BOX-03's step 1. It returns the file, or why there is none.
+func (c *capture) keep() (path, unsaved string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.open()
+	if c.file == nil {
+		return "", c.saveErr.Error() // F-BOX-02 A6
+	}
+	return c.path, ""
+}
+
+// drop closes and removes the file, if there is one.
+func (c *capture) drop() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.dropFile()
+}
+
+func (c *capture) dropFile() {
+	if c.file == nil {
+		return
+	}
+	_ = c.file.Close()
+	if err := os.Remove(c.path); err != nil {
+		fmt.Fprintln(os.Stderr, "supervisor:", err)
+	}
+	c.file = nil
 }
 
 // end returns the end of the output so far, at most n bytes, from the
@@ -448,49 +513,53 @@ func (c *capture) end(n int) (tail string, cut bool) {
 	return strings.ToValidUTF8(string(t), "�"), c.size > len(t)
 }
 
-// describe fills in the command's output in rep: F-BOX-02's step 6. remove
-// is false for a command still running, whose output goes on to the file.
-func (c *capture) describe(path string, maxInline int, rep *shown, remove bool) error {
+// describe fills in the command's output in rep: F-BOX-02's step 6. done
+// says the command has ended: its file is closed then, and removed if the
+// output is shown whole.
+func (c *capture) describe(rep *shown, done bool) {
 	// 6. · R-BOX-06
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.size <= maxInline {
-		data := make([]byte, c.size)
-		if _, err := c.file.ReadAt(data, 0); err != nil && err != io.EOF {
-			return err
-		}
-		rep.Output = string(data)
-		if remove {
-			// A5: the file is only where the output was kept; the
-			// result stands without its removal.
-			if err := os.Remove(path); err != nil {
-				fmt.Fprintln(os.Stderr, "supervisor:", err)
+	if done {
+		defer func() {
+			if c.file != nil {
+				_ = c.file.Close()
 			}
+		}()
+	}
+	if c.size <= c.inline {
+		rep.Output = string(c.head[:c.size])
+		if done {
+			c.dropFile()
 		}
-		return nil
+		return
 	}
 	lines := c.lines
 	if c.last != '\n' {
 		lines++
 	}
-	head := make([]byte, min(c.size, 2*chunk))
-	if _, err := c.file.ReadAt(head, 0); err != nil && err != io.EOF {
-		return err
-	}
+	head := c.head[:min(c.size, 2*chunk)]
 	tail := ""
 	if c.size > 2*chunk {
 		head, tail = head[:chunk], string(c.tail)
 	}
-	rep.Saved, rep.Size, rep.Kept, rep.Lines = path, c.size, min(c.size, c.max), lines
+	rep.Size, rep.Lines = c.size, lines
 	rep.Head, rep.Tail, rep.TailCut = agent.Excerpt(string(head), tail)
-	return nil
+	if c.saved == 0 {
+		// A6
+		rep.Unsaved = c.saveErr.Error()
+		if done {
+			c.dropFile()
+		}
+		return
+	}
+	rep.Saved, rep.Kept = c.path, c.saved
 }
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
 
-// outPath returns the path of a new file in dir, named after the tool
-// call.
-func outPath(dir, name string) string {
+// createOut creates a new file in dir, named after the tool call.
+func createOut(dir, name string) (*os.File, string, error) {
 	name = strings.Trim(unsafeName.ReplaceAllString(name, "_"), "._")
 	if name == "" {
 		name = "output"
@@ -498,8 +567,9 @@ func outPath(dir, name string) string {
 	name = name[:min(len(name), 64)]
 	path := filepath.Join(dir, name+".txt")
 	for i := 2; ; i++ {
-		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-			return path
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o644)
+		if !errors.Is(err, os.ErrExist) || i > 10000 {
+			return f, path, err
 		}
 		path = filepath.Join(dir, fmt.Sprintf("%s-%d.txt", name, i))
 	}

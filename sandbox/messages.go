@@ -14,15 +14,29 @@ func msgExit(code int) string { return fmt.Sprintf("[exit code %d]", code) }
 // msgMoved ends the result of a command that outlasted its timeout. It
 // goes on as a job, and the model is told when it ends, so it need not
 // wait or poll.
-func msgMoved(after time.Duration, job int, file string) string {
-	return fmt.Sprintf("[still running after %s, so it went on in the background as job %d. Its output goes on to %s. "+
-		"You are told when it ends, even after you answer, so do not wait for it or check whether it is still running. To stop it: %s]", after, job, file, stopJob(job))
+// noFile, if set, is why the job's output has no file.
+func msgMoved(after time.Duration, job int, file, noFile string) string {
+	where := "Its output goes on to " + file + "."
+	if file == "" {
+		where = msgNoFile(noFile)
+	}
+	return fmt.Sprintf("[still running after %s, so it went on in the background as job %d. %s "+
+		"You are told when it ends, even after you answer, so do not wait for it or check whether it is still running. To stop it: %s]", after, job, where, stopJob(job))
 }
 
 // msgStarted is the result of a command started in the background.
-func msgStarted(job int, file string) string {
-	return fmt.Sprintf("[started in the background as job %d. Its output goes to %s. "+
-		"You are told if it ends during this turn; the end of the turn kills it. To stop it: %s]", job, file, stopJob(job))
+func msgStarted(job int, file, noFile string) string {
+	where := "Its output goes to " + file + "."
+	if file == "" {
+		where = msgNoFile(noFile)
+	}
+	return fmt.Sprintf("[started in the background as job %d. %s "+
+		"You are told if it ends during this turn; the end of the turn kills it. To stop it: %s]", job, where, stopJob(job))
+}
+
+// msgNoFile is said of a job whose output could not be saved to a file.
+func msgNoFile(reason string) string {
+	return "Its output could not be saved: " + reason + "."
 }
 
 // stopJob is the command that stops job n with all its processes.

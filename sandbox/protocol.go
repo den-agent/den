@@ -62,6 +62,8 @@ type reply struct {
 	Job   int    `json:"job,omitempty"`
 	File  string `json:"file,omitempty"`
 	Moved bool   `json:"moved,omitempty"`
+	// NoFile: why a job has no file (File is "").
+	NoFile string `json:"no_file,omitempty"`
 	// write, edit, view
 	Path string `json:"path,omitempty"` // the absolute path written, or read
 	// view: the image, downscaled
@@ -94,6 +96,9 @@ type shown struct {
 	Tail   string `json:"tail,omitempty"`
 	// TailCut: tail starts inside a line.
 	TailCut bool `json:"tail_cut,omitempty"`
+	// Unsaved: the output is longer than MaxInline but has no file, for
+	// this reason.
+	Unsaved string `json:"unsaved,omitempty"`
 }
 
 // ended is a job that ended: its whole output and its exit code.

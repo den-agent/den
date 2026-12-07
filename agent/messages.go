@@ -174,9 +174,34 @@ func SavedOutput(path string, size, kept, lines int, head, tail string, tailCut 
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
+// UnsavedOutput is what the model sees instead of an output too long to
+// show whose file could not be made or written: its size, why it was not
+// saved, and its first and last lines, as SavedOutput shows them.
+func UnsavedOutput(reason string, size, lines int, head, tail string, tailCut bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "[output is %s, %s; it could not be saved: %s]\n", kb(size), plural(lines, "line"), reason)
+	b.WriteString(head)
+	if head != "" && !strings.HasSuffix(head, "\n") {
+		b.WriteString("\n")
+	}
+	b.WriteString("[" + notShown(size, lines, head, tail, tailCut) + "; the output was not saved]\n")
+	b.WriteString(strings.TrimSuffix(tail, "\n"))
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
 // msgNotShown is the line between an output's head and tail: the lines it
 // leaves out, how much that is, and where they are.
 func msgNotShown(path string, size, kept, lines int, head, tail string, tailCut bool) string {
+	what := notShown(size, lines, head, tail, tailCut)
+	if kept < size {
+		return fmt.Sprintf("[%s; %s holds the output's first %s]", what, path, kb(kept))
+	}
+	return fmt.Sprintf("[%s; the whole output is in %s]", what, path)
+}
+
+// notShown says which lines of an output its head and tail leave out, and
+// how much that is.
+func notShown(size, lines int, head, tail string, tailCut bool) string {
 	first := strings.Count(head, "\n") + 1 // a cut last line of head counts as left out
 	last := lines
 	if tail != "" {
@@ -187,19 +212,14 @@ func msgNotShown(path string, size, kept, lines int, head, tail string, tailCut 
 	}
 	last = max(last, first)
 	left := kb(max(size-len(head)-len(tail), 0))
-	var what string
 	switch {
 	case first == last && (tailCut || head != "" && !strings.HasSuffix(head, "\n")):
-		what = fmt.Sprintf("%s of line %d of the output is not shown here", left, first)
+		return fmt.Sprintf("%s of line %d of the output is not shown here", left, first)
 	case first == last:
-		what = fmt.Sprintf("line %d of the output (%s) is not shown here", first, left)
+		return fmt.Sprintf("line %d of the output (%s) is not shown here", first, left)
 	default:
-		what = fmt.Sprintf("lines %d to %d of the output (%s) are not shown here", first, last, left)
+		return fmt.Sprintf("lines %d to %d of the output (%s) are not shown here", first, last, left)
 	}
-	if kept < size {
-		return fmt.Sprintf("[%s; %s holds the output's first %s]", what, path, kb(kept))
-	}
-	return fmt.Sprintf("[%s; the whole output is in %s]", what, path)
 }
 
 func plural(n int, word string) string {

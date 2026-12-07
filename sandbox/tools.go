@@ -57,10 +57,14 @@ var editSchema = func() *jsonschema.ForOptions {
 }()
 
 // shownText is a command's output as the model reads it: all of it, or
-// where it was saved and an excerpt. It is "" for no output.
+// where it was saved and an excerpt (F-BOX-02's step 6). It is "" for no
+// output.
 func shownText(sh shown) string {
 	if sh.Saved != "" {
 		return agent.SavedOutput(sh.Saved, sh.Size, sh.Kept, sh.Lines, sh.Head, sh.Tail, sh.TailCut)
+	}
+	if sh.Unsaved != "" { // F-BOX-02 A6
+		return agent.UnsavedOutput(sh.Unsaved, sh.Size, sh.Lines, sh.Head, sh.Tail, sh.TailCut)
 	}
 	return strings.TrimSuffix(sh.Output, "\n")
 }
@@ -108,9 +112,9 @@ func ToolsOf(get func(ctx context.Context) (*Sandbox, error)) []agent.Tool {
 			}
 			switch {
 			case r.Moved: // F-BOX-02 A1
-				b.WriteString(msgMoved(timeout, r.Job, r.File))
+				b.WriteString(msgMoved(timeout, r.Job, r.File, r.NoFile))
 			case r.Job > 0: // F-BOX-02 A2
-				b.WriteString(msgStarted(r.Job, r.File))
+				b.WriteString(msgStarted(r.Job, r.File, r.NoFile))
 			default: // F-BOX-02 7.
 				b.WriteString(msgExit(r.Exit))
 			}
