@@ -113,6 +113,18 @@ func TestLongOutputIsSaved(t *testing.T) {
 	}
 }
 
+// A short command whose output file cannot be removed afterwards, since it
+// made the directory read-only, still gets its output and exit code.
+// F-BOX-02 A5.
+func TestShortOutputLeftBehind(t *testing.T) {
+	ws := t.TempDir()
+	_, tools := startSandbox(t, Config{Workspace: ws})
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(ws, ".agent", "out"), 0o755) })
+	if got := bash(t, tools, "chmod a-w /workspace/.agent/out; echo done"); got != "done\n[exit code 0]" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 // A background process that writes to the command's output keeps
 // writing after the command ends; the result has only what was there when
 // it ended, and comes back at once.

@@ -287,9 +287,11 @@ func withEgressLines(tools []agent.Tool, e *egressTurn) []agent.Tool {
 		run := t.Run
 		out[i].Run = func(ctx context.Context, input string) (string, error) {
 			res, err := run(ctx, input)
+			if err != nil {
+				return res, err // A2: the lines wait for the notice
+			}
 			// 2. R-EGR-05
-			// E2: an error drops the lines taken.
-			if lines := e.take(); len(lines) > 0 && err == nil {
+			if lines := e.take(); len(lines) > 0 {
 				head, last := "", strings.TrimRight(res, "\n")
 				if i := strings.LastIndexByte(last, '\n'); i >= 0 {
 					head, last = last[:i+1], last[i+1:]

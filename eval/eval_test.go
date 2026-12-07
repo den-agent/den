@@ -350,6 +350,9 @@ func TestEval(t *testing.T) {
 	if base == "" {
 		t.Fatal("EVAL_BASE_URL is not set")
 	}
+	if _, err := os.Stat(filepath.Join(*outDir, "results.jsonl")); err == nil {
+		t.Fatalf("-out %s holds a run already; give each run a directory of its own", *outDir)
+	}
 	ids := strings.Split(*models, ",")
 	filter, err := regexp.Compile(*only)
 	if err != nil {

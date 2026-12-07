@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/den-agent/harness/api"
 )
@@ -307,4 +308,53 @@ func TestStartRefused(t *testing.T) {
 func isRefusal(err error, code string) bool {
 	r, ok := errors.AsType[*RefusalError](err)
 	return ok && r.Code == code
+}
+
+// A call event that does not decode is answered with an error when its id
+// can be read, so its command does not wait for the turn's end; one whose
+// id cannot be read ends the stream. F-CLIENT-02 A2, E6.
+func TestCallUnread(t *testing.T) {
+	for name, c := range map[string]struct {
+		data   string
+		answer bool
+	}{
+		"bad field": {`{"id":"call-9","source":"shop","tool":"getOrder","input":{},"agent":5}`, true},
+		"no id":     {`{"source":["shop"]}`, false},
+	} {
+		posted := make(chan api.CallResult, 1)
+		hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var inv api.Invocation
+			_ = json.NewDecoder(r.Body).Decode(&inv)
+			if inv.CallResult != nil {
+				posted <- *inv.CallResult
+				fmt.Fprint(w, "{}")
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", api.EventCall, c.data)
+			w.(http.Flusher).Flush()
+			if c.answer {
+				select {
+				case <-posted:
+				case <-time.After(5 * time.Second):
+					return // the call was never answered: no result
+				}
+			}
+			fmt.Fprintf(w, "event: %s\ndata: {\"stop\":\"done\"}\n\n", api.EventResult)
+		}))
+		stream, err := (&Client{URL: hs.URL}).Start(t.Context(), api.TurnRequest{ConversationID: "c", TurnID: "t"}, shop(make(chan Call, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range stream.Events() {
+		}
+		res, err := stream.Result()
+		switch {
+		case c.answer && (err != nil || res.Stop != "done"):
+			t.Errorf("%s: the call was not answered: %+v, %v", name, res, err)
+		case !c.answer && err == nil:
+			t.Errorf("%s: the stream went on: %+v", name, res)
+		}
+		hs.Close()
+	}
 }

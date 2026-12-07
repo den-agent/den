@@ -58,6 +58,12 @@ func decider(env *turnSandbox, origins []string, limit int64) func(context.Conte
 			if len(d.Attachments) > 0 && d.Error == "" && d.Declined == nil {
 				if _, err := env.get(ctx); err == nil {
 					files = msgAttached(false, attach(ctx, env.dir, origins, d.Attachments, limit))
+				} else { // A4
+					none := make([]attached, len(d.Attachments))
+					for j, a := range d.Attachments {
+						none[j] = attached{name: a.Name, err: err}
+					}
+					files = msgAttached(false, none)
 				}
 			}
 			texts[i] = msgDecision(d, files) // 4.

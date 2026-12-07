@@ -316,6 +316,28 @@ func TestCacheLimit(t *testing.T) {
 	}
 }
 
+// A cache that cannot be measured or pruned does not fail the fetch that
+// went over its cap: the bundle just kept is used.
+// F-SKILL-04 A3.
+func TestCacheLimitFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any directory")
+	}
+	s := &Store{Cache: t.TempDir(), MaxTotal: 1}
+	locked := filepath.Join(s.Cache, strings.Repeat("ab", 32), "locked")
+	if err := os.MkdirAll(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	ref := put(t, s, write(t, t.TempDir(), map[string]string{"SKILL.md": docx}))
+	if _, err := s.Open(ref); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Place puts a skill's files in a turn's directory, at its path, linked
 // to the cache's: they stay when the cache removes the bundle. Placing it
 // again changes nothing.

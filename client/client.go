@@ -305,7 +305,18 @@ func (s *Stream) handle(name string, data []byte, yield func(agent.Event) bool) 
 		// 2.
 		var c api.Call
 		if err := json.Unmarshal(data, &c); err != nil {
-			s.c.log().Error("den: read a call", "error", err) // E2
+			var id struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(data, &id) != nil || id.ID == "" { // E6
+				s.err = fmt.Errorf("den: read a call: %w", err)
+				return false
+			}
+			// A2
+			s.c.log().Error("den: read a call", "call", id.ID, "error", err)
+			s.calls.Go(func() {
+				s.post(api.CallResult{ConversationID: s.req.ConversationID, TurnID: s.req.TurnID, CallID: id.ID, Error: msgCallUnread(err)}, "")
+			})
 			return true
 		}
 		s.calls.Go(func() { s.runCall(c) })
@@ -350,13 +361,25 @@ func (s *Stream) runCall(c api.Call) {
 	default:
 		out.Output, out.Pending, out.Awaiting, out.Attachments = res.JSON, res.Pending, res.Awaiting, res.Attachments
 	}
+	s.post(out, c.Source+" "+c.Tool)
+}
+
+// post posts a call's result: F-CLIENT-03's step 5. tool names the call's
+// tool in the log, "" when the call could not be read.
+func (s *Stream) post(out api.CallResult, tool string) {
 	// 5.
-	pctx, cancel := context.WithTimeout(s.ctx, callResultTimeout)
+	ctx, cancel := context.WithTimeout(s.ctx, callResultTimeout)
 	defer cancel()
-	err = s.c.call(pctx, s.req.ConversationID, api.Invocation{CallResult: &out}, nil)
+	err := s.c.call(ctx, s.req.ConversationID, api.Invocation{CallResult: &out}, nil)
 	if err != nil && s.ctx.Err() == nil { // E2
-		s.c.log().Warn("den: post a call's result", "conversation", s.req.ConversationID, "call", c.ID, "tool", c.Source+" "+c.Tool, "error", err)
+		s.c.log().Warn("den: post a call's result", "conversation", s.req.ConversationID, "call", out.CallID, "tool", tool, "error", err)
 	}
+}
+
+// msgCallUnread is the error of a call the client could not read, which
+// the model reads as the call's.
+func msgCallUnread(err error) string {
+	return "the caller could not read the call, so it did not run: " + err.Error()
 }
 
 // errToolFailed marks the span of a call whose handler returned an error.

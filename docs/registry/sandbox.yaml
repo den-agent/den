@@ -54,6 +54,7 @@ flows:
       A2: { at: 3, text: "The model asked for `run_in_background`: the command is a job at once, and the model reads its number, its file and how to stop it." }
       A3: { at: 4, rules: [R-BOX-07], text: "A process the command started with `&` still holds the pipe after bash exits: the read takes what is left and stops, and what the process writes later is dropped." }
       A4: { at: 4, rules: [R-BOX-06], text: "The output is over {sandbox.maxSaved|bytes}: the file keeps its start, the rest is counted, and the model reads how much the file holds." }
+      A5: { at: 6, text: "The output was shown whole but its file cannot be removed (the command made its directory read-only): the file stays, the supervisor logs it, and the model reads the output and exit code as usual." }
     exc:
       E1: { at: 1, result: error, text: "The sandbox did not start: the call fails with its error, and so does the turn ([F-TURN-01](/design/turn/) E10)." }
       E2: { at: 2, text: "The turn ended before the command started: nothing runs, and the model reads that the command was killed because the turn ended, or because the user stopped it." }
@@ -241,6 +242,8 @@ flows:
       3: "It PUTs the file to the version's URL, with its length."
       4: "It writes the version file next to the local copy, naming the version."
       5: "The turn's result gives the version and the size put (`workspace.version`, `workspace.bytes`)."
+    alt:
+      A1: { at: 4, rules: [R-WS-01], text: "The version file cannot be written: the version is saved all the same, the failure is logged, and the local copy has no version, so the next turn downloads it." }
     exc:
       E1: { at: 1, result: workspace_error, text: "The id is not 1 to 128 letters, digits, `_` or `-`." }
       E2: { at: 2, result: workspace_error, rules: [R-WS-05], text: "The files are over the size limit: nothing is put, and the version the turn started from stays the latest." }

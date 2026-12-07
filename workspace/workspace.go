@@ -419,7 +419,17 @@ func (s *Store) Save(ctx context.Context, id string, to Version) (_ int64, err e
 		return 0, err // E4
 	}
 	// 4. · R-WS-01
-	return size, os.WriteFile(s.version(id), []byte(to.Name), 0o644) // 5.
+	if werr := os.WriteFile(s.version(id), []byte(to.Name), 0o644); werr != nil {
+		// A1: the version is put; the local copy has none, so the next
+		// turn downloads it.
+		_ = os.Remove(s.version(id))
+		log := s.Log
+		if log == nil {
+			log = slog.Default()
+		}
+		log.WarnContext(ctx, "workspace: write the version file", "conversation", id, "error", werr)
+	}
+	return size, nil // 5.
 }
 
 func (s *Store) maxSize() int64 {

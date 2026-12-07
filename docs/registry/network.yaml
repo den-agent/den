@@ -78,9 +78,10 @@ flows:
       2: "When a bash call returns, the lines kept since are added to its result, before its last line."
     alt:
       A1: { at: 2, text: "No bash result took them, as when a job made the connection: they come as a notice before the next model call." }
+      A2: { at: 2, text: "The bash call returned an error rather than a result: the model reads the error, and the lines come as a notice before the next model call, as in A1." }
     exc:
       E1: { at: 2, text: "The lines would come as a notice, but the model has answered and nothing else comes: they are not given, and the job's own end says how it went." }
-      E2: { at: 2, text: "The bash call returned an error rather than a result: the model reads the error, and the lines taken then are dropped." }
+      E2: { at: 2, status: retired, text: "The bash call returned an error rather than a result: the lines taken then were dropped. Replaced by A2." }
 
   - id: F-EGR-04
     status: done
