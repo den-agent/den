@@ -170,7 +170,7 @@ A line starting with `:` is a keepalive comment, sent every 15 seconds.
 ```json
 {
   "messages": [],
-  "usage": {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0},
+  "usage": {"input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0},
   "stop": "done",
   "error": "",
   "workspace": {"restored": "local", "version": "t-9", "bytes": 48213},
@@ -183,7 +183,7 @@ A line starting with `:` is a keepalive comment, sent every 15 seconds.
 | Field | Meaning |
 |---|---|
 | `messages` | Everything the turn added, the same messages as the `step` events. Store them even when `error` is set. |
-| `usage` | Tokens over every model call, the subagents' included. `input_tokens` includes `cached_tokens`. |
+| `usage` | Tokens over every model call, the subagents' included. `input_tokens` includes `cached_tokens` (read from the provider's prompt cache) and `cache_write_tokens` (written to it, which some providers bill above other input). |
 | `stop` | Why the turn ended (below). |
 | `error` | A model call failed, or the workspace or sandbox did not start. |
 | `workspace` | How the workspace was restored (`local`: the runtime's copy was `from`; `download`: `from` was fetched; `new`: no `from`; `missing`: `from` answered 404, so the turn started empty), and, once saved, the `version` it was saved as and its size. Absent if the turn ended before the workspace was restored. Store `version` with the turn's messages: the next turn starts from it. |

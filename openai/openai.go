@@ -43,6 +43,7 @@ func (m *Model) Stream(ctx context.Context, req agent.Request, delta func(agent.
 		span.SetAttributes(
 			semconv.GenAIUsageInputTokens(res.Usage.InputTokens),
 			semconv.GenAIUsageCacheReadInputTokens(res.Usage.CachedTokens),
+			semconv.GenAIUsageCacheCreationInputTokens(res.Usage.CacheWriteTokens),
 			semconv.GenAIUsageOutputTokens(res.Usage.OutputTokens),
 		)
 		if err == nil {
@@ -307,9 +308,11 @@ type chunk struct {
 	Usage *struct {
 		PromptTokens        int `json:"prompt_tokens"`
 		CompletionTokens    int `json:"completion_tokens"`
-		PromptCacheHit      int `json:"prompt_cache_hit_tokens"` // DeepSeek
+		PromptCacheHit      int `json:"prompt_cache_hit_tokens"`     // DeepSeek
+		CacheCreation       int `json:"cache_creation_input_tokens"` // Anthropic's name, kept by LiteLLM
 		PromptTokensDetails struct {
-			CachedTokens int `json:"cached_tokens"`
+			CachedTokens     int `json:"cached_tokens"`
+			CacheWriteTokens int `json:"cache_write_tokens"` // LiteLLM, OpenRouter
 		} `json:"prompt_tokens_details"`
 		CompletionTokensDetails struct {
 			ReasoningTokens int `json:"reasoning_tokens"`
@@ -352,10 +355,11 @@ func readStream(r io.Reader, delta func(agent.Delta)) (agent.Response, error) {
 		}
 		if u := c.Usage; u != nil {
 			usage = agent.Usage{
-				InputTokens:     u.PromptTokens,
-				OutputTokens:    u.CompletionTokens,
-				CachedTokens:    max(u.PromptTokensDetails.CachedTokens, u.PromptCacheHit),
-				ReasoningTokens: u.CompletionTokensDetails.ReasoningTokens,
+				InputTokens:      u.PromptTokens,
+				OutputTokens:     u.CompletionTokens,
+				CachedTokens:     max(u.PromptTokensDetails.CachedTokens, u.PromptCacheHit),
+				CacheWriteTokens: max(u.PromptTokensDetails.CacheWriteTokens, u.CacheCreation),
+				ReasoningTokens:  u.CompletionTokensDetails.ReasoningTokens,
 			}
 		}
 		for _, ch := range c.Choices {

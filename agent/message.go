@@ -108,10 +108,13 @@ func User(text string) Message { return Message{Role: RoleUser, Content: text} }
 
 // Usage counts the tokens one or more model calls used.
 type Usage struct {
-	InputTokens     int `json:"input_tokens"` // includes CachedTokens
-	OutputTokens    int `json:"output_tokens"`
-	CachedTokens    int `json:"cached_tokens,omitempty"`
-	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
+	InputTokens  int `json:"input_tokens"` // includes CachedTokens and CacheWriteTokens
+	OutputTokens int `json:"output_tokens"`
+	CachedTokens int `json:"cached_tokens,omitempty"` // read from the provider's prompt cache
+	// CacheWriteTokens were written to the provider's prompt cache, which
+	// some providers (Anthropic, Bedrock) bill above other input tokens.
+	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
+	ReasoningTokens  int `json:"reasoning_tokens,omitempty"`
 }
 
 // Add adds o's counts to u.
@@ -119,6 +122,7 @@ func (u *Usage) Add(o Usage) {
 	u.InputTokens += o.InputTokens
 	u.OutputTokens += o.OutputTokens
 	u.CachedTokens += o.CachedTokens
+	u.CacheWriteTokens += o.CacheWriteTokens
 	u.ReasoningTokens += o.ReasoningTokens
 }
 

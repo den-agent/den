@@ -841,10 +841,10 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	}
 	log.InfoContext(ctx, "turn", "stop", res.Stop, "error", res.Error, "workspace_error", res.WorkspaceError,
 		"messages", len(res.Messages), "input_tokens", res.Usage.InputTokens, "cached_tokens", res.Usage.CachedTokens,
-		"output_tokens", res.Usage.OutputTokens, "took", time.Since(start).Round(time.Millisecond).String())
+		"cache_write_tokens", res.Usage.CacheWriteTokens, "output_tokens", res.Usage.OutputTokens, "took", time.Since(start).Round(time.Millisecond).String())
 	span.SetAttributes(telemetry.Stop.String(res.Stop),
 		semconv.GenAIUsageInputTokens(res.Usage.InputTokens), semconv.GenAIUsageCacheReadInputTokens(res.Usage.CachedTokens),
-		semconv.GenAIUsageOutputTokens(res.Usage.OutputTokens))
+		semconv.GenAIUsageCacheCreationInputTokens(res.Usage.CacheWriteTokens), semconv.GenAIUsageOutputTokens(res.Usage.OutputTokens))
 	telemetry.Fail(span, turnError(res))
 	send(api.EventResult, res)
 }

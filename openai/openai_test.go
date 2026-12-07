@@ -41,7 +41,7 @@ func TestStream(t *testing.T) {
 			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"th\":\"x\"}"}}]}}]}`,
 			`{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"c2","function":{"name":"bash","arguments":"{}"}}]}}]}`,
 			`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
-			`{"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":80},"completion_tokens_details":{"reasoning_tokens":5}}}`,
+			`{"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":80,"cache_write_tokens":15},"completion_tokens_details":{"reasoning_tokens":5}}}`,
 			`[DONE]`))
 	}))
 	defer srv.Close()
@@ -69,7 +69,7 @@ func TestStream(t *testing.T) {
 	if strings.Join(deltas, " ") != "think| |Look" {
 		t.Fatalf("deltas: %v", deltas)
 	}
-	if usage != (agent.Usage{InputTokens: 100, OutputTokens: 20, CachedTokens: 80, ReasoningTokens: 5}) {
+	if usage != (agent.Usage{InputTokens: 100, OutputTokens: 20, CachedTokens: 80, CacheWriteTokens: 15, ReasoningTokens: 5}) {
 		t.Fatalf("usage: %+v", usage)
 	}
 
@@ -176,7 +176,7 @@ func TestStreamSpan(t *testing.T) {
 		traceparent = r.Header.Get("Traceparent")
 		io.WriteString(w, sse(
 			`{"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}]}`,
-			`{"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":80}}}`,
+			`{"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20,"cache_creation_input_tokens":12,"prompt_tokens_details":{"cached_tokens":80}}}`,
 			`[DONE]`))
 	}))
 	defer srv.Close()
@@ -187,7 +187,7 @@ func TestStreamSpan(t *testing.T) {
 	span := telemetrytest.Find(t, rec, "chat m")
 	want := map[attribute.Key]string{
 		"gen_ai.operation.name": "chat", "gen_ai.request.model": "m", "server.address": "127.0.0.1",
-		"gen_ai.usage.input_tokens": "100", "gen_ai.usage.cache_read.input_tokens": "80", "gen_ai.usage.output_tokens": "20",
+		"gen_ai.usage.input_tokens": "100", "gen_ai.usage.cache_read.input_tokens": "80", "gen_ai.usage.cache_creation.input_tokens": "12", "gen_ai.usage.output_tokens": "20",
 		"gen_ai.response.finish_reasons": `["stop"]`, "den.model.effort": "high",
 	}
 	for _, a := range span.Attributes() {

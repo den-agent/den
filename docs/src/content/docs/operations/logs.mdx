@@ -14,7 +14,7 @@ den does not log prompts, messages or tool inputs and outputs; the caller
 has those.
 
 ```json
-{"time":"2026-12-01T10:00:07Z","level":"INFO","msg":"turn","conversation":"c-1","stop":"done","error":"","workspace_error":"","messages":6,"input_tokens":18234,"cached_tokens":16384,"output_tokens":412,"took":"6.81s"}
+{"time":"2026-12-01T10:00:07Z","level":"INFO","msg":"turn","conversation":"c-1","stop":"done","error":"","workspace_error":"","messages":6,"input_tokens":18234,"cached_tokens":16384,"cache_write_tokens":1536,"output_tokens":412,"took":"6.81s"}
 ```
 
 ## The lines
@@ -23,7 +23,7 @@ has those.
 |---|---|---|---|
 | `agent` | INFO | the runtime starts | `listen`, `default_model`, `package_proxy`, `skill_origins` |
 | `agent` | INFO | the runtime starts draining | `shutdown`, `wait` |
-| `turn` | INFO | a turn ends | `stop`, `error`, `workspace_error`, `messages`, `input_tokens`, `cached_tokens`, `output_tokens`, `took` |
+| `turn` | INFO | a turn ends | `stop`, `error`, `workspace_error`, `messages`, `input_tokens`, `cached_tokens`, `cache_write_tokens`, `output_tokens`, `took` |
 | `sandbox` | INFO | the workspace is restored and the sandbox is up | `workspace_took`, `took` |
 | `tool` | INFO | a call to one of the turn's tools ends | `source`, `tool`, `pending`, `took`, or `error`, or `declined` |
 | `tool` | WARN | a tool's result broke its output schema | `source`, `tool`, `output_schema`, `took` |
