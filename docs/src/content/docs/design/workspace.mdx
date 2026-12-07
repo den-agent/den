@@ -55,31 +55,23 @@ flowchart TD
   mark --> run
 ```
 
-The version file is what keeps this correct without a database. A local
-copy has one only while it is exactly that version: from a successful save
-until the next open, which removes it. So:
+The version file is what keeps this correct without a database.
 
-- **The next turn on the same machine fetches nothing.** Its copy still
-  has the version file from the last save, naming the version the turn
-  starts from.
-- **A turn on another machine, or one that starts from an older version**
-  (an edit or a rerun), finds another name or none, and fetches.
-- **A turn that was not saved, or whose save failed, leaves a copy with no
-  version file.** The next open fetches the version it names instead of
-  trusting the changed, unsaved copy.
-- **A workspace that starts empty gets its compaction transcripts back.**
-  A marker in the history points the model at a transcript in the
-  workspace; the caller sends the history the transcript was made from,
-  so den writes it again, the same text, rather than leave the pointer
-  leading nowhere.
+<Rules ids={["R-WS-01", "R-WS-02"]} />
+
+A workspace that starts empty gets its compaction transcripts back
+([a turn](/design/turn/), A3). A marker in the history points the model at
+a transcript in the workspace; the caller sends the history the transcript
+was made from, so den writes it again, the same text, rather than leave the
+pointer leading nowhere.
+
+<Flow id="F-WS-01" />
 
 ## Saving it
 
-After the sandbox is closed, the runtime packs the directory to a file and
-PUTs it to the version the turn is saved as, with its length, as a
-presigned PUT takes it; then it writes the version file next to the local
-copy. A turn that names no version to save is not saved: a job, a one-shot,
-an evaluation.
+After the sandbox is closed, the runtime packs the directory and PUTs it to
+the version the turn is saved as. A turn that names no version to save is
+not saved: a job, a one-shot, an evaluation.
 
 ```mermaid title="Save, after every turn that names a version"
 flowchart TB
@@ -93,21 +85,17 @@ flowchart TB
   put -- error --> fail2["workspace_error,<br/>no version file"]
 ```
 
-- **Caches stay local.** `/workspace/.cache` (package and build caches) is
-  never uploaded. It speeds up the next turn on the same machine and is
-  rebuilt anywhere else.
-- **The save has its own five-minute context**, so a turn that ran out of
-  time still keeps its work.
-- **The size limit is checked when saving.** A workspace over 1GB is not
-  saved, the result says so, and the version it started from is still the
-  latest. There is no disk quota during the turn yet.
-- **Packing follows no symlink** and unpacking refuses paths that escape
-  the directory, so a workspace cannot write outside its own.
+<Rules ids={["R-WS-03", "R-WS-04", "R-WS-05"]} />
+
+- **The save has a deadline of its own** ([a turn](/design/turn/), step
+  10), so a turn that ran out of time still keeps its work.
 - **The URLs are checked before the turn starts**: each must be at an
   origin the runtime allows, as a skill's or an attachment's, so a caller
   cannot point the runtime at its own network. No redirect is followed,
   and logs and errors name a URL without its query, which holds the
   signature.
+
+<Flow id="F-WS-02" />
 
 ## What the model is told
 
@@ -122,16 +110,17 @@ promise den will not keep.
 
 A local copy outlives its turn, so the conversation's next turn on the
 same runtime fetches nothing. Copies of many conversations add up on one
-disk, and the saved size limit does not bound that: it bounds one
-workspace, and only when it is saved. So the copies together have a cap
-of their own. When a turn opens or ends and they are over it, the copies
-released longest ago are removed, never one a turn has open. Copies that
-no turn has opened or saved for a day are pruned too. Either way it only
-costs a download: the caller holds every saved version.
+disk, so the copies together have a cap of their own, checked when a turn
+opens or releases its workspace. Copies that no turn has opened or saved
+for a day are pruned too. Either way it only costs a download.
 
-The cap does not bound what a running turn writes. A command that fills
-the disk while its turn runs is not stopped by it; the volume needs room
-beyond the cap for the workspaces in use to grow.
+<Rules ids={["R-WS-06", "R-WS-07"]} />
+
+<Flow id="F-WS-03" />
+
+<Flow id="F-WS-04" />
+
+<Flow id="F-WS-05" />
 
 ## What the caller gets
 

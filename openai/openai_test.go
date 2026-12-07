@@ -26,6 +26,7 @@ func sse(chunks ...string) string {
 	return b.String()
 }
 
+// F-MODEL-01 1, 3, 4, 5, 6, A2.
 func TestStream(t *testing.T) {
 	var body map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -87,6 +88,7 @@ func TestStream(t *testing.T) {
 
 // A request's effort goes as reasoning_effort, which the model's Extra
 // may still set for every request instead.
+// F-MODEL-01 2. R-MODEL-04.
 func TestEffort(t *testing.T) {
 	var got []any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -111,6 +113,7 @@ func TestEffort(t *testing.T) {
 	}
 }
 
+// F-MODEL-01 A3, A5, E1, E2, E3, E5.
 func TestRetryAndErrors(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -127,6 +130,10 @@ func TestRetryAndErrors(t *testing.T) {
 			io.WriteString(w, sse(`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"write","arguments":"{\"content\": \"aaa"}}]},"finish_reason":"length"}]}`, `[DONE]`))
 		case r.URL.Path == "/cut/chat/completions":
 			io.WriteString(w, sse(`{"choices":[{"delta":{"content":"par"}}]}`))
+		case r.URL.Path == "/badchunk/chat/completions":
+			io.WriteString(w, sse(`{"choices":[`))
+		case r.URL.Path == "/errchunk/chat/completions":
+			io.WriteString(w, sse(`{"error":{"message":"overloaded"}}`))
 		case n == 1:
 			http.Error(w, "busy", http.StatusServiceUnavailable)
 		default:
@@ -164,11 +171,56 @@ func TestRetryAndErrors(t *testing.T) {
 	if _, err := (&Model{BaseURL: srv.URL + "/cut"}).Stream(ctx, req, noop); err == nil || !strings.Contains(err.Error(), "ended before") {
 		t.Fatalf("cut stream: %v", err)
 	}
+	if _, err := (&Model{BaseURL: srv.URL + "/badchunk"}).Stream(ctx, req, noop); err == nil || !strings.Contains(err.Error(), "bad stream chunk") {
+		t.Fatalf("bad chunk: %v", err)
+	}
+	if _, err := (&Model{BaseURL: srv.URL + "/errchunk"}).Stream(ctx, req, noop); err == nil || !strings.Contains(err.Error(), "overloaded") {
+		t.Fatalf("error chunk: %v", err)
+	}
+}
+
+// A context that ends while a retry waits ends the call with its error.
+// F-MODEL-01 E4.
+func TestRetryContextEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		cancel()
+		http.Error(w, "busy", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	_, err := (&Model{BaseURL: srv.URL}).Stream(ctx, agent.Request{Messages: []agent.Message{agent.User("hi")}}, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err %v, want the context's", err)
+	}
+}
+
+// A fragment with no index goes on the last call, unless it has an id;
+// a call with no id gets one.
+// F-MODEL-01 A4, A6.
+func TestToolCallFragments(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, sse(
+			`{"choices":[{"delta":{"tool_calls":[{"id":"a","function":{"name":"read","arguments":"{\"pa"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"function":{"arguments":"th\":1}"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":5,"function":{"name":"bash","arguments":"{}"}}]}}]}`,
+			`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+			`[DONE]`))
+	}))
+	defer srv.Close()
+	resp, err := (&Model{BaseURL: srv.URL}).Stream(t.Context(), agent.Request{Messages: []agent.Message{agent.User("hi")}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := resp.Message.ToolCalls
+	if len(calls) != 2 || calls[0] != (agent.ToolCall{ID: "a", Name: "read", Input: `{"path":1}`}) || calls[1].Name != "bash" || calls[1].ID == "" {
+		t.Fatalf("calls %+v", calls)
+	}
 }
 
 // A model call is one span with its usage and finish reason, and its
 // request carries the trace to the gateway. The key and the messages stay
 // out of the trace.
+// F-MODEL-01 6.
 func TestStreamSpan(t *testing.T) {
 	rec := telemetrytest.Record(t)
 	var traceparent string
@@ -215,6 +267,7 @@ func TestStreamSpan(t *testing.T) {
 // A tool's images go after the step's last result, in a user message: a
 // tool message holds text only, and nothing may come between a step's
 // results. A user's images go in its own message.
+// F-MODEL-01 A1. R-MODEL-02.
 func TestImages(t *testing.T) {
 	png := agent.Image{Path: "/workspace/a.png", MediaType: "image/png", Data: []byte{1, 2}}
 	req := agent.Request{System: "s", Messages: []agent.Message{

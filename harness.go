@@ -15,7 +15,8 @@ import (
 // prompt's sections, the history's view, and every other text a package
 // shows it, in each one's messages.golden) and of what the harness does on
 // a turn (the end-to-end cases). A change to either changes them in the
-// same commit (CONTRIBUTING.md), so their content names the harness.
+// same commit (CONTRIBUTING.md), so their content names the harness
+// (R-CTX-16).
 // packages lists the packages with a messages.golden.
 //
 //go:embed agent/testdata/*.golden server/testdata/*.golden sandbox/testdata/*.golden

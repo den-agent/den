@@ -34,9 +34,9 @@ left out:
   - hooks SessionStart: its output is context at the start of a session; den runs no hook: ...
 ```
 
-Reading runs nothing from the plugin. Each skill is checked as a turn's
-would be and bundled to get its digest, so a skill the report lists is one
-a turn can name.
+<Rules ids={["R-PLUG-04"]} />
+
+<Flow id="F-PLUG-03" />
 
 ## Where each part goes
 
@@ -126,13 +126,10 @@ digest, err := plugin.Pack(ctx, p, &buf) // before work is removed
   `${CLAUDE_SKILL_DIR}` becomes `${SKILL_DIR}`. These are for a runtime
   to fill in when it gives the model the skill: where the plugin is
   depends on the name a turn gives it.
-- **`.agent-plugin/plugin.json` is the manifest**: the plugin's name and
-  version, each skill's name, path, catalog line and commands, and each
-  context's file. A plugin that already has an `.agent-plugin` is
-  refused.
-- **The same plugin packs to the same bytes**, as a skill bundle does,
-  so an import that changed nothing has the digest it had. A bundle holds
-  at most 256MB of files.
+
+<Flow id="F-PLUG-04" />
+
+<Rules ids={["R-SKILL-10"]} />
 
 Send the bundle on a turn as one of its `plugins`, with its skills' lines
 from the manifest ([Turns](/api/turns/)). The first load of one of its

@@ -61,28 +61,32 @@ type Resolver interface {
 // ErrPrivate.
 const msgResolvesTo = "it resolves to %s, %w"
 
+// dialTimeout is how long a Dialer tries one address, unless it says.
+const dialTimeout = 10 * time.Second
+
 // Dialer dials public hosts only. It resolves the host once, refuses it
 // if any of its addresses is private, and dials the addresses it checked,
 // so a name cannot be pointed elsewhere between the check and the dial.
 type Dialer struct {
 	Resolver Resolver      // nil means net.DefaultResolver
-	Timeout  time.Duration // per address; 0 means 10 seconds
+	Timeout  time.Duration // per address; 0 means dialTimeout
 }
 
-// Dial connects to host and port.
+// Dial connects to host and port: F-EGR-02's step 5.
 func (d *Dialer) Dial(ctx context.Context, host string, port int) (net.Conn, error) {
+	// 5. R-EGR-02
 	addrs, err := d.resolve(ctx, host)
 	if err != nil {
-		return nil, err
+		return nil, err // E10
 	}
 	for _, a := range addrs {
-		if Private(a) {
+		if Private(a) { // E9
 			return nil, fmt.Errorf(msgResolvesTo, a, ErrPrivate)
 		}
 	}
 	nd := net.Dialer{Timeout: d.Timeout}
 	if nd.Timeout == 0 {
-		nd.Timeout = 10 * time.Second
+		nd.Timeout = dialTimeout
 	}
 	var errs []error
 	for _, a := range addrs {
@@ -92,7 +96,7 @@ func (d *Dialer) Dial(ctx context.Context, host string, port int) (net.Conn, err
 		}
 		errs = append(errs, derr)
 	}
-	return nil, errors.Join(errs...)
+	return nil, errors.Join(errs...) // E10
 }
 
 func (d *Dialer) resolve(ctx context.Context, host string) ([]netip.Addr, error) {

@@ -1,0 +1,23 @@
+---
+title: Every flow and rule
+description: Each flow den runs, with its main steps, alternates and exceptions, and each rule, with the code and tests that name them.
+group: Overview
+groupOrder: 1
+order: 2
+related: [/design/turn/, /design/agent-loop/]
+---
+
+This page is made from `docs/registry/` (one YAML file per group), the one place den's
+flows and rules are written down. A flow's main steps are numbered; an
+alternate (A1, A2, ...) still reaches the flow's end another way, an
+exception (E1, E2, ...) ends it without. The code marks where each starts
+(`// 3.`, `// A2`, `// E4`), and `go test ./docs` fails when a step or
+branch of a built flow is not marked, or when the code, a test or a page
+names an id the registry does not have. Numbers come from the code, so
+they cannot drift. Code links point at the commit the site was built
+from.
+
+The design pages show the same flows where they explain them, with the
+reasons around them.
+
+<Flows />

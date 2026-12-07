@@ -8,7 +8,8 @@ related: [/design/agent-loop/, /api/turns/]
 ---
 
 A running turn is controlled by conversation and `turn_id`, so a control
-meant for a turn that already ended never reaches the next one.
+meant for a turn that already ended never reaches the next one
+([R-CTL-01](#r-ctl-01)).
 
 `POST /invocations`:
 
@@ -34,12 +35,8 @@ turn's newest one is, and only a steer takes these fields:
 | `meta` | The caller's data on the steer's message, as a message's [`meta`](/api/turns/#messages): on the message in the step, never shown to the model. |
 | `decisions` | Decisions on calls that were `awaiting`, as a turn's [`decisions`](/api/turns/#request): one notice before the next model call, after the user's message if there is one. A steer with decisions and no content adds only the notice. |
 
-A control answers `{}`, or is refused as `no_turn` when no turn with that
-id is running or the turn is already ending, or as `bad_request` when a
-steer's content is empty with no decisions, a steer has attachments and
-no content, a skill it chooses is not one the turn sends, an attachment
-is not allowed, a decision is malformed, or the turn only compacts
-([`compact`](/api/turns/#request)), which takes a stop alone.
+A control answers `{}`, or is refused as `no_turn` or `bad_request`
+(the exceptions below).
 
 | Control | Takes effect | The turn |
 |---|---|---|
@@ -48,8 +45,12 @@ is not allowed, a decision is malformed, or the turn only compacts
 | `steer` | before the next model call | goes on, with a new user message in its history, and a notice of how far each running job has got |
 | resume | not a control | the caller sends the stored history again in a new turn |
 
-Controls go in requests of their own, not on the stream, so any of the
-caller's replicas can send one and it reaches the turn directly.
+## Steps and branches
+
+<Flow id="F-CTL-01" />
+
+A steer or a pause then takes effect in the turn's `Between`
+([F-CTL-02](/design/agent-loop/#steering-and-pausing)).
 
 ## When each takes effect
 
@@ -64,15 +65,12 @@ flowchart LR
   pause(["pause"]) -. checked at .-> between
 ```
 
-- A **steer** never lands between a tool call and its result. It waits for
-  the step to finish, so the history stays valid.
-- When the model answers with no steer waiting, the turn closes to new
-  controls at once. A steer sent after that is refused as `no_turn` rather
-  than being lost; send it as the next turn instead.
-- A **stop** cancels the turn's context. A command that is running is
-  killed, and its result says the user stopped it. That result is stored
-  with the turn, so the model knows on the next turn why the work is half
-  done.
+<Rules ids={["R-CTL-01", "R-CTL-02", "R-CTL-03", "R-CTL-04", "R-CTL-05"]} />
+
+A **stop** cancels the turn's context. A command that is running is
+killed, and its result says the user stopped it. That result is stored
+with the turn, so the model knows on the next turn why the work is half
+done.
 
 ## Pause, then resume
 

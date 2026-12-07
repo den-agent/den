@@ -17,10 +17,10 @@ never retry something whose second attempt would differ from the first.
 | The output token limit cuts the answer | `stop: length`, the answer is kept | may ask the model to go on |
 | It cuts a tool call | the call is not run; the model reads why and how big the limit is, so it can split the work | nothing |
 | It cuts the reply before any text or whole tool call | the reply is not stored (`step_failed`); it counts as a cut, and the model is asked again | discards what streamed since the last step |
-| It cuts a tool call, or the reply before any text, in three steps in a row | `stop: length` | |
+| It cuts a tool call, or the reply before any text, in too many steps in a row ([R-LOOP-03](/design/agent-loop/#r-loop-03)) | `stop: length` | |
 | The model stream breaks | the turn ends with `error`, finished steps kept; not retried, since the model would write a different reply | stores the steps, may resume |
 | The deadline passes | `stop: deadline`, with the finished steps | resumes, or tells the user |
-| The same calls give the same results three times | `stop: loop` | tells the user |
+| The same calls give the same results too many steps in a row ([R-LOOP-05](/design/agent-loop/#r-loop-05)) | `stop: loop` | tells the user |
 | The context window is full | `stop: context_full` | starts a new conversation |
 | The gateway says the budget is spent | `stop: budget` | |
 | The caller disconnects | `stop: cancelled`; the sandbox is closed and the workspace saved | |
@@ -38,7 +38,7 @@ never retry something whose second attempt would differ from the first.
 | A turn is already running in the conversation | refused as `busy` before the stream |
 | The runtime is full | refused as `unavailable` before the stream |
 | The skill cache is over its cap | the bundles used longest ago are removed, each logged as `skill evicted` |
-| The runtime is shutting down | new turns are refused as `unavailable`; running ones get `SHUTDOWN_WAIT` to finish, then are paused for the caller to resume elsewhere |
+| The runtime is shutting down | new turns are refused as `unavailable`; running ones get `SHUTDOWN_WAIT` to finish, then are paused for the caller to resume elsewhere ([F-RUN-02](/design/turn/#shutdown)) |
 | A sandbox fills the pod's memory | with `singleProcessOOMKill`, the kernel kills the sandbox's largest process and the runtime keeps serving (see [Containers and Kubernetes](/operations/containers/#memory)) |
 
 ## The resume rule

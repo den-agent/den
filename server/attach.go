@@ -24,31 +24,36 @@ import (
 	"github.com/den-agent/harness/telemetry"
 )
 
-// The attachments directory, relative to the workspace, and the longest
-// name a file in it gets.
+// The attachments directory, relative to the workspace, the longest name
+// a file in it gets, how many files of one name it takes, and how long one
+// attachment's fetch may take.
 const (
 	attachmentDir     = "attachments"
 	maxAttachmentName = 120
-	fetchTimeout      = 2 * time.Minute // for one attachment
+	maxSameName       = 1000
+	fetchTimeout      = 2 * time.Minute
 )
 
 var digestForm = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
-// checkAttachments checks what a turn attaches, which is refused if
-// anything is wrong. It returns what is, or "" if nothing is.
+// checkAttachments checks what a turn or a steer attaches, which is
+// refused if anything is wrong: F-ATT-01's step 1. It returns what is, or
+// "" if nothing is.
 func checkAttachments(origins []string, list []api.Attachment) string {
-	if len(list) > api.MaxAttachments {
+	// 1.
+	if len(list) > api.MaxAttachments { // E1
 		return fmt.Sprintf("%d attachments, over the %d one message may have", len(list), api.MaxAttachments)
 	}
 	for _, a := range list {
-		if problem := checkAttachment(origins, a); problem != "" {
+		if problem := checkAttachment(origins, a); problem != "" { // E2
 			return fmt.Sprintf("attachment %q: %s", a.Name, problem)
 		}
 	}
 	return ""
 }
 
-// checkAttachment checks one attachment before it is fetched.
+// checkAttachment checks one attachment before it is fetched: F-ATT-01's
+// step 1 and F-ATT-02's step 2.
 func checkAttachment(origins []string, a api.Attachment) string {
 	switch {
 	case fileName(a.Name) == "":
@@ -59,9 +64,8 @@ func checkAttachment(origins []string, a api.Attachment) string {
 	return fetch.Check(origins, a.URL, "attachments", "ATTACHMENT_ORIGINS")
 }
 
-// fileName is the name an attachment is saved by: the last part of the
-// name the caller gave, with no control characters and no leading dot,
-// so it is not hidden. "" means none is left.
+// fileName is the name an attachment is saved by: F-ATT-02's step 4. ""
+// means none is left.
 func fileName(name string) string {
 	name = path.Base(strings.ReplaceAll(name, `\`, "/")) // a Windows path's last part too
 	name = strings.Map(func(r rune) rune {
@@ -96,40 +100,37 @@ type attached struct {
 	err  error
 }
 
-// attach fetches list into the attachments directory of the workspace
-// at dir, from origins, at most limit bytes in all, one file after
-// another. A file that is not allowed or cannot be fetched or saved is
-// left out, with its error, and so are those past api.MaxAttachments: a
-// call result's attachments are not refused, since the command that made
-// the call waits for it.
+// attach fetches list into the attachments directory of the workspace at
+// dir, at most limit bytes in all: F-ATT-02. A file left out comes back
+// with its error.
 func attach(ctx context.Context, dir string, origins []string, list []api.Attachment, limit int64) []attached {
 	out := make([]attached, len(list))
 	left := limit
+	// 1.
 	root, err := os.OpenRoot(dir)
 	if err == nil {
 		defer func() { _ = root.Close() }()
-		// A link the model left there is not followed out of the
-		// workspace: root refuses it.
 		if err = root.Mkdir(attachmentDir, 0o755); errors.Is(err, fs.ErrExist) {
 			err = nil
 		}
 	}
 	for i, a := range list {
 		out[i].name = a.Name
-		if err != nil {
+		if err != nil { // E1
 			out[i].err = err
 			continue
 		}
-		if i >= api.MaxAttachments {
+		// 2.
+		if i >= api.MaxAttachments { // E2
 			out[i].err = fmt.Errorf("over the %d files one message may have", api.MaxAttachments)
 			continue
 		}
-		if problem := checkAttachment(origins, a); problem != "" {
+		if problem := checkAttachment(origins, a); problem != "" { // E3
 			out[i].err = errors.New(problem)
 			continue
 		}
-		rel, size, ferr := fetchAttachment(ctx, root, a, left)
-		if errors.Is(ferr, errTooLarge) {
+		rel, size, ferr := fetchAttachment(ctx, root, a, left) // 3.
+		if errors.Is(ferr, errTooLarge) {                      // E6
 			ferr = fmt.Errorf("the message's files are over %s, the most they may take in all", sizeText(limit))
 		}
 		if ferr != nil {
@@ -137,15 +138,16 @@ func attach(ctx context.Context, dir string, origins []string, list []api.Attach
 			continue
 		}
 		left -= size
-		out[i].path, out[i].size = path.Join(sandbox.Workspace, rel), size
+		out[i].path, out[i].size = path.Join(sandbox.Workspace, rel), size // 6.
 	}
 	return out
 }
 
 // fetchAttachment fetches a into the attachments directory under a name
-// no file there has, and returns its path in the workspace. Past limit
-// bytes, it fails with errTooLarge.
+// no file there has, and returns its path in the workspace: F-ATT-02's
+// steps 3 to 5. Past limit bytes, it fails with errTooLarge.
 func fetchAttachment(ctx context.Context, root *os.Root, a api.Attachment, limit int64) (rel string, size int64, err error) {
+	// 3.
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 	ctx, span := telemetry.Start(ctx, "fetch attachment")
@@ -155,13 +157,14 @@ func fetchAttachment(ctx context.Context, root *os.Root, a api.Attachment, limit
 	}()
 	body, err := fetch.Get(ctx, a.URL)
 	if err != nil {
-		return "", 0, &fetchError{err}
+		return "", 0, &fetchError{err} // E4
 	}
 	defer func() { _ = body.Close() }()
-	rel, f, err := createUnique(root, fileName(a.Name))
+	rel, f, err := createUnique(root, fileName(a.Name)) // 4.
 	if err != nil {
 		return "", 0, err
 	}
+	// 5.
 	h := sha256.New()
 	w := &capped{w: io.MultiWriter(f, h), left: limit}
 	_, err = io.Copy(w, body)
@@ -170,10 +173,10 @@ func fetchAttachment(ctx context.Context, root *os.Root, a api.Attachment, limit
 	}
 	digest := "sha256:" + hex.EncodeToString(h.Sum(nil))
 	switch {
-	case errors.Is(err, errTooLarge): // attach says what the limit is
-	case err != nil:
+	case errors.Is(err, errTooLarge): // E6: attach says what the limit is
+	case err != nil: // E4
 		err = &fetchError{fmt.Errorf("fetch %s: %w", fetch.Shown(a.URL), err)}
-	case a.Digest != "" && digest != a.Digest:
+	case a.Digest != "" && digest != a.Digest: // E7
 		err = fmt.Errorf("its bytes have digest %s, not %s", digest, a.Digest)
 	default:
 	}
@@ -184,16 +187,15 @@ func fetchAttachment(ctx context.Context, root *os.Root, a api.Attachment, limit
 	return rel, w.n, nil
 }
 
-// createUnique creates name in the attachments directory, or name-2,
-// name-3 and so on before its extension if it is taken, so an earlier
-// file a message names stays as it was.
+// createUnique creates name, or the next free name-N: F-ATT-02's step 4.
 func createUnique(root *os.Root, name string) (string, *os.File, error) {
+	// 4.
 	ext := path.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
 	if stem == "" { // a name such as ".png" lost its dot; here, "png"
 		stem, ext = ext, ""
 	}
-	for n := 1; n <= 1000; n++ {
+	for n := 1; n <= maxSameName; n++ {
 		try := name
 		if n > 1 {
 			try = stem + "-" + strconv.Itoa(n) + ext
@@ -205,19 +207,20 @@ func createUnique(root *os.Root, name string) (string, *os.File, error) {
 		}
 		return rel, f, err
 	}
-	return "", nil, fmt.Errorf("%s: a thousand files by that name", name)
+	return "", nil, fmt.Errorf("%s: a thousand files by that name", name) // E5
 }
 
 // msgAttached tells the model where attachments are: the user's, when
-// user is true, or a call result's. It is "" for none.
+// user is true, or a call result's. It is "" for none. It is F-ATT-02's
+// step 6, and F-ATT-01's step 3 and A2.
 func msgAttached(user bool, list []attached) string {
 	if len(list) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	if user {
+	if user { // F-ATT-01 3.
 		b.WriteString("[the user attached ")
-	} else {
+	} else { // F-ATT-01 A2
 		b.WriteString("[the result came with ")
 	}
 	if len(list) == 1 {
@@ -231,19 +234,19 @@ func msgAttached(user bool, list []attached) string {
 			fmt.Fprintf(&b, "%s, which could not be fetched: %s", fileName(a.name), reason(a.err))
 			continue
 		}
-		fmt.Fprintf(&b, "%s, %s", a.path, roundedSize(a.size))
+		fmt.Fprintf(&b, "%s, %s", a.path, roundedSize(a.size)) // F-ATT-02 6.
 	}
 	b.WriteString("]")
 	return b.String()
 }
 
-// reason is why an attachment did not come, as the model reads it: not
-// the URL, which the sandbox cannot reach, so it is no use to the model.
+// reason is why an attachment did not come, as the model reads it, with
+// no URL (R-FETCH-01): F-ATT-02's E4.
 func reason(err error) string {
 	var status *fetch.StatusError
 	var fetchErr *fetchError
 	switch {
-	case errors.As(err, &status):
+	case errors.As(err, &status): // E4
 		return "its URL answered " + status.Status
 	case errors.As(err, &fetchErr):
 		return "the download failed"
@@ -273,21 +276,25 @@ func roundedSize(n int64) string {
 
 // attacher returns what fetches a message's attachments into the turn's
 // workspace, once it is ready, and returns the notice that says where
-// they are, or nothing for none.
+// they are, or nothing for none: F-ATT-01's step 2, for the turn's
+// message and, from between, a steer's (A1).
 func attacher(env *turnSandbox, origins []string, limit int64) func(context.Context, []api.Attachment) []agent.Message {
 	return func(ctx context.Context, list []api.Attachment) []agent.Message {
+		// 2.
+		// A1
 		if len(list) == 0 {
 			return nil
 		}
 		if _, err := env.get(ctx); err != nil {
-			return nil // the turn ends with the error
+			return nil // E3: the turn ends with the error
 		}
 		return []agent.Message{{Role: agent.RoleUser, Content: msgAttached(true, attach(ctx, env.dir, origins, list, limit)), Notice: true}}
 	}
 }
 
 // withAttachments adds the turn's attachments, those of the user's
-// message, before the first model call, ahead of what next adds.
+// message, before the first model call, ahead of what next adds:
+// F-ATT-01's steps 2 and 3.
 func withAttachments(next func(context.Context, bool) ([]agent.Message, bool), attachments func(context.Context, []api.Attachment) []agent.Message, list []api.Attachment) func(context.Context, bool) ([]agent.Message, bool) {
 	if len(list) == 0 {
 		return next
@@ -298,8 +305,8 @@ func withAttachments(next func(context.Context, bool) ([]agent.Message, bool), a
 			return next(ctx, answered)
 		}
 		done = true
-		notice := attachments(ctx, list)
+		notice := attachments(ctx, list) // 2.
 		add, pause := next(ctx, answered)
-		return append(notice, add...), pause
+		return append(notice, add...), pause // 3.
 	}
 }

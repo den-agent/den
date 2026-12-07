@@ -97,16 +97,18 @@ var buf bytes.Buffer
 digest, err := skills.Bundle("skills/weekly-report", &buf) // "sha256:…"
 ```
 
-`skills.Bundle` checks the `SKILL.md`, stores no times or owners and only
-whether a file is executable, and returns the digest. Do this once per
-version, when the skill is imported: store the bundle under its digest,
-and keep with it what a turn sends, its `when` and `requires`, which
-`skills.Read` gives:
+Do this once per version, when the skill is imported: store the bundle
+under its digest, and keep with it what a turn sends, its `when` and
+`requires`, which `skills.Read` gives:
 
 ```go
 sk, err := skills.Read("skills/weekly-report")
 ref := sk.Ref(digest) // api.Skill{Name, Digest, When, Requires}, for your database
 ```
+
+<Flow id="F-SKILL-06" />
+
+<Rules ids={["R-SKILL-10"]} />
 
 ```mermaid title="A skill's life on the caller's side"
 flowchart TB

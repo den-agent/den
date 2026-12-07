@@ -1,3 +1,6 @@
+import Flow from "../flows/flow.astro";
+import Flows from "../flows/flows.astro";
+import Rules from "../flows/rules.astro";
 import Accordion from "./accordion.astro";
 import AccordionGroup from "./accordion-group.astro";
 import Callout from "./callout.astro";
@@ -21,7 +24,10 @@ export const components = {
   Card,
   Cards,
   DoDont,
+  Flow,
+  Flows,
   Kbd,
+  Rules,
   Sequence,
   Statuses,
   Step,

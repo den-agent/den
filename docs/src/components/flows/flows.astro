@@ -1,0 +1,29 @@
+---
+import { registry } from "../../lib/flows";
+import Flow from "./flow.astro";
+import Rules from "./rules.astro";
+
+/** Every flow and rule of docs/registry/, by group. */
+const groups = registry.groups.map((g) => ({
+  ...g,
+  flows: registry.flows.filter((f) => f.id.startsWith(`F-${g.id}-`)),
+  rules: registry.rules.filter((r) => r.id.startsWith(`R-${g.id}-`)),
+}));
+---
+
+{
+  groups.map((g) => (
+    <section>
+      <h2 id={`group-${g.id.toLowerCase()}`}>{g.title}</h2>
+      {g.flows.map((f) => (
+        <Flow id={f.id} />
+      ))}
+      {g.rules.length > 0 && (
+        <>
+          <h3 id={`rules-${g.id.toLowerCase()}`}>Rules</h3>
+          <Rules group={g.id} />
+        </>
+      )}
+    </section>
+  ))
+}

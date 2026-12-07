@@ -18,10 +18,7 @@ import (
 	_ "golang.org/x/image/webp" // view reads WebP
 )
 
-// The limits of the images view shows. An image is downscaled to at most
-// maxEdge on its long side and maxPixels in all, the size past which the
-// models' own APIs downscale it anyway, so a larger one costs tokens for
-// nothing.
+// The limits of the images view shows (R-BOX-15, R-BOX-16).
 const (
 	maxViewFile   = 32 << 20   // bytes of a file view reads
 	maxDecode     = 50_000_000 // pixels of an image view decodes
@@ -46,37 +43,37 @@ type viewed struct {
 // errNotImage is view's error for a file it cannot read as an image.
 var errNotImage = errors.New(msgNotImage)
 
-// view reads the image at path and downscales it. It runs in the sandbox,
-// so a file made to exhaust a decoder exhausts the sandbox's limits, not
-// the runtime's.
+// view reads the image at path and downscales it, in the sandbox: F-BOX-06's
+// steps 2 to 5.
 func view(path string) (string, *viewed, error) {
+	// 2.
 	path = resolve(path)
 	st, err := os.Stat(path)
 	switch {
-	case err != nil:
+	case err != nil: // E2
 		return path, nil, err
-	case st.IsDir():
+	case st.IsDir(): // E2
 		return path, nil, fmt.Errorf("%s is a directory", path)
-	case st.Size() > maxViewFile:
+	case st.Size() > maxViewFile: // E2 · R-BOX-15
 		return path, nil, fmt.Errorf(msgViewTooLarge, path, st.Size()>>20, maxViewFile>>20)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return path, nil, err
+		return path, nil, err // E2
 	}
+	// 3.
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return path, nil, fmt.Errorf("%s: %w", filepath.Base(path), errNotImage)
+		return path, nil, fmt.Errorf("%s: %w", filepath.Base(path), errNotImage) // E3
 	}
-	if cfg.Width*cfg.Height > maxDecode {
+	if cfg.Width*cfg.Height > maxDecode { // E3
 		return path, nil, fmt.Errorf(msgViewTooManyPixels, path, cfg.Width, cfg.Height)
 	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return path, nil, fmt.Errorf("%s: %w", filepath.Base(path), errNotImage)
+		return path, nil, fmt.Errorf("%s: %w", filepath.Base(path), errNotImage) // E3
 	}
-	// Downscaled first, then turned upright: the limits do not depend on
-	// which side is the long one, and there are fewer pixels to turn.
+	// 4. · R-BOX-17
 	small := downscale(src)
 	o := exifOrientation(data)
 	img := orient(small, o)
@@ -85,34 +82,29 @@ func view(path string) (string, *viewed, error) {
 	if o >= 5 {
 		v.FromW, v.FromH = cfg.Height, cfg.Width
 	}
-	// A PNG or JPEG that fits, is upright and is not too large is shown as
-	// the file has it: nothing is lost, and the bytes are the file's on any
-	// runtime. A file can be far larger than its pixels need, with data
-	// after the image or in its metadata, and an image too large for the
-	// provider would fail every later call of the conversation.
+	// 5. · R-BOX-16
 	if small == src && o == 1 && len(data) <= maxShown && (format == "jpeg" || format == "png") {
 		v.MediaType, v.Data = "image/"+format, data
 		return path, v, nil
 	}
-	// Otherwise GIF, WebP and PNG are sent as PNG, the form every model
-	// takes, if that is not too large.
+	// A1: PNG is the form every model takes.
 	if format != "jpeg" {
 		var buf bytes.Buffer
 		if err = png.Encode(&buf, img); err != nil {
-			return path, nil, err
+			return path, nil, err // E4
 		}
 		if buf.Len() <= maxShown {
 			v.MediaType, v.Data = mediaTypePNG, buf.Bytes()
 			return path, v, nil
 		}
 	}
-	// A JPEG has no transparency: what is transparent turns white.
+	// A2: a JPEG has no transparency, so what is transparent turns white.
 	flat := image.NewRGBA(b)
 	draw.Draw(flat, b, &image.Uniform{C: color.White}, image.Point{}, draw.Src)
 	draw.Draw(flat, b, img, b.Min, draw.Over)
 	var buf bytes.Buffer
 	if err = jpeg.Encode(&buf, flat, &jpeg.Options{Quality: jpegQuality}); err != nil {
-		return path, nil, err
+		return path, nil, err // E4
 	}
 	v.MediaType, v.Data = mediaTypeJPEG, buf.Bytes()
 	return path, v, nil

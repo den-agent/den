@@ -8,8 +8,10 @@ related: [/design/context/, /guides/skills/]
 ---
 
 `instructions` is your part of the system prompt. It comes first, before
-den's `<harness>`, `<tools>` and `<skills>` sections, and where a skill
-disagrees with it, the instructions win.
+the sections den writes (`<harness>`, `<tools>`, `<skills>` and, when the
+turn has them, plugin context and the memory tool's section; see
+[What the model reads](/design/context/#the-request-layer-by-layer)), and
+where a skill disagrees with it, the instructions win.
 
 ## What goes where
 

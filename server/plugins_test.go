@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -82,6 +83,9 @@ var shopPlugin = map[string]string{
 // other skill loads without asking again, and in the next turn the
 // plugin's command runs without a load: the history's skills are placed
 // again, from the store, before any command.
+// F-PLUG-01.
+// F-PLUG-02 9, A1.
+// F-SKILL-03.
 func TestPlugins(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -133,9 +137,13 @@ func TestPlugins(t *testing.T) {
 
 // A plugin is refused where it would share a directory with one of the
 // turn's own skills, with context that has no name or text or is over its
-// cap, under a name that is not a name, with a source of
-// the runtime's own name, or without the caller's PluginURLs; a skill
+// cap, under a name that is not a name, with a source of the runtime's
+// own name, with skills on a runtime with no skill store, or without the
+// caller's PluginURLs; a skill
 // its bundle does not have fails to load, and the model reads why.
+// F-PLUG-01 E1, E2, E3, E4, E5, E6.
+// F-PLUG-02 E5.
+// F-SKILL-01 E3.
 func TestPluginsRefused(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -175,6 +183,15 @@ func TestPluginsRefused(t *testing.T) {
 	if code, _ := post(t, hs.URL, withSource); code != api.CodeBadRequest {
 		t.Errorf("a source named %s: code %q", api.PluginSource, code)
 	}
+	none, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hsNone := httptest.NewServer(none)
+	defer hsNone.Close()
+	if code, _ := post(t, hsNone.URL, turn([]api.Plugin{shop})); code != api.CodeBadRequest {
+		t.Errorf("a plugin's skills on a runtime with no skill store: code %q", code)
+	}
 	c := &client.Client{URL: hs.URL + "/invocations"}
 	if _, err := c.Start(t.Context(), turn([]api.Plugin{shop})); err == nil || !strings.Contains(err.Error(), "PluginURLs") {
 		t.Errorf("no PluginURLs: %v", err)
@@ -185,5 +202,56 @@ func TestPluginsRefused(t *testing.T) {
 	_, res := start(t, hs.URL, turn([]api.Plugin{gone}), b.pluginURLs(map[string]int{}))
 	if got := toolResults(res.Messages); len(got) != 1 || got[0] != "the skill shop:gone could not be loaded: the plugin shop has no skill gone" || res.SkillErrors["shop:gone"] == "" {
 		t.Fatalf("tool results %q, skill errors %v", got, res.SkillErrors)
+	}
+}
+
+// A plugin's skill fails to load, and the model reads why, when the
+// caller gives no URL, when its URL is at an origin the runtime does not
+// fetch from, when the fetch fails, and when the skill's SKILL.md needs a command the image
+// lacks though the turn did not say so; a lone skill's load fails on such
+// a command too.
+// F-PLUG-02 E1, E2, E3, E6.
+// F-SKILL-02 E7.
+func TestPluginLoadFails(t *testing.T) {
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("no bwrap")
+	}
+	needs := "---\nname: needs\ndescription: Needs a command.\nmetadata:\n  requires: no-such-command\n---\nRun it.\n"
+	needy, bundle := pluginBundle(t, "needy", map[string]string{".claude-plugin/plugin.json": `{"name": "needy"}`, "skills/needs/SKILL.md": needs})
+	needy.Skills[0].Requires = nil // as a caller that did not send them
+	lone, loneBundle := skillBundle(t, "needs", needs, map[string]string{})
+	lone.Requires = nil
+	b := newBucket(t, bundle, loneBundle)
+	m := &script{steps: []string{"skill needy:needs", "ok", "skill needy:needs", "ok", "skill needy:needs", "ok", "skill needy:needs", "ok", "skill needs", "ok"}}
+	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := httptest.NewServer(srv)
+	defer hs.Close()
+	turn := api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{{Role: agent.RoleUser, Content: "go"}}, Plugins: []api.Plugin{needy}}
+	at := func(u string) *client.Source {
+		return client.PluginURLs(func(context.Context, api.Plugin) (string, error) { return u, nil })
+	}
+	// In this order: once fetched, the bundle is in the store.
+	for _, c := range []struct {
+		what string
+		urls *client.Source
+		want string
+	}{
+		{"a declined url", client.PluginURLs(func(context.Context, api.Plugin) (string, error) { return "", errors.New("no access") }), "the skill needy:needs could not be loaded: the caller could not give its bundle: no access"},
+		{"another origin", at("https://elsewhere.example.com/x"), "the skill needy:needs could not be loaded: the caller's url for its plugin: https://elsewhere.example.com is not an origin"},
+		{"a failed fetch", at(b.URL + "/missing?X-Amz-Signature=secret"), "the skill needy:needs could not be loaded: fetch " + b.URL + "/missing: 403 Forbidden"},
+		{"a missing command", b.pluginURLs(map[string]int{}), "the skill needy:needs could not be loaded: it needs no-such-command, which this image lacks"},
+	} {
+		_, res := start(t, hs.URL, turn, c.urls)
+		if got := toolResults(res.Messages); len(got) != 1 || !strings.HasPrefix(got[0], c.want) || res.SkillErrors["needy:needs"] == "" {
+			t.Fatalf("%s: tool results %q, skill errors %v", c.what, got, res.SkillErrors)
+		}
+	}
+	loneTurn := api.TurnRequest{ConversationID: "c", Instructions: "x", History: turn.History, Skills: []api.Skill{lone}}
+	_, res := start(t, hs.URL, loneTurn, b.urls(map[string]int{}))
+	if got := toolResults(res.Messages); len(got) != 1 || got[0] != "the skill needs could not be loaded: it needs no-such-command, which this image lacks" || res.SkillErrors["needs"] == "" {
+		t.Fatalf("a lone skill: tool results %q, skill errors %v", got, res.SkillErrors)
 	}
 }

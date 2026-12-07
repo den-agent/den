@@ -23,6 +23,7 @@ import (
 // and each call to the caller's tools, whose handler's span is the child
 // of den's. No span holds the instructions, a message, an input or an
 // output.
+// F-CALL-02 6.
 func TestTrace(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")

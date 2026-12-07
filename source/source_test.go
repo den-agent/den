@@ -5,6 +5,7 @@ import (
 	"testing"
 )
 
+// R-CALL-14.
 func TestShape(t *testing.T) {
 	for schema, want := range map[string]string{
 		``:                   "",
@@ -18,6 +19,7 @@ func TestShape(t *testing.T) {
 	}
 }
 
+// R-CALL-14.
 func TestHint(t *testing.T) {
 	for schema, want := range map[string]string{
 		`{"type":"string","enum":["open","resolved"]}`:                     "=open|resolved",

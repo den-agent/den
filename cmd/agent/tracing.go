@@ -13,13 +13,9 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
 )
 
-// setupTracing installs the global tracer provider and the W3C
-// trace-context propagator. With OTEL_EXPORTER_OTLP_ENDPOINT or
-// OTEL_EXPORTER_OTLP_TRACES_ENDPOINT set, spans are exported over OTLP/HTTP,
-// as the standard OTEL_ variables configure; without either, spans still
-// get ids, so a log line still names the trace of the request that wrote
-// it. The service is named den unless OTEL_SERVICE_NAME says otherwise.
-// shutdown exports what is left.
+// setupTracing installs the global tracer provider and propagator:
+// F-RUN-01's step 2. Without an endpoint, spans still get ids, so a log
+// line still names its trace. shutdown exports what is left.
 func setupTracing(ctx context.Context) (shutdown func(context.Context) error, err error) {
 	otel.SetTextMapPropagator(propagation.TraceContext{})
 	res, err := resource.New(ctx,
@@ -29,13 +25,14 @@ func setupTracing(ctx context.Context) (shutdown func(context.Context) error, er
 		resource.WithTelemetrySDK(),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("tracing: %w", err)
+		return nil, fmt.Errorf("tracing: %w", err) // E2
 	}
 	opts := []sdktrace.TracerProviderOption{sdktrace.WithResource(res)}
+	// A2 without either.
 	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" || os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") != "" {
 		exp, err := otlptracehttp.New(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("tracing: %w", err)
+			return nil, fmt.Errorf("tracing: %w", err) // E2
 		}
 		opts = append(opts, sdktrace.WithBatcher(exp))
 	}

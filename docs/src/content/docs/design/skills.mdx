@@ -35,13 +35,10 @@ Nothing of a skill reaches the runtime until the model loads it, with
 den's `skill` tool. The result is its `SKILL.md`, and its files are then
 in `/skills/<name>`.
 
-- **Most conversations use no skill, or one.** A runtime that starts
-  empty for each conversation, such as a microVM per session, used to
-  fetch every skill of the catalog on the first turn, up to the 8KB
-  catalog's worth, for the one it might use. Now the first turn costs
-  nothing, and a skill costs one fetch when the model asks for it.
-- **The catalog needs no bundle.** Its lines are the caller's `when`,
-  which the caller took from the same bundle, named by the same digest.
+<Rules ids={["R-SKILL-03"]} />
+
+The catalog needs no bundle: its lines are the caller's `when`, which
+the caller took from the same bundle, named by the same digest.
 
 ## Getting a bundle to the runtime
 
@@ -91,24 +88,24 @@ flowchart TD
   it.
 - **A URL, not the bytes.** The bundle goes from the caller's storage to
   the runtime in one hop. Sent through the caller it would take two, use
-  the caller's bandwidth for up to 256MB, and meet the request size limit
-  of a runtime behind a gateway such as AgentCore.
+  the caller's bandwidth for a whole bundle, and meet the request size
+  limit of a runtime behind a gateway such as AgentCore.
 - **There is one way in.** A caller does not upload bundles, and a turn
   carries no URLs. A runtime that has the digest asks no one.
-- **den holds no key to the caller's storage.** A URL reads one bundle,
-  for as long as its signature lasts, at an origin the runtime allows, and
-  den follows no redirect from it. The digest, not the URL, says which
-  bundle it is: one whose sha256 differs is refused.
-- **A load that fails is an error the model reads**: the caller's own
-  words, a URL at another origin, a fetch that failed, a `SKILL.md` that
-  names another skill, a command the image lacks. The result's
-  `skill_errors` says which skill and why. The model may ask again, and
-  the load is tried again.
+
+<Rules ids={["R-SKILL-11", "R-SKILL-10"]} />
 
 The cache has a total size, and that is the only thing that removes a
-bundle: past it, the bundles used longest ago go (see
-[Skill bundles](/api/skills/#the-cache)). A fresh runtime starts empty and
-simply asks again.
+bundle (see [Skill bundles](/api/skills/#the-cache)). A fresh runtime
+starts empty and simply asks again.
+
+### Steps and branches
+
+The model loads a skill:
+
+<Flow id="F-SKILL-02" />
+
+<Rules ids={["R-SKILL-05", "R-SKILL-04"]} />
 
 ### Each runtime has its own cache
 
@@ -145,20 +142,14 @@ flowchart TB
   budget -- yes --> prompt["&lt;skills&gt; section"]
 ```
 
-- **A skill that needs a command the image lacks is left out**, when the
-  turn's `requires` lists that command, and `skill_errors` names the
-  command. The caller learns that its image is short of something instead
-  of seeing a skill that is never used. A product adds what its skills
-  need to its own image (see [Images](/operations/images/)). The load
-  checks the bundle's own `metadata.requires` again.
-- **The catalog has a budget.** The system prompt lists every skill on one
-  line. If the lines do not fit in 8KB (about 90 skills), the turn is
-  refused: a skill that is not described in the prompt is a skill the
-  model does not look for.
-- **A skill whose `SKILL.md` gives another name than the turn fails to
-  load.** The name is how the model finds it under `/skills`, so the two
-  must agree. This is known only once the bundle is fetched, so it is the
-  load's error, not the turn's.
+<Flow id="F-SKILL-01" />
+
+<Rules ids={["R-SKILL-01", "R-SKILL-02"]} />
+
+A product adds what its skills need to its own image (see
+[Images](/operations/images/)). The load checks the bundle's own
+`metadata.requires` again, and a `SKILL.md` that gives another name than
+the turn fails then, since that is known only once the bundle is fetched.
 
 ## In the sandbox
 
@@ -178,16 +169,11 @@ skills fit and nothing says which.
 - **It is there at once.** The sandbox mounts a directory of the turn's
   at `/skills`, read-only, when it starts; a loaded skill is placed in it,
   and a running sandbox sees it. Its files are links to the cache's, so
-  the copy takes no more disk, and the cache removing the bundle does not
-  take it from the turn.
-- **Loaded once a turn.** Two calls that load the same skill share one
-  load, and a second load of a loaded skill returns its `SKILL.md` again.
+  the copy takes no more disk (R-SKILL-07).
 - **The next turn has it.** Its `SKILL.md` is in the history, and the
-  model may run its scripts without loading it again. So before any
-  command runs, while the sandbox starts, den loads again the skills that
-  the history's `skill` calls loaded.
-- **The result shows `SKILL.md` whole**, up to 64KB, where `cat` would
-  have shown 4KB and saved the rest. Past 64KB it says where the rest is.
+  model may run its scripts without loading it again:
+
+<Flow id="F-SKILL-03" />
 
 **Trust.** A skill is instructions by nature, so it steers the model. The
 sandbox bounds what its scripts can do, changes still go through the
@@ -244,12 +230,6 @@ den runs the parts of each that run in the sandbox.
   one bundle. Its tool servers need the user's credentials, which only
   the caller holds, so the caller runs them and sends them as sources.
   Each half has one owner.
-- **A plugin's skills need the whole plugin.** Plugins keep code their
-  skills share at the plugin's root and reach it by a variable, by a path
-  relative to the skill, or through another skill's files. Sent one skill
-  at a time, each skill's directory holds none of it. So the first load
-  of a plugin's skill places the whole plugin at `/skills/<plugin>`,
-  where every such path works (E0058-r1).
 - **A plugin's skills are skills of a group.** They are listed as
   `plugin:skill`, with the plugin's name as their group, so the catalog,
   its budget, a user's chosen skills and a skill that fails to load work
@@ -259,20 +239,9 @@ den runs the parts of each that run in the sandbox.
   layout into den's at import: the plugin's files as published, with a
   manifest of its skills and the reader's fixes made in the files. A
   runtime with one format keeps other harnesses' dialects out of it.
-- **The variables are filled in where the model loads a skill.** The
-  skill tool's result fills in the plugin's root and the skill's
-  directory in the `SKILL.md` it shows, as Claude Code does. A file the
-  model reads with bash shows them as they are; a model that read one so
-  lost one call finding the path, in one trial of 15, and in the other 14
-  loaded the skill by its name (E0058-r1).
-- **A plugin's commands are there once its skill is.** Its `bin` is on
-  PATH from the turn's start, but nothing is fetched for it: a plugin's
-  skills name its commands, so the model runs one only after loading a
-  skill, which places the plugin. Fetching every plugin with a `bin` at
-  each turn's start would cost a fetch for commands no skill has named
-  yet. No word of what the model reads is about them; every trial ran
-  the command a skill named (E0058-r2). A system command or a source of
-  the same name comes first, as for a source.
+- **Fetching a plugin for its `bin` alone would cost a fetch for
+  commands no skill has named yet.** No word of what the model reads is
+  about them; every trial ran the command a skill named (E0058-r2).
 - **A skill written for another harness is sent as it is.** Skills from a
   Claude Code plugin name its Skill, Task, AskUserQuestion, Grep and Read
   tools and its `$ARGUMENTS`; the models did what each meant with no word
@@ -287,11 +256,9 @@ den runs the parts of each that run in the sandbox.
   model follows it there as well as in the instructions (E0059-r1).
 - **The ranking does not make the instructions win.** Where the caller's
   general rule and a context's specific ask disagree, the models did as
-  the context asked, in its slot as in the instructions, and a sentence
-  naming that case changed little (E0059-r1, E0059-r2). So a conflict is
-  the reviewer's to catch: a caller does not enable a context its
-  instructions rule out, or words its rule to name what the context
-  asks.
+  the context asked, and a sentence naming that case changed little. So
+  a caller does not enable a context its instructions rule out, or words
+  its rule to name what the context asks.
 - **den ships a few plugins of its own, and offers none by itself.**
   Work any product may want, such as research with a cited source for
   every claim, comes with den as a plugin written for it and measured in
@@ -300,6 +267,18 @@ den runs the parts of each that run in the sandbox.
   its bundle, and names it on a turn. Who may use it is still the
   caller's; a runtime that offered it unasked would take that from the
   caller, and would be a second way for a plugin to reach a turn.
+
+<Rules group="PLUG" />
+
+### Steps and branches
+
+A turn's plugins are checked before its stream starts, beside its skills:
+
+<Flow id="F-PLUG-01" />
+
+The model loads one of a plugin's skills:
+
+<Flow id="F-PLUG-02" />
 
 ## Skills the user chooses
 

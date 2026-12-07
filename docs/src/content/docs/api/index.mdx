@@ -24,6 +24,10 @@ AgentCore runtime, where every session is a microVM of its own.
 A JSON invocation sets exactly one of `turn`, `control`, `call_result`
 and `call_file`.
 
+## Health probes
+
+<Flow id="F-RUN-03" />
+
 ## Headers
 
 | Header | Value |
@@ -100,7 +104,8 @@ sequenceDiagram
   can serve any turn, a runtime can restart between turns, and a paused
   turn resumes anywhere.
 - **Ids from the caller.** `conversation_id` and `turn_id` are the caller's,
-  so a control or a result can never reach the wrong turn.
+  so a control or a result can never reach the wrong turn
+  ([R-CTL-01](/design/flows/#r-ctl-01)).
 
 For Go there is a [client](/api/go-client/) that does all of this,
 including running the calls and giving skills' bundles (see

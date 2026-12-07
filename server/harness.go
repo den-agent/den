@@ -8,25 +8,23 @@ import (
 	"github.com/den-agent/harness/sandbox"
 )
 
-// harnessSection returns the fixed section of the system prompt that explains how
-// the harness works, from prompts/harness.tmpl. It depends only on configuration, so it is the same on
-// every turn and stays in the prompt cache. It covers only the mechanics;
-// guidance about the business comes from the caller, in the turn's
-// instructions.
 // toolView is the sandbox's tool that shows the model an image.
 const toolView = "view"
 
 // toolBash is the sandbox's tool that runs a command.
 const toolBash = "bash"
 
-// With egress or subagents, or on a turn that is not saved, all of which
-// depend on the turn, it is the same on every turn alike.
+// harnessSection returns the section of the system prompt that explains
+// how the harness works, from prompts/harness.tmpl: F-CTX-01's step 2
+// (R-CTX-01). It covers only the mechanics; guidance about the business
+// comes from the caller, in the turn's instructions.
 func harnessSection(c *Config, vision, saved bool, eg *api.Egress, subagents bool) string {
+	// 2.
 	mode, fork := "", ""
 	if subagents {
 		mode, fork = c.Subagent, c.SubagentFork
 	}
-	tools := slices.DeleteFunc(slices.Clone(c.Tools), func(n string) bool { return n == toolView && !vision })
+	tools := slices.DeleteFunc(slices.Clone(c.Tools), func(n string) bool { return n == toolView && !vision }) // A2
 	return render("harness.tmpl", map[string]any{
 		"Tools":          tools,
 		"Saved":          saved,
@@ -45,13 +43,13 @@ func harnessSection(c *Config, vision, saved bool, eg *api.Egress, subagents boo
 }
 
 // subagentCommands are the commands that start a subagent, add to its task
-// while it runs, and end it (experiment 0054).
+// while it runs, and end it.
 var subagentCommands = []string{"agent-run", "agent-steer", "agent-stop"}
 
-// subagentSection is the harness section of a subagent agent-run starts: it
-// works through bash alone (and view, if it sees images) on a read-only
-// workspace, with no package proxy, and starts no subagent of its own.
+// subagentSection is the harness section of a subagent agent-run starts,
+// F-CTX-01's A3.
 func subagentSection(c *Config, vision bool) string {
+	// A3
 	tools := []string{toolBash}
 	if vision && slices.Contains(c.Tools, toolView) {
 		tools = append(tools, toolView)

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -35,6 +36,8 @@ func compactHistory() []Message {
 	}
 }
 
+// F-LOOP-01 A2.
+// F-CTX-03 1, 2, 3, 4, 5, 6, 7; F-CTX-02 1.
 func TestCompaction(t *testing.T) {
 	a, m := newAgent(t, Config{CompactAt: 4000}, summary, "done")
 	history := compactHistory()
@@ -102,6 +105,7 @@ func TestCompaction(t *testing.T) {
 	}
 }
 
+// F-CTX-03 A1.
 func TestCompactionAgain(t *testing.T) {
 	// A second compaction starts from the first: its notes, skills and
 	// transcripts roll forward, and it counts on.
@@ -134,6 +138,7 @@ func TestCompactionAgain(t *testing.T) {
 	}
 }
 
+// F-CTX-03 A4, E2.
 func TestCompactionAsksAgain(t *testing.T) {
 	// A summary without its headings is asked for once more; a second
 	// that has none fails, and the turn goes on without a marker.
@@ -158,6 +163,7 @@ func TestCompactionAsksAgain(t *testing.T) {
 	}
 }
 
+// F-CTX-03 1. R-CTX-07.
 func TestCompactLimit(t *testing.T) {
 	for _, c := range []struct{ at, window, want int }{
 		{0, 0, 0},
@@ -184,6 +190,8 @@ func TestCompactLimit(t *testing.T) {
 	}
 }
 
+// F-LOOP-01 A7.
+// F-CTX-04 1, 2, A1, E2; F-CTX-03 A2.
 func TestCompactNow(t *testing.T) {
 	// A turn that asks for a compaction compacts a history that ends with
 	// an answer, well under any limit, and ends without another model
@@ -240,7 +248,9 @@ func TestCompactNow(t *testing.T) {
 }
 
 // A compaction whose part replaced viewed an image asks for what each
-// showed (experiment 0070); one with none does not.
+// showed; one with none does not. Neither has a Transcript, so the ask
+// does not say the text is kept.
+// F-CTX-03 A3, A5.
 func TestCompactAsksForImages(t *testing.T) {
 	big := strings.Repeat("a line of a long answer\n", 600)
 	history := []Message{
@@ -269,6 +279,7 @@ func TestCompactAsksForImages(t *testing.T) {
 
 // Transcript gives again the text a compaction saved, from the history
 // with its marker.
+// F-CTX-05 2.
 func TestTranscriptAgain(t *testing.T) {
 	a, _ := newAgent(t, Config{CompactAt: 4000}, summary, "done", summary, "done")
 	var saved []string
@@ -298,5 +309,56 @@ func TestTranscriptAgain(t *testing.T) {
 	}
 	if len(saved) != 2 || !slices.Equal(again, saved) {
 		t.Fatalf("again:\n%q\nsaved:\n%q", again, saved)
+	}
+}
+
+// A summary call that fails adds no marker, and the turn goes on; a
+// transcript that cannot be saved leaves the marker without it.
+// F-CTX-03 E1, A6.
+func TestCompactionFails(t *testing.T) {
+	a, _ := newAgent(t, Config{CompactAt: 4000}, "error", "done")
+	var failed []string
+	res, err := a.Run(context.Background(), Turn{History: compactHistory()}, func(e Event) {
+		if e.Type == EventCompacted && e.Err != "" {
+			failed = append(failed, e.Err)
+		}
+	})
+	if err != nil || res.Stop != StopDone || len(failed) != 1 || slices.ContainsFunc(res.Messages, func(m Message) bool { return m.Compaction != nil }) {
+		t.Errorf("stop %q, err %v, failed %v, messages %s", res.Stop, err, failed, roles(res.Messages))
+	}
+
+	b, _ := newAgent(t, Config{CompactAt: 4000}, summary, "done")
+	res, err = b.Run(context.Background(), Turn{History: compactHistory(), Transcript: func(context.Context, int, string) (string, error) {
+		return "", errors.New("disk full")
+	}}, nil)
+	if err != nil || len(res.Messages) == 0 || res.Messages[0].Compaction == nil {
+		t.Fatalf("no marker: %v %s", err, roles(res.Messages))
+	}
+	if c := res.Messages[0].Compaction; len(c.Transcripts) != 0 || strings.Contains(markerText(c), "full text") {
+		t.Errorf("a transcript that was not saved is named: %v", c.Transcripts)
+	}
+}
+
+// stopping is a model that stops the turn while it writes.
+type stopping struct{ cancel context.CancelCauseFunc }
+
+func (m stopping) Stream(ctx context.Context, _ Request, _ func(Delta)) (Response, error) {
+	m.cancel(ErrStopped)
+	return Response{}, context.Cause(ctx)
+}
+
+// A turn that compacts and is stopped while the summary is written ends
+// with that stop, and adds nothing.
+// F-CTX-04 E1.
+func TestCompactNowStopped(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	a, err := New(Config{Instructions: "x", Model: stopping{cancel}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := a.Run(ctx, Turn{History: compactHistory(), Compact: true}, nil)
+	if err != nil || res.Stop != StopStopped || len(res.Messages) != 0 {
+		t.Errorf("stop %q, err %v, messages %s", res.Stop, err, roles(res.Messages))
 	}
 }

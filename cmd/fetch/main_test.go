@@ -57,6 +57,7 @@ func fetch(t *testing.T, args ...string) (code int, out, errOut string) {
 	return code, o.String(), e.String()
 }
 
+// F-EGR-04 4.
 func TestPage(t *testing.T) {
 	srv := serve(t)
 	code, out, _ := fetch(t, srv.URL+"/docs/limits")
@@ -79,6 +80,7 @@ func TestPage(t *testing.T) {
 	}
 }
 
+// F-EGR-04 A2, A3, A4.
 func TestOtherTypes(t *testing.T) {
 	srv := serve(t)
 	t.Chdir(t.TempDir())
@@ -105,6 +107,7 @@ func TestOtherTypes(t *testing.T) {
 	}
 }
 
+// F-EGR-04 E1, E2, E4.
 func TestFailures(t *testing.T) {
 	srv := serve(t)
 	code, out, errOut := fetch(t, srv.URL+"/missing")
@@ -116,5 +119,20 @@ func TestFailures(t *testing.T) {
 	}
 	if code, _, _ := fetch(t); code != 2 {
 		t.Errorf("no url: %d", code)
+	}
+}
+
+// F-EGR-04 E3, E5.
+func TestRequestFails(t *testing.T) {
+	srv := serve(t)
+	t.Chdir(t.TempDir())
+	dead := httptest.NewServer(http.NotFoundHandler())
+	gone := dead.URL
+	dead.Close()
+	if code, _, errOut := fetch(t, gone+"/x"); code != 1 || !strings.HasPrefix(errOut, "fetch:") {
+		t.Errorf("no server: %d %q", code, errOut)
+	}
+	if code, _, errOut := fetch(t, "-o", "no/such/dir/page.html", srv.URL+"/docs/limits"); code != 1 || !strings.HasPrefix(errOut, "fetch:") {
+		t.Errorf("cannot save: %d %q", code, errOut)
 	}
 }

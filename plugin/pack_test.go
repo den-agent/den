@@ -20,6 +20,7 @@ import (
 // mode and a hash, the manifest, and each SKILL.md that differs from the
 // plugin's own file at that path, which are the reader's fixes and the
 // variables it turned into the bundle's.
+// F-PLUG-04.
 func TestPack(t *testing.T) {
 	for _, name := range plugins {
 		t.Run(name, func(t *testing.T) {
@@ -33,6 +34,7 @@ func TestPack(t *testing.T) {
 // A bundle is the same bytes on every read and pack; packing changes no
 // file of the plugin; every skill the manifest lists is one a turn takes,
 // named as the reader named it.
+// F-PLUG-04 5.
 func TestPackIsStable(t *testing.T) {
 	for _, name := range plugins {
 		t.Run(name, func(t *testing.T) {
@@ -59,6 +61,7 @@ func TestPackIsStable(t *testing.T) {
 
 // A plugin that has a directory of the bundle's own name is refused, and
 // a Plugin that Read did not return cannot be packed.
+// F-PLUG-04 E1, E2.
 func TestPackRefuses(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.CopyFS(dir, os.DirFS(filepath.Join("testdata", "bare"))); err != nil {
@@ -162,6 +165,7 @@ func describe(t *testing.T, dir, bundle string) string {
 
 // A skill whose directory is a link out of the plugin is not written
 // through: the pack fails, and the place the link leads to is untouched.
+// F-PLUG-04 E3.
 func TestPackLinkOut(t *testing.T) {
 	dir, outside := t.TempDir(), t.TempDir()
 	skill := "---\nname: away\ndescription: A skill elsewhere.\n---\nBody with ${CLAUDE_SKILL_DIR}.\n"

@@ -19,6 +19,7 @@ import (
 // An MCP server's tools run as a source: the model reads a text result as
 // a JSON string, and the server's handler is in the turn's trace, under
 // the call the caller's client makes.
+// F-CLIENT-05. F-CLIENT-06 2. R-CLIENT-04.
 func TestMCPSource(t *testing.T) {
 	rec := telemetrytest.Record(t)
 	var parent trace.SpanContext

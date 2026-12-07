@@ -1,0 +1,137 @@
+# Subagents: agent-run, agent-steer and agent-stop, a subagent's own loop,
+# and how its answer comes back to the turn. Conventions: README.md.
+
+groups:
+  - { id: SUB, title: Subagents, order: 90 }
+
+flows:
+  - id: F-SUB-01
+    status: done
+    title: Start a subagent
+    page: design/subagents
+    summary: >-
+      The model runs `agent-run '<task>'` on a turn with subagents; den starts
+      a subagent on the task and agent-run prints its id at once. The
+      subagent runs on its own, as a job does.
+    main:
+      1: "agent-run sends the task to the turn's broker, which reads it."
+      2: "den numbers the subagent `subagent-N` in the turn, counts it as running, and starts it on its own ([F-SUB-02](/design/subagents/))."
+      3: "den answers with the id at once, and agent-run prints it with the line that the answer comes when the subagent ends."
+      4: "When the subagent ends, den keeps its notice for the turn and wakes the turn ([F-SUB-03](/design/subagents/))."
+    alt:
+      A1: { at: 1, rules: [R-SUB-05], text: "A fork: `agent-run --fork` on a runtime that lets the model choose forks, or any agent-run on one that always forks. The subagent reads the turn's history and the steps the turn has finished, then its task." }
+    exc:
+      E1: { at: 1, text: "The task is empty, or the request is not JSON or is over {server.maxSubagentRequest|bytes}: agent-run fails, and the model reads how to give a task." }
+      E2: { at: 1, text: "`--fork` on a runtime that offers no forks: agent-run fails, and the model reads to run it without and put all the subagent needs in the task." }
+
+  - id: F-SUB-02
+    status: done
+    title: Run a subagent
+    page: design/subagents
+    summary: >-
+      A subagent is an agent loop of its own, on a fresh history, in a
+      sandbox of its own on the turn's workspace, read-only. It ends with an
+      answer, the last text it wrote, which goes to the model that started
+      it and never to the user.
+    main:
+      1: "den opens the subagent's span under the turn's and sends `subagent_start`, with the task and `agent` set to its id."
+      2: "It waits for one of the turn's slots for subagents."
+      3: "It waits for the turn's workspace."
+      4: "It starts the subagent's own sandbox on the workspace, read-only, with the turn's skills mounted and no package proxy, and a broker of its own that serves only the sources' tools that change nothing and answer at once, each call tagged with the subagent's id."
+      5: "It builds the subagent's agent: its model, then the caller's instructions, the subagent's harness section and the tools, skills and plugin context sections; the tools `bash`, and `skill` on a turn with skills; the turn's effort."
+      6: "Its history is one user message: its task."
+      7: "It runs the agent loop ([F-LOOP-01](/design/agent-loop/)) as a turn's, with the messages agent-steer sends and the notices of its own jobs; each finished step goes out as `subagent_step`."
+      8: "It adds the loop's tokens to the turn's, and writes what the subagent read and did to `.agent/agents/<id>.md` in the workspace; a fork's transcript starts at its task, since the turn has the rest."
+      9: "`subagent_end` carries its answer: the text of its last assistant message that has any."
+    alt:
+      A1: { at: 6, rules: [R-SUB-05], text: "The runtime's mode is `request`: the message is what the user wrote in the conversation, oldest first (the history's user messages and the turn's steers, the newest within {server.maxSaid|bytes}), then the task." }
+      A2: { at: 6, rules: [R-SUB-05], text: "A fork: the turn's history and the steps it has finished, then a message that it was started from that conversation, and its task." }
+      A3: { at: 5, rules: [R-SUB-06], text: "The subagent sees images and the runtime offers `view`: it gets `view` and the harness section that names it." }
+      A4: { at: 4, text: "No source has a tool that changes nothing and answers at once: the sandbox has no broker and no source commands." }
+      A5: { at: 8, text: "The transcript cannot be written: the log has a warning, and the subagent ends as it would." }
+    exc:
+      E1: { at: 2, text: "The subagent was stopped while it waited (agent-stop, or the turn ended): it ends with that cause and no model call." }
+      E2: { at: 3, text: "The turn's workspace or sandbox did not start: the subagent ends with that error." }
+      E3: { at: 4, text: "Its sandbox or its broker does not start: the subagent ends with that error." }
+      E4: { at: 5, text: "Its agent cannot be built: the subagent ends with that error." }
+      E5: { at: 7, text: "The loop stopped short: a stop other than `done` (agent-stop, the turn's end, a limit of the loop) or an error. `subagent_end` carries why, and the notice says the subagent stopped before it finished, with what it had written." }
+
+  - id: F-SUB-03
+    status: done
+    title: Bring a subagent's answer to the turn
+    page: design/subagents
+    summary: >-
+      A subagent's answer comes to the turn's model as a notice, as a job's
+      end does. The turn does not end while a subagent runs.
+    main:
+      1: "When a subagent ends, den keeps a notice for the turn, `[<id> ended: <the task's first line>]` and its answer, and wakes the turn."
+      2: "While the model works, the notices of the subagents that ended are added before its next model call."
+      3: "Once the model has answered, the turn waits while a subagent runs; the notices come together when the last one ends, and the model is called again with them."
+    alt:
+      A1: { at: 1, rules: [R-SUB-09], text: "The subagent stopped short: the notice is `[<id> stopped before it finished, <why>: <task>]` and what it had written, or `(no answer)`." }
+      A2: { at: 2, text: "A user's steer comes while subagents run: after it come the notices of those that ended and a line for each still running, `[<id> is still running: <task>]`." }
+      A3: { at: 3, rules: [R-SUB-08], text: "The turn is paused: each subagent still running gets a line that the pause stopped it before it ended, so the turn that resumes knows it did not finish." }
+
+  - id: F-SUB-04
+    status: done
+    title: Steer a subagent
+    page: design/subagents
+    summary: >-
+      `agent-steer <id> '<message>'` adds to a running subagent's task, as a
+      user's steer does to a turn.
+    main:
+      1: "agent-steer sends the message to the turn's broker, which reads it."
+      2: "den finds the subagent running as the id."
+      3: "It queues the message as a user's message of the subagent and wakes it; agent-steer says the subagent reads it before its next step."
+      4: "The subagent's loop adds it before its next model call."
+    exc:
+      E1: { at: 1, text: "The message is empty, or the request is not JSON or is over {server.maxSubagentRequest|bytes}: agent-steer fails, and the model reads how to give a message." }
+      E2: { at: 2, text: "No subagent runs as the id: agent-steer fails, and the model reads that it has ended or agent-run never printed that id." }
+      E3: { at: 3, text: "The subagent has answered and is closing: it takes no more, and agent-steer fails as in E2." }
+
+  - id: F-SUB-05
+    status: done
+    title: Stop a subagent
+    page: design/subagents
+    summary: >-
+      `agent-stop <id>` ends a running subagent and returns once it has.
+    main:
+      1: "agent-stop names the subagent; den finds it running as the id."
+      2: "den stops the subagent's loop (`stopped`)."
+      3: "It waits until the subagent has ended, so its notice, which says agent-stop ended it, is there for the model's next step."
+    alt:
+      A1: { at: 3, text: "agent-stop's request ends first (its command was killed): den answers without waiting." }
+    exc:
+      E1: { at: 1, text: "No subagent runs as the id: agent-stop fails, and the model reads that it has ended or agent-run never printed that id." }
+
+  - id: F-SUB-06
+    status: done
+    title: End a turn's subagents
+    page: design/subagents
+    summary: >-
+      Subagents end with the turn. A turn that ends `done` has waited for
+      every one ([F-SUB-03](/design/subagents/) step 3); a pause, the
+      deadline, a stop or an error leaves some running.
+    main:
+      1: "Once the loop ends, and again before the workspace is saved, den cancels every subagent still running and waits until each has ended."
+      2: "The subagents' tokens are added to the turn's `usage`."
+
+rules:
+  - id: R-SUB-01
+    text: "A subagent changes nothing. Its workspace is the turn's, read-only, with a `/tmp` of its own; of the caller's tools it gets only those marked read-only that answer at once; it has no package proxy, no internet and no subagents of its own. So it cannot leave a change that the turn's model did not make and does not know of: what it finds comes back in its answer."
+  - id: R-SUB-02
+    text: "At most {server.maxSubagents} subagents of a turn run at once; one started past that waits for a slot, and counts as running while it waits."
+  - id: R-SUB-03
+    text: "agent-run does not wait for the answer, and the turn does not end while a subagent runs. When agent-run waited, a model that started several in the shell's background, or answered before they reported, ended the turn and lost them (E0063-r1, E0064-r3); a model that waited on each in turn no longer does, and gpt-6-luna's median time fell from 516s to 144s (E0072-r1)."
+  - id: R-SUB-04
+    text: "Once the model has answered, the subagents' notices wait until the last one ends and come together, so the model answers once with all of them rather than once per subagent. While it works, each comes before its next model call."
+  - id: R-SUB-05
+    text: "By default a subagent reads only its task, so the task must say what to do and where, not what the model concluded. The operator may let it read what the user wrote as well (the newest {server.maxSaid|bytes}), or make it a fork, which reads the turn so far; the step that runs agent-run is not finished, so a fork does not read it. A fork was not shown to help (E0062-r1 to E0062-r4)."
+  - id: R-SUB-06
+    text: "A subagent runs on the turn's `subagents.model`, else the runtime's subagent model, else the turn's own model, with the turn's effort. Only the turn's own model is taken to see images, and only it has the turn's context window: on another model a subagent gets no `view`."
+  - id: R-SUB-07
+    text: "A subagent's steps are its own: the messages of `subagent_step` are not the turn's, and the caller stores them apart from the conversation or not at all. What the conversation keeps is the notice. The transcript in the workspace is for a person to read later; the model is not told of it."
+  - id: R-SUB-08
+    text: "Subagents end with the turn: a pause, the deadline, a stop or an error ends those still running, and den waits for them before it saves the workspace, so no transcript is written while it is packed. A pause also leaves a line for each, so the turn that resumes knows it did not finish."
+  - id: R-SUB-09
+    text: "A notice names its subagent's task by the task's first line, cut at {server.maxTaskLine} bytes and followed by ` ...` when more of the task was left out."

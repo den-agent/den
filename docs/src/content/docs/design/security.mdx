@@ -143,41 +143,36 @@ sequenceDiagram
 - **The caller decides, by host.** The turn lists the hosts it may reach
   without asking: those of the plugins a person reviewed, and those a
   person allowed for longer than a turn. With `ask`, any other host is a
-  call the caller answers, usually by asking the person in the chat; the
-  answer holds for the rest of the turn. den keeps no list of its own:
-  who may reach what is the caller's, as every other permission is.
+  call the caller answers, usually by asking the person in the chat. den
+  keeps no list of its own: who may reach what is the caller's, as every
+  other permission is.
 - **Every host, when the caller says so.** Work whose sources are not
   known before it starts, such as research across papers and articles,
   reaches hosts no one could list, and may run with no person to ask.
   The turn can list `*` for every host; the private addresses below are
   still refused. Whether a person or an organization allows that is the
   caller's setting, like any other host.
-- **Per host, not per request.** The proxy passes TLS through without
-  reading it, so it sees the host and port, not the method or the path.
-  Reading them would mean a certificate authority the sandbox trusts,
-  for a finer rule no one has asked for yet.
-- **Through a proxy outside the sandbox, as packages go.** The sandbox
-  still has no network: the proxy variables point programs at a forward
-  on loopback, which reaches the runtime over a unix socket. A program
-  that ignores them has no route out and fails, which is the safe way to
-  fail. There is no DNS in the sandbox; a client behind a proxy sends
-  the name.
-- **The runtime resolves the name and refuses private addresses**,
-  whatever the turn allows: loopback, private ranges, link-local (the
-  cloud's metadata service), shared address space and the like. It dials
-  the address it checked, so a name cannot point elsewhere between the
-  check and the dial. An address is refused before anyone is asked
-  about it.
-- **The model is told what happened.** A connection not let through
-  fails at the client, whose words for a 403 vary ("CONNECT tunnel
-  failed"), so the bash result also gets a line naming the host, whether
-  the user declined it or it was refused, and why. The user's reason
-  reaches the model as they wrote it.
-- **Every connection is a span**, with its host, verdict and bytes, and
-  the turn's result lists the hosts reached, for a console to show.
+The proxy runs outside the sandbox, as the package egress does, so the
+sandbox still has no network of its own. What it holds to, and why:
+
+<Rules ids={["R-EGR-01", "R-EGR-02", "R-EGR-03", "R-EGR-04", "R-EGR-05"]} />
 
 What the model reads on such a turn was measured before it was kept
 (experiment 0060).
+
+### Steps and branches
+
+A turn's proxy, each connection through it, and what the model reads of
+one not let through. Every connection is a span, and the turn's result
+lists the hosts reached, for a console to show.
+
+<Flow id="F-EGR-01" />
+
+<Flow id="F-EGR-02" />
+
+<Flow id="F-EGR-03" />
+
+### Reading a page, searching
 
 Two tools of other harnesses are split along the same line. Reading a
 page is a command in the image, `fetch`, which prints its main text as
@@ -189,6 +184,26 @@ curl could not. Searching needs a provider, its key and its terms, which
 are the caller's: the caller gives search as a source, and den adds
 nothing for it. Both were measured against a model with curl alone
 (experiment 0061).
+
+<Flow id="F-EGR-04" />
+
+## Files from the caller's storage
+
+The runtime gets files from the caller by URL, and puts the workspace
+back the same way: a skill's or a plugin's bundle, a file a user
+attached or a tool's result came with, the workspace a turn starts from
+and the one it is saved as. The caller signs each URL for its own
+storage, so den holds no key to it. A URL the caller gives is still one
+den fetches from inside the runtime's network, so where it may lead is
+limited too.
+
+<Rules ids={["R-FETCH-01", "R-FETCH-02"]} />
+
+<Flow id="F-FETCH-01" />
+
+<Flow id="F-FETCH-02" />
+
+<Flow id="F-FETCH-03" />
 
 ## Guardrails are the caller's
 

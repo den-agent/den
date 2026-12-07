@@ -36,9 +36,7 @@ caller's to decide; den never deletes one.
 
 ## Settings
 
-The runtime reads its settings from the environment. None comes with a
-turn: a limit is the operator's, and a caller that could send one could
-lift it.
+<Rules ids={["R-RUN-01"]} />
 
 | Variable | Meaning | Default |
 |---|---|---|
@@ -78,6 +76,10 @@ Every limit is also a field of the Go library's config (`server.Config`,
 `skills.Store`, `workspace.Store`), where 0 means its default, for a
 program that embeds the runtime.
 
+## Start
+
+<Flow id="F-RUN-01" />
+
 ## Model gateway
 
 den speaks the OpenAI chat completions API with streaming. A gateway in
@@ -94,9 +96,11 @@ endpoint) gives one address for every model.
 
 [git-pkgs/proxy](https://github.com/git-pkgs/proxy) serves npm, PyPI and Go
 modules from one address and holds back versions newer than its cooldown.
-The sandbox reaches it at `127.0.0.1:4873`, which must be the proxy's
-`base_url`, since the proxy writes that address into the download URLs it
-returns. Without it, the sandbox cannot install packages.
+Without it, the sandbox cannot install packages.
+
+<Rules ids={["R-RUN-03"]} />
+
+<Flow id="F-RUN-04" />
 
 ## Next
 

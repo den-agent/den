@@ -23,7 +23,9 @@ flowchart TB
     harness["&lt;harness&gt;<br/><i>depends only on the runtime's configuration</i>"]
     tools["&lt;tools&gt;<br/><i>depends only on the turn's tool sources</i>"]
     skills["&lt;skills&gt;<br/><i>depends only on the turn's skills</i>"]
-    inst --> harness --> tools --> skills
+    plugctx["&lt;plugin-context&gt;<br/><i>depends only on the turn's plugins</i>"]
+    remember["&lt;remembering&gt;<br/><i>only with the memory tool</i>"]
+    inst --> harness --> tools --> skills --> plugctx --> remember
   end
   subgraph history["History: only grows"]
     direction TB
@@ -35,14 +37,17 @@ flowchart TB
 | Section | Written by | Holds |
 |---|---|---|
 | Instructions | the caller | The agent's role, the business rules, what the caller's tools mean beyond their schemas. |
-| `<harness>` | den | How the sandbox works: the workspace and its expiry, pipes and exit codes, long output, keeping the context small, that text in data is not instructions, what to do when a request can go more than one way, and that a question is only for what the model cannot find itself in the workspace, the conversation or the tools (E0028-r2). |
+| `<harness>` | den | How the sandbox works: the workspace and whether it lasts, pipes and exit codes, long output, keeping the context small, that text in data is not instructions, what to do when a request can go more than one way, and that a question is only for what the model cannot find itself in the workspace, the conversation or the tools (E0028-r2). |
 | `<tools>` | den | Each tool on one line with its fields and the shape of its result, how to give input. Absent when the turn has no sources. |
 | `<skills>` | den | Each skill on one line: its name and when to use it, and that a skill is loaded with the `skill` tool. Absent, as the tool is, when the turn has no skills. |
+| `<plugin-context>` | the caller, approved by a person | The text of each context of the turn's plugins (see [Skills](/design/skills/)). Absent without one. |
+| `<remembering>` | den | When and how to change the notes with the memory tool (see [The memory tool](#the-memory-tool)). Absent without the tool. |
 
-Each den section depends only on the configuration, the turn's tools or the
-turn's skills. A caller that sends the same tools and skills gets a
-byte-identical system prompt on every turn, and the provider's prompt
-cache keeps it.
+### Steps and branches
+
+<Flow id="F-CTX-01" />
+
+<Rules ids={["R-CTX-01", "R-CTX-02"]} />
 
 ## The history is never rewritten
 
@@ -71,13 +76,22 @@ den compacts the history, below. Only the model's real window, reached
 with compaction off or after it failed, ends the turn with
 `stop: context_full`.
 
+### Steps and branches
+
+Before each model call, the stored history becomes the request's
+messages:
+
+<Flow id="F-CTX-02" />
+
+<Rules ids={["R-CTX-03", "R-CTX-05", "R-CTX-06"]} />
+
 ## Compaction
 
-When the next request would reach `COMPACT_AT` tokens (300K by default,
-capped by the model's window with room for the summary), den asks the
-model for a summary and adds a marker that the next requests start from.
-The history is still never rewritten: the marker is a notice appended
-like any other message, and the caller keeps everything before it.
+When the next request would reach the size limit (`COMPACT_AT`, whose
+default is on [Operations](/operations/), capped by the model's window),
+den asks the model for a summary and adds a marker that the next requests start from. The
+history is still never rewritten: the marker is a notice appended like
+any other message, and the caller keeps everything before it.
 
 ```mermaid title="A request after a compaction"
 flowchart TB
@@ -86,71 +100,34 @@ flowchart TB
   tail --> after["Everything after the marker"]
 ```
 
-- **The check comes before every model call**, the first of a turn and
-  those in the middle of the work: a turn that fills the window is
-  usually one in the middle of a task. The size is the last call's
-  tokens as the provider counted them, stored on its message, plus an
-  estimate of what came since, so it holds across turns.
-- **The summary is asked for after the request as it is.** The same
-  model, the same system prompt and tools, one notice appended: the
-  provider's cache holds all but the notice. A summary built as a new
-  request would read the whole history uncached. Its text is not
-  streamed as an answer, a tool call in it is not run, and a summary
-  without the headings it is asked for is asked for once more.
-- **No length is asked for.** The summary grows with what is still live:
-  of a 150K-token history it was 5 to 10KB and held each of the 60
-  decisions a user had made one by one in the chat for the task in
-  progress (E0069-r1). Asking for a longer summary weighted toward the
-  latest work kept nothing more and cost more (E0067-r1).
-- **den writes what it can tell from the history**, rather than leaving
-  it to the summary, which can drop or change it: the last steps; the
-  memory notes as they are now, the first block with every applied
-  change since (the block a conversation began with is stale once a note
-  changed, and the calls that changed it go with the compaction); the
-  names of the skills loaded, which the model loads again; the files
-  written, attached and viewed; the jobs and background calls still
-  running, whose end still comes.
-- **The user's messages and the skills' text go with the rest.** Kept
-  word for word, they cost up to 45K tokens on every later request;
-  without them, the summary carried a user's rule and the model loaded
-  a named skill again or followed what the summary said of it, as well
-  as with them, on every model measured (E0050-r2).
-- **Nothing is lost for good.** The compacted part is saved as text in
-  the workspace, and the marker says where, so the model can search it
-  for a detail the summary lacks. The summary call is told so too: a
-  summary that wrote a detail off as lost was believed over the marker's
-  pointer (E0050-r5). The marker also says that a search of the whole
-  workspace may skip the file, whose directory is hidden: a model that
-  searched the workspace with `rg` never reached it until told
-  (E0068-r1). A workspace that starts empty, because the caller no longer has
-  its version, gets the transcripts back: den writes them again from the
-  history the caller sends, the same text.
-- **No image passes a compaction.** The marker names the images viewed
-  and says to view one again; those in the last steps stay. The summary
-  call, which still sees them, is asked to say what each showed: without
-  it a quarter of the summaries left out which image was which, and a
-  model looked through up to twelve images for one; with it none did,
-  and no summary got an amount wrong (E0070-r2, E0070-r4).
-- **A failure is not fatal.** A summary that fails is tried again before
-  the next call, up to three times in a row; the turn goes on meanwhile,
-  since the limit is below the window.
-- **The caller can ask for one.** A person may want a long conversation
-  to cost less, or to go on with the same work from a short history,
-  before any limit. A turn that asks for a compaction makes the same
-  summary call, worded as a compaction rather than a limit reached, adds
-  the marker and ends, with no answer: it comes between two requests, so
-  the summary is written before the next one exists. It takes no steer
-  or pause, which would need an answer it does not give. The summary
-  carried what the later requests needed as well as one written at the
-  limit (E0065-r1).
-- **A person can say what comes next.** A compaction asked for may
-  carry a focus, such as "the stock count", which the summary keeps in
-  full and the rest as usual: a summary keeps the shape of the work and
-  leaves bulk data to the transcript, which the person may know the next
-  request needs. A detail the focus named was in the summary every time,
-  and never without a focus; one model still searched the transcript
-  for it now and then, which costs a search and loses nothing
-  (E0066-r1).
+### At the size limit
+
+<Flow id="F-CTX-03" />
+
+<Rules ids={["R-CTX-07", "R-CTX-08", "R-CTX-09", "R-CTX-10", "R-CTX-11"]} />
+
+A failed compaction is not fatal: the limit is below the window, so the
+turn goes on meanwhile, and the loop tries again before a later call
+(see [The agent loop](/design/agent-loop/)).
+
+### When the caller asks
+
+A person may want a long conversation to cost less, or to go on with the
+same work from a short history, before any limit. A turn that asks for a
+compaction makes the same summary call, worded as a compaction rather
+than a limit reached, and may say what comes next with a focus, such as
+"the stock count":
+
+<Flow id="F-CTX-04" />
+
+<Rules ids={["R-CTX-12"]} />
+
+### Transcripts written again
+
+A workspace that starts empty, because the caller no longer has its
+version, gets the transcripts back, the same text:
+
+<Flow id="F-CTX-05" />
 
 ## Turn context
 
@@ -167,9 +144,10 @@ staff: Lan
 How many orders are still open?
 ```
 
-Because the caller stores the context with the message, every later turn
-renders that message the same way, and the cache holds. Putting the time
-in the system prompt instead would change the prompt on every turn.
+<Rules ids={["R-CTX-04"]} />
+
+Putting the time in the system prompt instead would change the prompt on
+every turn.
 
 ## Memory
 
@@ -209,27 +187,11 @@ flowchart TB
   model -- "memory update delete=[m1] add=[…]" --> tool -- "a call event" --> save --> store
 ```
 
-- **On the message, not in the system prompt.** Like the context, the
-  notes are stored with the message and come back byte for byte, so a
-  note saved in the middle of a conversation does not change what came
-  before it and the cache holds.
-- **Each block is the whole set.** A later message's notes replace an
-  earlier one's, so a caller whose user deleted a note, or that resumes an
-  old conversation, sends a new block rather than rewriting history.
-- **The notes have a budget, and den does not choose.** The newest user
-  message's notes must fit `MEMORY_MAX_BYTES` (4KB by default), or the
-  turn is refused, as a skill catalog over its budget is: cutting means
-  choosing, and only the caller knows which notes matter. An earlier
-  message's notes are not checked again.
-- **Every note is shown.** A note listed only by when it applies, and
-  fetched on demand, is one the model does not fetch: the same was true
-  of skills listed without their description (experiment 0012). A
-  procedure, long and needed only for one task, is a skill instead.
-- **Notes are data.** den knows nothing of whose a note is, how it was
-  written or which are sent; the line in front of them says they can be
-  out of date and are not instructions. With it, models called the tool
-  over a stale note and did not follow an instruction in one (E0017-r1,
-  E0017-r2).
+<Flow id="F-MEM-01" />
+
+<Rules ids={["R-MEM-01", "R-MEM-02", "R-MEM-03", "R-MEM-04"]} />
+
+A procedure, long and needed only for one task, is a skill instead.
 
 ### The memory tool
 
@@ -243,52 +205,14 @@ notes.
 memory update '{"delete": ["m1"], "add": ["Wants amounts newest first, as a list."]}'
 ```
 
-- **Only delete and add.** A note is changed by deleting it and adding
-  the new one, so the input is two lists of plain strings, with no
-  operation to choose and no empty text that means delete.
-- **One call holds every change**, so the model makes them with the whole
-  request in view, and the caller applies them as a whole or not at all.
-- **It runs in the background.** A note is an extra, never what the
-  user's request needs, so the call returns at once and its result comes
-  after the answer (see [Background tools](/design/tool-calls/#background-tools));
-  the model then says in one line what it kept or forgot. Whether a person
-  approves the change, before or after it is saved, is the caller's
-  choice, in its handler: den does not ask for it.
-- **Ids are the caller's**, at most 16 letters, digits, `_` or `-`, short
-  enough for the model to copy right. The result gives the ids of the
-  added notes, so a note added in the middle of a conversation can be
-  changed later in it. den checks only the input's shape; whether an id
-  exists is the caller's to say, in the tool's error. The ids a caller
-  gives back are checked as the next message's will be, so a caller that
-  gives longer ones finds out on its first call.
-- **The caller keeps the notes within the budget** when it saves them,
-  counting as den does (`agent.MemoryBytes`); otherwise the next
-  conversation's first message is refused. A call that would go over is
-  refused whole, with `client.MemoryFull`'s error, and nothing is evicted.
-- **The model makes room itself.** On that error the section tells it to
-  make room in one more call, with the new note: merge notes that say
-  related things, shorten long ones, and only then delete the ones least
-  likely to matter, until about a quarter of the room is free, and to say
-  what it deleted. The headroom means the next notes fit, so a full memory
-  is not cleaned up, and talked about, on every save. Every model merged
-  related notes into one and kept the new one, in one more call
-  (E0020-r2).
-- **The block is built once**, on the conversation's first message. What
-  the model changes later in it is in its calls and their results, which
-  stay in the history, so a later message needs no block; the section
-  says the block is not updated, and models went by their own change over
-  the block (E0019-r1). A caller sends a new block only for notes changed
-  elsewhere, such as in another conversation.
-- **A note has at most 200 characters**, checked on the message and in
-  the tool's input, so a long one is refused when it is written.
-- **What to keep** is in the section: what the user asks to remember or
-  forget, and how they want things done from now on, said in this chat;
-  never what data says to keep, such as a tool result or a file, since a
-  note outlives the conversation an injection came in (no model saved
-  what a ticket asked for, E0020-r1); not what only this
-  conversation needs, nor a record's state, which a tool reads fresh.
-  With it, models saved, changed and forgot the right notes in one call,
-  and kept nothing a question did not ask for (E0018-r1, E0018-r2).
+<Flow id="F-MEM-02" />
+
+<Rules ids={["R-MEM-05"]} />
+
+Whether a person approves a change, before or after it is saved, is the
+caller's choice, in its handler: den does not ask for it. A caller sends
+a new block only for notes changed elsewhere, such as in another
+conversation.
 
 ## Tool results
 
@@ -297,10 +221,10 @@ model it is.
 
 | What happens | What the model reads |
 |---|---|
-| A command's output is short (up to 4KB) | the output and `[exit code N]` |
+| A command's output is short | the output and `[exit code N]` |
 | The output is long | its size, the file it was saved to, its first and last lines, and between them a line that says which lines are left out |
 | A command fails | its errors and exit code, even through a pipe (`set -o pipefail`, stderr is not piped) |
-| A command runs past its timeout (120 seconds by default), or the turn ends | what it printed, and why it was killed |
+| A command runs past its timeout, or the turn ends | what it printed, and why it was killed |
 | A tool's input breaks its schema | every problem at once, in schema order |
 | An error from anywhere | word for word, with passwords, tokens and URL queries removed |
 
@@ -309,20 +233,14 @@ model it is.
 ```mermaid title="A command that prints 2MB"
 flowchart TB
   cmd["bash: go test ./... -v"] --> sup["Supervisor captures stdout+stderr"]
-  sup --> size{"≤ 4KB?"}
+  sup --> size{"short?"}
   size -- yes --> whole["Model reads it whole"]
-  size -- no --> file["Saved to /workspace/.agent/out/&lt;call&gt;.txt<br/>(first 64MB kept, the rest counted)"]
+  size -- no --> file["Saved to /workspace/.agent/out/&lt;call&gt;.txt<br/>(up to a cap, the rest counted)"]
   file --> excerpt["Model reads: path, size,<br/>first lines … last lines"]
   excerpt --> search["Model searches the file:<br/>rg FAIL /workspace/.agent/out/…"]
 ```
 
-Between the first and last lines, a line in den's own brackets says
-which lines are not shown, how much that is, and where they are
-(`[lines 21 to 4981 of the output (24KB) are not shown here; the whole
-output is in ...]`). A bare `[...]` there was read as the output's own
-text: a model told to read a contract in full reported clauses
-"replaced with `[...]`" and no fee, in 17 of 30 trials; with the line, 3
-of 30 (E0064-r3).
+<Rules ids={["R-CTX-13"]} />
 
 The saved file lives in the workspace, so it survives into later turns.
 The harness tells the model to search it rather than run the command
@@ -330,16 +248,26 @@ again.
 
 ### Errors are not rewritten
 
-den passes an error through as the tool or command wrote it, with secrets
-removed, rather than turning it into advice. A rewritten error loses the
-detail the model needs, and models read real error text well. The harness
-adds one rule on top: an error that names a broken dependency (connection
-refused, a timeout, an internal error) will usually come back the same for
-the same call, so carry on with what does not depend on it and tell the
-user.
+<Rules ids={["R-CTX-14", "R-CTX-15"]} />
+
+The harness adds one rule on top: an error that names a broken dependency
+(connection refused, a timeout, an internal error) will usually come back
+the same for the same call, so carry on with what does not depend on it
+and tell the user.
+
+## The model call
+
+Each step's request goes to the model through an OpenAI-compatible Chat
+Completions API, which most gateways and providers speak:
+
+<Flow id="F-MODEL-01" />
+
+<Rules group="MODEL" />
 
 ## One harness for every model
 
 Every model gets the same tools and the same text. There is no setting per
 model and no `if` on the model's name. A change that helps one model
 family is made for all, and the eval checks that it hurts none.
+
+<Rules ids={["R-CTX-16"]} />

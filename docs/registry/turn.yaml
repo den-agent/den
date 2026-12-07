@@ -1,0 +1,51 @@
+# A turn, from the invocation to the result event. Conventions: README.md.
+
+groups:
+  - { id: TURN, title: A turn, order: 10 }
+
+flows:
+  - id: F-TURN-01
+    status: done
+    title: Run a turn
+    page: design/turn
+    summary: >-
+      The caller sends the whole conversation to `POST /invocations`; den
+      runs the agent until it answers or stops, streams what happens, and
+      saves the workspace. Nothing of the turn is kept in memory after it.
+    main:
+      1: "den reads the invocation: exactly one of `turn`, `control`, `call_result` and `call_file`, and a session header, if any, that names the same conversation."
+      2: "den checks the turn: the conversation id, the instructions, how the history ends, the sources, skills and plugins, the memory notes, attachments and decisions, egress, the workspace versions, the effort and the model."
+      3: "den takes one of the runtime's slots and locks the conversation, so it runs one turn at a time."
+      4: "den leaves out the skills whose `requires` the image lacks, and checks the catalog against its budget."
+      5: "den answers 200 and starts the event stream, with a comment line every {server.keepalive} so proxies keep a quiet stream open."
+      6: "den opens what the turn's sandbox reaches: the tool broker for its sources and subagents, the package proxy's tunnel, the egress proxy and the turn's skill directory."
+      7: "den opens the workspace at `workspace.from` and starts the sandbox on it, in the background, while the first model call runs. A tool call waits for them."
+      8: "den builds the turn's agent: its model, the system prompt (the caller's instructions, then the harness, tools, skills, plugin context and memory sections) and the tools the model is offered."
+      9: "den runs the agent loop ([F-LOOP-01](/design/agent-loop/)) and sends each of its events on the stream."
+      10: "den closes the sandbox, stops the subagents still running, and saves the workspace as `workspace.to`, under a deadline of its own ({server.saveTimeout}), so a turn that ran out of time still keeps its work."
+      11: "den sends the `result` event: the messages the turn added, its usage, its stop reason and its errors."
+    alt:
+      A1: { at: 2, text: "The turn has `decisions`: its history may end with the model's answer, and the decisions' notice comes before the first model call." }
+      A2: { at: 2, text: "The turn has `compact`: its history may end with any message but a compaction marker, and the loop only compacts ([F-LOOP-01](/design/agent-loop/) A7)." }
+      A3: { at: 7, text: "The workspace starts empty (`new` or `missing`): den writes back the transcripts of the compactions the history names, so their markers still lead somewhere." }
+      A4: { at: 7, text: "The turn has skills: the skills earlier turns loaded are loaded again while the sandbox starts, and a command waits for them." }
+      A5: { at: 8, text: "The turn names its model or a model key: den builds that model, with the turn's `vision` and `context_window`; a turn with `subagents.model` gives its subagents that one." }
+      A6: { at: 10, text: "The turn has no `workspace.to`: the workspace is not saved, and the result says only how it was restored." }
+    exc:
+      E1: { at: 1, error: bad_request, text: "The body is not JSON, is over {server.maxBody|bytes}, sets none or several of the four, or the session header names another conversation." }
+      E2: { at: 2, error: bad_request, text: "A field is wrong; the error says which and why." }
+      E3: { at: 2, error: bad_request, text: "The history does not end as the turn needs: a user message or tool results, the model's answer with `decisions`, anything but a marker with `compact`." }
+      E4: { at: 2, error: bad_request, text: "The turn needs what the runtime lacks: no model named and no default, a model or key from a runtime that takes none, `subagents` on a runtime without them." }
+      E5: { at: 3, error: unavailable, text: "Every slot is taken." }
+      E6: { at: 3, error: unavailable, text: "The runtime is shutting down ([Drain](/operations/containers/))." }
+      E7: { at: 3, error: busy, text: "A turn is already running in the conversation." }
+      E8: { at: 4, error: bad_request, text: "The catalog is over its budget, or a skill the newest user message chose was left out." }
+      E9: { at: 6, result: error, text: "A socket, the broker or a proxy does not start: the turn ends with its error before any model call." }
+      E10: { at: 7, result: error, text: "The workspace does not open or the sandbox does not start: the turn ends at once with the error, and a workspace that never opened is not saved." }
+      E11: { at: 10, result: workspace_error, text: "The save fails: the result says why, and the last saved version stays." }
+
+rules:
+  - id: R-TURN-01
+    text: "Everything that can refuse a turn does so before the stream starts, with `{error, code}` and status 200: AgentCore replaces a 4xx or 5xx with an error of its own. Once the caller sees a stream, the turn ends with a `result` event."
+  - id: R-TURN-02
+    text: "The workspace and the sandbox start while the first model call runs: the model needs neither until it calls a tool, so a turn's first token does not wait for a download or a bwrap start."

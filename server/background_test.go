@@ -34,6 +34,7 @@ func note(release <-chan struct{}) *client.Source {
 // A background call returns at once, and its result comes as a notice
 // once the model has answered, even when it came before: the turn waits
 // for it, then the model reads it.
+// F-CALL-04. F-CALL-02 A1.
 func TestBackgroundCall(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -69,6 +70,7 @@ func TestBackgroundCall(t *testing.T) {
 
 // A pause while a background call waits ends the turn with a notice that
 // the call has no result.
+// F-CALL-04 E1.
 func TestBackgroundCallPaused(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")

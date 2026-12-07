@@ -6,8 +6,7 @@
 // under the source's name), and its tools become that command's
 // subcommands. The command talks to a broker outside the sandbox. The
 // broker checks the input, hands the call to the caller, which runs it
-// with its own rights, and checks the result. This way the sandbox, and
-// den, hold no secrets.
+// with its own rights, and checks the result (R-CALL-01).
 //
 // A tool has the same shape as an MCP tool.
 package source
@@ -58,7 +57,7 @@ type Tool struct {
 	Background bool `json:"background,omitempty"`
 	// ReadOnly marks a tool that changes nothing, such as one that lists
 	// or reads. A subagent the model starts with agent-run is offered only
-	// these (experiment 0054).
+	// these.
 	ReadOnly bool `json:"readOnly,omitempty"`
 }
 
@@ -94,14 +93,13 @@ func Line(t Tool) string {
 	return b.String()
 }
 
-// maxValues is the most values of an enum a tool's line lists; a longer
-// enum is left to the tool's help.
+// maxValues is the most values of an enum a tool's line lists (R-CALL-14).
 const maxValues = 8
 
-// hint is what a tool's line shows of a field's schema beyond its name:
-// [] for a list and {} for an object, then =a|b for the values it takes or
-// =1..50 for its range, so the model can get a call right the first time.
-// A field that takes a file or a directory in the workspace shows =path.
+// hint is what a tool's line shows of a field's schema beyond its name
+// (R-CALL-14): [] for a list and {} for an object, then =a|b for the
+// values it takes or =1..50 for its range. A field that takes a file or a
+// directory in the workspace shows =path.
 //
 //	status=open|resolved  limit?=1..50  ids?[]  tags?[]=new|sale  name=path
 func hint(schema json.RawMessage) string {

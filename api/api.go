@@ -474,8 +474,8 @@ type Call struct {
 	Source string          `json:"source"`
 	Tool   string          `json:"tool"`
 	Input  json.RawMessage `json:"input"`
-	// Agent is the subagent that made the call (experiment 0054), such as
-	// subagent-1; "" means the turn's own model.
+	// Agent is the subagent that made the call, such as subagent-1; ""
+	// means the turn's own model.
 	Agent string `json:"agent,omitempty"`
 	// TraceContext is the W3C trace context (traceparent, tracestate) of
 	// the runtime's span for the call, so the caller's span for running it

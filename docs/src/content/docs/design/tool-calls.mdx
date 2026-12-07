@@ -52,6 +52,16 @@ loop is waiting on that bash call, so the turn does nothing else; several
 calls in one pipeline (`a | b`) or in the background run at the same time,
 and the caller's client runs each in its own goroutine.
 
+### Steps and branches
+
+Every step and branch of a call, with the code that runs each one. The
+caller's side is [Take a call's result](/api/calls/) and, in Go,
+[Run a call in the caller](/api/go-client/).
+
+<Flow id="F-CALL-02" />
+
+<Rules ids={["R-CALL-01", "R-CALL-02"]} />
+
 ## Background tools
 
 Some tools do work the model does not need to go on, such as saving a
@@ -89,17 +99,14 @@ sequenceDiagram
   the answer, 9, since they mention it anyway; told to say it is under
   way, 1. An example of the words was copied in most answers, so there
   is none (E0020-r1 to E0020-r7).
-- **The result comes after the answer**, as a notice: a user message with
-  `notice` set, with the output, `ok`, the error, or that a person
-  declined it. It is never added in the middle of the model's work, so the
-  answer is the same whatever the caller's handler takes, and the model
-  answers about the result in a line of its own.
 - **The turn waits for it**, as for a job that outlasted its timeout:
   once the model answers, the turn stays open until every background call
-  has a result, then calls the model again with the notices. The turn's
-  deadline still holds, and a steer or a pause wakes it.
-- **A pause does not wait.** A call with no result yet reads as one that
-  may or may not have been done, in a notice the resumed turn begins with.
+  has a result, then calls the model again with the notices. A steer or a
+  pause wakes it.
+
+<Flow id="F-CALL-04" />
+
+<Rules ids={["R-CALL-10"]} />
 
 Background suits a tool whose result changes nothing in the answer and
 which is safe to have run late or not at all. A tool whose result the
@@ -126,11 +133,6 @@ sequenceDiagram
   Note over B: f-1 is removed
 ```
 
-- **The path is in `/workspace`.** A relative one is from the command's
-  current directory. The broker opens it through an `os.Root` of the
-  workspace's directory, so neither `..` nor a link leaves it. A path
-  outside it, one that does not exist and one over `MAX_CALL_FILE_BYTES`
-  (64MB a call) are the model's to fix, exit 1; the call does not go out.
 - **A copy, taken when the model calls.** The caller gets what the model
   meant when it called, even if the model goes on changing the files, as
   it can during a background call. A caller that read the path itself
@@ -150,6 +152,10 @@ sequenceDiagram
   for before sending it (E0022-r1).
 - **Only what the model hands a tool leaves.** den has no API to read a
   workspace; a file reaches the caller only as part of a call.
+
+<Flow id="F-CALL-05" />
+
+<Rules ids={["R-CALL-09"]} />
 
 ## The parts
 
@@ -206,17 +212,9 @@ everything else on stderr, which a pipe never swallows.
 | A path field's file is not in `/workspace`, does not exist, or is too large | | which, and what to give instead | 1 |
 
 A result that is text, such as most of an MCP tool's, is a JSON string,
-and stays one on stdout. Printed as its text, it broke the pipe the
-models reach for first: they ran `| jq`, got a parse error, and called
-the tool again without it, where `jq -r .` had given them the text at
-once (experiment 0043).
+and stays one on stdout.
 
-Before `ok` and `accepted, not finished yet` were printed, an empty result
-and a queued change both read as a bare `[exit code 0]`: models doubted the
-one and reported the other as done (experiment 0009). Each note names its
-tool: through `| jq`, which prints nothing for an empty result, a bare
-`ok` could be any command's, and a model called the tool again to see
-what it returned (E0025-r1, E0025-r2).
+<Rules ids={["R-CALL-03", "R-CLIENT-04", "R-CALL-11", "R-CALL-13"]} />
 
 ## How a tool is listed
 
@@ -235,10 +233,12 @@ directory in `/workspace`. `shop help cancelOrder` prints the full
 description and schemas, and `shop` alone lists the tools again.
 
 The model gives a tool its input as one JSON object (an argument or stdin),
-or its top-level fields as `name=value`. agent-tool reads each value as
-the type the field's schema gives, so `limit=10` is a number and
-`tags='["a"]'` a list. A value that does not fit goes as a string, and the
-broker reports the problem in the same words as any bad input.
+or its top-level fields as `name=value`: `limit=10` is a number and
+`tags='["a"]'` a list.
+
+<Flow id="F-CALL-08" />
+
+<Rules ids={["R-CALL-14", "R-CALL-04", "R-CALL-05"]} />
 
 ## Files from the caller
 
@@ -326,10 +326,13 @@ allowed, cut down to what the user is allowed. Two things follow:
 - **Rights are still checked on every call**, in the caller's handler. The
   list is what the model is told; the handler is what enforces it.
 
-A source's name must be lowercase letters, digits and `-`, and must not be
-a command the sandbox already has (`git` as a source would never run,
-since the system's `git` comes first on `PATH`). The turn is refused with
-`bad_request` otherwise.
+A source named `git` would never run, since the system's `git` comes
+first on `PATH`: such a turn is refused, as is any other source that
+cannot be a command.
+
+<Flow id="F-CALL-01" />
+
+<Rules ids={["R-CALL-06"]} />
 
 ## Changes that need a person
 
@@ -368,10 +371,7 @@ sequenceDiagram
   do with the knowledge but wait, which it does anyway, and told that a
   tool needs approval it tends to ask in the chat first, so the person
   confirms twice.
-- **A declined call says so, in den's words**: that it did not run, the
-  reason, and not to run it again or do the same another way. A model
-  that knew nothing of the approval would otherwise read the refusal as
-  an obstacle and look for a way round it.
+- **A declined call says so, in den's words** (R-CALL-08).
 - **A wait longer than the command's timeout does not cut the call off**:
   the command goes on as a [job](/design/sandbox/#jobs), and its end comes
   to the model as a notice.
@@ -419,30 +419,18 @@ sequenceDiagram
   request id and `pending`, and a model reported the queued change as
   done (experiment 0016). `awaiting` says the change has not run and may
   never run.
-- **It stops a pipe.** Nothing is on stdout and the exit code is 1, so a
-  command after it in a pipe gets nothing, and one after `&&` does not
-  run: a request id read as the call's result is how `cancelOrder | jq
-  .refund_id` printed `null` (E0016-r1). A command after `&&` that did not
-  depend on the call does not run either, and a model does not always
-  run it again: in one of 15 trials it told the user it could not
-  (E0073-r1).
 - **The turn does not wait for it**, unlike a background call: the model
   goes on with what does not depend on it, answers, and the turn ends.
-- **The caller carries out the change**, not the model. The decision comes
-  back with the change's real result, so the model never runs the call
-  again to carry out an approval, which would ask for one again. Whether
-  the input is still right hours later, and when a request expires, is the
-  caller's.
+- **Whether the input is still right hours later**, and when a request
+  expires, is the caller's.
 - **The decision comes as a notice**, on a new turn or on a steer of the
-  running one. den keeps nothing between turns: each decision carries the
-  call (its source, tool and input), the outcome and when it was decided,
-  and the notice names the call's command and input, so it stands alone
-  after a compaction and two waiting calls are told apart by their input.
-  A turn with decisions may start from a history that ends with the
-  model's answer; it is the first kind of turn a person did not start.
-- **A declined decision says so in den's words**, as a declined call does:
-  it did not run, the reason, and not to run it again or do the same
-  another way.
+  running one. A turn with decisions may start from a history that ends
+  with the model's answer; it is the first kind of turn a person did not
+  start.
 - **A pause does not wait for a held call.** The call's command gets a
   result that it may or may not have been done; the caller, which still
   has the request, settles it later with a decision.
+
+<Flow id="F-CALL-07" />
+
+<Rules ids={["R-CALL-07", "R-CALL-12", "R-CALL-08"]} />

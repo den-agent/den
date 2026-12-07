@@ -13,6 +13,8 @@ import (
 // (git-pkgs/proxy), reached the same way the sandbox reaches it:
 //
 //	PACKAGE_PROXY_TEST=127.0.0.1:18090 go test -run Packages ./server
+//
+// F-BOX-08.
 func TestPackages(t *testing.T) {
 	upstream := os.Getenv("PACKAGE_PROXY_TEST")
 	if upstream == "" {

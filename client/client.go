@@ -98,9 +98,10 @@ func (c *Client) log() *slog.Logger {
 }
 
 // invoke posts body to the runtime for a conversation, with ctx's trace
-// context, so the runtime's spans join the caller's trace. Its answer is
-// 200, or a *StatusError.
+// context, so the runtime's spans join the caller's trace: F-CLIENT-01's
+// step 3 for a turn. Its answer is 200, or a *StatusError.
 func (c *Client) invoke(ctx context.Context, conversation, contentType string, body io.Reader) (*http.Response, error) {
+	// 3.
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL, body)
 	if err != nil {
 		return nil, err
@@ -110,9 +111,9 @@ func (c *Client) invoke(ctx context.Context, conversation, contentType string, b
 	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
 	resp, err := c.http().Do(req)
 	if err != nil {
-		return nil, err
+		return nil, err // E2
 	}
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusOK { // E3
 		defer func() { _ = resp.Body.Close() }()
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 		msg := strings.TrimSpace(string(data))
@@ -159,14 +160,15 @@ func answer(body io.Reader, out any) error {
 	return json.Unmarshal(data, out)
 }
 
-// Start starts a turn with sources as its tools, and returns its stream.
-// The turn runs while the stream is read: read Events to the end, or
-// Close the stream to leave early, which ends the turn.
+// Start starts a turn with sources as its tools, and returns its stream:
+// F-CLIENT-01. The turn runs while the stream is read: read Events to the
+// end, or Close the stream to leave early, which ends the turn.
 //
 // Sources with no tools are left out, so a source filtered to nothing
 // needs no special case. A turn with skills needs SkillURLs among them,
 // and one with plugins PluginURLs; a turn whose Egress asks needs Egress.
 func (c *Client) Start(ctx context.Context, req api.TurnRequest, sources ...*Source) (*Stream, error) {
+	// 1.
 	var used []*Source
 	urls, pluginURLs, asks := false, false, false
 	for _, s := range sources {
@@ -195,13 +197,14 @@ func (c *Client) Start(ctx context.Context, req api.TurnRequest, sources ...*Sou
 		}
 		req.Sources = append(req.Sources, spec)
 	}
-	if len(req.Skills) > 0 && !urls {
+	// 2.
+	if len(req.Skills) > 0 && !urls { // E1
 		return nil, errors.New("den: the turn has skills, but no SkillURLs source to give their bundles")
 	}
-	if len(req.Plugins) > 0 && !pluginURLs {
+	if len(req.Plugins) > 0 && !pluginURLs { // E1
 		return nil, errors.New("den: the turn has plugins, but no PluginURLs source to give their bundles")
 	}
-	if req.Egress != nil && req.Egress.Ask && !asks {
+	if req.Egress != nil && req.Egress.Ask && !asks { // E1
 		return nil, errors.New("den: the turn asks for hosts, but has no Egress source to answer")
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -213,7 +216,7 @@ func (c *Client) Start(ctx context.Context, req api.TurnRequest, sources ...*Sou
 	return &Stream{c: c, req: req, sources: used, ctx: ctx, cancel: cancel, body: body}, nil
 }
 
-// send sends the turn and returns its stream.
+// send sends the turn and returns its stream: F-CLIENT-01's steps 3 and 4.
 func (c *Client) send(ctx context.Context, req api.TurnRequest) (io.ReadCloser, error) {
 	data, err := json.Marshal(api.Invocation{Turn: &req})
 	if err != nil {
@@ -223,16 +226,17 @@ func (c *Client) send(ctx context.Context, req api.TurnRequest) (io.ReadCloser, 
 	if err != nil {
 		return nil, err
 	}
+	// 4.
 	if mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); mt == "text/event-stream" {
 		return resp.Body, nil
 	}
 	defer func() { _ = resp.Body.Close() }()
-	err = answer(resp.Body, nil)
+	err = answer(resp.Body, nil) // E5
 	if r, ok := errors.AsType[*RefusalError](err); ok && r.Code == api.CodeBusy {
-		return nil, ErrBusy
+		return nil, ErrBusy // E4
 	}
 	if err == nil {
-		err = errors.New("den: the turn was answered without a stream")
+		err = errors.New("den: the turn was answered without a stream") // E6
 	}
 	return nil, err
 }
@@ -251,16 +255,20 @@ type Stream struct {
 	err    error
 }
 
+// maxEvent is the longest line of a turn's stream the client reads.
+const maxEvent = 64 << 20
+
 // Events returns the turn's events as they come: text and reasoning as it
 // streams, tool calls and their results, and each finished step, whose
 // Messages are what to store. It runs the calls the model makes to the
 // turn's tools meanwhile, each in its own goroutine. It ends with the
-// turn; then Result says how.
+// turn; then Result says how. It is F-CLIENT-02.
 func (s *Stream) Events() iter.Seq[agent.Event] {
 	return func(yield func(agent.Event) bool) {
 		defer s.Close()
+		// 1.
 		sc := bufio.NewScanner(s.body)
-		sc.Buffer(make([]byte, 64<<10), 64<<20)
+		sc.Buffer(make([]byte, 64<<10), maxEvent)
 		var name string
 		for sc.Scan() {
 			line := sc.Text()
@@ -269,55 +277,58 @@ func (s *Stream) Events() iter.Seq[agent.Event] {
 				name = strings.TrimPrefix(line, "event: ")
 			case strings.HasPrefix(line, "data: "):
 				if !s.handle(name, []byte(strings.TrimPrefix(line, "data: ")), yield) {
-					return
+					return // A1, E3, E4
 				}
 			default: // a comment (keepalive) or the blank line that ends an event
 			}
 		}
-		if s.result == nil {
+		if s.result == nil { // E1
 			s.err = cmp.Or(sc.Err(), errors.New("den: the stream ended without a result"))
 		}
 	}
 }
 
-// handle reads one event. It returns false to stop reading.
+// handle reads one event, F-CLIENT-02's steps 2 to 4. It returns false to
+// stop reading.
 func (s *Stream) handle(name string, data []byte, yield func(agent.Event) bool) bool {
 	switch name {
 	case api.EventResult:
+		// 4.
 		var res api.TurnResult
 		if err := json.Unmarshal(data, &res); err != nil {
-			s.err = fmt.Errorf("den: read the result: %w", err)
+			s.err = fmt.Errorf("den: read the result: %w", err) // E4
 			return false
 		}
 		s.result = &res
 		return true
 	case api.EventCall:
+		// 2.
 		var c api.Call
 		if err := json.Unmarshal(data, &c); err != nil {
-			s.c.log().Error("den: read a call", "error", err)
+			s.c.log().Error("den: read a call", "error", err) // E2
 			return true
 		}
 		s.calls.Go(func() { s.runCall(c) })
 		return true
 	default:
+		// 3.
 		var e agent.Event
 		if err := json.Unmarshal(data, &e); err != nil {
-			s.err = fmt.Errorf("den: read a %s event: %w", name, err)
+			s.err = fmt.Errorf("den: read a %s event: %w", name, err) // E3
 			return false
 		}
-		return yield(e)
+		return yield(e) // A1: false when the caller stops
 	}
 }
 
-// runCall runs a call and sends its result. The runtime waits for it as
-// long as the command that made the call runs, so a handler may wait for a
-// person; a result that comes after the command was killed or the turn
-// ended is refused.
-//
-// The handler runs in a span, in the caller's tracer provider, that is the
-// child of the runtime's span for the call. Its error marks the span failed
-// but stays out of it: the model reads it, so it is the tool's output.
+// callResultTimeout is how long posting a call's result may take.
+const callResultTimeout = 30 * time.Second
+
+// runCall runs a call and posts its result: F-CLIENT-03. The handler's
+// span is in the caller's tracer provider, the child of the runtime's span
+// for the call.
 func (s *Stream) runCall(c api.Call) {
+	// 1.
 	ctx, span := telemetry.Start(telemetry.Extract(s.ctx, c.TraceContext), "execute_tool "+c.Tool,
 		semconv.GenAIOperationNameExecuteTool, semconv.GenAIToolName(c.Tool), telemetry.Source.String(c.Source))
 	defer span.End()
@@ -326,22 +337,24 @@ func (s *Stream) runCall(c api.Call) {
 	})
 	ctx = context.WithValue(ctx, clientKey{}, s.c)
 	res, err := run(ctx, s.sources, c)
+	// 4.
 	out := api.CallResult{ConversationID: s.req.ConversationID, TurnID: s.req.TurnID, CallID: c.ID}
 	var declined *DeclinedError
 	switch {
-	case errors.As(err, &declined): // not a fault: a person said no
+	case errors.As(err, &declined): // A1, not a fault
 		span.SetAttributes(telemetry.Declined.Bool(true))
 		out.Declined = &api.Declined{Reason: declined.Reason}
-	case err != nil:
+	case err != nil: // A2 · R-CLIENT-02
 		telemetry.Fail(span, errToolFailed)
 		out.Error = err.Error()
 	default:
 		out.Output, out.Pending, out.Awaiting, out.Attachments = res.JSON, res.Pending, res.Awaiting, res.Attachments
 	}
-	pctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
+	// 5.
+	pctx, cancel := context.WithTimeout(s.ctx, callResultTimeout)
 	defer cancel()
 	err = s.c.call(pctx, s.req.ConversationID, api.Invocation{CallResult: &out}, nil)
-	if err != nil && s.ctx.Err() == nil {
+	if err != nil && s.ctx.Err() == nil { // E2
 		s.c.log().Warn("den: post a call's result", "conversation", s.req.ConversationID, "call", c.ID, "tool", c.Source+" "+c.Tool, "error", err)
 	}
 }
@@ -351,17 +364,19 @@ var errToolFailed = errors.New("the tool returned an error")
 
 // Result returns the turn's result once Events has ended. The error is
 // set when the stream ended without one, for example because the
-// connection broke; the turn then ended without a result to store.
+// connection broke; the turn then ended without a result to store. It is
+// F-CLIENT-02's step 4.
 func (s *Stream) Result() (api.TurnResult, error) {
-	if s.result == nil {
+	if s.result == nil { // E1, E3, E4, E5
 		return api.TurnResult{}, cmp.Or(s.err, errors.New("den: the turn has not ended; read Events first"))
 	}
 	return *s.result, nil
 }
 
 // Close ends the stream, which cancels the turn if it is still running,
-// and waits for the calls being run.
+// and waits for the calls being run: F-CLIENT-02 A1.
 func (s *Stream) Close() {
+	// A1
 	s.cancel()
 	_ = s.body.Close()
 	s.calls.Wait()
@@ -400,10 +415,12 @@ type Message struct {
 	Decisions   []api.Decision
 }
 
+// control sends a control: F-CLIENT-04.
 func (c *Client) control(ctx context.Context, req api.ControlRequest) error {
-	err := c.call(ctx, req.ConversationID, api.Invocation{Control: &req}, nil)
+	err := c.call(ctx, req.ConversationID, api.Invocation{Control: &req}, nil) // 1.
+	// 2.
 	if r, ok := errors.AsType[*RefusalError](err); ok && r.Code == api.CodeNoTurn {
-		return ErrNoTurn
+		return ErrNoTurn // E1
 	}
-	return err
+	return err // E2
 }

@@ -1,0 +1,220 @@
+# The network: egress through the runtime's proxy, the files a caller
+# gives by URL, and the `fetch` command. Conventions: README.md.
+
+groups:
+  - { id: EGR, title: Egress, order: 70 }
+  - { id: ATT, title: Attachments, order: 75 }
+  - { id: FETCH, title: Fetching from the caller, order: 76 }
+
+flows:
+  - id: F-EGR-01
+    status: done
+    title: Open a turn's egress
+    page: design/security
+    summary: >-
+      A turn that sends `egress` gets a proxy of its own in the runtime,
+      which its sandbox reaches on loopback. A turn without it has no way
+      to the internet.
+    main:
+      1: "Before the stream, den checks the turn's `egress`: the runtime has it on (`EGRESS=on`), it sets `hosts`, `ask` or both, and each host is a name, `*.` and a name, an IP address or `*`, with `:port` for a port other than 443 and 80."
+      2: "den starts the turn's proxy on a socket in the turn's socket directory."
+      3: "The sandbox gets a forward from `127.0.0.1:{server.egressPort}` to that socket and the proxy variables, `HTTPS_PROXY`, `HTTP_PROXY` and their lowercase forms, pointing at it. `NO_PROXY` keeps loopback direct, for the package proxy and agent-tool, and `NODE_USE_ENV_PROXY` makes Node's `fetch` and `http` read them."
+      4: "Each connection the sandbox makes runs [F-EGR-02](/design/security/)."
+      5: "At the turn's end den stops the proxy: it closes the socket and every connection still open, and waits for them. The result's `egress` lists each host and port the commands connected to or tried, with the last verdict, the connections and the bytes each way."
+    alt:
+      A1: { at: 1, text: "The turn sends no `egress`: there is no proxy and no proxy variable, and the harness says there is no internet." }
+    exc:
+      E1: { at: 1, error: bad_request, text: "The runtime has no egress: a pod without outbound internet must not let a caller turn it on." }
+      E2: { at: 1, error: bad_request, text: "`egress` has neither hosts nor ask." }
+      E3: { at: 1, error: bad_request, rules: [R-EGR-03], text: "A host is not one: a URL or a path, a port outside 1 to 65535, a single label such as `localhost`, or `*.` before an address." }
+      E4: { at: 1, error: bad_request, text: "The turn asks, and one of its sources is named `egress`: that is the source den asks the caller by." }
+      E5: { at: 2, result: error, text: "The socket does not open: the turn ends with the error before any model call ([F-TURN-01](/design/turn/) E9)." }
+
+  - id: F-EGR-02
+    status: done
+    title: Pass a connection through the egress proxy
+    page: design/security
+    summary: >-
+      One connection from the sandbox to a host on the internet, in a span
+      of its own (`egress connect`). The proxy sees the host and port, not
+      what is sent, and lets the connection through only to a host the turn
+      lists or the caller allows.
+    main:
+      1: "A program in the sandbox connects to the proxy through the forward, and sends its request's head within {egress.headerTimeout}."
+      2: "The proxy reads the target: `CONNECT host:port`, for TLS or any other protocol over TCP, or a request with an absolute `http://` URL, port 80 unless it names one. The host is compared in lower case, without a trailing dot or an IPv6 address's brackets."
+      3: "A host that is an IP address is checked before anyone is asked about it."
+      4: "The turn decides: a host one of its `hosts` matches goes through, as `listed`."
+      5: "The runtime resolves the name once, refuses it if any of its addresses is private, and dials the addresses it checked, each within {egress.dialTimeout}."
+      6: "On a CONNECT the proxy answers 200, then passes the bytes both ways, unread, until the host closes or both sides are done sending."
+      7: "When the connection ends, its span gets the verdict and the bytes each way, and the turn counts it for its result. One that was not let through leaves a line for the model ([F-EGR-03](/design/security/))."
+    alt:
+      A1: { at: 4, rules: [R-EGR-04], text: "No host matches and the turn asks: the caller gets a call of source `egress`, tool `ask`, with the host, the port and the bash commands running now, in a span `call egress ask`. An answer that allows it lets the connection through, as `asked`." }
+      A2: { at: 4, rules: [R-EGR-04], text: "The host and port were decided earlier in the turn: that answer holds." }
+      A3: { at: 4, rules: [R-EGR-04], text: "Another connection is asking about the same host and port: this one waits for that answer." }
+      A4: { at: 6, text: "A plain HTTP request: the proxy sends it on in origin form, without its `Proxy-*` headers, and the response back, then closes. One request a connection." }
+    exc:
+      E1: { at: 1, text: "No request head comes in time, or it is not HTTP: the connection is closed with no answer and no span." }
+      E2: { at: 2, text: "The target has no port, a port outside 1 to 65535, or the request was sent as to a server: 400 with what is wrong, and nobody is asked." }
+      E3: { at: 3, rules: [R-EGR-02], text: "The address is private: 403, `refused`, and nobody is asked." }
+      E4: { at: 4, text: "No host matches and the turn does not ask, or there is no caller to ask: 403, `refused`, not one of the hosts the conversation may reach. It holds for the turn." }
+      E5: { at: 4, rules: [R-EGR-04], text: "The caller declines (`client.Declined`): 403, `declined`, with the person's reason as they wrote it, or `no reason given`. It holds for the turn." }
+      E6: { at: 4, rules: [R-EGR-04], text: "The caller answers `awaiting`: 403, `refused`, the user has not decided yet. The next connection asks again." }
+      E7: { at: 4, rules: [R-EGR-04], text: "The call fails (an `error` result): 403, `refused`, the user could not be asked, with the error. The next connection asks again." }
+      E8: { at: 4, rules: [R-EGR-04], text: "The turn pauses or ends before the caller answers: 403, `refused`, with which. The next connection asks again." }
+      E9: { at: 5, rules: [R-EGR-02], text: "The name resolves to a private address: 403, `refused`." }
+      E10: { at: 5, text: "The name does not resolve, no address answers, or a plain HTTP request or its response fails: 502, `could not reach`, and the span has the error." }
+      E11: { at: 6, text: "The turn ends while the connection is open: the proxy closes it ([F-EGR-01](/design/security/) step 5)." }
+
+  - id: F-EGR-03
+    status: done
+    title: Tell the model of a connection not let through
+    page: design/security
+    summary: >-
+      A client words a proxy's 403 as it likes ("CONNECT tunnel failed,
+      response 403"), so den adds a line of its own that names the host,
+      the verdict and why.
+    main:
+      1: "A connection that was declined or refused leaves a line, `[egress: <host> was <verdict>: <reason>]`, with the port only when it is not 443 or 80. The same line is kept once."
+      2: "When a bash call returns, the lines kept since are added to its result, before its last line."
+    alt:
+      A1: { at: 2, text: "No bash result took them, as when a job made the connection: they come as a notice before the next model call." }
+    exc:
+      E1: { at: 2, text: "The lines would come as a notice, but the model has answered and nothing else comes: they are not given, and the job's own end says how it went." }
+      E2: { at: 2, text: "The bash call returned an error rather than a result: the model reads the error, and the lines taken then are dropped." }
+
+  - id: F-EGR-04
+    status: done
+    title: Read a URL with `fetch`
+    page: design/security
+    summary: >-
+      `fetch <url>` is a command in the image that reads a URL the way a
+      model reads the web. It goes through the proxy like curl, so it
+      reaches no host curl could not; the harness names it only on a turn
+      with egress, on an image that has it.
+    main:
+      1: "fetch takes one URL, with `-raw` and `-o <file>`; a URL with no scheme gets `https://`."
+      2: "It GETs the URL within {cmd/fetch.timeout}, through the proxy the variables name, following redirects, with a browser's `Accept`."
+      3: "It reads at most {cmd/fetch.maxBody|bytes} of the body."
+      4: "An HTML page is printed as its title, the URL it came from after redirects, and its main text as Markdown, with tables and strikethrough, links and images made absolute, and links' titles dropped."
+    alt:
+      A1: { at: 4, text: "No main text is found: the whole page, as Markdown; a page that cannot be converted, as it came." }
+      A2: { at: 4, text: "JSON, text, XML, or `-raw`: the body is printed as it came, in UTF-8 from its charset." }
+      A3: { at: 4, text: "A body that is not text, by its type or, with none, by its bytes: it is saved in the current directory under the URL's last part, or `download`, numbered when the name is taken, and fetch prints its size, type and file." }
+      A4: { at: 4, text: "`-o <file>`: the body is saved there as it came, and fetch prints where." }
+      A5: { at: 3, text: "The body is larger: the first {cmd/fetch.maxBody|bytes} are used, and stderr says so." }
+    exc:
+      E1: { at: 1, text: "No URL, more than one, or a flag fetch does not take: the usage on stderr, exit 2." }
+      E2: { at: 1, text: "Not an http or https URL with a host: exit 2." }
+      E3: { at: 2, text: "The request fails: the proxy refused the host, it did not answer, or the time ran out. The error on stderr, exit 1." }
+      E4: { at: 2, text: "The server answered 400 or more: stderr says the status, the body is still printed or saved as above, exit 1." }
+      E5: { at: 3, text: "Reading the body, or saving it, fails: the error on stderr, exit 1." }
+
+  - id: F-ATT-01
+    status: done
+    title: Attach files to a user's message
+    page: api/turns
+    summary: >-
+      The caller signs a GET for each file a user attached; den fetches
+      them into the workspace before the model reads the message, and
+      tells the model where they are. The URL never reaches the model.
+    main:
+      1: "Before the stream, den checks the message's attachments: at most {api.MaxAttachments}, each with a name a file can be named by, a digest of the form `sha256:<hex>` if any, and a URL at one of `ATTACHMENT_ORIGINS` ([F-FETCH-01](/design/security/))."
+      2: "Before the first model call, once the workspace is open and the sandbox started, den fetches them ([F-ATT-02](/api/turns/))."
+      3: "A notice right after the user's message names each file's path and size, or why it did not come. It is stored with the turn's messages."
+    alt:
+      A1: { at: 2, text: "A steer's attachments, checked when the steer comes, are fetched before it is added, and their notice goes after it." }
+      A2: { at: 1, text: "A call result's attachments, or a decision's: never refused before, since the command that made the call waits for them. They are fetched before the command ends, which says where after the result; one not allowed is named with what is wrong." }
+    exc:
+      E1: { at: 1, error: bad_request, text: "More than {api.MaxAttachments} files: the turn, or the steer, is refused." }
+      E2: { at: 1, error: bad_request, text: "A name with nothing a file can be named by, a digest of another form, or a URL not at the origins ([F-FETCH-01](/design/security/) E1 to E3): the turn, or the steer, is refused, with nothing fetched." }
+      E3: { at: 2, result: error, text: "The workspace or the sandbox did not start: no notice is added, and the turn ends with that error ([F-TURN-01](/design/turn/) E10)." }
+
+  - id: F-ATT-02
+    status: done
+    title: Fetch a message's files into the workspace
+    page: api/turns
+    summary: >-
+      Shared by a user's message, a steer, a call's result and a decision.
+      The files come one after another; one that cannot come is left out
+      with why, and the others still come.
+    main:
+      1: "den opens the workspace's `attachments` directory through a root that follows no link out of the workspace, and makes it if need be."
+      2: "Each file is checked again, as in [F-ATT-01](/api/turns/) step 1."
+      3: "den GETs it ([F-FETCH-02](/design/security/)) within {server.fetchTimeout}, in a span `fetch attachment`."
+      4: "It saves it under the last part of the name the caller gave, with control characters replaced, no leading dot, and at most {server.maxAttachmentName} bytes with the extension kept. A name already taken gets `-2`, `-3` and so on before the extension, so an earlier file stays as it was."
+      5: "It counts the bytes against what the message's files may take in all, `MAX_CALL_FILE_BYTES`, and checks the digest, if one was given."
+      6: "The file's path in the sandbox and its size, to two figures or so, go to the notice."
+    exc:
+      E1: { at: 1, text: "The directory cannot be made, or is a link out of the workspace: every file is left out with the error." }
+      E2: { at: 2, text: "Files past the {api.MaxAttachments}th, which only a call's result can have: left out." }
+      E3: { at: 2, text: "A file is not allowed (its name, its digest's form, its origin): left out with what is wrong." }
+      E4: { at: 3, rules: [R-FETCH-01], text: "The URL answers another status than 200, or the download fails: left out. The model reads the status, or that the download failed, never the URL, which the sandbox cannot reach; logs and spans name it without its query." }
+      E5: { at: 4, text: "{server.maxSameName} files of that name are already there: left out." }
+      E6: { at: 5, text: "The message's files are over what they may take in all: the file is removed and left out, and the model reads the limit." }
+      E7: { at: 5, text: "The bytes have another digest: the file is removed and left out, with both digests." }
+
+  - id: F-FETCH-01
+    status: done
+    title: Check a URL the caller gives
+    page: design/security
+    summary: >-
+      Every URL a caller gives den to get from or put to (a skill's or a
+      plugin's bundle, an attachment, the workspace) is checked before the
+      turn starts; the turn, or the steer, that gives a bad one is refused
+      with what is wrong.
+    main:
+      1: "The runtime lists the origins for that kind of URL: `SKILLS_ORIGINS`, `ATTACHMENT_ORIGINS` or `WORKSPACE_ORIGINS`, each a scheme and a host with an optional port."
+      2: "The URL is http or https, with a host and no user."
+      3: "Its scheme and host, in lower case, are one of the origins; a trailing slash on an origin does not count."
+    exc:
+      E1: { at: 1, rules: [R-FETCH-02], text: "The runtime lists none: it gets nothing of that kind." }
+      E2: { at: 2, text: "The URL is not such a URL." }
+      E3: { at: 3, rules: [R-FETCH-02], text: "The URL is at another origin: what is wrong names it and the setting." }
+
+  - id: F-FETCH-02
+    status: done
+    title: Get a file from the caller
+    page: design/security
+    summary: >-
+      A GET on a URL that passed [F-FETCH-01](/design/security/), such as
+      a presigned GET on the caller's bucket. How long it may take is the
+      caller's context.
+    main:
+      1: "den GETs the URL, in a span of the HTTP client."
+      2: "It follows no redirect."
+      3: "The body of a 200 is returned, to be read."
+    exc:
+      E1: { at: 1, text: "The URL does not parse." }
+      E2: { at: 1, rules: [R-FETCH-01], text: "The request fails: the error names the URL without its query." }
+      E3: { at: 3, rules: [R-FETCH-02], text: "Any other status, a redirect's too: a status error, which each caller reads as it needs (a workspace's 404 starts it empty; an attachment's tells the model the status)." }
+
+  - id: F-FETCH-03
+    status: done
+    title: Put a file to the caller
+    page: design/security
+    summary: >-
+      A PUT on a URL that passed [F-FETCH-01](/design/security/), such as
+      a presigned PUT for a saved workspace.
+    main:
+      1: "den PUTs the body with its length and its content type, which a presigned PUT needs."
+      2: "It reads the start of the answer, and a 2xx is done."
+    exc:
+      E1: { at: 1, text: "The URL does not parse." }
+      E2: { at: 1, rules: [R-FETCH-01], text: "The request fails: the error names the URL without its query." }
+      E3: { at: 2, text: "Any other status than 2xx: a status error." }
+
+rules:
+  - id: R-EGR-01
+    text: "The sandbox's only way to the internet is the turn's proxy, outside it: the proxy variables point programs at a forward on loopback, which reaches the runtime over a unix socket. A program that ignores them has no route and fails, which is the safe way to fail. There is no DNS in the sandbox (a client behind a proxy sends the name), and UDP, such as HTTP/3, has no way out; clients fall back to TCP."
+  - id: R-EGR-02
+    text: "A private address is refused whatever the turn allows, `*` too: loopback, the private ranges, link-local (the cloud's metadata service), shared address space (CGNAT), multicast, the reserved ranges, and an IPv4 address inside the NAT64 prefix. An address is refused before anyone is asked about it. A name is resolved once, by the runtime: it is refused if any of its addresses is private, and the addresses checked are the ones dialed, so a name cannot be pointed elsewhere between the check and the dial."
+  - id: R-EGR-03
+    text: "A host with no port allows 443 and 80 only; another port is named (`host:8443`, `*:8443`). `*.` and a name matches any subdomain, not the name itself. It is per host and port, not per request: TLS passes through unread, so the method and the path are not seen. Reading them would need a certificate authority the sandbox trusts."
+  - id: R-EGR-04
+    text: "The caller's answer holds for the rest of the turn, allowed or declined, and one ask per host and port is open at a time: connections to a host being asked wait for the same answer. Only an answer counts: a call that failed, `awaiting`, or a turn that paused or ended is asked again on the next connection. Anything longer than the turn is the caller's to keep and send in `hosts` on later turns."
+  - id: R-EGR-05
+    text: "The `[egress: ...]` line goes before a bash result's last line, which stays `[exit code N]`, so the model reads the host and why next to the client's own error. The person's reason for a decline reaches the model as they wrote it."
+  - id: R-FETCH-01
+    text: "An error, a log or a span names a URL the caller gives without its query, its user or its fragment: a presigned URL's query holds its signature, which lets whoever reads it get the file. The model never reads an attachment's URL at all, since the sandbox cannot reach it."
+  - id: R-FETCH-02
+    text: "A URL the caller gives reaches only the origins the operator lists, and no redirect is followed, so a caller cannot point the runtime at its own network (the metadata service, the cluster) and a listed host cannot send it on elsewhere."

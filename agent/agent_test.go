@@ -112,6 +112,7 @@ func roles(msgs []Message) string {
 	return strings.Join(r, ",")
 }
 
+// F-LOOP-01, F-LOOP-02.
 func TestToolThenAnswer(t *testing.T) {
 	a, m := newAgent(t, Config{}, `tool:echo:{"text":"hi"}`, "done")
 	history := make([]Message, 1, 10) // spare capacity that Run must not write into
@@ -140,6 +141,7 @@ func TestToolThenAnswer(t *testing.T) {
 }
 
 // What the model sees for each possible outcome of a tool call.
+// F-LOOP-02 A1, E2, E3, E4, E5.
 func TestToolResults(t *testing.T) {
 	cases := []struct {
 		call, model, detail string
@@ -171,6 +173,7 @@ func TestToolResults(t *testing.T) {
 	}
 }
 
+// F-LOOP-01 A6, E10.
 func TestLoopStops(t *testing.T) {
 	a, _ := newAgent(t, Config{}, `tool:echo:{"text":"same"}`)
 	res, _, err := run(t, a, User("go"))
@@ -198,6 +201,7 @@ func TestLoopStops(t *testing.T) {
 	}
 }
 
+// F-LOOP-01 E1, E2.
 func TestContextEnds(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -233,6 +237,7 @@ func TestContextEnds(t *testing.T) {
 
 // Between adds a steer after a step's tools finish, and a later pause ends
 // the turn at that point. Running again on the stored history resumes it.
+// F-LOOP-01 E4.
 func TestPauseSteerResume(t *testing.T) {
 	a, m := newAgent(t, Config{}, `tool:echo:{"text":"a"}`, `tool:echo:{"text":"b"}`, "done")
 	calls := 0
@@ -272,6 +277,7 @@ func TestPauseSteerResume(t *testing.T) {
 
 // A turn may start from the model's answer when Between adds a message
 // before the first model call, and fails when it adds none.
+// F-LOOP-01 A1, E12.
 func TestStartAfterAnswer(t *testing.T) {
 	a, m := newAgent(t, Config{}, "Refunded.")
 	history := []Message{User("q"), {Role: RoleAssistant, Content: "It waits for approval."}}
@@ -304,6 +310,7 @@ func once(f func(context.Context, bool) ([]Message, bool)) func(context.Context,
 }
 
 // A context cancelled with ErrStopped ends the turn as stopped.
+// F-LOOP-01 E3; F-LOOP-02 E1.
 func TestStopped(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	stopper := NewTool("stop", "Stop.", func(context.Context, struct{}) (string, error) { cancel(ErrStopped); return "stopped", nil })
@@ -332,6 +339,7 @@ func TestStopped(t *testing.T) {
 	}
 }
 
+// F-LOOP-01 E5.
 func TestContextFull(t *testing.T) {
 	a, _ := newAgent(t, Config{}, `tool:echo:{"text":"a"}`, "full")
 	res, events, err := run(t, a, User("go"))
@@ -340,6 +348,7 @@ func TestContextFull(t *testing.T) {
 	}
 }
 
+// R-CTX-14.
 func TestRedact(t *testing.T) {
 	for in, want := range map[string]string{
 		"GET https://s3.local/b/k?X-Amz-Signature=abc&X-Amz-Credential=def: 403": "GET https://s3.local/b/k?REDACTED: 403",
@@ -359,6 +368,7 @@ func TestRedact(t *testing.T) {
 	}
 }
 
+// R-CTX-13.
 func TestExcerpt(t *testing.T) {
 	lines := make([]string, 0, 100)
 	for i := range 100 {
@@ -379,6 +389,7 @@ func TestExcerpt(t *testing.T) {
 	}
 }
 
+// F-LOOP-01 E7.
 func TestModelFailure(t *testing.T) {
 	a, _ := newAgent(t, Config{}, `tool:echo:{"text":"hi"}`, "error")
 	res, events, err := run(t, a, User("go"))
@@ -390,6 +401,7 @@ func TestModelFailure(t *testing.T) {
 	}
 }
 
+// F-LOOP-01 A4, E8, E9.
 func TestTruncatedAnswer(t *testing.T) {
 	a, _ := newAgent(t, Config{}, "cut:half an ans")
 	res, _, err := run(t, a, User("q"))
@@ -416,6 +428,7 @@ func TestTruncatedAnswer(t *testing.T) {
 // A tool call the output limit cut is not run: its input is stored as {},
 // its result says why, and the turn goes on. A third one in a row ends
 // the turn.
+// F-LOOP-01 A3, E9.
 func TestCutCall(t *testing.T) {
 	a, _ := newAgent(t, Config{}, `cutcall:echo:{"text":"aaaa`, `tool:echo:{"text":"a"}`, "done")
 	res, _, err := run(t, a, User("q"))
@@ -473,6 +486,7 @@ func TestStatelessContinuation(t *testing.T) {
 	}
 }
 
+// F-LOOP-01 E11.
 func TestBadHistory(t *testing.T) {
 	a, _ := newAgent(t, Config{}, "ok")
 	for _, h := range [][]Message{nil, {User("q"), {Role: RoleAssistant, Content: "a"}}} {
@@ -515,6 +529,7 @@ func TestConfig(t *testing.T) {
 
 type sortOrder string
 
+// F-LOOP-02 E3. R-CTX-15.
 func TestSchema(t *testing.T) {
 	type Paging struct {
 		Page int `json:"page,omitempty"`
@@ -573,6 +588,7 @@ func TestSchema(t *testing.T) {
 // A steer that arrives while the model is writing its answer is not lost.
 // The turn continues with it, and ends once the model answers and no steer
 // is waiting.
+// F-LOOP-01 A5.
 func TestSteerDuringAnswer(t *testing.T) {
 	a, m := newAgent(t, Config{}, "first answer", "second answer")
 	var answered []bool
@@ -593,6 +609,7 @@ func TestSteerDuringAnswer(t *testing.T) {
 }
 
 // A spent budget ends the turn with StopBudget, not an error.
+// F-LOOP-01 E6.
 func TestBudgetSpent(t *testing.T) {
 	a, _ := newAgent(t, Config{}, "budget")
 	res, err := a.Run(context.Background(), Turn{History: []Message{User("q")}}, nil)
@@ -603,6 +620,7 @@ func TestBudgetSpent(t *testing.T) {
 
 // Prepare repairs the input before the schema sees it; the history keeps
 // what the model sent.
+// F-LOOP-02.
 func TestPrepare(t *testing.T) {
 	tool := echoTool()
 	tool.Prepare = func(in string) string { return strings.Replace(in, `"txt"`, `"text"`, 1) }
@@ -622,6 +640,7 @@ func TestPrepare(t *testing.T) {
 // After an answer, Between may wait for work that goes on, such as a
 // job. What it then returns wakes the model; a pause with it ends the
 // turn there; and if the turn ends while it waits, the stop says why.
+// F-LOOP-01 A5, E4.
 func TestBetweenWaitsAfterAnswer(t *testing.T) {
 	notice := Message{Role: RoleUser, Content: "[background job 1 ended]", Notice: true}
 	t.Run("wakes", func(t *testing.T) {
@@ -674,6 +693,7 @@ func TestBetweenWaitsAfterAnswer(t *testing.T) {
 // A tool's images go on its result for a model that sees them; for one
 // that does not, adding one fails, and an image already in the history
 // reaches the model as a line.
+// F-CTX-02 A3.
 func TestImages(t *testing.T) {
 	img := Image{Path: "/workspace/a.png", MediaType: "image/png", Width: 4, Height: 3, Data: []byte("png")}
 	look := NewTool("look", "Look.", func(ctx context.Context, _ struct{}) (string, error) {

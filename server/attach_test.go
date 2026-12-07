@@ -5,11 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +23,7 @@ import (
 	"github.com/den-agent/harness/source"
 )
 
+// F-ATT-02 4.
 func TestFileName(t *testing.T) {
 	long := strings.Repeat("ả", 100) + ".png" // 300 bytes before the extension
 	for name, want := range map[string]string{
@@ -79,6 +82,7 @@ func digestOf(data string) string {
 // them. One that cannot be fetched, is over the limit, has another
 // digest or is at an origin not allowed is left out with why, and the
 // others still come.
+// F-ATT-02 4, E3, E4, E6, E7.
 func TestAttach(t *testing.T) {
 	bucket := newFiles(t, map[string]string{"/r": "receipt", "/big": strings.Repeat("x", 100), "/n": "notes"})
 	dir := t.TempDir()
@@ -125,6 +129,7 @@ func TestAttach(t *testing.T) {
 
 // A link the model left at the attachments directory is not followed out
 // of the workspace.
+// F-ATT-02 E1.
 func TestAttachLink(t *testing.T) {
 	bucket := newFiles(t, map[string]string{"/r": "receipt"})
 	dir, outside := t.TempDir(), t.TempDir()
@@ -140,6 +145,7 @@ func TestAttachLink(t *testing.T) {
 
 // A turn's attachments are checked before it starts: a bad one refuses
 // it, with nothing fetched.
+// F-ATT-01 E1, E2.
 func TestAttachmentsRefused(t *testing.T) {
 	bucket := newFiles(t, map[string]string{"/r": "receipt"})
 	srv, err := New(Config{Model: &script{steps: []string{"ok"}}, Store: &dirs{root: t.TempDir()}, AttachmentOrigins: []string{bucket.URL}})
@@ -174,6 +180,8 @@ func TestAttachmentsRefused(t *testing.T) {
 // stored with the turn's messages. A call result's attachments are in
 // the workspace before the command that made the call ends, which says
 // where after the result.
+// F-ATT-01 2, 3, A2.
+// F-CALL-02 A4.
 func TestAttachments(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -215,6 +223,8 @@ func TestAttachments(t *testing.T) {
 // before it is added, with their notice after it, and its chosen skills
 // must be the turn's. A steer whose attachment or skill is wrong is
 // refused, and the turn goes on without it.
+// F-ATT-01 A1.
+// F-CTL-01 E3, E7. F-CTL-02 4.
 func TestSteerAttachments(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -258,5 +268,51 @@ func TestSteerAttachments(t *testing.T) {
 	}
 	if got := res.Messages[5].Content; got != "new list\n[exit code 0]" {
 		t.Errorf("the attachment read %q", got)
+	}
+}
+
+// Files past the most one message may have are left out; a call result's
+// list is not checked before.
+// F-ATT-02 E2.
+func TestAttachTooMany(t *testing.T) {
+	bucket := newFiles(t, map[string]string{"/r": "r"})
+	list := make([]api.Attachment, api.MaxAttachments+1)
+	for i := range list {
+		list[i] = api.Attachment{Name: "r.txt", URL: bucket.URL + "/r"}
+	}
+	got := attach(t.Context(), t.TempDir(), []string{bucket.URL}, list, 1<<20)
+	for i, a := range got {
+		if last := i == api.MaxAttachments; (a.err != nil) != last {
+			t.Errorf("file %d: %+v", i+1, a)
+		}
+	}
+}
+
+// F-ATT-02 E5.
+func TestAttachSameName(t *testing.T) {
+	bucket := newFiles(t, map[string]string{"/r": "r"})
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "attachments"), 0o755)
+	for n := 1; n <= maxSameName; n++ {
+		name := "r.txt"
+		if n > 1 {
+			name = "r-" + strconv.Itoa(n) + ".txt"
+		}
+		os.WriteFile(filepath.Join(dir, "attachments", name), nil, 0o644)
+	}
+	got := attach(t.Context(), dir, []string{bucket.URL}, []api.Attachment{{Name: "r.txt", URL: bucket.URL + "/r"}}, 1<<20)
+	if got[0].err == nil || !strings.Contains(got[0].err.Error(), "a thousand files") {
+		t.Errorf("%+v", got[0])
+	}
+}
+
+// A message's attachments wait for the sandbox, and add nothing when it
+// did not start.
+// F-ATT-01 E3.
+func TestAttacherNoSandbox(t *testing.T) {
+	env := &turnSandbox{done: make(chan struct{}), err: errors.New("no sandbox")}
+	close(env.done)
+	if add := attacher(env, nil, 0)(t.Context(), []api.Attachment{{Name: "a.txt", URL: "http://x/a"}}); add != nil {
+		t.Errorf("%+v", add)
 	}
 }

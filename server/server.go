@@ -86,8 +86,7 @@ type Config struct {
 	// PackageProxy is the host:port of a git-pkgs/proxy, which serves npm,
 	// PyPI and Go modules from one address and holds back versions newer
 	// than its cooldown. The sandbox reaches it at 127.0.0.1:4873, which
-	// must be its base_url, since the proxy writes that address into the
-	// download URLs it returns. "" means no package installs.
+	// must be its base_url (R-RUN-03). "" means no package installs.
 	PackageProxy string
 	// Egress lets a turn reach hosts on the internet, those it allows
 	// (api.TurnRequest.Egress), through a proxy in the runtime. Without it,
@@ -127,15 +126,13 @@ type Config struct {
 	MaxMemoryBytes int
 	// Tools are the sandbox's tools a turn offers, by name: bash, and
 	// optionally write, edit and view. nil means all four. Every model
-	// gets the same ones: with bash alone, models write wrong files and
-	// report them as done (experiments 0003 to 0005). view is offered only
-	// to a model that sees images.
+	// gets the same ones; view is offered only to a model that sees images.
 	Tools []string
 	// Subagent lets a turn that asks for subagents (api.TurnRequest's
 	// Subagents) have agent-run, which starts a subagent with a fresh
-	// context (experiments 0054 and 0062): SubagentTask, where it reads
-	// the task only, or SubagentRequest, where it also reads what the user
-	// wrote. "" refuses such a turn. SubagentFork offers forks, which read the turn's
+	// context: SubagentTask, where it reads the task only, or
+	// SubagentRequest, where it also reads what the user wrote. "" refuses
+	// such a turn. SubagentFork offers forks, which read the turn's
 	// history and finished steps, then the task: SubagentForkAlways makes
 	// every agent-run a fork, SubagentForkChoose adds agent-run --fork; ""
 	// offers none. Subagents run on a turn's subagents.model, or else
@@ -153,6 +150,10 @@ type Config struct {
 // packageProxyPort is the port the sandbox reaches the package proxy on,
 // and packageEnv points pip, npm and go at it.
 const packageProxyPort = 4873
+
+// packageDialTimeout is how long the tunnel waits to reach the package
+// proxy.
+const packageDialTimeout = 10 * time.Second
 
 var packageEnv = map[string]string{
 	"npm_config_registry": "http://127.0.0.1:4873/npm/",
@@ -178,8 +179,8 @@ type Server struct {
 	turns    sync.WaitGroup      // the turns in busy
 }
 
-// running is a turn in progress. It holds the state that the turn's
-// controls (pause, stop, steer) change.
+// running is a turn in progress: the state its controls change
+// (F-CTL-01) and its Between reads (F-CTL-02).
 type running struct {
 	turnID  string
 	stop    context.CancelCauseFunc
@@ -191,18 +192,15 @@ type running struct {
 	skills  []api.Skill
 	leftOut map[string]string
 
-	mu     sync.Mutex
-	steers []steer
-	pause  bool
-	// pausing is closed once a pause comes: a call held for its result
-	// then ends without it, so the pause does not wait on a person.
-	pausing chan struct{}
+	mu      sync.Mutex
+	steers  []steer
+	pause   bool
+	pausing chan struct{}                  // closed once a pause comes: a call held for its result then ends (R-CTL-05)
 	closed  bool                           // the turn is ending and accepts no more controls
 	calls   map[string]chan api.CallResult // the calls waiting for their result, by ID
 	nextID  int
 	// background are the background calls still waiting for their result,
-	// by ID; ended are the notices of those that got it, which the model
-	// reads once it has answered.
+	// by ID; ended are the notices of those that got it (R-CTL-06).
 	background map[string]string // the call's source and tool
 	ended      []agent.Message
 	// files are the files each waiting call's input gives the caller, by
@@ -233,9 +231,9 @@ func newRunning(turnID string, refs []api.Skill, stop context.CancelCauseFunc) *
 	return &running{turnID: turnID, skills: refs, stop: stop, wake: make(chan struct{}, 1), pausing: make(chan struct{}), calls: map[string]chan api.CallResult{}, background: map[string]string{}, files: map[string]map[string]callFile{}}
 }
 
-// setPause marks the turn to pause; t.mu is held.
+// setPause marks the turn to pause; t.mu is held. It is F-CTL-01's A1.
 func (t *running) setPause() {
-	if !t.pause {
+	if !t.pause { // R-CTL-05
 		t.pause = true
 		close(t.pausing)
 	}
@@ -249,8 +247,8 @@ func (t *running) startBackground(id, call string) {
 	t.mu.Unlock()
 }
 
-// endBackground keeps a background call's notice for after the answer,
-// and wakes a turn that waits for it.
+// endBackground keeps a background call's notice for after the answer
+// (R-CTL-06), and wakes a turn that waits for it.
 func (t *running) endBackground(id string, notice agent.Message) {
 	t.mu.Lock()
 	if _, ok := t.background[id]; ok {
@@ -305,8 +303,8 @@ func (t *running) pausedBackground() []string {
 }
 
 // take returns the steers that arrived since the last call and whether to
-// pause. If closing is set and no steer is waiting, the turn closes in the
-// same step, so a late steer is refused instead of silently lost.
+// pause, F-CTL-02's step 3. If closing is set and no steer is waiting, the
+// turn closes in the same step.
 func (t *running) take(closing bool) ([]steer, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -317,7 +315,7 @@ func (t *running) take(closing bool) ([]steer, bool) {
 			t.said = append(t.said, c)
 		}
 	}
-	if closing && len(add) == 0 {
+	if closing && len(add) == 0 { // A5 · R-CTL-04
 		t.closed = true
 	}
 	return add, t.pause
@@ -331,14 +329,11 @@ func (t *running) poke() {
 	}
 }
 
-// between is a turn's agent.Turn.Between: the steers and pauses of its
-// controls (t, which is nil in tests that need none), and the notices of
-// the sandbox's jobs that ended. Once the model has answered, it waits
-// while a job the model waits for is still running, and closes the turn
-// when there is nothing left to add.
-//
-// A steer's attachments are fetched with attachments before the steer is
-// added, and their notice follows it.
+// between is a turn's agent.Turn.Between, F-CTL-02: the steers and
+// pauses of its controls (t, which is nil in tests that need none), and
+// the notices of the jobs, background calls and subagents (subs) that
+// ended. A steer's attachments are fetched with attachments, and its
+// decisions worded with decided.
 func between(t *running, env *turnSandbox, subs *subagents, attachments func(context.Context, []api.Attachment) []agent.Message, decided func(context.Context, []api.Decision) []agent.Message) func(ctx context.Context, answered bool) ([]agent.Message, bool) {
 	var wake chan struct{}
 	if t != nil {
@@ -346,18 +341,14 @@ func between(t *running, env *turnSandbox, subs *subagents, attachments func(con
 	}
 	return func(ctx context.Context, answered bool) ([]agent.Message, bool) {
 		for {
+			// 1.
 			sb := env.started()
-			// Waiting is read before Ended: a job that ends in between
-			// leaves its notice for the next round, and Changed set. A
-			// background call's notice comes once the model has answered,
-			// so it never comes in the middle of the work.
+			// Read before Ended: a job that ends in between leaves its
+			// notice for the next round, and Changed set.
 			waiting := sb != nil && sb.Waiting()
 			if t != nil && t.backgroundWaiting() {
 				waiting = true
 			}
-			// Subagents run as jobs do (experiment 0072): their answers
-			// come between steps while the model works, and once it has
-			// answered, all together when the last one ends.
 			subsWaiting := subs != nil && subs.waiting()
 			if subsWaiting {
 				waiting = true
@@ -368,30 +359,35 @@ func between(t *running, env *turnSandbox, subs *subagents, attachments func(con
 					notices = append(notices, agent.Message{Role: agent.RoleUser, Content: n, Notice: true})
 				}
 			}
+			// 2.
 			if sb != nil {
 				note(sb.Ended()...)
 			}
-			if t != nil && answered {
+			if t != nil && answered { // A1 · R-CTL-06
 				notices = append(notices, t.takeEnded()...)
 			}
-			if subs != nil && (!answered || !subsWaiting) {
+			if subs != nil && (!answered || !subsWaiting) { // R-CTL-06
+				// F-SUB-03 2, F-SUB-03 3
 				notices = append(notices, subs.takeEnded()...)
 			}
+			// 3.
 			var steers []steer
 			pause := false
 			if t != nil {
 				steers, pause = t.take(answered && !waiting && len(notices) == 0)
 			}
-			// The user wrote while jobs run: say how far each has got, so
-			// the model can answer from it without looking.
+			// A2
 			if len(steers) > 0 && !pause && sb != nil {
 				note(sb.Running(ctx)...)
 			}
 			if len(steers) > 0 && !pause && subs != nil {
+				// F-SUB-03 A2
 				notices = append(notices, subs.takeEnded()...)
 				note(subs.running(msgSubagentRunning)...)
 			}
+			// A3
 			if pause && subs != nil {
+				// F-SUB-03 A3
 				note(subs.running(msgSubagentPaused)...)
 			}
 			if pause && sb != nil {
@@ -399,20 +395,23 @@ func between(t *running, env *turnSandbox, subs *subagents, attachments func(con
 			}
 			if pause && t != nil {
 				notices = append(notices, t.takeEnded()...)
-				note(t.pausedBackground()...)
+				note(t.pausedBackground()...) // F-CALL-04 E1
 			}
+			// 4.
 			add := make([]agent.Message, 0, 2*len(steers)+len(notices))
 			for i := range steers {
-				if steers[i].msg.Content != "" {
+				if steers[i].msg.Content != "" { // F-CTL-01 A3 when it is empty
 					add = append(add, steers[i].msg)
-					add = append(add, attachments(ctx, steers[i].attachments)...)
+					add = append(add, attachments(ctx, steers[i].attachments)...) // F-ATT-01 A1
 				}
-				add = append(add, decided(ctx, steers[i].decisions)...)
+				add = append(add, decided(ctx, steers[i].decisions)...) // F-CALL-07 2
 			}
 			add = append(add, notices...)
+			// 5.
 			if !answered || len(add) > 0 || pause || !waiting {
 				return add, pause
 			}
+			// A4
 			var changed <-chan struct{} // nil, which never fires, without a sandbox
 			if sb != nil {
 				changed = sb.Changed()
@@ -421,22 +420,24 @@ func between(t *running, env *turnSandbox, subs *subagents, attachments func(con
 			case <-changed:
 			case <-wake:
 			case <-ctx.Done():
-				return nil, false
+				return nil, false // E1
 			}
 		}
 	}
 }
 
+// close closes the turn to controls once its loop has returned.
 func (t *running) close() {
 	t.mu.Lock()
 	t.closed = true
 	t.mu.Unlock()
 }
 
-// New checks cfg, fills in defaults and returns a Server.
+// New checks cfg, fills in defaults and returns a Server: F-RUN-01's
+// step 7.
 func New(cfg Config) (*Server, error) {
 	if (cfg.Model == nil && cfg.NewModel == nil) || cfg.Store == nil {
-		return nil, errors.New("server: Model or NewModel, and Store, are required")
+		return nil, errors.New("server: Model or NewModel, and Store, are required") // E6
 	}
 	if cfg.MaxTurns <= 0 {
 		cfg.MaxTurns = 16
@@ -457,7 +458,7 @@ func New(cfg Config) (*Server, error) {
 		cfg.Tools = []string{toolBash, "write", "edit", toolView}
 	}
 	if !slices.Contains(cfg.Tools, "bash") || slices.ContainsFunc(cfg.Tools, func(n string) bool { return n != "bash" && n != "write" && n != "edit" && n != toolView }) {
-		return nil, fmt.Errorf("server: tools %v: want bash, and optionally write, edit and view", cfg.Tools)
+		return nil, fmt.Errorf("server: tools %v: want bash, and optionally write, edit and view", cfg.Tools) // E6
 	}
 	if cfg.MaxCatalogBytes <= 0 {
 		cfg.MaxCatalogBytes = 8 << 10
@@ -472,9 +473,9 @@ func New(cfg Config) (*Server, error) {
 		cfg.ToolCommand = DefaultToolCommand
 	}
 	if cfg.Subagent != "" && cfg.Subagent != SubagentTask && cfg.Subagent != SubagentRequest {
-		return nil, fmt.Errorf("server: subagent %q: want %q, %q or none", cfg.Subagent, SubagentTask, SubagentRequest)
+		return nil, fmt.Errorf("server: subagent %q: want %q, %q or none", cfg.Subagent, SubagentTask, SubagentRequest) // E6
 	}
-	switch {
+	switch { // E6
 	case cfg.SubagentFork != "" && cfg.SubagentFork != SubagentForkAlways && cfg.SubagentFork != SubagentForkChoose:
 		return nil, fmt.Errorf("server: subagent fork %q: want %q, %q or none", cfg.SubagentFork, SubagentForkAlways, SubagentForkChoose)
 	case cfg.SubagentFork != "" && cfg.Subagent == "":
@@ -485,7 +486,9 @@ func New(cfg Config) (*Server, error) {
 	env := map[string]string{}
 	maps.Copy(env, cfg.Sandbox.Env)
 	var forwards []sandbox.Forward
+	// F-RUN-04 A1 without a package proxy.
 	if cfg.PackageProxy != "" {
+		// F-RUN-04 1.
 		forwards = append(forwards, sandbox.Forward{Port: packageProxyPort, Socket: packageSocket})
 		maps.Copy(env, packageEnv)
 	}
@@ -502,9 +505,11 @@ func New(cfg Config) (*Server, error) {
 // caller's when it sends a traceparent; the probes and /ping are not.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
 
+// routes are den's endpoints; the probes are F-RUN-03.
 func (s *Server) routes() *http.ServeMux {
+	// 1.
 	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }) // 2.
 	mux.HandleFunc("GET /ping", s.ping)
 	mux.Handle("POST /invocations", telemetry.Handler("POST /invocations", http.HandlerFunc(s.invoke)))
 	return mux
@@ -514,11 +519,16 @@ func (s *Server) routes() *http.ServeMux {
 // workspace's directory and object.
 var ConversationID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-// invoke serves POST /invocations: an Invocation.
+// maxBody is the largest invocation den reads.
+const maxBody = 64 << 20
+
+// invoke serves POST /invocations: an Invocation. A turn is F-TURN-01.
 func (s *Server) invoke(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	// 1.
 	var inv api.Invocation
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&inv); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&inv); err != nil {
+		// E1
 		refuse(ctx, w, api.CodeBadRequest, "body: "+err.Error())
 		return
 	}
@@ -542,9 +552,9 @@ func (s *Server) invoke(w http.ResponseWriter, r *http.Request) {
 	}
 	trace.SpanFromContext(ctx).SetAttributes(telemetry.Invocation.String(kind), semconv.GenAIConversationID(conversation))
 	switch session := r.Header.Get(api.SessionHeader); {
-	case set != 1:
+	case set != 1: // E1
 		refuse(ctx, w, api.CodeBadRequest, "set exactly one of turn, control, call_result and call_file")
-	case session != "" && session != conversation:
+	case session != "" && session != conversation: // E1
 		refuse(ctx, w, api.CodeBadRequest, "the "+api.SessionHeader+" header names another conversation than the body")
 	case inv.Turn != nil:
 		s.turn(w, r, *inv.Turn)
@@ -557,57 +567,60 @@ func (s *Server) invoke(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ping serves GET /ping. A runtime with a turn running is busy, which
-// keeps an AgentCore session alive between its requests.
+// ping serves GET /ping: F-RUN-03's step 2.
 func (s *Server) ping(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	busy := len(s.busy) > 0
 	s.mu.Unlock()
 	status := "Healthy"
-	if busy {
+	if busy { // A1
 		status = "HealthyBusy"
 	}
 	answer(w, api.Ping{Status: status})
 }
 
-// control pauses, stops or steers the turn running in a conversation.
+// control pauses, stops or steers the turn running in a conversation:
+// F-CTL-01.
 func (s *Server) control(ctx context.Context, w http.ResponseWriter, req api.ControlRequest) {
+	// 1.
 	switch {
-	case req.Action != api.ActionPause && req.Action != api.ActionStop && req.Action != api.ActionSteer:
+	case req.Action != api.ActionPause && req.Action != api.ActionStop && req.Action != api.ActionSteer: // E1
 		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("action %q: want pause, stop or steer", req.Action))
 		return
-	case req.Action == api.ActionSteer && strings.TrimSpace(req.Content) == "" && len(req.Decisions) == 0:
+	case req.Action == api.ActionSteer && strings.TrimSpace(req.Content) == "" && len(req.Decisions) == 0: // E2
 		refuse(ctx, w, api.CodeBadRequest, "content is empty")
 		return
-	case req.Action == api.ActionSteer && strings.TrimSpace(req.Content) == "" && len(req.Attachments) > 0:
+	case req.Action == api.ActionSteer && strings.TrimSpace(req.Content) == "" && len(req.Attachments) > 0: // E2
 		refuse(ctx, w, api.CodeBadRequest, "attachments with no content: a steer's files are the user's, with what they wrote")
 		return
 	case req.Action == api.ActionSteer && (len(req.Attachments) > 0 || len(req.Decisions) > 0):
 		trace.SpanFromContext(ctx).SetAttributes(telemetry.Attachments.Int(len(req.Attachments)), telemetry.Decisions.Int(len(req.Decisions)))
 		if problem := cmp.Or(checkAttachments(s.cfg.AttachmentOrigins, req.Attachments), checkDecisions(s.cfg.AttachmentOrigins, req.Decisions)); problem != "" {
-			refuse(ctx, w, api.CodeBadRequest, problem)
+			refuse(ctx, w, api.CodeBadRequest, problem) // E3
 			return
 		}
 	default:
 	}
+	// 2. · R-CTL-01
 	s.mu.Lock()
 	t := s.busy[req.ConversationID]
 	s.mu.Unlock()
 	if t == nil || t.turnID != req.TurnID {
-		refuse(ctx, w, api.CodeNoTurn, "no such turn is running")
+		refuse(ctx, w, api.CodeNoTurn, "no such turn is running") // E4
 		return
 	}
+	// 3.
 	t.mu.Lock()
 	closed := t.closed
 	var problem string
 	switch {
 	case closed:
-	case t.compact && req.Action != api.ActionStop:
+	case t.compact && req.Action != api.ActionStop: // E6
 		problem = "a turn that compacts takes no " + req.Action
-	case req.Action == api.ActionPause:
+	case req.Action == api.ActionPause: // A1
 		t.setPause()
 	case req.Action == api.ActionSteer:
-		// A steer's skills are checked as the newest user message's are.
+		// E7
 		if problem = cmp.Or(chosenProblem(req.Skills, t.skills), chosenLeftOut(req.Skills, t.leftOut)); problem == "" {
 			t.steers = append(t.steers, steer{
 				msg:         agent.Message{Role: agent.RoleUser, Content: strings.TrimSpace(req.Content), Context: req.Context, Skills: req.Skills, Meta: req.Meta},
@@ -623,18 +636,18 @@ func (s *Server) control(ctx context.Context, w http.ResponseWriter, req api.Con
 		return
 	}
 	if closed {
-		refuse(ctx, w, api.CodeNoTurn, "the turn is ending")
+		refuse(ctx, w, api.CodeNoTurn, "the turn is ending") // E5 · R-CTL-04
 		return
 	}
-	if req.Action == api.ActionStop {
+	if req.Action == api.ActionStop { // A2
 		t.stop(agent.ErrStopped)
 	}
+	// 4.
 	t.poke()
 	answer(w, struct{}{})
 }
 
-// refuse answers with a refusal, and marks ctx's span with it. Its status
-// is 200, since AgentCore replaces a 4xx or 5xx with an error of its own.
+// refuse answers with a refusal, and marks ctx's span with it (R-TURN-01).
 func refuse(ctx context.Context, w http.ResponseWriter, code, msg string) {
 	refused(ctx, code, msg)
 	answer(w, api.Error{Error: msg, Code: code})
@@ -653,10 +666,15 @@ func answer(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// keepalive is how often a turn's stream gets a comment line.
+// keepalive is how often a turn's stream gets a comment line; tests set it.
 var keepalive = 15 * time.Second
 
-// turn runs a turn in a span of its own, from its checks to its result.
+// saveTimeout is how long saving a turn's workspace may take, after the
+// turn's own deadline.
+const saveTimeout = 5 * time.Minute
+
+// turn runs a turn in a span of its own, from its checks to its result:
+// F-TURN-01.
 func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnRequest) {
 	ctx, span := telemetry.Start(r.Context(), "invoke_agent", semconv.GenAIOperationNameInvokeAgent,
 		semconv.GenAIConversationID(req.ConversationID), telemetry.TurnID.String(req.TurnID), telemetry.Harness.String(harness.Version),
@@ -665,7 +683,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	if n := pluginContextBytes(req.Plugins); n > 0 {
 		span.SetAttributes(telemetry.PluginContext.Int(n))
 	}
-	// A plugin's skills are the turn's, named plugin:skill.
+	// 2.
 	refs := append(slices.Clip(req.Skills), pluginSkills(req.Plugins)...)
 	notes := newestMemory(req.History)
 	chosen := newestChosen(req.History)
@@ -695,15 +713,18 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 		attachProblem = cmp.Or(attachProblem, checkDecisions(s.cfg.AttachmentOrigins, req.Decisions))
 	}
 	switch {
+	// E2
 	case !ConversationID.MatchString(req.ConversationID):
 		refuse(ctx, w, api.CodeBadRequest, "conversation_id must be 1 to 128 letters, digits, _ or -")
 		return
 	case strings.TrimSpace(req.Instructions) == "":
 		refuse(ctx, w, api.CodeBadRequest, "instructions are empty")
 		return
+	// E3
 	case len(req.History) == 0:
 		refuse(ctx, w, api.CodeBadRequest, "history is empty")
 		return
+	// A2
 	case req.Compact != nil && req.History[len(req.History)-1].Compaction != nil:
 		refuse(ctx, w, api.CodeBadRequest, "nothing to compact: the history ends with a compaction")
 		return
@@ -716,12 +737,15 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	case req.Compact != nil && len(req.Compact.Focus) > api.MaxCompactFocus:
 		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("the compaction's focus is %d bytes, more than %d", len(req.Compact.Focus), api.MaxCompactFocus))
 		return
+	// A1
 	case req.Compact == nil && len(req.Decisions) > 0 && !endsAnswered(req.History):
 		refuse(ctx, w, api.CodeBadRequest, "history ends with an assistant's tool calls, which want their results first")
 		return
+	// E3
 	case req.Compact == nil && len(req.Decisions) == 0 && !endsTurn(req.History):
 		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("history ends with a %s message; want user or tool", req.History[len(req.History)-1].Role))
 		return
+	// E2
 	case sourceProblem != "":
 		refuse(ctx, w, api.CodeBadRequest, sourceProblem)
 		return
@@ -743,6 +767,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	case req.Effort != "" && !slices.Contains(api.Efforts, req.Effort):
 		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("effort %q is none of %s", req.Effort, strings.Join(api.Efforts, ", ")))
 		return
+	// E4
 	case s.cfg.Model == nil && req.Model == "":
 		refuse(ctx, w, api.CodeBadRequest, "model is empty, and the runtime has no default")
 		return
@@ -757,10 +782,12 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	if !req.Deadline.IsZero() && req.Deadline.Before(deadline) {
 		deadline = req.Deadline
 	}
+	// 3.
 	select {
 	case s.slots <- struct{}{}:
 		defer func() { <-s.slots }()
 	default:
+		// E5
 		refuse(ctx, w, api.CodeUnavailable, "too many turns running")
 		return
 	}
@@ -776,18 +803,17 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	}
 	defer s.unlock(req.ConversationID)
 	log := s.cfg.Log.With("conversation", req.ConversationID)
-	// The skills are checked before the stream starts, so a turn whose
-	// catalog does not fit is refused rather than streamed. Nothing of a
-	// skill is fetched until the model loads it.
+	// 4.
 	skillList, leftOut := s.keepRunnable(ctx, log, refs)
 	t.mu.Lock()
 	t.leftOut = leftOut
 	t.mu.Unlock()
 	if problem := cmp.Or(chosenLeftOut(chosen, leftOut), overBudget(skillList, s.cfg.MaxCatalogBytes)); problem != "" {
-		refuse(ctx, w, api.CodeBadRequest, problem)
+		refuse(ctx, w, api.CodeBadRequest, problem) // E8
 		return
 	}
 
+	// 5.
 	flusher, _ := w.(http.Flusher)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -809,9 +835,6 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 		data, _ := json.Marshal(v)
 		write("event: %s\ndata: %s\n\n", event, data)
 	}
-	// A comment line every keepalive keeps proxies and load balancers
-	// from closing a stream that is quiet while a command or a model call
-	// runs. SSE clients skip comments.
 	quiet := make(chan struct{})
 	every := keepalive // read here, where the handler's end orders it before a test that sets it
 	go func() {
@@ -839,6 +862,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	if res.Messages == nil {
 		res.Messages = []agent.Message{}
 	}
+	// 11.
 	log.InfoContext(ctx, "turn", "stop", res.Stop, "error", res.Error, "workspace_error", res.WorkspaceError,
 		"messages", len(res.Messages), "input_tokens", res.Usage.InputTokens, "cached_tokens", res.Usage.CachedTokens,
 		"cache_write_tokens", res.Usage.CacheWriteTokens, "output_tokens", res.Usage.OutputTokens, "took", time.Since(start).Round(time.Millisecond).String())
@@ -870,15 +894,15 @@ func turnError(res api.TurnResult) error {
 }
 
 // lock makes t the running turn of a conversation, or returns the code
-// and error of why it can't be.
+// and error of why it can't be. It is F-TURN-01's step 3.
 func (s *Server) lock(id string, t *running) (code, why string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
 	case s.draining:
-		return api.CodeUnavailable, "the runtime is shutting down"
+		return api.CodeUnavailable, "the runtime is shutting down" // E6
 	case s.busy[id] != nil:
-		return api.CodeBusy, "a turn is already running in this conversation"
+		return api.CodeBusy, "a turn is already running in this conversation" // E7
 	default:
 	}
 	s.busy[id] = t
@@ -893,16 +917,19 @@ func (s *Server) unlock(id string) {
 	s.turns.Done()
 }
 
-// Drain refuses new turns with api.CodeUnavailable and waits for the running ones to
-// end. If ctx ends first, it pauses them: each one stops once its running
-// tool calls finish, saves its workspace and sends its result with stop
-// "paused", which the caller can resume on another runtime. Drain returns
-// when every turn has ended, so its handler has sent the result; then
-// [http.Server.Shutdown] can close the connections.
+// Drain refuses new turns with api.CodeUnavailable and waits for the
+// running ones to end. If ctx ends first, it pauses them: each one stops
+// once its running tool calls finish, saves its workspace and sends its
+// result with stop "paused", which the caller can resume on another
+// runtime. Drain returns when every turn has ended, so its handler has
+// sent the result; then [http.Server.Shutdown] can close the connections.
+// It is F-RUN-02's steps 2 and 3.
 func (s *Server) Drain(ctx context.Context) {
+	// 2.
 	s.mu.Lock()
 	s.draining = true
 	s.mu.Unlock()
+	// 3.
 	done := make(chan struct{})
 	go func() { s.turns.Wait(); close(done) }()
 	select {
@@ -910,6 +937,7 @@ func (s *Server) Drain(ctx context.Context) {
 		return
 	case <-ctx.Done():
 	}
+	// A1 · R-RUN-02
 	s.mu.Lock()
 	for _, t := range s.busy {
 		t.mu.Lock()
@@ -921,16 +949,13 @@ func (s *Server) Drain(ctx context.Context) {
 	<-done
 }
 
-// run runs a turn and sends its events with send. t is nil in tests that
-// need no controls.
-//
-// The workspace is restored and the sandbox started while the first model
-// call runs, since the model needs neither until it calls a tool; a tool
-// call waits for them. If either fails, the turn ends with its error.
+// run runs a turn, F-TURN-01's steps 6 to 10, and sends its events with
+// send. t is nil in tests that need no controls.
 func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest, sources []*opened, skillList []api.Skill, t *running, send func(event string, v any)) (res api.TurnResult) {
+	// 6.
 	sockets, err := os.MkdirTemp("", "agent-turn-")
 	if err != nil {
-		return api.TurnResult{Error: err.Error()}
+		return api.TurnResult{Error: err.Error()} // E9
 	}
 	defer func() { _ = os.RemoveAll(sockets) }()
 	var closers []func()
@@ -957,11 +982,10 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		b = &broker{sources: sources, turn: t, ctx: ctx, span: trace.SpanFromContext(ctx), emit: send, log: log, maxFileBytes: s.cfg.MaxCallFileBytes, origins: s.cfg.AttachmentOrigins, subagents: h}
 	}
 	if len(sources) > 0 || h != nil {
-		// The files calls give the caller are kept apart from the
-		// sockets, which the sandbox sees.
+		// Apart from the sockets, which the sandbox sees.
 		files, ferr := os.MkdirTemp("", "agent-files-")
 		if ferr != nil {
-			return api.TurnResult{Error: ferr.Error()}
+			return api.TurnResult{Error: ferr.Error()} // E9
 		}
 		defer func() { _ = os.RemoveAll(files) }()
 		if b == nil { // a test without a caller: serve says so
@@ -970,7 +994,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		b.filesDir = files
 		c, berr := b.serve(filepath.Join(sockets, toolSocket))
 		if berr != nil {
-			return api.TurnResult{Error: "tool broker: " + berr.Error()}
+			return api.TurnResult{Error: "tool broker: " + berr.Error()} // E9
 		}
 		closers = append(closers, c)
 		cfg.Commands = maps.Clone(cfg.Commands)
@@ -989,7 +1013,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	if s.cfg.PackageProxy != "" {
 		c, eerr := tunnel(filepath.Join(sockets, packageSocket), s.cfg.PackageProxy, log.With("egress", "packages"))
 		if eerr != nil {
-			return api.TurnResult{Error: "package proxy: " + eerr.Error()}
+			return api.TurnResult{Error: "package proxy: " + eerr.Error()} // E9
 		}
 		closers = append(closers, c)
 	}
@@ -1008,7 +1032,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		}, log)
 		c, eerr := eg.serve(ctx, sockets, s.cfg.EgressDial)
 		if eerr != nil {
-			return api.TurnResult{Error: "egress proxy: " + eerr.Error()}
+			return api.TurnResult{Error: "egress proxy: " + eerr.Error()} // E9
 		}
 		closers = append(closers, c)
 		defer func() { res.Egress = eg.used() }()
@@ -1016,12 +1040,11 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	}
 	var loader *skillLoader
 	if len(skillList) > 0 {
-		// The skills the model loads are placed in a directory of the
-		// turn's, which the sandbox mounts read-only: a skill placed there
-		// after the sandbox started is in it at once.
+		// Mounted read-only: a skill placed in it after the sandbox started
+		// is in the sandbox at once.
 		dir, derr := s.cfg.Skills.TurnDir()
 		if derr != nil {
-			return api.TurnResult{Error: "skills: " + derr.Error()}
+			return api.TurnResult{Error: "skills: " + derr.Error()} // E9
 		}
 		defer func() { _ = os.RemoveAll(dir) }()
 		cfg.Mounts = append(slices.Clip(cfg.Mounts), sandbox.Mount{Host: dir, Path: SkillDir})
@@ -1034,9 +1057,6 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		}
 		for _, p := range req.Plugins {
 			loader.plugins[p.Name] = &pluginLoad{ref: p}
-			// A plugin's commands are on PATH from the start, after the
-			// system's and the sources': they are there once one of its
-			// skills is loaded, which is how the model learns of them.
 			cfg.Path = append(slices.Clip(cfg.Path), pluginBin(p.Name))
 		}
 		defer func() { res.SkillErrors = loader.skillErrors() }()
@@ -1047,9 +1067,8 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	if req.Workspace != nil {
 		from = req.Workspace.From
 	}
-	// A workspace that starts empty gets back the compactions' transcripts
-	// the history names, so the markers' pointers still lead somewhere.
-	prepare := func(dir string) error {
+	// 7.
+	prepare := func(dir string) error { // A3
 		vision := s.cfg.Vision
 		if req.Model != "" {
 			vision = req.Vision
@@ -1060,8 +1079,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	started.Store(env)
 	get := env.get
 	if loader != nil {
-		// The skills earlier turns loaded are loaded again while the
-		// sandbox starts, and a command waits for them.
+		// A4
 		preloaded := make(chan struct{})
 		go func() { defer close(preloaded); loader.preload(ctx, req.History) }()
 		get = func(ctx context.Context) (*sandbox.Sandbox, error) {
@@ -1082,12 +1100,13 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		}
 	}
 	defer func() {
+		// 10.
 		<-env.done
 		if env.sb != nil {
 			_ = env.sb.Close()
 		}
 		if h != nil {
-			h.stop() // no subagent writes to the workspace while it is saved
+			h.stop() // F-SUB-06 1: no subagent writes to the workspace while it is saved
 		}
 		if !env.restored {
 			return
@@ -1099,21 +1118,21 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		}()
 		res.Workspace = &api.WorkspaceResult{Restored: env.how}
 		if req.Workspace == nil || req.Workspace.To == nil {
-			return
+			return // A6
 		}
-		// Saving has a deadline of its own, so a turn that ran out of
-		// time still keeps its work; it stays in the turn's trace.
-		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 		defer cancel()
 		to := req.Workspace.To
 		if n, serr := s.cfg.Store.Save(saveCtx, req.ConversationID, *version(to)); serr != nil {
-			res.WorkspaceError = serr.Error()
+			res.WorkspaceError = serr.Error() // E11
 		} else {
 			res.Workspace.Version, res.Workspace.Bytes = to.Version, n
 		}
 	}()
 
+	// 8.
 	model, vision, window := s.cfg.Model, s.cfg.Vision, s.cfg.Window
+	// A5
 	if req.Model != "" || req.ModelKey != "" {
 		model = s.cfg.NewModel(req.Model, req.ModelKey)
 	}
@@ -1155,6 +1174,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	if req.Compact != nil {
 		turn.Compact, turn.Focus = true, req.Compact.Focus
 	}
+	// 9.
 	out, err := a.Run(ctx, turn, func(e agent.Event) {
 		if h != nil && e.Type == agent.EventStep {
 			h.stepped(e.Messages) // for a fork
@@ -1162,13 +1182,13 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		send(e.Type, e)
 	})
 	if h != nil {
-		h.stop() // only a turn that did not end done leaves one running: a pause, the deadline, an error
-		out.Usage.Add(h.used())
+		h.stop()                // F-SUB-06 1: only a turn that did not end done leaves one running
+		out.Usage.Add(h.used()) // F-SUB-06 2
 	}
 	res = api.TurnResult{Messages: out.Messages, Usage: out.Usage, Stop: out.Stop}
 	if errors.Is(context.Cause(ctx), errStart) {
 		<-env.done
-		res.Error = env.err.Error()
+		res.Error = env.err.Error() // E10
 	} else if err != nil {
 		res.Error = err.Error()
 	}
@@ -1211,8 +1231,8 @@ type turnSandbox struct {
 }
 
 // startSandbox restores the conversation's workspace and starts the
-// sandbox on it, in the background. If either fails, it ends the turn
-// through fail.
+// sandbox on it, in the background: F-TURN-01's step 7 (R-TURN-02). If
+// either fails, it ends the turn through fail.
 func (s *Server) startSandbox(ctx context.Context, log *slog.Logger, conversation string, from *workspace.Version, prepare func(dir string) error, cfg sandbox.Config, fail context.CancelCauseFunc) *turnSandbox {
 	env := &turnSandbox{done: make(chan struct{})}
 	go func() {
@@ -1221,12 +1241,12 @@ func (s *Server) startSandbox(ctx context.Context, log *slog.Logger, conversatio
 		dir, how, err := s.cfg.Store.Open(ctx, conversation, from)
 		restored := time.Since(start)
 		if err != nil {
-			env.err = fmt.Errorf("workspace: %w", err)
+			env.err = fmt.Errorf("workspace: %w", err) // E10
 			fail(errStart)
 			return
 		}
 		env.restored, env.how, env.dir = true, how, dir
-		if how == api.WorkspaceNew || how == api.WorkspaceMissing {
+		if how == api.WorkspaceNew || how == api.WorkspaceMissing { // A3
 			_, span := telemetry.Start(ctx, "write transcripts")
 			perr := prepare(dir)
 			telemetry.End(span, perr) // on failure the markers' pointers lead nowhere, and the turn goes on
@@ -1236,7 +1256,7 @@ func (s *Server) startSandbox(ctx context.Context, log *slog.Logger, conversatio
 		env.sb, err = sandbox.Start(cfg)
 		telemetry.End(span, err)
 		if err != nil {
-			env.err = err
+			env.err = err // E10
 			fail(errStart)
 			return
 		}
@@ -1265,19 +1285,23 @@ func (e *turnSandbox) get(ctx context.Context) (*sandbox.Sandbox, error) {
 	}
 }
 
-// systemPrompt is a turn's whole system prompt: the caller's instructions,
-// then the harness, tools, skills and memory sections.
+// systemPrompt is a turn's whole system prompt: F-CTX-01.
 func (s *Server) systemPrompt(instructions string, sources []*opened, skillList []api.Skill, plugins []api.Plugin, vision, saved bool, eg *api.Egress, subagents bool) string {
-	system := s.system
+	// 2.
+	system := s.system // A1
 	switch {
 	case eg != nil || !saved || subagents:
 		system = harnessSection(&s.cfg, vision, saved, eg, subagents)
 	case vision:
-		system = s.systemVision
+		system = s.systemVision // A1
 	default:
 	}
-	return strings.TrimSpace(instructions) + "\n\n" + system + section(toolsSection(sources)) + section(skillsSection(skillList, hasPluginSkill(skillList, plugins))) +
-		section(contextSection(plugins)) + section(memorySection(sources))
+	// 1.
+	return strings.TrimSpace(instructions) + "\n\n" + system +
+		// 3.
+		section(toolsSection(sources)) + section(skillsSection(skillList, hasPluginSkill(skillList, plugins))) + section(contextSection(plugins)) +
+		// 4.
+		section(memorySection(sources))
 }
 
 // offers reports whether a turn offers the sandbox's tool name: one of
@@ -1295,12 +1319,13 @@ func section(text string) string {
 	return "\n\n" + text
 }
 
-// tunnel passes each connection on a unix socket on to upstream. This is
-// how the sandbox reaches one registry mirror.
+// tunnel passes each connection on a unix socket on to upstream, and
+// returns what closes it: F-RUN-04's steps 2 to 5.
 func tunnel(path, upstream string, log *slog.Logger) (func(), error) {
+	// 2.
 	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", path)
 	if err != nil {
-		return nil, err
+		return nil, err // E2
 	}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -1322,10 +1347,11 @@ func tunnel(path, upstream string, log *slog.Logger) (func(), error) {
 			}
 			wg.Go(func() {
 				defer func() { _ = c.Close() }()
-				d := net.Dialer{Timeout: 10 * time.Second}
+				// 3.
+				d := net.Dialer{Timeout: packageDialTimeout}
 				u, err := d.DialContext(context.Background(), "tcp", upstream)
 				if err != nil {
-					log.Warn("egress", "error", err)
+					log.Warn("egress", "error", err) // E1
 					return
 				}
 				defer func() { _ = u.Close() }()
@@ -1333,10 +1359,11 @@ func tunnel(path, upstream string, log *slog.Logger) (func(), error) {
 				track(u, true)
 				defer track(c, false)
 				defer track(u, false)
-				pipe(c, u)
+				pipe(c, u) // 4.
 			})
 		}
 	}()
+	// 5.
 	return func() {
 		_ = ln.Close()
 		mu.Lock()
@@ -1348,6 +1375,8 @@ func tunnel(path, upstream string, log *slog.Logger) (func(), error) {
 	}, nil
 }
 
+// pipe copies a and b both ways until each side ends, and passes a side's
+// end on to the other as a half close.
 func pipe(a, b net.Conn) {
 	done := make(chan struct{}, 2)
 	cp := func(dst, src net.Conn) {

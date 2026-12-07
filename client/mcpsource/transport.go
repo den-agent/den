@@ -44,18 +44,20 @@ type Options struct {
 var ErrNoRun = errors.New("mcp: a stdio server needs Options.Run, which says where it runs")
 
 // Transport returns the transport that reaches s, with its ${VAR}s filled
-// by o.Vars. The server's environment is only what s gives it: the
-// caller's own variables, its keys among them, are not passed on.
+// by o.Vars: F-CLIENT-07. The server's environment is only what s gives
+// it (R-CLIENT-03).
 func Transport(ctx context.Context, s plugin.MCPServer, o Options) (mcp.Transport, error) {
 	fill := func(text string) (string, error) { return expand(text, o.Vars) }
+	// 1.
 	switch s.Transport {
 	case "stdio":
 		if o.Run == nil {
-			return nil, ErrNoRun
+			return nil, ErrNoRun // E1
 		}
 		if len(s.Command) == 0 {
-			return nil, fmt.Errorf("mcp %s: no command", s.Name)
+			return nil, fmt.Errorf("mcp %s: no command", s.Name) // E2
 		}
+		// 2.
 		argv := make([]string, len(s.Command))
 		for i, a := range s.Command {
 			v, err := fill(a)
@@ -72,9 +74,9 @@ func Transport(ctx context.Context, s plugin.MCPServer, o Options) (mcp.Transpor
 			}
 			env = append(env, k+"="+v)
 		}
-		return &mcp.CommandTransport{Command: o.Run(ctx, argv, env)}, nil
+		return &mcp.CommandTransport{Command: o.Run(ctx, argv, env)}, nil // 3.
 	case "http", "sse":
-		url, err := fill(s.URL)
+		url, err := fill(s.URL) // 2.
 		if err != nil {
 			return nil, fmt.Errorf("mcp %s: url: %w", s.Name, err)
 		}
@@ -91,13 +93,13 @@ func Transport(ctx context.Context, s plugin.MCPServer, o Options) (mcp.Transpor
 			c := *o.HTTP
 			hc = &c
 		}
-		hc.Transport = withHeaders{headers: headers, base: telemetry.Transport(hc.Transport)}
-		if s.Transport == "sse" {
+		hc.Transport = withHeaders{headers: headers, base: telemetry.Transport(hc.Transport)} // 3.
+		if s.Transport == "sse" {                                                             // A1
 			return &mcp.SSEClientTransport{Endpoint: url, HTTPClient: hc}, nil
 		}
 		return &mcp.StreamableClientTransport{Endpoint: url, HTTPClient: hc}, nil
 	default:
-		return nil, fmt.Errorf("mcp %s: transport %q is unknown", s.Name, s.Transport)
+		return nil, fmt.Errorf("mcp %s: transport %q is unknown", s.Name, s.Transport) // E3
 	}
 }
 
@@ -116,8 +118,8 @@ func (w withHeaders) RoundTrip(r *http.Request) (*http.Response, error) {
 // varRef is a ${VAR} or ${VAR:-default}.
 var varRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_.]*)(:-([^}]*))?\}`)
 
-// expand fills text's ${VAR}s. The error names the variable, never a
-// value.
+// expand fills text's ${VAR}s: F-CLIENT-07's step 2. The error names the
+// variable, never a value.
 func expand(text string, vars func(string) (string, bool)) (string, error) {
 	var missing []string
 	out := varRef.ReplaceAllStringFunc(text, func(ref string) string {
@@ -134,7 +136,7 @@ func expand(text string, vars func(string) (string, bool)) (string, error) {
 		return ref
 	})
 	if len(missing) > 0 {
-		return "", fmt.Errorf("no value for %s", strings.Join(missing, ", "))
+		return "", fmt.Errorf("no value for %s", strings.Join(missing, ", ")) // E4
 	}
 	return out, nil
 }

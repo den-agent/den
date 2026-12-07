@@ -7,9 +7,9 @@
 //	stream, err := c.Start(ctx, req, tickets)
 //
 // The caller opens the session, with the user's credentials, and keeps
-// it: den and the sandbox never see the server, its URL or its token. One
-// session per user and server, reused from turn to turn, lists the tools
-// once. Transport builds the transport of a server a plugin names.
+// it (R-CLIENT-03). One session per user and server, reused from turn to
+// turn, lists the tools once. Transport builds the transport of a server a
+// plugin names.
 //
 // A tool den cannot take, such as one whose name agent-tool cannot run,
 // is left out and returned in skipped, with why.
@@ -75,8 +75,8 @@ func Gate(gate func(ctx context.Context, t *mcp.Tool, input json.RawMessage) err
 }
 
 // New lists the tools of the server session is connected to and returns
-// them as a source named name, in the server's order. It fails only if
-// the server cannot list its tools.
+// them as a source named name, in the server's order: F-CLIENT-05. It
+// fails only if the server cannot list its tools.
 func New(ctx context.Context, name string, session *mcp.ClientSession, opts ...Option) (*client.Source, []Skipped, error) {
 	tools, skipped, err := list(ctx, name, session, opts...)
 	if err != nil {
@@ -85,8 +85,9 @@ func New(ctx context.Context, name string, session *mcp.ClientSession, opts ...O
 	return client.NewSource(name, tools...), skipped, nil
 }
 
-// list lists the server's tools in den's shape.
+// list lists the server's tools in den's shape: F-CLIENT-05.
 func list(ctx context.Context, name string, session *mcp.ClientSession, opts ...Option) (tools []client.Tool, skipped []Skipped, err error) {
+	// 1.
 	ctx, span := telemetry.Start(ctx, "tools/list "+name, semconv.McpMethodNameToolsList, telemetry.Source.String(name))
 	defer func() { telemetry.End(span, err) }()
 	var o options
@@ -95,14 +96,14 @@ func list(ctx context.Context, name string, session *mcp.ClientSession, opts ...
 	}
 	for t, err := range session.Tools(ctx, nil) {
 		if err != nil {
-			return nil, nil, fmt.Errorf("mcp %s: list the tools: %w", name, err)
+			return nil, nil, fmt.Errorf("mcp %s: list the tools: %w", name, err) // E1
 		}
-		tool, why := convert(t)
-		if why != "" {
+		tool, why := convert(t) // 2.
+		if why != "" {          // A1
 			skipped = append(skipped, Skipped{Tool: t.Name, Why: why})
 			continue
 		}
-		tool.Run = runner(name, session, t, o)
+		tool.Run = runner(name, session, t, o) // 3.
 		tools = append(tools, tool)
 	}
 	return tools, skipped, nil
@@ -112,7 +113,8 @@ func list(ctx context.Context, name string, session *mcp.ClientSession, opts ...
 // prompt shows; the rest is in its help.
 const maxSummary = 200
 
-// convert turns an MCP tool into den's shape, or says why it cannot.
+// convert turns an MCP tool into den's shape, or says why it cannot
+// (F-CLIENT-05's step 2).
 func convert(t *mcp.Tool) (tool client.Tool, why string) {
 	if !source.ValidName(t.Name) {
 		return client.Tool{}, "its name is not one agent-tool can run: letters, digits, _, . and -, starting with a letter, at most 64, and not help"
@@ -185,21 +187,22 @@ var (
 	errMCPCall   = errors.New("the server did not answer the call")
 )
 
-// runner returns the handler of an MCP tool's calls.
+// runner returns the handler of an MCP tool's calls: F-CLIENT-06.
 func runner(name string, session *mcp.ClientSession, t *mcp.Tool, o options) func(context.Context, json.RawMessage) (client.Result, error) {
 	return func(ctx context.Context, input json.RawMessage) (client.Result, error) {
+		// 1.
 		if o.gate != nil {
 			if err := o.gate(ctx, t, input); err != nil {
-				return client.Result{}, err
+				return client.Result{}, err // E1
 			}
 		}
+		// 2.
 		ctx, span := telemetry.Start(ctx, "tools/call "+t.Name, semconv.McpMethodNameToolsCall,
 			semconv.GenAIOperationNameExecuteTool, semconv.GenAIToolName(t.Name), telemetry.Source.String(name),
 			semconv.McpSessionID(session.ID()))
 		defer span.End()
 		params := &mcp.CallToolParams{Name: t.Name, Arguments: input}
-		// The server's spans join the turn's trace (the MCP semantic
-		// conventions carry it in _meta).
+		// The MCP semantic conventions carry the trace context in _meta.
 		if tc := telemetry.Inject(ctx); tc != nil {
 			params.Meta = mcp.Meta{}
 			for k, v := range tc {
@@ -207,15 +210,16 @@ func runner(name string, session *mcp.ClientSession, t *mcp.Tool, o options) fun
 			}
 		}
 		res, err := session.CallTool(ctx, params)
-		if err != nil {
+		if err != nil { // E2
 			telemetry.Fail(span, errMCPCall)
 			return client.Result{}, fmt.Errorf("%s %s: %w", name, t.Name, err)
 		}
+		// 3.
 		var files []api.Attachment
 		if o.upload != nil && !res.IsError {
 			res.Content, files = uploadParts(ctx, t.Name, res.Content, o.upload)
 		}
-		out, err := result(res)
+		out, err := result(res) // 4.
 		if err != nil {
 			telemetry.Fail(span, errMCPFailed)
 		}
@@ -224,14 +228,11 @@ func runner(name string, session *mcp.ClientSession, t *mcp.Tool, o options) fun
 	}
 }
 
-// result turns a call's result into den's: the structured content if
-// there is one, else the content as one JSON value if it is one, else
-// its text, as a JSON string. Content den cannot show the model, such as
-// an image, becomes a line that says what it was, unless Upload took it
-// out first. A result the tool marks
-// as an error is the call's error, its text what the model reads.
+// result turns a call's result into den's: F-CLIENT-06's step 4
+// (R-CLIENT-04, R-CLIENT-05). A result the tool marks as an error is the
+// call's error, its text what the model reads.
 func result(res *mcp.CallToolResult) (client.Result, error) {
-	if res.IsError {
+	if res.IsError { // E3
 		text := strings.TrimSpace(contentText(res.Content))
 		if text == "" {
 			text = msgSilentFailure
@@ -244,7 +245,7 @@ func result(res *mcp.CallToolResult) (client.Result, error) {
 	}
 	text := contentText(res.Content)
 	if strings.TrimSpace(text) == "" {
-		return client.Result{}, nil
+		return client.Result{}, nil // A2
 	}
 	if len(res.Content) == 1 && json.Valid([]byte(text)) {
 		trimmed := strings.TrimSpace(text)
@@ -295,10 +296,9 @@ func msgPart(c mcp.Content) string {
 	}
 }
 
-// uploadParts saves the images, audio and blobs of a result's content
-// with upload, at most api.MaxAttachments, and returns the content
-// without them and their attachments. A part upload fails for stays. The
-// files are named for the tool: screenshot.png, or screenshot-1.png,
+// uploadParts is F-CLIENT-06's step 3: it returns the content without the
+// parts it uploaded, and their attachments. A part upload fails for stays.
+// The files are named for the tool: screenshot.png, or screenshot-1.png,
 // screenshot-2.png when there are several; a blob keeps the name its URI
 // ends with.
 func uploadParts(ctx context.Context, tool string, content []mcp.Content, upload UploadFunc) ([]mcp.Content, []api.Attachment) {
@@ -348,7 +348,7 @@ func uploadParts(ctx context.Context, tool string, content []mcp.Content, upload
 			f.name += extension(f.mediaType)
 		}
 		u, err := upload(ctx, f.name, f.mediaType, f.data)
-		if err != nil {
+		if err != nil { // A1
 			kept = append(kept, c)
 			continue
 		}

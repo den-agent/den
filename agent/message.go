@@ -21,17 +21,14 @@ type Message struct {
 	Role Role `json:"role"`
 	// Context holds facts for the turn this user message starts, such as
 	// the current time or who the user is. It is stored with the message,
-	// and the model sees it in a <context> block before Content. Because it
-	// is stored, each request stays the previous request plus whatever is
-	// new, which the prompt cache depends on. Keep Content for what the
-	// user typed.
+	// and the model sees it in a <context> block before Content (R-CTX-04).
+	// Keep Content for what the user typed.
 	Context string `json:"context,omitempty"`
 	// Memory holds notes the caller kept from earlier conversations: the
 	// whole set as of this message, which replaces the set of an earlier
-	// message. Like Context it is stored with the message, and the model
-	// sees it in a <memory> block before the <context> block, each note
-	// with its id. Who a note belongs to and which notes are sent is the
-	// caller's.
+	// message (F-MEM-01). The model sees it in a <memory> block before the
+	// <context> block, each note with its id. Who a note belongs to and
+	// which notes are sent is the caller's.
 	Memory []Note `json:"memory,omitempty"`
 	// Skills are the skills the user chose for this message, by name, from
 	// the turn's skills, such as one typed as a command: the caller parses
@@ -60,17 +57,17 @@ type Message struct {
 	Meta json.RawMessage `json:"meta,omitempty"`
 	// Usage, on an assistant message, is what the model call that wrote
 	// it used. The loop reads the newest one to tell how large the next
-	// request is, so it holds across turns; the model never sees it.
+	// request is (R-CTX-07); the model never sees it.
 	Usage *Usage `json:"usage,omitempty"`
 	// Compaction marks a user message the loop added when the history
-	// reached its size limit. A request starts from the newest such
-	// marker: the messages before it are left out but for those it keeps
-	// (see Compaction). It is a notice, and its text is made from these
-	// fields when the request is built.
+	// reached its size limit, or the turn asked for it. A request starts
+	// from the newest such marker: the messages before it are left out but
+	// for those it keeps (see Compaction). It is a notice, and its text is
+	// made from these fields when the request is built.
 	Compaction *Compaction `json:"compaction,omitempty"`
 	// MemoryChange, on the notice of a memory update call that was
 	// applied, is what it changed, so a compaction can tell the notes as
-	// they are now. The model reads the notice, not this.
+	// they are now (F-MEM-02). The model reads the notice, not this.
 	MemoryChange *MemoryChange `json:"memory_change,omitempty"`
 	// Harness is the version of the harness that ran the model call an
 	// assistant message came from (Config.Harness), so a stored
@@ -127,12 +124,13 @@ func (u *Usage) Add(o Usage) {
 }
 
 // Model makes one model call. The openai package provides an
-// OpenAI-compatible implementation. Anything else, such as another API or a
-// fake in tests, can implement it too.
+// OpenAI-compatible implementation (F-MODEL-01). Anything else, such as
+// another API or a fake in tests, can implement it too.
 type Model interface {
 	// Stream passes text and reasoning to delta as they arrive and returns
 	// the complete assistant message. If the request does not fit the
-	// model's context window, the error wraps ErrContextFull.
+	// model's context window, the error wraps ErrContextFull; if the
+	// caller's budget is spent, ErrBudgetSpent.
 	Stream(ctx context.Context, req Request, delta func(Delta)) (Response, error)
 }
 

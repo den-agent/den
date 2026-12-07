@@ -1,0 +1,375 @@
+# Calls to the caller's tools (sources), from the command in the sandbox to
+# the caller's handler and back, and the Go client that runs them.
+# Conventions: README.md.
+
+groups:
+  - { id: CALL, title: Calls to the caller's tools, order: 40 }
+  - { id: CLIENT, title: The Go client, order: 45 }
+
+flows:
+  - id: F-CALL-01
+    status: done
+    title: Open a turn's tool sources
+    page: design/tool-calls
+    summary: >-
+      Part of checking a turn ([F-TURN-01](/design/turn/) step 2): each
+      source the caller sends becomes a command in the sandbox, and each of
+      its tools a subcommand, with its schemas compiled once for the turn.
+      Anything wrong refuses the turn.
+    main:
+      1: "den checks each source's name (lowercase letters, digits and `-`, not `agent-tool`, not another source's) and that the source has tools."
+      2: "It checks that the sandbox has no command of that name on the system's part of `PATH`."
+      3: "It checks each tool's name, which must be one agent-tool can run and not another tool's of the source, and compiles its input and output schemas."
+      4: "The sources are the turn's: the broker checks calls against their schemas, and the `<tools>` section lists them, a line for each tool."
+    exc:
+      E1: { at: 1, error: bad_request, rules: [R-CALL-06], text: "A source's name is not a plain command name, or is `agent-tool`." }
+      E2: { at: 1, error: bad_request, text: "Two sources have the same name." }
+      E3: { at: 1, error: bad_request, text: "A source has no tools." }
+      E4: { at: 2, error: bad_request, rules: [R-CALL-06], text: "The sandbox already has a command of the source's name, which would come first on `PATH`." }
+      E5: { at: 3, error: bad_request, rules: [R-CALL-06], text: "A tool's name is not one agent-tool can run, or is `help`." }
+      E6: { at: 3, error: bad_request, text: "A source has two tools of the same name." }
+      E7: { at: 3, error: bad_request, text: "A tool's input or output schema does not compile." }
+
+  - id: F-CALL-02
+    status: done
+    title: Call a caller's tool
+    page: design/tool-calls
+    summary: >-
+      The model runs a source's command in bash (`shop cancelOrder id=o-17`).
+      agent-tool takes the call to the broker on the turn's socket; the
+      broker checks it and hands it to the caller in a `call` event; the
+      caller runs it with its own rights and posts the result; the broker
+      checks it and answers the command. den's own calls to the caller
+      (`skills url`, `plugins url`, `egress ask`) go out and come back the
+      same way, from step 6.
+    main:
+      1: "bash runs agent-tool under the source's name, which agent-tool reads from `argv[0]`; the first argument is the tool."
+      2: "agent-tool builds the input: one JSON object as the argument or on stdin, or the top-level fields as `name=value`, each read as the type its field's schema gives; none is `{}`."
+      3: "agent-tool posts the input to the broker on the turn's socket, with its current directory."
+      4: "The broker finds the source and the tool, reads the input (an empty one as `{}`), and checks it against the tool's input schema."
+      5: "It gives the caller the files the input's path fields name ([F-CALL-05](/design/tool-calls/))."
+      6: "It sends a `call` event (the call's id, source, tool and input, its trace context, and `agent` on a subagent's call) and waits for the result ([F-CALL-03](/api/calls/))."
+      7: "It checks the output against the tool's output schema, fetches the result's attachments into the workspace, and answers the command."
+      8: "agent-tool prints the result's JSON on stdout, and on stderr a note when the result does not say what happened, then where the attachments are."
+    alt:
+      A1: { at: 4, rules: [R-CALL-10], text: "The tool is marked `background`: the call goes on without the command ([F-CALL-04](/design/tool-calls/))." }
+      A2: { at: 8, rules: [R-CALL-03], text: "The result is empty: stdout stays empty, and stderr says `<source> <tool>: ok, no result`." }
+      A3: { at: 7, rules: [R-CALL-03], text: "The result is `pending`: its output is not checked, and stderr says `<source> <tool>: accepted, not finished yet`." }
+      A4: { at: 7, text: "The result has attachments: they are fetched ([F-ATT-02](/api/turns/)) and in `/workspace/attachments` before the command ends, and their paths follow the result on stderr. One that cannot be fetched is named there with why; the result is not refused, since the command waits for it." }
+    exc:
+      E1: { at: 1, text: "agent-tool runs as itself, or the turn has no sources and so no broker's socket: it says so, exit 1." }
+      E2: { at: 2, rules: [R-CALL-04, R-CALL-05], text: "The input is not well formed (an option, both forms, a word that is not `name=value`, a field given twice, a list or object field that is not JSON), or stdin held nothing: the call does not go out, and the model reads why (exit 1)." }
+      E3: { at: 4, text: "No such source or tool: the model reads how to list the tools (exit 1)." }
+      E4: { at: 4, text: "The input cannot be read, or is over {server.maxInput|bytes}." }
+      E5: { at: 4, text: "The input breaks the tool's input schema: the model reads every problem, in schema order (exit 1); the caller never sees the call." }
+      E6: { at: 5, text: "A file the input names cannot be given ([F-CALL-05](/design/tool-calls/)): the model reads which and why (exit 1), and the call does not go out." }
+      E7: { at: 6, rules: [R-CALL-02], text: "The command is killed, or the turn ends, before the result comes: the call is dropped, and a late result is refused as `no_call`." }
+      E8: { at: 6, rules: [R-CTL-05], text: "A pause comes before the result: the call ends at once, and the model reads that the turn paused before its result came, so it may or may not have been done (exit 1)." }
+      E9: { at: 7, rules: [R-CALL-11], text: "The caller's handler failed: the model reads its error as it is, with what looks like a key redacted (exit 1)." }
+      E10: { at: 7, rules: [R-CALL-08], text: "A person declined the call: the model reads that it did not run, the reason, and not to run it again or do the same another way (exit 1)." }
+      E11: { at: 7, rules: [R-CALL-07], text: "A person must decide on the call and has not yet (`awaiting`): nothing on stdout, exit 1; the model reads that it waits for approval and has not run, then the caller's output (a request id). The turn does not wait for it." }
+      E12: { at: 7, rules: [R-CALL-13], text: "The output breaks the tool's output schema: the model reads that it is a fault in the tool, not in its call (exit 1)." }
+
+  - id: F-CALL-03
+    status: done
+    title: Take a call's result
+    page: api/calls
+    summary: >-
+      The caller answers a `call` event with a `call_result` invocation of
+      its own, which any of its replicas can send: it names the
+      conversation, the turn and the call.
+    main:
+      1: "The caller posts `call_result` with the call's id and one outcome: `output` (and `attachments`), `pending`, `error`, `declined` or `awaiting`."
+      2: "den finds the running turn and the call that waits for its result."
+      3: "It hands the result to the waiting call and answers `{}`; the call goes on at [F-CALL-02](/design/tool-calls/) step 7."
+    exc:
+      E1: { at: 2, error: no_turn, text: "No such turn is running in the conversation." }
+      E2: { at: 2, error: no_call, rules: [R-CALL-02], text: "No call of that id waits: its command was killed, the turn paused or ended, or there was no such call." }
+      E3: { at: 3, error: no_call, text: "The call already has a result." }
+
+  - id: F-CALL-04
+    status: done
+    title: Run a background call
+    page: design/tool-calls
+    summary: >-
+      A call to a tool marked `background`, whose result the model does not
+      need to go on, such as saving a note: the command returns at once,
+      and the result comes as a notice once the model has answered.
+    main:
+      1: "The broker sends the call as any other, in the turn's context rather than the command's, and records it on the turn as waiting."
+      2: "It answers the command at once: agent-tool prints on stderr that the call went on in the background, not finished, not to wait for it, and to say it is under way, not done (exit 0)."
+      3: "The call waits for its result as long as the turn runs."
+      4: "The result becomes a notice worded as the command would have shown it: the output, `ok`, accepted and not finished, the error, the decline, or the wait for a person; then where its attachments are."
+      5: "The broker keeps the notice for after the model's answer and wakes a turn that waits for it; `Between` adds it ([F-CTL-02](/design/agent-loop/) A1)."
+    alt:
+      A1: { at: 4, text: "A call to den's memory tool: the notice also carries the change to the notes (`memory_change`), for the caller to show." }
+    exc:
+      E1: { at: 3, rules: [R-CTL-05], text: "The turn pauses first: it ends with a notice that the call has no result, so it may or may not have been done ([F-CTL-02](/design/agent-loop/) A3)." }
+      E2: { at: 3, text: "The turn ends first (its deadline, a stop): the call is dropped, and a late result is refused as `no_call`." }
+
+  - id: F-CALL-05
+    status: done
+    title: Give a call the files its input names
+    page: design/tool-calls
+    summary: >-
+      A tool's top-level string field with the format `workspace-path`
+      takes a file or a directory in the workspace: the model gives the
+      path, and the caller gets a copy taken when the model called. Any
+      problem is the model's to fix: it reads which field and why (exit 1),
+      the copies already taken are removed, and the call does not go out.
+    main:
+      1: "The broker finds the tool's top-level fields with the format `workspace-path`, and reads the input's members in their order."
+      2: "For each such field, it takes the path the model gave: a relative one from the command's directory. It must be in `/workspace`."
+      3: "It opens the path through a root of the workspace, so neither `..` nor a link leads out, and finds a regular file or a directory."
+      4: "It copies the file, or packs the directory as a skill's bundle is (`tar.zst`), into the turn's files directory, counting the bytes of all the call's files against the runtime's cap (`MAX_CALL_FILE_BYTES`) and taking the digest."
+      5: "It puts the file, `{file, path, type, size, digest}`, in the field's place; the caller can download it as soon as it sees the call ([F-CALL-06](/api/calls/))."
+    alt:
+      A1: { at: 1, text: "No field of the tool takes a file: the input goes as it is." }
+      A2: { at: 2, text: "A field's value is not a string (`null`, which the schema allowed): it goes as it is." }
+    exc:
+      E1: { at: 1, text: "The input is not a JSON object." }
+      E2: { at: 2, text: "The workspace is not ready: the sandbox did not start." }
+      E3: { at: 2, text: "The path is empty." }
+      E4: { at: 2, rules: [R-CALL-09], text: "The path is not in `/workspace`, or a link leads it out." }
+      E5: { at: 3, text: "Nothing is at the path: the model is told to write it first." }
+      E6: { at: 3, text: "The path is neither a regular file nor a directory." }
+      E7: { at: 4, text: "The call's files are over the cap." }
+      E8: { at: 4, text: "The file cannot be read, or its copy cannot be kept." }
+
+  - id: F-CALL-06
+    status: done
+    title: Download a call's file
+    page: api/calls
+    summary: >-
+      The caller downloads a file a call's input gave it while the call
+      waits for its result, with a `call_file` invocation that reaches the
+      turn's runtime as a call result does.
+    main:
+      1: "The caller's handler opens the file (`File.Open` in the Go client), which posts `call_file` with the conversation, the turn, the call and the file's id."
+      2: "den finds the running turn, the waiting call and its file."
+      3: "It streams the bytes, with their length: `application/zstd` for a directory, `application/octet-stream` for a file."
+      4: "The Go client checks the digest when the bytes end."
+    exc:
+      E1: { at: 1, text: "`File.Open` is not given the handler's context: it fails before asking." }
+      E2: { at: 2, error: no_turn, text: "No such turn is running." }
+      E3: { at: 2, error: no_call, rules: [R-CALL-09], text: "The call is not waiting: it has its result, and its files are gone." }
+      E4: { at: 2, error: bad_request, text: "The call has no file of that id." }
+      E5: { at: 3, error: no_call, text: "The file's copy is gone." }
+      E6: { at: 4, text: "The bytes do not have the file's digest: the reader fails instead of ending." }
+
+  - id: F-CALL-07
+    status: done
+    title: Bring decisions on calls that waited for a person
+    page: design/tool-calls
+    summary: >-
+      A call answered `awaiting` has not run. Once a person decides and the
+      caller has carried out the change, the caller sends the decision on a
+      later turn or on a steer of the running one, and the model reads it
+      as a notice.
+    main:
+      1: "den checks each decision of the turn or the steer: its call has a source and a tool, its input and output are JSON, it has at most one outcome, and its attachments are at allowed origins."
+      2: "Before the next model call, den adds one notice for all the decisions, in their order: a turn's before its first model call, ahead of anything else; a steer's after the steer's message, if it has one ([F-CTL-02](/design/agent-loop/))."
+      3: "It fetches the attachments of each approved decision into the workspace ([F-ATT-02](/api/turns/))."
+      4: "It words each decision as a call's result is: the call's command and input, when it was decided, that it was approved and has run, then its output (`ok` if none) and where its attachments are."
+    alt:
+      A1: { at: 4, text: "The decision is `pending`: approved, accepted, not finished yet, with its output if any." }
+      A2: { at: 4, text: "The decision is an `error`: approved, but failed, with the error redacted; its attachments are not fetched." }
+      A3: { at: 4, rules: [R-CALL-08], text: "The decision is `declined`: it did not run, the reason, and not to run it again or do the same another way; its attachments are not fetched." }
+    exc:
+      E1: { at: 1, error: bad_request, text: "A decision's call has no source or tool." }
+      E2: { at: 1, error: bad_request, text: "A decision's call input is not JSON." }
+      E3: { at: 1, error: bad_request, text: "A decision's output is not JSON." }
+      E4: { at: 1, error: bad_request, text: "A decision has more than one outcome." }
+      E5: { at: 1, error: bad_request, text: "A decision's attachment is wrong, or not at one of the runtime's `ATTACHMENT_ORIGINS`." }
+
+  - id: F-CALL-08
+    status: done
+    title: List a source's tools
+    page: design/tool-calls
+    summary: >-
+      The model runs a source's command with no tool, or with `help`: it
+      reads the tools as the `<tools>` section lists them, or one tool's
+      whole description and schemas.
+    main:
+      1: "agent-tool, run with no argument, `-h`, `--help` or `help`, asks the broker for the source's tools."
+      2: "The broker answers them in the caller's order."
+      3: "agent-tool prints a line for each tool: its fields, their values or ranges, the shape of its result and its summary."
+    alt:
+      A1: { at: 3, text: "`help <tool>`: it prints that tool's summary, its description and its schemas." }
+    exc:
+      E1: { at: 1, text: "agent-tool runs as itself, or the turn has no broker's socket ([F-CALL-02](/design/tool-calls/) E1)." }
+      E2: { at: 2, text: "No such source in the conversation." }
+      E3: { at: 3, text: "`help` is given more than one tool, or a tool the source does not have: the model reads how to ask, or how to list the tools." }
+
+  - id: F-CLIENT-01
+    status: done
+    title: Start a turn
+    page: api/go-client
+    summary: >-
+      `Client.Start` sends a turn with the caller's sources and returns its
+      stream, or the refusal.
+    main:
+      1: "Start takes the turn and its sources. A source with no tools is left out; den's own (`NewMemory`, `SkillURLs`, `PluginURLs`, `Egress`) set what the turn needs, and every other source's tools go in the turn's `sources`."
+      2: "It checks that the turn has what will answer den's calls: `SkillURLs` for skills, `PluginURLs` for plugins, `Egress` for a turn that asks."
+      3: "It posts the turn, with the session header and the trace context of its `ctx`."
+      4: "A `text/event-stream` answer is the turn's stream ([F-CLIENT-02](/api/go-client/))."
+    exc:
+      E1: { at: 2, text: "A turn with skills and no `SkillURLs`, with plugins and no `PluginURLs`, or that asks with no `Egress`: Start fails before sending." }
+      E2: { at: 3, text: "The request fails: its error." }
+      E3: { at: 3, text: "The answer is not 200, such as an error of AgentCore's own (429): `*StatusError`." }
+      E4: { at: 4, error: busy, text: "Refused as `busy`: `ErrBusy`." }
+      E5: { at: 4, text: "Any other refusal: `*RefusalError`, with its code." }
+      E6: { at: 4, text: "A JSON answer that is not a refusal: an error that the turn was answered without a stream." }
+
+  - id: F-CLIENT-02
+    status: done
+    title: Read a turn's stream
+    page: api/go-client
+    summary: >-
+      `Stream.Events` yields what the turn does as it happens, and runs the
+      calls the model makes meanwhile; `Result` then says how it ended.
+    main:
+      1: "Events reads the stream line by line: `event:` names an event, `data:` carries it, and a comment (a keepalive) is skipped."
+      2: "A `call` event runs its handler in a goroutine of its own ([F-CLIENT-03](/api/go-client/)); it is not yielded."
+      3: "Any other event is decoded and yielded: text and reasoning as they stream, tool calls and results, steps."
+      4: "The `result` event is kept. When the stream ends, the running handlers are waited for, and `Result` returns it."
+    alt:
+      A1: { at: 3, text: "The caller stops early (a `break`, or `Close`): the stream is closed, which cancels the turn, and the running handlers are waited for." }
+    exc:
+      E1: { at: 1, text: "The stream ends without a `result` event (the connection broke, or a line is over {client.maxEvent|bytes}): `Result` returns the error, and the turn has no result to store." }
+      E2: { at: 2, text: "A call event does not decode: it is logged and skipped, so its command waits until the turn ends." }
+      E3: { at: 3, text: "An event does not decode: reading stops, and `Result` returns the error." }
+      E4: { at: 4, text: "The result does not decode: reading stops, and `Result` returns the error." }
+      E5: { at: 4, text: "`Result` is asked before `Events` has ended: an error." }
+
+  - id: F-CLIENT-03
+    status: done
+    title: Run a call in the caller
+    page: api/go-client
+    summary: >-
+      The client runs a call with the handler registered with the tool, and
+      posts its result.
+    main:
+      1: "The handler runs in an `execute_tool <tool>` span, the child of den's span for the call, with the call (`CallOf`) and the client in its context."
+      2: "The client finds the tool by the call's source and tool."
+      3: "It runs the handler."
+      4: "The handler's result is the call's: `output`, `pending`, `awaiting` and `attachments`."
+      5: "The client posts the `call_result`, for at most {client.callResultTimeout}."
+    alt:
+      A1: { at: 4, rules: [R-CALL-08], text: "The handler returned `client.Declined`: the result is `declined`, with the reason, and the span is not failed." }
+      A2: { at: 4, rules: [R-CLIENT-02], text: "The handler returned another error: the result is `error`, its text what the model reads; the span fails without it." }
+      A3: { at: 3, rules: [R-CLIENT-02], text: "The handler panicked: its value is the call's error." }
+    exc:
+      E1: { at: 2, text: "No tool of the turn's sources has the name: the call's error says so." }
+      E2: { at: 5, text: "The post fails: the client logs it, unless the turn has already ended." }
+
+  - id: F-CLIENT-04
+    status: done
+    title: Send a control
+    page: api/go-client
+    summary: >-
+      `Pause`, `Stop` and `Steer` send a control to a running turn
+      ([F-CTL-01](/api/controls/)).
+    main:
+      1: "The client posts a `control` invocation for the turn: a steer with the user's message, its files and its decisions."
+      2: "den answers `{}` once the turn has taken it."
+    exc:
+      E1: { at: 2, error: no_turn, text: "The turn is not running, or is ending: `ErrNoTurn`." }
+      E2: { at: 2, text: "Any other refusal: `*RefusalError`, with its code." }
+
+  - id: F-CLIENT-05
+    status: done
+    title: List an MCP server's tools
+    page: api/go-client
+    summary: >-
+      `mcpsource.New` lists the tools of an MCP server, over a session the
+      caller opened, as a source the turn can take.
+    main:
+      1: "New lists the server's tools over the session, in a `tools/list <source>` span."
+      2: "Each tool takes den's shape: its name, its description's first line as the summary (cut at {client/mcpsource.maxSummary} bytes, the whole text then its description), read-only from its annotations, and its schemas, compiled (an object if it has none)."
+      3: "Each tool's handler calls the server ([F-CLIENT-06](/api/go-client/)); the tools are a source of the caller's name, in the server's order."
+    alt:
+      A1: { at: 2, text: "A tool whose name agent-tool cannot run, or whose schema den cannot compile, is left out and returned in `skipped`, with why." }
+    exc:
+      E1: { at: 1, text: "The server cannot list its tools: New fails." }
+
+  - id: F-CLIENT-06
+    status: done
+    title: Run an MCP tool's call
+    page: api/go-client
+    summary: >-
+      A call to a tool of an MCP source: the caller's gate, the server's
+      call, and its result in den's shape.
+    main:
+      1: "The gate, if the caller gave one, runs with the server's tool, whose annotations say whether it only reads or may destroy, and the input."
+      2: "The call goes to the server in a `tools/call <tool>` span, whose trace context goes in the request's `_meta`."
+      3: "With `Upload`, the result's images, audio and blobs, at most {api.MaxAttachments}, are saved with the caller's function and come as attachments named for the tool."
+      4: "The result is the structured content if there is one, else the content as one JSON object or array if it is one, else its text as a JSON string; a part den cannot show becomes a line that says what it was."
+    alt:
+      A1: { at: 3, text: "An upload fails: that part stays in the result, as a line." }
+      A2: { at: 4, text: "The content is empty: the result is empty, which the model reads as `ok`." }
+    exc:
+      E1: { at: 1, text: "The gate refuses: the call does not reach the server, and the gate's error (such as `client.Declined`) is the call's." }
+      E2: { at: 2, text: "The server does not answer: the call's error, and the span fails." }
+      E3: { at: 4, text: "The server marks the result an error: its text is the call's error, or that the tool failed and said nothing." }
+
+  - id: F-CLIENT-07
+    status: done
+    title: Reach a plugin's MCP server
+    page: api/go-client
+    summary: >-
+      `mcpsource.Transport` builds the transport of a server a plugin names,
+      with the user's settings and secrets filled in.
+    main:
+      1: "Transport reads the server's kind: `stdio`, `http` or `sse`."
+      2: "It fills each `${VAR}` of what the kind uses (a stdio server's command and environment, an http server's URL and headers) with `Vars`; a `${VAR:-default}` that `Vars` does not fill takes its default."
+      3: "A stdio server runs with the caller's `Run`, with only the environment it declares; an http server's requests carry its headers and are traced."
+    alt:
+      A1: { at: 3, text: "An `sse` server: the same, over SSE." }
+    exc:
+      E1: { at: 1, rules: [R-CLIENT-03], text: "A stdio server with no `Run`: `ErrNoRun`." }
+      E2: { at: 1, text: "A stdio server with no command." }
+      E3: { at: 1, text: "A kind Transport does not know." }
+      E4: { at: 2, text: "A `${VAR}` that `Vars` does not fill and that has no default: the error names it, never a value." }
+
+rules:
+  - id: R-CALL-01
+    text: "den holds no credential and never calls the caller's services: the caller runs every call with its own rights. agent-tool holds no secret and knows no address, only the broker's socket, so a source's command is the only way a call leaves the sandbox."
+  - id: R-CALL-02
+    text: "A call waits for its result as long as the command that made it runs: den, agent-tool and the broker set no timeout of their own, since a handler may hold the call for a person. A command past its own timeout goes on as a job, and its calls keep waiting. The call ends when its command is killed or the turn ends; a result after that is refused, so a handler should not carry out a change it can no longer report."
+  - id: R-CALL-03
+    text: "agent-tool keeps stdout the result's JSON and says everything else on stderr, so `jq` always works and a pipe never swallows a note. Each note names its source and tool: through `| jq`, which prints nothing for an empty result, a bare `ok` could be any command's, and a model called the tool again to see what it returned (E0025-r1, E0025-r2). Before the notes, an empty result and a queued change both read as a bare `[exit code 0]`: models doubted the one and reported the other as done (experiment 0009)."
+  - id: R-CALL-04
+    text: "Input on stdin that holds nothing is an error, not `{}`: it is what the command before it in a pipe printed, and nothing means that command failed or found nothing, so the call must not go out with an empty input."
+  - id: R-CALL-05
+    text: "A `name=value` field is read as the type its schema gives; a value that does not fit goes as a string, so the broker reports the problem in the same words as any bad input."
+  - id: R-CALL-06
+    text: "A source's name is a command in the sandbox, so it is a plain lowercase name, and not one the sandbox already has: the system's command would come first on `PATH` and the source would never run. A tool's name is that command's subcommand, and `help` is the command's own."
+  - id: R-CALL-07
+    text: "`awaiting` stops a pipe: nothing on stdout and exit 1, so a command after it in a pipe gets nothing, and one after `&&` does not run. A request id read as the call's result is how `cancelOrder | jq .refund_id` printed `null` (E0016-r1). A command after `&&` that did not depend on the call does not run either, and a model does not always run it again: in one of 15 trials it told the user it could not (E0073-r1). The turn does not wait for it: the decision comes on a later turn or a steer ([F-CALL-07](/design/tool-calls/))."
+  - id: R-CALL-08
+    text: "A declined call, or a declined decision, says so in den's words: it did not run, the reason, and not to run it again or do the same another way. A model that knew nothing of the approval would otherwise read the refusal as an obstacle and look for a way round it."
+  - id: R-CALL-09
+    text: "A call's file is a copy taken when the model called, through a root of the workspace: the caller gets what the model meant even if the model goes on changing the files, and neither `..` nor a link leads out. Only what the model hands a tool leaves the workspace. The bytes are not in the `call` event (base64 in one SSE event would be a third larger and hold the stream up): the caller downloads them while the call waits, and they go when the call has its result or the turn ends."
+  - id: R-CALL-10
+    text: "A background call's result comes after the model's answer, never in the middle of its work, so the answer is the same whatever the handler takes, and the model answers about the result in a line of its own. The turn waits for it, within its deadline. The command tells the model to say the work is under way, not done: told only that the result comes later, models said a note was saved before it was (E0020-r1 to E0020-r7)."
+  - id: R-CALL-11
+    text: "The text of a call's error is the tool's output: the model reads it as it is, with what looks like a key redacted, and it stays out of the trace, whose span fails with a generic error."
+  - id: R-CALL-12
+    text: "den keeps nothing of a waiting call between turns: each decision carries its call (source, tool and input), its outcome and when it was decided, and the notice names the call's command and input, so it stands alone after a compaction and two waiting calls are told apart by their input. The caller carries out an approved change, not the model, so the model never runs the call again to carry out an approval, which would ask for one again."
+  - id: R-CALL-13
+    text: "A result that breaks the tool's output schema is a fault in the tool, not in the call: the model reads that, and the runtime's log has the same line, for the caller to fix. A `pending` or empty result has no body to check."
+  - id: R-CALL-14
+    text: "A tool's line in the `<tools>` section shows what the model needs to get a call right the first time: each field, `?` if it is optional, `[]` or `{}` for a list or an object, the values it takes (an enum of at most {source.maxValues}; a longer one is left to `help`) or its range, `=path` for a field that takes a file, and the shape of the result."
+  - id: R-CLIENT-01
+    text: "A tool's schema and its handler are registered together, so the place that registers a tool is the place that runs it. A source is registered once, and each turn gets the tools it may use with `Only`; a source left with none is not sent."
+  - id: R-CLIENT-02
+    text: "A handler's error is what the model reads, so it says what failed and why; a panic becomes the call's error. The handler's span fails without the text, which is the tool's output."
+  - id: R-CLIENT-03
+    text: "The caller holds an MCP server's session, with the user's credentials: den and the sandbox never see the server, its URL or its token. A stdio server is a third party's program holding them, so it needs the caller's `Run`, with no default, and its environment is only what it declares: the caller's own variables, its keys among them, are not passed on."
+  - id: R-CLIENT-04
+    text: "An MCP tool's text result is a JSON string, and stays one on stdout: printed as its text, it broke the pipe the models reach for first (`| jq`), and they called the tool again without it, where `jq -r .` had given them the text at once (experiment 0043)."
+  - id: R-CLIENT-05
+    text: "What den cannot show of an MCP result is named, not dropped: an image, audio or a binary resource becomes a line with what it was and its size, so the model knows something came back that it cannot see, unless `Upload` makes it a file in the workspace."
+  - id: R-CLIENT-06
+    text: "A user's slash words choose skills only at the start of the text, and only when they name one of the turn's skills: the first word that does not ends them and stays in the text, so a path such as `/workspace/a.csv` or a date such as `3/12` is never one."

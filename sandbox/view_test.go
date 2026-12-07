@@ -7,6 +7,7 @@ import (
 	"hash/crc32"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"os"
@@ -39,6 +40,7 @@ func jpegEnc(b *bytes.Buffer, img image.Image) error {
 	return jpeg.Encode(b, img, &jpeg.Options{Quality: 90})
 }
 
+// F-BOX-06 2, 3, 4, 5, A2, E2, E3.
 func TestView(t *testing.T) {
 	for _, c := range []struct {
 		name          string
@@ -115,6 +117,7 @@ func withOrientation(file []byte, o uint16, mm bool) []byte {
 	return append(out, file[2:]...)
 }
 
+// F-BOX-06 4.
 func TestViewOrientation(t *testing.T) {
 	// 40x20: red on the left half, blue on the right.
 	img := image.NewRGBA(image.Rect(0, 0, 40, 20))
@@ -166,6 +169,7 @@ func TestViewOrientation(t *testing.T) {
 	}
 }
 
+// F-BOX-06 4.
 func TestOrientEveryWay(t *testing.T) {
 	// 3x2, each pixel its own value: where each lands, per orientation.
 	src := image.NewRGBA(image.Rect(0, 0, 3, 2))
@@ -199,6 +203,7 @@ func TestOrientEveryWay(t *testing.T) {
 	}
 }
 
+// F-BOX-06 A2.
 func TestViewLargeFileSmallImage(t *testing.T) {
 	// A JPEG that fits but is mostly data after its end, as a motion photo
 	// or a file with a payload appended has.
@@ -214,6 +219,7 @@ func TestViewLargeFileSmallImage(t *testing.T) {
 	}
 }
 
+// F-BOX-06 4.
 func TestExifOrientationMalformed(t *testing.T) {
 	for _, data := range [][]byte{
 		nil,
@@ -226,5 +232,27 @@ func TestExifOrientationMalformed(t *testing.T) {
 		if o := exifOrientation(data); o != 1 {
 			t.Errorf("%q: %d, want 1", data, o)
 		}
+	}
+}
+
+// A GIF is shown as a PNG.
+// F-BOX-06 A1.
+func TestViewGIF(t *testing.T) {
+	path := writeImage(t, "anim.gif", 30, 20, func(b *bytes.Buffer, img image.Image) error { return gif.Encode(b, img, nil) })
+	_, v, err := view(path)
+	if err != nil || v.MediaType != mediaTypePNG || v.Width != 30 {
+		t.Fatalf("%+v %v", v, err)
+	}
+}
+
+// An image view shows outside a tool call that can hold it fails.
+// F-BOX-06 1, 6, E5.
+func TestViewOutsideACall(t *testing.T) {
+	ws := t.TempDir()
+	_, tools := startSandbox(t, Config{Workspace: ws})
+	data, _ := os.ReadFile(writeImage(t, "a.png", 4, 4, pngEnc))
+	os.WriteFile(filepath.Join(ws, "a.png"), data, 0o644)
+	if _, err := call(t, tools["view"], map[string]any{"path": "a.png"}); err == nil || !strings.Contains(err.Error(), "AddImage") {
+		t.Fatalf("got %v", err)
 	}
 }

@@ -12,6 +12,7 @@ import (
 )
 
 // A note may have 200 characters, counted as characters, not bytes.
+// F-MEM-01 E1.
 func TestNoteLength(t *testing.T) {
 	ok := []agent.Note{{ID: "m1", Text: strings.Repeat("ê", 200)}}
 	if p := memoryProblem(ok, 64<<10); p != "" {
@@ -25,6 +26,7 @@ func TestNoteLength(t *testing.T) {
 
 // A turn with den's memory tool may not have a source of its own named
 // memory.
+// F-MEM-02 E1, A1.
 func TestMemoryToolName(t *testing.T) {
 	if _, problem := withMemoryTool([]api.Source{{Name: api.MemorySource}}, true); problem == "" {
 		t.Fatal("a caller's source named memory was taken")
@@ -37,6 +39,7 @@ func TestMemoryToolName(t *testing.T) {
 // The newest user message's notes must fit the budget, one line each, or
 // the turn gets a 400 with no stream. An earlier message's notes are not
 // checked, so a conversation stored under a larger budget still runs.
+// F-MEM-01 1, 2, E1, E2. R-MEM-01.
 func TestMemoryChecked(t *testing.T) {
 	user := func(content string, texts ...string) agent.Message {
 		m := agent.User(content)
@@ -83,6 +86,7 @@ func TestMemoryChecked(t *testing.T) {
 
 // The memory tool's output schema refuses an id the next message's notes
 // could not have, so the caller finds out on its first call.
+// F-MEM-02 3. R-MEM-02.
 func TestMemoryToolOutput(t *testing.T) {
 	tl, err := compileTool(memoryTool)
 	if err != nil {

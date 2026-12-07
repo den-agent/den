@@ -5,6 +5,7 @@ import (
 	"testing"
 )
 
+// R-CLIENT-06.
 func TestParseSlash(t *testing.T) {
 	skills := []string{"finance-report", "memo-format"}
 	for _, c := range []struct {

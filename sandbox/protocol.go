@@ -5,10 +5,10 @@ package sandbox
 // Between replies the supervisor also writes a line for each background
 // job that ends, with ended set; the runtime tells the two apart by it.
 
-// Paths inside the sandbox.
 // opRun is the request that runs a command.
 const opRun = "run"
 
+// Paths inside the sandbox.
 const (
 	Workspace      = "/workspace"
 	OutDir         = "/workspace/.agent/out" // saved long outputs; kept with the workspace

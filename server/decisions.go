@@ -12,9 +12,10 @@ import (
 	"github.com/den-agent/harness/api"
 )
 
-// checkDecisions checks a turn's or a steer's decisions, which are
-// refused if anything is wrong. It returns what is, or "" if nothing is.
+// checkDecisions checks a turn's or a steer's decisions: F-CALL-07's
+// first step. It returns what is wrong, which refuses them, or "".
 func checkDecisions(origins []string, list []api.Decision) string {
+	// 1.
 	for i, d := range list {
 		outcomes := 0
 		if d.Error != "" {
@@ -27,25 +28,24 @@ func checkDecisions(origins []string, list []api.Decision) string {
 			outcomes++
 		}
 		switch {
-		case d.Call.Source == "" || d.Call.Tool == "":
+		case d.Call.Source == "" || d.Call.Tool == "": // E1
 			return fmt.Sprintf("decision %d: its call has no source or tool", i+1)
-		case len(d.Call.Input) > 0 && !json.Valid(d.Call.Input):
+		case len(d.Call.Input) > 0 && !json.Valid(d.Call.Input): // E2
 			return fmt.Sprintf("decision %d: its call's input is not JSON", i+1)
-		case len(d.Output) > 0 && !json.Valid(d.Output):
+		case len(d.Output) > 0 && !json.Valid(d.Output): // E3
 			return fmt.Sprintf("decision %d: its output is not JSON", i+1)
-		case outcomes > 1:
+		case outcomes > 1: // E4
 			return fmt.Sprintf("decision %d: more than one outcome; want output, error or declined", i+1)
 		}
-		if problem := checkAttachments(origins, d.Attachments); problem != "" {
+		if problem := checkAttachments(origins, d.Attachments); problem != "" { // E5
 			return fmt.Sprintf("decision %d: %s", i+1, problem)
 		}
 	}
 	return ""
 }
 
-// decider returns what adds decisions to the history: one notice for
-// all of them, in their order, with where each one's attachments were
-// saved once fetched into the workspace.
+// decider returns what adds decisions to the history, F-CALL-07's steps 3
+// and 4: one notice for all of them, in their order (R-CALL-12).
 func decider(env *turnSandbox, origins []string, limit int64) func(context.Context, []api.Decision) []agent.Message {
 	return func(ctx context.Context, list []api.Decision) []agent.Message {
 		if len(list) == 0 {
@@ -54,19 +54,21 @@ func decider(env *turnSandbox, origins []string, limit int64) func(context.Conte
 		texts := make([]string, len(list))
 		for i, d := range list {
 			var files string
+			// 3.
 			if len(d.Attachments) > 0 && d.Error == "" && d.Declined == nil {
 				if _, err := env.get(ctx); err == nil {
 					files = msgAttached(false, attach(ctx, env.dir, origins, d.Attachments, limit))
 				}
 			}
-			texts[i] = msgDecision(d, files)
+			texts[i] = msgDecision(d, files) // 4.
 		}
 		return []agent.Message{{Role: agent.RoleUser, Content: strings.Join(texts, "\n\n"), Notice: true}}
 	}
 }
 
 // withDecisions adds the turn's decisions before the first model call,
-// ahead of what next adds.
+// ahead of what next adds: F-CALL-07's step 2 for a turn. A steer's come
+// in between.
 func withDecisions(next func(context.Context, bool) ([]agent.Message, bool), decided func(context.Context, []api.Decision) []agent.Message, list []api.Decision) func(context.Context, bool) ([]agent.Message, bool) {
 	if len(list) == 0 {
 		return next
@@ -77,7 +79,7 @@ func withDecisions(next func(context.Context, bool) ([]agent.Message, bool), dec
 			return next(ctx, answered)
 		}
 		done = true
-		notice := decided(ctx, list)
+		notice := decided(ctx, list) // 2.
 		add, pause := next(ctx, answered)
 		return append(notice, add...), pause
 	}
@@ -93,7 +95,7 @@ func endsAnswered(history []agent.Message) bool {
 
 // msgDecision tells the model of a person's decision on a call that was
 // waiting for it: the call's command and input, when it was decided, and
-// its outcome, worded as a call's result is.
+// its outcome, worded as a call's result is (F-CALL-07's step 4).
 func msgDecision(d api.Decision, files string) string {
 	call := d.Call.Source + " " + d.Call.Tool
 	if in := compactJSON(d.Call.Input); in != "" && in != "{}" && in != "null" {
@@ -107,16 +109,16 @@ func msgDecision(d api.Decision, files string) string {
 	output := strings.TrimSpace(string(d.Output))
 	var out string
 	switch {
-	case d.Declined != nil:
+	case d.Declined != nil: // A3 · R-CALL-08
 		out = head + "was declined" + when + ", so it did not run.]"
 		if reason := strings.TrimSpace(d.Declined.Reason); reason != "" {
 			out += fmt.Sprintf("\nTheir reason: %q.", reason)
 		}
 		out += "\nDo not run it again or do the same another way; tell the user it was declined."
 		return agent.Redact(out)
-	case d.Error != "":
+	case d.Error != "": // A2
 		return head + "was approved" + when + ", but failed]\n" + agent.Redact(strings.TrimSpace(d.Error))
-	case d.Pending:
+	case d.Pending: // A1
 		out = head + "was approved" + when + ": accepted, not finished yet]"
 		if output != "" {
 			out += "\n" + output

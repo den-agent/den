@@ -45,13 +45,16 @@ nothing in memory between turns. The workspace is the only thing that lasts.
   ]}
 />
 
+## Steps and branches
+
+Every step, alternate and exception of a turn, with the code that runs
+each one. The [agent loop](/design/agent-loop/) of step 9 has its own.
+
+<Flow id="F-TURN-01" />
+
 ## Before the stream starts
 
-Everything that can refuse a turn does so before the first byte of the
-stream, with a JSON body `{"error": "...", "code": "..."}` (status 200, so
-AgentCore passes the code through). Once the caller sees a stream, the turn
-has its slot, its lock and its skills, and it always ends with a `result`
-event.
+<Rules ids={["R-TURN-01"]} />
 
 ```mermaid title="The checks in the order den runs them"
 flowchart TD
@@ -89,20 +92,11 @@ A few things this order buys:
 
 ## Inside the stream
 
-Once the stream is open, the runtime:
+Steps 6 to 9 above. The turn's sockets sit in a temporary directory,
+mounted read-only at `/run/agent/sock` in the sandbox; the system prompt
+is laid out in [What the model reads](/design/context/).
 
-1. **Starts the turn's sockets.** A temporary directory holds the broker's
-   socket (if the turn has tool sources) and the package forward's socket
-   (if the runtime has a package proxy). It is mounted read-only at
-   `/run/agent/sock` in the sandbox.
-2. **Builds the system prompt**: the caller's instructions, then
-   `<harness>`, `<tools>` and `<skills>` (see
-   [What the model reads](/design/context/)).
-3. **Calls the model and, at the same time, restores the workspace and
-   starts the sandbox.** The model needs neither until it calls a tool, so
-   the first model call does not wait for a download.
-4. **Runs the agent loop** and forwards every event to the stream. See
-   [The agent loop](/design/agent-loop/).
+<Rules ids={["R-TURN-02"]} />
 
 ```mermaid title="The first model call overlaps the sandbox's start"
 sequenceDiagram
@@ -120,13 +114,8 @@ sequenceDiagram
   W-->>L: result
 ```
 
-If the workspace or the sandbox fails to start, the turn ends at once with
-`error` saying why. A workspace that never opened is not saved, so a failed
-download cannot overwrite the last good one.
-
-A comment line (`: keepalive`) goes out every 15 seconds, so a proxy does
-not close a stream that is quiet during a long command or a long model
-call. SSE clients skip comments.
+A workspace that never opened is not saved (E10), so a failed download
+cannot overwrite the last good one.
 
 ## How a turn ends
 
@@ -148,9 +137,8 @@ Whatever ends the turn, the order is the same: the sandbox is closed first,
 which kills every process in it, and only then is the workspace saved. A
 process cannot write to the workspace while it is being packed.
 
-The save runs on its own five-minute context, so a turn that hit its
-deadline still keeps its files. If the save fails, `workspace_error` says
-why, and the last saved workspace stays.
+The save has a deadline of its own (step 10), so a turn that hit its
+deadline still keeps its files.
 
 The `result` event carries:
 
@@ -169,13 +157,9 @@ step in progress.
 
 ## Shutdown
 
-When the runtime gets SIGTERM it stops taking turns (`unavailable`) and waits up
-to `SHUTDOWN_WAIT` for the running ones. Turns still running after that
-are paused: each finishes its running tool calls (a call still waiting for
-the caller's result ends at once, as one that may or may not have been
-done), saves its workspace and
-sends `stop: paused`. The caller resumes them on another runtime by sending
-the stored history again.
+When the runtime gets SIGTERM it stops taking turns and gives the running
+ones `SHUTDOWN_WAIT`; those still running then are paused, and the caller
+resumes them on another runtime by sending the stored history again.
 
 ```mermaid title="Draining a runtime"
 sequenceDiagram
@@ -196,5 +180,6 @@ sequenceDiagram
   R->>K: exit after the last result
 ```
 
-The pod's grace period must cover `SHUTDOWN_WAIT`, one tool call's timeout
-and a workspace save.
+<Flow id="F-RUN-02" />
+
+<Rules ids={["R-RUN-02"]} />

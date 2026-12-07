@@ -64,9 +64,11 @@ approve the call: den waits for it (see [How long a call waits](/api/calls/#how-
 `client.Declined(reason)` is the error for a call the person said no to.
 
 A handler's error is what the model reads, so write it for the model:
-`order o-17 is in state shipped`, not `internal error`. A panic in a
-handler becomes the call's error. A handler whose output type is
-`struct{}` returns nothing, which the model reads as `shop cancelOrder: ok, no result`.
+`order o-17 is in state shipped`, not `internal error`. A handler whose
+output type is `struct{}` returns nothing, which the model reads as
+`shop cancelOrder: ok, no result`.
+
+<Rules ids={["R-CLIENT-01", "R-CLIENT-02"]} />
 
 For a tool whose schema is not a Go type (built from an OpenAPI spec, for
 example), build a `client.Tool` yourself: `{Spec: source.Tool{...}, Run:
@@ -243,8 +245,9 @@ the ones you trust, and let the rest be asked.
 A user who types a skill as a command, such as
 `/finance-report summarize this month`, chooses it for the message.
 `client.ParseSlash` takes the names of the turn's skills and splits the
-text: each `/name` word at the start that names one is a choice, and the
-first that does not stays in the text, so a path or a date is never one.
+text.
+
+<Rules ids={["R-CLIENT-06"]} />
 
 ```go
 chosen, rest := client.ParseSlash(typed, names) // names: the turn's skills
@@ -277,25 +280,12 @@ stream, err := c.Start(ctx, req, tickets, urls)
 ```
 
 - **One session per user and server**, reused from turn to turn, lists
-  the tools once. den and the sandbox never see the server, its URL or
-  its token.
-- **A tool den cannot take is left out** and returned in `skipped`, with
-  why: a name agent-tool cannot run (`help`, or one that does not start
-  with a letter), or a schema den cannot compile.
-- **`Gate` runs before each call**, with the server's tool, whose
-  annotations say whether it only reads or may destroy. It may hold the
-  call for a person and return `client.Declined`.
-- **Results**: the structured content if there is one, else the content
-  as JSON if it is JSON, else its text as a JSON string, which the model
-  reads with `jq -r` like any other result (experiment 0043). An image,
-  audio or a binary resource becomes a line that says what it was: the
-  model does not see it. A result the server marks as an error is the
-  call's error.
-- **`Upload` keeps those files**: with it, each image, audio or blob of a
-  result is saved with your function, which returns a URL at the
-  runtime's `ATTACHMENT_ORIGINS`, and comes as an attachment, a file in
-  the workspace named for the tool (`screenshot.png`). A file your
-  function fails for stays a line.
+  the tools once.
+- **`Gate` may hold the call for a person** and return `client.Declined`.
+- **`Upload` keeps the files den cannot show**: with it, each image,
+  audio or blob of a result is saved with your function, which returns a
+  URL at the runtime's `ATTACHMENT_ORIGINS`, and comes as an attachment,
+  a file in the workspace named for the tool (`screenshot.png`).
 
 ```go
 tickets, skipped, err := mcpsource.New(ctx, "tickets", session,
@@ -306,12 +296,18 @@ tickets, skipped, err := mcpsource.New(ctx, "tickets", session,
 
 A tool of your own attaches files with `client.Result.Attachments`.
 
+<Flow id="F-CLIENT-05" />
+
+<Flow id="F-CLIENT-06" />
+
 `mcpsource.Transport` builds the transport of a server a plugin names
 (`plugin.MCPServer`): `Vars` fills each `${VAR}` (the user's settings and
-secrets, `CLAUDE_PLUGIN_ROOT`), and the server's environment is only what
-it declares. A stdio server needs `Run`, which says where it runs: it is
-a third party's program holding the user's credentials, so not in your
-own process's environment, and there is no default.
+secrets, `CLAUDE_PLUGIN_ROOT`). A stdio server needs `Run`, which says
+where it runs.
+
+<Flow id="F-CLIENT-07" />
+
+<Rules ids={["R-CLIENT-03", "R-CLIENT-04", "R-CLIENT-05"]} />
 
 ## Only the tools a turn may use
 
@@ -384,14 +380,14 @@ res, err := stream.Result()
   ]}
 />
 
-- **`Events` runs the calls.** Each `call` event runs its handler in its
-  own goroutine and posts the result; your loop never sees a `call`.
-- **Leaving early ends the turn.** Breaking out of the loop, or calling
-  `stream.Close()`, closes the stream, which cancels the turn, and waits
-  for the handlers still running.
-- **`Result`** returns the turn's result once `Events` has ended. Its
-  error is set when the stream ended without one, for example because the
-  connection broke.
+Your loop never sees a `call`: `Events` runs each one. Breaking out of
+the loop, or calling `stream.Close()`, ends the turn.
+
+<Flow id="F-CLIENT-01" />
+
+<Flow id="F-CLIENT-02" />
+
+<Flow id="F-CLIENT-03" />
 
 ## Controls
 
@@ -416,6 +412,8 @@ turn running.
 
 `client.ErrNoTurn` means the turn is not running or is already ending. See
 [Controls](/api/controls/).
+
+<Flow id="F-CLIENT-04" />
 
 ## Traces
 

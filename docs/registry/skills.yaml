@@ -1,0 +1,299 @@
+# Skills and plugins: a turn's catalog, loading a skill or a plugin, the
+# skill store, and a caller's import. Conventions: README.md.
+
+groups:
+  - { id: SKILL, title: Skills, order: 50 }
+  - { id: PLUG, title: Plugins, order: 55 }
+
+flows:
+  - id: F-SKILL-01
+    status: done
+    title: Check a turn's skills and list them
+    page: design/skills
+    summary: >-
+      Before the stream starts ([F-TURN-01](/design/turn/) steps 2 and 4),
+      den checks the skills a turn names, its own and its plugins', without
+      their bundles, leaves out the ones the image cannot run, and lists the
+      rest in the system prompt's `<skills>` section, one line each.
+    main:
+      1: "A plugin's skills join the turn's own, each named `plugin:skill` with the plugin's digest, so every check below treats them as skills of a group ([F-PLUG-01](/design/skills/))."
+      2: "den checks each skill: its name (a name as the spec says, or `group:name`), the form of its digest, its `when` (not empty, at most {skills.maxDescription} characters) and its `requires` (command names)."
+      3: "No two skills share a name, and no skill is named as a group of the same turn: both would be one directory under `/skills`."
+      4: "The skills the newest user message chooses must be among the turn's, each named once. An earlier message's are not checked: its skill may no longer be sent, and its conversation still runs. A steer's are checked the same way, against the running turn's skills."
+      5: "den keeps the skills whose `requires` the sandbox has: a source's command, or a program on the system's PATH."
+      6: "The catalog, one line per skill (its name and `when`), must fit the runtime's budget (`SKILLS_MAX_CATALOG_BYTES`)."
+      7: "The system prompt's `<skills>` section, after the tools, lists the catalog in the turn's order, and the turn offers the `skill` tool. The section depends only on the list, so it is the same on every turn that sends the same skills."
+    alt:
+      A1: { at: 5, rules: [R-SKILL-02], text: "A skill needs a command the sandbox lacks: it is left out, the catalog does not list it, the model is not told, and `skill_errors` names the command." }
+      A2: { at: 7, text: "A skill has a group: `<skills>` says a grouped skill's files are in `/skills/<group>/<name>`." }
+      A3: { at: 7, text: "A skill is a plugin's: `<skills>` says a loaded skill's files are in the directory the `skill` tool's result names." }
+      A4: { at: 7, text: "The turn has no skills: no `<skills>` section, no `skill` tool, and no word of skills elsewhere in the system prompt." }
+    exc:
+      E1: { at: 2, error: bad_request, text: "The turn has skills, and the runtime has no skill store." }
+      E2: { at: 2, error: bad_request, text: "A source is named `skills`, the name den asks the caller for bundles by." }
+      E3: { at: 2, error: bad_request, text: "A skill's name, digest, `when` or `requires` is wrong; the error says which." }
+      E4: { at: 3, error: bad_request, text: "Two skills share a name, or a skill is named as a group of the same turn." }
+      E5: { at: 4, error: bad_request, text: "The newest user message chooses a skill the turn does not send, or one twice." }
+      E6: { at: 5, error: bad_request, rules: [R-SKILL-02], text: "A skill the newest user message chooses was left out: the user asked for it, so the turn does not run without it." }
+      E7: { at: 6, error: bad_request, rules: [R-SKILL-01], text: "The catalog is over its budget: the error gives its size and the budget." }
+
+  - id: F-SKILL-02
+    status: done
+    title: Load a skill
+    page: design/skills
+    summary: >-
+      The model calls the `skill` tool with a name from `<skills>`. den
+      places the skill under `/skills`, fetching its bundle first from a URL
+      the caller gives if the store lacks it, and the result is its
+      `SKILL.md`. Whatever fails, the model reads `the skill <name> could not
+      be loaded:` and why, the turn goes on, and `skill_errors` keeps each
+      skill's last failure.
+    main:
+      1: "The model calls the `skill` tool with a name from `<skills>`."
+      2: "The first load of the name in the turn runs; a call that asks for it while that load runs waits for it."
+      3: "The store lacks the bundle: den asks the caller where to fetch it, with a call of source `skills` and tool `url` whose input is the skill as the turn gave it ([Skill bundles](/api/skills/))."
+      4: "The URL must be at one of the runtime's origins (`SKILLS_ORIGINS`)."
+      5: "den fetches it, following no redirect, and keeps it in the store ([F-SKILL-04](/api/skills/))."
+      6: "den opens the skill: its `SKILL.md` must give the turn's name, without its group."
+      7: "Its `metadata.requires` must name only commands the sandbox has."
+      8: "den places a copy at `/skills/<name>` (`/skills/<group>/<name>` for a grouped skill), in the turn's directory that the sandbox mounts read-only, so a running sandbox has it at once."
+      9: "The result says where the skill is and that its paths are relative to it, then gives its `SKILL.md`."
+    alt:
+      A1: { at: 2, rules: [R-SKILL-05], text: "The skill was loaded earlier in the turn: the result is its `SKILL.md` again, and nothing is fetched." }
+      A2: { at: 2, rules: [R-SKILL-05], text: "The last load of it failed: this one tries again." }
+      A3: { at: 3, text: "The store has the bundle: no call and no fetch." }
+      A4: { at: 2, text: "The skill is a plugin's: the plugin is placed first ([F-PLUG-02](/design/skills/))." }
+      A5: { at: 9, rules: [R-SKILL-04], text: "The `SKILL.md` is over {server.maxShownSkill|bytes}: the result is cut at the last whole line within it, and says on which line it goes on and where the rest is." }
+    exc:
+      E1: { at: 1, text: "No skill of the turn has the name, or it was left out: the model reads that the skills are the ones `<skills>` lists. It is not a load, so `skill_errors` does not list it." }
+      E2: { at: 3, result: skill_errors, text: "The turn has no caller to ask for the bundle." }
+      E3: { at: 3, result: skill_errors, text: "The caller declines, answers with an error or without a URL, or the call ends unanswered: the model reads the caller's words." }
+      E4: { at: 4, result: skill_errors, rules: [R-SKILL-11], text: "The URL is at another origin." }
+      E5: { at: 5, result: skill_errors, rules: [R-SKILL-11], text: "The fetch fails, or the store refuses the bundle ([F-SKILL-04](/api/skills/) E1 to E4): the error names the URL without its query." }
+      E6: { at: 6, result: skill_errors, text: "Its `SKILL.md` gives another name than the turn: the name is how the model finds the skill, and it is known only once the bundle is fetched." }
+      E7: { at: 7, result: skill_errors, text: "It needs a command the sandbox lacks." }
+
+  - id: F-SKILL-03
+    status: done
+    title: Load again the skills earlier turns loaded
+    page: design/skills
+    summary: >-
+      A loaded skill's `SKILL.md` is in the history, and the model may run
+      its scripts on a later turn without loading it again. So while the
+      sandbox starts ([F-TURN-01](/design/turn/) A4), den loads again the
+      skills the history loaded, and a command waits for them.
+    main:
+      1: "den reads the history for the skills earlier turns loaded: each `skill` call's name, and the skills a compaction marker names, whose loads its summary replaced."
+      2: "It loads each one the turn still gives, once and all at the same time, as the model would ([F-SKILL-02](/design/skills/)): from the store, or by asking the caller."
+      3: "When every load has ended, the turn's commands run: a script of a skill the history loaded is there when the model runs it."
+    alt:
+      A1: { at: 2, text: "A skill the turn no longer gives, or left out, is not loaded." }
+    exc:
+      E1: { at: 2, result: skill_errors, text: "A load fails: it is logged and in `skill_errors`; the model finds out when it runs the skill's script, and may load the skill again." }
+
+  - id: F-SKILL-04
+    status: done
+    title: Keep a bundle in the skill store
+    page: api/skills
+    summary: >-
+      A bundle fetched for a skill or a plugin is checked and kept unpacked
+      in the runtime's cache, by its digest, within the store's limits; a
+      cache past its cap drops the bundles used longest ago. What fails is
+      not kept.
+    main:
+      1: "den reads the bundle into a file in the cache, hashing it as it goes, up to {skills.defaultMaxSize|bytes} (`SKILLS_MAX_BYTES`)."
+      2: "Its sha256 must be the digest the turn gave."
+      3: "den unpacks it within the limits on its files' total size ({skills.defaultMaxUnpacked|bytes}, `SKILLS_MAX_UNPACKED_BYTES`) and on its entries ({skills.defaultMaxEntries}, `SKILLS_MAX_ENTRIES`)."
+      4: "It checks what it unpacked: a skill's bundle has a valid `SKILL.md` at its root or in its one top-level directory; a plugin's has a valid manifest ([F-PLUG-02](/design/skills/) step 5)."
+      5: "It measures the bundle, marks it as just used, and moves it into the cache under its digest."
+      6: "While the cache is over its cap ({skills.defaultMaxTotal|bytes}, `SKILLS_CACHE_MAX_BYTES`), den removes the bundle used longest ago, never the new one, and logs `skill evicted`."
+    alt:
+      A1: { at: 1, text: "The store has the digest already: nothing is fetched or kept." }
+      A2: { at: 5, text: "Another fetch of the same digest finished first: its copy, which is the same, stays." }
+    exc:
+      E1: { at: 1, text: "The bundle is over the size limit (`skills.ErrTooLarge`)." }
+      E2: { at: 2, rules: [R-SKILL-10], text: "Its sha256 is not the digest." }
+      E3: { at: 3, text: "It does not unpack, or its files are over a limit." }
+      E4: { at: 4, text: "What it unpacked is not a skill, or not a plugin bundle; the error says why." }
+      E5: { at: 6, text: "A removal fails: the bundle just kept stays, and the fetch that kept it fails with the error." }
+
+  - id: F-SKILL-05
+    status: done
+    title: Ready the skill store at startup
+    page: api/skills
+    summary: >-
+      Before the runtime serves a turn, it checks the store's limits and
+      readies its cache, so a store that cannot work stops the runtime
+      instead of failing the first load.
+    main:
+      1: "den checks that a bundle's unpacked limit is at most half the cache's cap."
+      2: "It makes the cache directory, and removes what is not a kept bundle: unfinished fetches and unpacks, removals half done, and the directories of turns that did not end."
+      3: "It writes and removes a file in the cache, so a cache the runtime cannot write in stops it now."
+    exc:
+      E1: { at: 1, rules: [R-SKILL-08], text: "The limits do not fit together: the runtime does not start." }
+      E2: { at: 2, text: "The cache cannot be made or cleared: the runtime does not start." }
+      E3: { at: 3, text: "The runtime cannot write in the cache: it does not start." }
+
+  - id: F-SKILL-06
+    status: done
+    title: Bundle a skill
+    page: guides/skills
+    summary: >-
+      A caller's import, done once per version: the Go package `skills`
+      checks a skill's directory, packs it into the bundle a turn names by
+      digest, and gives what a turn sends for it.
+    main:
+      1: "`skills.Read` reads the frontmatter of the directory's `SKILL.md`: a name as the spec says, a description, a compatibility and a `metadata.when` within their limits."
+      2: "`skills.Bundle` packs the directory into a `tar.zst`, at most {skills.maxPack|bytes} of files, and returns `sha256:` and the bundle's hex sha256."
+      3: "`Skill.Ref(digest)` gives what a turn sends for the skill: its name, the digest, its `when` (`metadata.when`, or its description) and its `requires`."
+    exc:
+      E1: { at: 1, text: "`SKILL.md` is not a regular file, is over {skills.maxSkillFile|bytes}, has no frontmatter, or a field breaks the spec; the error says which." }
+      E2: { at: 2, rules: [R-SKILL-10], text: "The files are over the limit." }
+
+  - id: F-PLUG-01
+    status: done
+    title: Check a turn's plugins
+    page: design/skills
+    summary: >-
+      Before the stream starts, den checks the plugins a turn names, without
+      their bundles. Their skills join the turn's ([F-SKILL-01](/design/skills/)),
+      their context goes into the system prompt, and their commands onto the
+      sandbox's PATH.
+    main:
+      1: "A plugin with skills needs the runtime's skill store, and no source may be named `plugins`, the name den asks the caller for plugins' bundles by."
+      2: "Each context block has a name, one line of at most {server.maxContextName} bytes without `\"`, `<` or `>`, and text."
+      3: "The plugins' context together is at most {api.MaxPluginContext|bytes}: it is in every request."
+      4: "Each plugin has a name (as a skill's, at most {server.maxPluginName} characters), a digest of the form `sha256:<hex>`, and a name no other plugin of the turn has."
+      5: "No skill of the turn's own is named as a plugin or in a plugin's group: the plugin is the directory `/skills/<plugin>`."
+      6: "The plugins' skills join the turn's as `plugin:skill`, and are checked and listed as any ([F-SKILL-01](/design/skills/))."
+      7: "The plugins' context is a `<plugin-context>` section of the system prompt, after `<skills>`, one block per context in the turn's order, which says the blocks rank below the instructions."
+      8: "Each plugin's `bin` directory, `/skills/<plugin>/bin`, is on the sandbox's PATH for the whole turn, after the system's commands and the sources'."
+    alt:
+      A1: { at: 1, text: "A plugin has only context: it needs no skill store, and nothing of it is fetched." }
+      A2: { at: 7, text: "No plugin has context: no `<plugin-context>` section." }
+      A3: { at: 1, text: "The turn has no plugins: there is nothing to check." }
+    exc:
+      E1: { at: 1, error: bad_request, text: "A plugin has skills, and the runtime has no skill store." }
+      E2: { at: 1, error: bad_request, text: "A source is named `plugins`." }
+      E3: { at: 2, error: bad_request, text: "A context block has no name, a name that is not one short line, or no text." }
+      E4: { at: 3, error: bad_request, text: "The plugins' context is over its cap." }
+      E5: { at: 4, error: bad_request, text: "A plugin's name or digest is not one, or two plugins share a name." }
+      E6: { at: 5, error: bad_request, text: "A skill of the turn's own would share a directory with a plugin." }
+
+  - id: F-PLUG-02
+    status: done
+    title: Load a plugin's skill
+    page: design/skills
+    summary: >-
+      The model loads `plugin:skill` ([F-SKILL-02](/design/skills/) A4).
+      den places the whole plugin at `/skills/<plugin>`, once a turn,
+      fetching its bundle first from a URL the caller gives if the store
+      lacks it, and the result is the skill's `SKILL.md` with the plugin's
+      variables filled in. A failure is the model's to read, as for any
+      skill, and a placing that failed is tried again on the next load.
+    main:
+      1: "The plugin is placed first, if it is not yet in this turn."
+      2: "The store lacks the plugin's bundle: den asks the caller with a call of source `plugins` and tool `url`, whose input is the plugin's name and digest."
+      3: "The URL must be at one of the runtime's origins (`SKILLS_ORIGINS`)."
+      4: "den fetches the bundle and keeps it in the store ([F-SKILL-04](/api/skills/)), once its manifest passes the check of step 5."
+      5: "den reads the bundle's manifest: its format, its name, and each skill's path, which must be clean, inside the bundle, reached through no link, and hold a `SKILL.md` that gives the manifest's name for it."
+      6: "It places the whole plugin at `/skills/<plugin>`, `<plugin>` being the turn's name for it."
+      7: "It finds the skill in the manifest by its name without the group, and reads its `SKILL.md` at its path in the plugin."
+      8: "The skill's `metadata.requires` must name only commands the sandbox has."
+      9: "The `skill` tool's result names the skill's directory in the plugin, and fills in `${PLUGIN_ROOT}` and `${SKILL_DIR}` in the `SKILL.md` it shows."
+    alt:
+      A1: { at: 1, rules: [R-PLUG-01], text: "The plugin was placed earlier in the turn: the skill is read from it, with no call and no fetch." }
+      A2: { at: 2, text: "The store has the bundle: no call and no fetch." }
+    exc:
+      E1: { at: 2, result: skill_errors, text: "The turn has no caller, or the caller declines, answers with an error or without a URL." }
+      E2: { at: 3, result: skill_errors, rules: [R-SKILL-11], text: "The URL is at another origin." }
+      E3: { at: 4, result: skill_errors, text: "The fetch fails, or the store refuses the bundle ([F-SKILL-04](/api/skills/) E1 to E4)." }
+      E4: { at: 5, result: skill_errors, rules: [R-SKILL-09], text: "The manifest is missing or wrong, or a skill's path breaks the rules; the error says what." }
+      E5: { at: 7, result: skill_errors, text: "The manifest has no skill of the name." }
+      E6: { at: 8, result: skill_errors, text: "The skill needs a command the sandbox lacks." }
+
+  - id: F-PLUG-03
+    status: done
+    title: Read a plugin
+    page: guides/plugins
+    summary: >-
+      A caller's import: `plugin.Read` reads a plugin written for another
+      harness into a neutral form a person can review, with what den can use
+      of it, what works differently, what it needs and what is left out.
+    main:
+      1: "`plugin.Read` asks each reader of `plugin.Readers`, in order, whether the directory holds a plugin in its format. Claude Code's knows a `.claude-plugin/plugin.json`, or, without one, `skills/`, `commands/`, `.mcp.json` or a `SKILL.md`."
+      2: "The reader reads the manifest, if there is one."
+      3: "It finds the skills: each directory of `skills/`, the manifest's skill paths, or a `SKILL.md` at the root of a plugin with neither."
+      4: "It turns each command into a skill under `work`: `commands/*.md` and its subdirectories, or the files or inline commands the manifest lists."
+      5: "It reads each MCP server, from `.mcp.json` and the manifest, as a tool server the caller runs, with the variables its config takes from the environment as secrets it needs."
+      6: "It reads each output style as context."
+      7: "It reads the settings, the hosts the manifest names, the plugins it depends on, and the programs of `bin/`."
+      8: "It notes, per skill, the Claude Code tools its text names and the variables Claude Code would fill in."
+      9: "`Read` checks each skill as a turn's would be and bundles it for its digest, and adds what the skills need: the commands of their `requires`, and a package a command downloads when it runs, with its registry's host."
+      10: "`Plugin.Report` gives the plugin as a person reviews it: its skills and their share of a catalog, context, tool servers, commands on PATH, settings, needs, what works differently and what is left out."
+    alt:
+      A1: { at: 2, text: "No manifest: the plugin is named by its directory." }
+      A2: { at: 3, text: "A `SKILL.md` den would refuse but Claude Code reads is fixed in a copy under `work`, and a note says how: the copy's digest is not the published one's ([A copy, when den needs one](/guides/plugins/#a-copy-when-den-needs-one))." }
+      A3: { at: 3, text: "A `SKILL.md` whose frontmatter cannot be fixed, or a part the manifest names that is outside the plugin or missing, is left out, with why." }
+      A4: { at: 4, text: "A command's name has characters a skill's cannot, its frontmatter is not valid YAML, or it uses `$ARGUMENTS` or a `!`-command line: a note says how den reads it." }
+      A5: { at: 5, text: "A part den does not run is left out, with why: a subagent, a hook, a language server, an MCP server that lives in Claude Code's process, has an unknown transport or a URL with no type, an MCP bundle, and Claude Code's own parts." }
+      A6: { at: 9, text: "A skill fails the check, or has the name of a skill read before it: it is left out, with why." }
+      A7: { at: 7, text: "The plugin also has manifests for other harnesses: a note names them; only Claude Code's is read." }
+    exc:
+      E1: { at: 1, text: "No reader knows the directory (`plugin.ErrUnknown`)." }
+      E2: { at: 2, text: "The manifest, `hooks/hooks.json` or `.mcp.json` is not JSON, or a field that takes paths has something else: `Read` fails, naming the file." }
+      E3: { at: 9, text: "The context was cancelled." }
+
+  - id: F-PLUG-04
+    status: done
+    title: Pack a plugin's bundle
+    page: guides/plugins
+    summary: >-
+      A caller's import, after `plugin.Read`: `plugin.Pack` writes the one
+      form a runtime takes a plugin in, whatever harness it was written for,
+      and returns its digest.
+    main:
+      1: "`plugin.Pack` takes a plugin `Read` returned, before its `work` is removed."
+      2: "It copies the plugin's files into a staging directory: links as links, only the executable bit of a mode, no `.git`. Every write goes through an `os.Root` of the stage, so a link among the files cannot lead one outside it."
+      3: "It writes each skill at its path in the bundle: its directory in the plugin, the root for a plugin that is one skill, or `.agent-plugin/skills/<name>` for one made from another part. Its `SKILL.md` is the reader's, fixes made, with Claude Code's variables turned into `${PLUGIN_ROOT}` and `${SKILL_DIR}`."
+      4: "It writes the manifest, `.agent-plugin/plugin.json`: the format, the plugin's name, version and description, each skill's name, path, `when` and `requires`, and each context's file."
+      5: "It packs the stage as a `tar.zst`, at most {plugin.MaxBundle|bytes} of files, and returns `sha256:` and the bundle's hex sha256."
+    exc:
+      E1: { at: 1, text: "The plugin has no directory: it is not one `Read` returned." }
+      E2: { at: 1, text: "The plugin's files already have an `.agent-plugin`, the bundle's name." }
+      E3: { at: 2, text: "A file cannot be written into the stage, such as through a link that leads outside it." }
+      E4: { at: 5, rules: [R-SKILL-10], text: "The files are over the limit." }
+
+rules:
+  - id: R-SKILL-01
+    text: "Every skill a turn names is in the catalog, or the turn is refused: a skill listed without its line is one a model does not look for. Two of three models never read an index of the skills left out of the catalog (E0012-r1)."
+  - id: R-SKILL-02
+    text: "A skill whose `requires` names a command the image lacks is left out, and the model is not told: a skill it never saw is not one it can miss, and `skill_errors` tells the caller its image is short of something. A skill the newest user message chose is not left out quietly: the turn is refused, since the user asked for it."
+  - id: R-SKILL-03
+    text: "Nothing of a skill reaches the runtime until the model loads it, and the caller is asked for its URL only then: most conversations use no skill or one, a runtime that starts empty per conversation would otherwise fetch every skill of the catalog, and the caller decides at that moment whether to give it."
+  - id: R-SKILL-04
+    text: "The `skill` tool's result shows `SKILL.md` whole up to {server.maxShownSkill|bytes}, where reading it with bash would cut it much sooner; past that it says where the rest is."
+  - id: R-SKILL-05
+    text: "A skill is loaded once a turn: two calls that load it share one load, and a later call gets its `SKILL.md` again. A load that failed is not kept, so the model's next call tries again."
+  - id: R-SKILL-06
+    text: "The cache's cap is the only thing that removes a bundle; there is no expiry, so the cap alone bounds the disk. The bundles used longest ago go first: finding, opening or keeping a bundle counts as using it, and the bundle just kept never goes. Each removal logs `skill evicted`; frequent ones mean the cap is too small for the skills in use."
+  - id: R-SKILL-07
+    text: "A removal never takes a skill from a running turn: a loaded skill's files are hard links in the turn's own directory (copies on a file system that cannot link), which last until the turn ends. A removal moves the bundle aside first, so one that fails half way leaves no broken copy for a load to use."
+  - id: R-SKILL-08
+    text: "A bundle's unpacked limit is at most half the cache's cap, or the runtime does not start: the largest bundle must fit beside another. The disk under the cache needs room beyond the cap for one bundle as fetched and one as it is unpacked, and for the skills of running turns that the cache has dropped."
+  - id: R-SKILL-09
+    text: "The runtime follows none of a bundle's links: they lead somewhere only in the sandbox. A `SKILL.md` and a plugin's manifest are read only as regular files reached through no link, and a placed copy keeps a link as a link."
+  - id: R-SKILL-10
+    text: "A bundle is named by the sha256 of its bytes, and the same files give the same bytes: entries in a fixed order, no times or owners, only the executable bit of a mode. So a digest says which version it is, a runtime keeps one copy whatever build packed it, and a caller tells an import that changed nothing by it. A fetched bundle whose sha256 differs is refused, whatever its URL."
+  - id: R-SKILL-11
+    text: "den holds no key to the caller's storage: a URL reads one bundle, at an origin the runtime allows (`SKILLS_ORIGINS`), and den follows no redirect from it. An error names a URL without its query, which holds a presigned URL's signature."
+  - id: R-PLUG-01
+    text: "A plugin's skills need the whole plugin: they reach code at its root by a variable, by a path relative to the skill, or through another skill's files. So the first load of one of its skills places all of it at `/skills/<plugin>`, where every such path works (E0058-r1)."
+  - id: R-PLUG-02
+    text: "The variables are filled in only in the `SKILL.md` the `skill` tool shows, as Claude Code does: the path depends on the turn's name for the plugin, which the caller may alias, so the bundle cannot hold it. A file read with bash shows them as written; one model lost one call to it in one trial of 15 (E0058-r1)."
+  - id: R-PLUG-03
+    text: "A plugin's `bin` is on PATH from the turn's start, but nothing is fetched for it: a plugin's skills name its commands, so the model runs one only after a load, which places the plugin (E0058-r2). A system command or a source's of the same name comes first, and of two plugins' programs, the first plugin's."
+  - id: R-PLUG-04
+    text: "Reading a plugin runs nothing from it: a hook's output, for one, is not known until something runs it. Each skill the report lists has passed a turn's checks, so it is one a turn can name."
+  - id: R-PLUG-05
+    text: "A plugin's context is the text a person approved, sent on the turn; den does not read it from the bundle. Its block ranks below the instructions, but that does not make a general rule of the caller's beat a context's specific ask (E0059-r1, E0059-r2): a conflict is the reviewer's to catch."

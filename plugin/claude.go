@@ -65,7 +65,7 @@ const (
 )
 
 // Detect reports whether dir has a Claude Code manifest, or, without one,
-// the parts of a plugin in their default places.
+// the parts of a plugin in their default places (F-PLUG-03's step 1).
 func (Claude) Detect(dir string) bool {
 	for _, p := range []string{claudeManifestPath, "skills", "commands", ".mcp.json", skillFile} {
 		if _, err := os.Stat(filepath.Join(dir, p)); err == nil {
@@ -75,22 +75,23 @@ func (Claude) Detect(dir string) bool {
 	return false
 }
 
-// Read reads the plugin in dir.
+// Read reads the plugin in dir: F-PLUG-03's steps 2 to 8.
 func (Claude) Read(_ context.Context, dir, work string) (Plugin, error) {
+	// 2.
 	var m claudeManifest
 	data, err := os.ReadFile(filepath.Join(dir, claudeManifestPath))
 	switch {
 	case err == nil:
 		if jerr := json.Unmarshal(data, &m); jerr != nil {
 			err = jerr
-			return Plugin{}, fmt.Errorf("%s: %w", claudeManifestPath, err)
+			return Plugin{}, fmt.Errorf("%s: %w", claudeManifestPath, err) // E2
 		}
 	case errors.Is(err, fs.ErrNotExist):
 	default:
 		return Plugin{}, err
 	}
 	if m.Name == "" {
-		m.Name = filepath.Base(dir) // a plugin without a manifest is named by its directory
+		m.Name = filepath.Base(dir) // A1
 	}
 	r := &claudeRead{dir: dir, work: work, m: m, p: Plugin{Name: m.Name, Version: m.Version, Description: m.Description, Dialect: "claude-code", Vars: claudeVars}}
 	steps := []func() error{r.skills, r.commands, r.agents, r.hooks, r.mcp, r.lsp, r.outputStyles, r.rest}
@@ -100,7 +101,7 @@ func (Claude) Read(_ context.Context, dir, work string) (Plugin, error) {
 		}
 	}
 	for _, s := range r.p.Skills {
-		r.scan(s)
+		r.scan(s) // 8.
 	}
 	return r.p, nil
 }
@@ -126,7 +127,7 @@ func (r *claudeRead) rel(path string) string {
 }
 
 // path resolves a path the manifest gives for part: inside the plugin,
-// and there. It leaves the part out and returns "" if not.
+// and there. It leaves the part out and returns "" if not (F-PLUG-03 A3).
 func (r *claudeRead) path(part, p string) string {
 	full, err := inside(r.dir, p)
 	if err == nil {
@@ -136,7 +137,7 @@ func (r *claudeRead) path(part, p string) string {
 		if errors.Is(err, fs.ErrNotExist) {
 			err = errors.New("it does not exist")
 		}
-		r.leaveOut(part+" "+p, err.Error())
+		r.leaveOut(part+" "+p, err.Error()) // F-PLUG-03 A3
 		return ""
 	}
 	return full
@@ -159,8 +160,10 @@ func paths(raw json.RawMessage) ([]string, error) {
 }
 
 // skills finds skills/<name>/SKILL.md, the manifest's skill paths (which
-// add to skills/), and a SKILL.md at the root of a plugin with neither.
+// add to skills/), and a SKILL.md at the root of a plugin with neither:
+// F-PLUG-03's step 3.
 func (r *claudeRead) skills() error {
+	// 3.
 	var dirs []string
 	entries, _ := os.ReadDir(filepath.Join(r.dir, "skills"))
 	for _, e := range entries {
@@ -170,7 +173,7 @@ func (r *claudeRead) skills() error {
 	}
 	listed, err := paths(r.m.Skills)
 	if err != nil {
-		return fmt.Errorf("%s: skills: %w", claudeManifestPath, err)
+		return fmt.Errorf("%s: skills: %w", claudeManifestPath, err) // E2
 	}
 	for _, p := range listed {
 		full := r.path("skills", p)
@@ -204,8 +207,8 @@ func (r *claudeRead) skills() error {
 }
 
 // skill adds the skill in dir. A SKILL.md that den would refuse but
-// Claude Code reads (see fixFront) is fixed in a copy under work: the
-// copy's digest is not the published one's, and a note says so.
+// Claude Code reads (see fixFront) is fixed in a copy under work, with a
+// note: F-PLUG-03 A2.
 func (r *claudeRead) skill(dir string) error {
 	from := r.rel(dir)
 	if from == "." {
@@ -220,8 +223,8 @@ func (r *claudeRead) skill(dir string) error {
 	case errors.Is(err, errNoFront):
 		front = nil // Claude Code reads it, as it reads a command
 	case err != nil:
-		r.leaveOut(from, "SKILL.md: "+err.Error())
-		return nil //nolint:nilerr // the plugin's problem, reported as left out
+		r.leaveOut(from, "SKILL.md: "+err.Error()) // A3
+		return nil                                 //nolint:nilerr // the plugin's problem, reported as left out
 	default:
 	}
 	name := skillName(filepath.Base(dir))
@@ -230,14 +233,15 @@ func (r *claudeRead) skill(dir string) error {
 	}
 	fixed, changes, err := fixFront(front, body, name)
 	if err != nil {
-		r.leaveOut(from, "SKILL.md frontmatter: "+err.Error())
-		return nil //nolint:nilerr // the plugin's problem, reported as left out
+		r.leaveOut(from, "SKILL.md frontmatter: "+err.Error()) // A3
+		return nil                                             //nolint:nilerr // the plugin's problem, reported as left out
 	}
 	r.ignored(from, front)
 	if len(changes) == 0 {
 		r.p.Skills = append(r.p.Skills, Skill{From: from, Dir: dir})
 		return nil
 	}
+	// A2
 	copyDir := filepath.Join(r.work, "skills", strings.ReplaceAll(from, "/", "_"))
 	if err := os.CopyFS(copyDir, os.DirFS(dir)); err != nil {
 		r.leaveOut(from, "copying it to fix its SKILL.md: "+err.Error())
@@ -285,8 +289,10 @@ func (r *claudeRead) ignored(from string, front []byte) {
 }
 
 // commands turns each command into a skill under work: commands/*.md and
-// its subdirectories, or what the manifest lists instead.
+// its subdirectories, or what the manifest lists instead. It is
+// F-PLUG-03's step 4.
 func (r *claudeRead) commands() error {
+	// 4.
 	type cmd struct{ name, from, content string }
 	var cmds []cmd
 	addFile := func(path, base string) error {
@@ -321,7 +327,7 @@ func (r *claudeRead) commands() error {
 			Description string `json:"description"`
 		}
 		if err := json.Unmarshal(raw, &inline); err != nil {
-			return fmt.Errorf("%s: commands: %w", claudeManifestPath, err)
+			return fmt.Errorf("%s: commands: %w", claudeManifestPath, err) // E2
 		}
 		for _, name := range sortedKeys(inline) {
 			c := inline[name]
@@ -344,7 +350,7 @@ func (r *claudeRead) commands() error {
 	default:
 		list, err := paths(raw)
 		if err != nil {
-			return fmt.Errorf("%s: commands: %w", claudeManifestPath, err)
+			return fmt.Errorf("%s: commands: %w", claudeManifestPath, err) // E2
 		}
 		for _, p := range list {
 			full := r.path("commands", p)
@@ -375,9 +381,9 @@ var (
 	shellRun = regexp.MustCompile("!`[^`]+`")
 )
 
-// command writes a command as a skill under work. Its name is the
-// command's, as skillName makes it: "db:migrate" (for a subdirectory) is
-// db-migrate.
+// command writes a command as a skill under work, F-PLUG-03's step 4. Its
+// name is the command's, as skillName makes it: "db:migrate" (for a
+// subdirectory) is db-migrate.
 func (r *claudeRead) command(name, from string, data []byte) error {
 	skill := skillName(name)
 	front, body, err := splitFront(data)
@@ -386,9 +392,10 @@ func (r *claudeRead) command(name, from string, data []byte) error {
 	}
 	fixed, changes, err := fixFront(front, body, skill)
 	if err != nil {
-		r.leaveOut(from, "frontmatter: "+err.Error())
-		return nil //nolint:nilerr // the plugin's problem, reported as left out
+		r.leaveOut(from, "frontmatter: "+err.Error()) // A3
+		return nil                                    //nolint:nilerr // the plugin's problem, reported as left out
 	}
+	// A4
 	if slices.ContainsFunc(changes, func(c string) bool { return strings.HasPrefix(c, "rewrites") }) {
 		r.note(from, "its frontmatter is not valid YAML; each key: value line is read as a string")
 	}
@@ -413,11 +420,11 @@ func (r *claudeRead) command(name, from string, data []byte) error {
 	return nil
 }
 
-// agents leaves out each subagent.
+// agents leaves out each subagent (F-PLUG-03 A5).
 func (r *claudeRead) agents() error {
 	var files []string
 	if list, err := paths(r.m.Agents); err != nil {
-		return fmt.Errorf("%s: agents: %w", claudeManifestPath, err)
+		return fmt.Errorf("%s: agents: %w", claudeManifestPath, err) // E2
 	} else if list != nil {
 		files = list
 	} else {
@@ -429,13 +436,13 @@ func (r *claudeRead) agents() error {
 		})
 	}
 	for _, f := range files {
-		r.leaveOut(strings.TrimPrefix(f, "./"), "a subagent: den has none")
+		r.leaveOut(strings.TrimPrefix(f, "./"), "a subagent: den has none") // A5
 	}
 	return nil
 }
 
 // hooks leaves out each hook event, from hooks/hooks.json and the
-// manifest's hooks.
+// manifest's hooks (F-PLUG-03 A5).
 func (r *claudeRead) hooks() error {
 	events := map[string]bool{}
 	read := func(data []byte, wrapped bool) error {
@@ -456,7 +463,7 @@ func (r *claudeRead) hooks() error {
 	}
 	if data, err := os.ReadFile(filepath.Join(r.dir, "hooks", "hooks.json")); err == nil {
 		if err := read(data, true); err != nil {
-			return fmt.Errorf("hooks/hooks.json: %w", err)
+			return fmt.Errorf("hooks/hooks.json: %w", err) // E2
 		}
 	}
 	if err := eachValue(r.m.Hooks, func(raw json.RawMessage) error {
@@ -481,7 +488,7 @@ func (r *claudeRead) hooks() error {
 		if e == "SessionStart" {
 			why = "its output is context at the start of a session; den runs no hook: run it once where it cannot harm, read what it prints, and use that as context if it is fixed text"
 		}
-		r.leaveOut("hooks "+e, why)
+		r.leaveOut("hooks "+e, why) // A5
 	}
 	return nil
 }
@@ -516,9 +523,10 @@ type claudeMCP struct {
 	HeadersHelper string            `json:"headersHelper"`
 }
 
-// mcp reads .mcp.json and the manifest's mcpServers; a later server of a
-// name replaces an earlier one, as in Claude Code.
+// mcp reads .mcp.json and the manifest's mcpServers, F-PLUG-03's step 5;
+// a later server of a name replaces an earlier one, as in Claude Code.
 func (r *claudeRead) mcp() error {
+	// 5.
 	servers := map[string]claudeMCP{}
 	from := map[string]string{}
 	read := func(data []byte, where string) error {
@@ -543,7 +551,7 @@ func (r *claudeRead) mcp() error {
 	}
 	if data, err := os.ReadFile(filepath.Join(r.dir, ".mcp.json")); err == nil {
 		if err := read(data, ".mcp.json"); err != nil {
-			return fmt.Errorf(".mcp.json: %w", err)
+			return fmt.Errorf(".mcp.json: %w", err) // E2
 		}
 	}
 	if err := eachValue(r.m.MCPServers, func(raw json.RawMessage) error {
@@ -552,7 +560,7 @@ func (r *claudeRead) mcp() error {
 			return read(raw, claudeManifestPath)
 		}
 		if strings.HasPrefix(path, "https://") || strings.HasSuffix(path, ".mcpb") || strings.HasSuffix(path, ".dxt") {
-			r.leaveOut("mcpServers "+path, "an MCP bundle: unpack it and read its server yourself")
+			r.leaveOut("mcpServers "+path, "an MCP bundle: unpack it and read its server yourself") // A5
 			return nil
 		}
 		full := r.path("mcpServers", path)
@@ -573,7 +581,7 @@ func (r *claudeRead) mcp() error {
 		switch s.Type {
 		case "", stdio:
 			if s.URL != "" {
-				r.leaveOut(part, "a url with no type, which Claude Code refuses too")
+				r.leaveOut(part, "a url with no type, which Claude Code refuses too") // A5
 				continue
 			}
 			t.Transport, t.Command = stdio, append([]string{s.Command}, s.Args...)
@@ -581,10 +589,10 @@ func (r *claudeRead) mcp() error {
 			t.Transport = "http"
 		case "sse", "ws":
 		case "sdk":
-			r.leaveOut(part, "an SDK server, which lives in Claude Code's own process")
+			r.leaveOut(part, "an SDK server, which lives in Claude Code's own process") // A5
 			continue
 		default:
-			r.leaveOut(part, "transport "+s.Type+" is unknown")
+			r.leaveOut(part, "transport "+s.Type+" is unknown") // A5
 			continue
 		}
 		if s.HeadersHelper != "" {
@@ -621,10 +629,10 @@ func (r *claudeRead) secrets(part string, s claudeMCP) {
 	}
 }
 
-// lsp leaves out LSP servers.
+// lsp leaves out LSP servers (F-PLUG-03 A5).
 func (r *claudeRead) lsp() error {
 	if isFile(filepath.Join(r.dir, ".lsp.json")) {
-		r.leaveOut(".lsp.json", "language servers: den runs none")
+		r.leaveOut(".lsp.json", "language servers: den runs none") // A5
 	}
 	if len(r.m.LSPServers) > 0 {
 		r.leaveOut(claudeManifestPath+" lspServers", "language servers: den runs none")
@@ -633,12 +641,13 @@ func (r *claudeRead) lsp() error {
 }
 
 // outputStyles reads each output style as context: output-styles/*.md, or
-// what the manifest lists instead.
+// what the manifest lists instead. It is F-PLUG-03's step 6.
 func (r *claudeRead) outputStyles() error {
+	// 6.
 	var files []string
 	list, err := paths(r.m.OutputStyles)
 	if err != nil {
-		return fmt.Errorf("%s: outputStyles: %w", claudeManifestPath, err)
+		return fmt.Errorf("%s: outputStyles: %w", claudeManifestPath, err) // E2
 	}
 	if list == nil && isDir(filepath.Join(r.dir, "output-styles")) {
 		list = []string{"output-styles"}
@@ -683,8 +692,9 @@ func (r *claudeRead) outputStyles() error {
 var otherManifests = []string{".codex-plugin", ".cursor-plugin", ".opencode", "gemini-extension.json", ".kimi-plugin", ".devin-plugin", ".hermes-plugin", ".muse-plugin"}
 
 // rest reads the manifest's settings, hosts and dependencies, and leaves
-// out the parts that are Claude Code's own.
+// out the parts that are Claude Code's own: F-PLUG-03's step 7.
 func (r *claudeRead) rest() error {
+	// 7.
 	for _, k := range sortedKeys(r.m.UserConfig) {
 		s := r.m.UserConfig[k]
 		r.p.Settings = append(r.p.Settings, Setting{Key: k, Title: s.Title, Description: s.Description, Default: s.Default, Sensitive: s.Sensitive})
@@ -710,7 +720,7 @@ func (r *claudeRead) rest() error {
 	}
 	for _, k := range sortedKeys(own) {
 		if len(own[k]) > 0 {
-			r.leaveOut(claudeManifestPath+" "+k, "Claude Code's own")
+			r.leaveOut(claudeManifestPath+" "+k, "Claude Code's own") // A5
 		}
 	}
 	for _, dir := range []string{"workflows", "themes", "monitors"} {
@@ -724,7 +734,7 @@ func (r *claudeRead) rest() error {
 			also = append(also, f)
 		}
 	}
-	if len(also) > 0 {
+	if len(also) > 0 { // A7
 		r.note("plugin", "it also has manifests for other harnesses ("+strings.Join(also, ", ")+"); only Claude Code's is read")
 	}
 	return nil
@@ -743,7 +753,7 @@ var (
 )
 
 // scan notes the Claude Code tools a skill's Markdown names, and the
-// variables in it that Claude Code would fill in.
+// variables in it that Claude Code would fill in (F-PLUG-03's step 8).
 func (r *claudeRead) scan(s Skill) {
 	tools, vars := map[string]bool{}, map[string]bool{}
 	eachMarkdown(s.Dir, func(data []byte) {

@@ -11,18 +11,17 @@ import (
 	"github.com/den-agent/harness/telemetry"
 )
 
-// Compaction is what a compaction marker holds (experiment 0050). The
-// loop adds a marker when the history reaches its size limit: the model
-// writes a summary of everything so far, and every later request starts
-// from the newest marker. Nothing stored is rewritten: the caller keeps
-// the whole history, and may send only what the newest marker still
-// uses, from its Keep messages on.
+// Compaction is what a compaction marker holds (F-CTX-03). The loop adds
+// a marker when the history reaches its size limit, and every later
+// request starts from the newest one. Nothing stored is rewritten: the
+// caller keeps the whole history, and may send only what the newest marker
+// still uses, from its Keep messages on.
 //
 // A request from a marker holds the marker's text (made from the fields
 // below), then the Keep messages stored before the marker, then every
-// message after it. Everything but Summary is den's, taken
-// from the history rather than from what the model wrote, and the next
-// marker starts from this one's.
+// message after it. Everything but Summary is den's, taken from the
+// history rather than from what the model wrote, and the next marker
+// starts from this one's.
 type Compaction struct {
 	// Number counts the conversation's compactions, from 1.
 	Number int `json:"number"`
@@ -61,24 +60,22 @@ type MemoryChange struct {
 }
 
 // compactReserve is the room a compaction leaves below the model's
-// context window: the summary, and a step's growth before the next
-// check.
+// context window (R-CTX-07).
 const compactReserve = 40000
 
 // keepTailTokens is how much of the last steps a compaction keeps as they
-// are, at most an eighth of a lower limit; maxFiles is how many of each
-// list of files it names, the newest.
+// are; maxFiles is how many of each list of files it names (R-CTX-09).
 const (
 	keepTailTokens = 20000
 	maxFiles       = 50
 )
 
 // maxCompactFails is how many compactions in a row may fail in a turn
-// before the loop stops trying; only the model's window then ends it.
+// before the loop stops trying (R-LOOP-06).
 const maxCompactFails = 3
 
 // limit returns the request size at which the loop compacts, or 0 for
-// never.
+// never (R-CTX-07).
 func (a *Agent) limit() int {
 	limit := a.cfg.CompactAt
 	if w := a.cfg.Window; w > 0 {
@@ -91,13 +88,14 @@ func (a *Agent) limit() int {
 }
 
 // live returns the history as a request sees it, from its newest marker
-// on: the marker as a notice, the messages it keeps and those after it.
-// at is the marker's index in out: 0, or -1 without a marker.
+// on: F-CTX-02's step 1. at is the marker's index in out: 0, or -1
+// without a marker.
 func live(history []Message) (out []Message, at int) {
 	i := lastMarker(history)
 	if i < 0 {
-		return history, -1
+		return history, -1 // A1
 	}
+	// 1.
 	c := history[i].Compaction
 	keep := min(c.Keep, i)
 	out = make([]Message, 0, 1+keep+len(history)-i-1)
@@ -117,10 +115,10 @@ func lastMarker(history []Message) int {
 }
 
 // estimate returns how many tokens a request with history would take:
-// the newest model call's input and output since the last marker, as the
-// provider counted them, plus an estimate of every message after it. With
-// no count, the whole request is estimated.
+// F-CTX-03's step 1 (R-CTX-07). With no count from the provider, the whole
+// request is estimated.
 func (a *Agent) estimate(history []Message) int {
+	// 1.
 	req := a.request(history)
 	_, at := live(history)
 	for j := len(req.Messages) - 1; j > at; j-- {
@@ -150,8 +148,7 @@ func RequestTokens(r Request) int {
 	return n
 }
 
-// tokens estimates the tokens of text of n bytes: one for every three,
-// more than most text takes, so a compaction comes early rather than late.
+// tokens estimates the tokens of text of n bytes (R-CTX-07).
 func tokens(n int) int { return (n + 2) / 3 }
 
 func messageTokens(m Message) int {
@@ -172,29 +169,31 @@ func messageTokens(m Message) int {
 	return n
 }
 
-// compactSummary asks the model for the summary: the request as it is,
-// with the instruction after it, so the provider's cache holds. It asks
-// once more if a heading is missing. saved says the caller keeps the
-// full text, asked that the turn asked for the compaction, and focus what
-// the turn asked it to keep in full, which the ask then says.
+// compactSummary asks the model for the summary: F-CTX-03's steps 3 and 4
+// (R-CTX-08). saved says the caller keeps the full text, asked that the
+// turn asked for the compaction, images that the part replaced viewed
+// images, and focus what the turn asked it to keep in full.
 func (a *Agent) compactSummary(ctx context.Context, msgs []Message, saved, asked, images bool, focus string) (string, Usage, error) {
 	var used Usage
+	// 3.
 	ask := append(slices.Clip(msgs), Message{Role: RoleUser, Notice: true, Content: msgCompactAsk(saved, asked, images, focus)})
 	quiet := func(Delta) {}
 	for try := 0; ; try++ {
 		resp, err := a.cfg.Model.Stream(ctx, a.request(ask), quiet)
 		used.Add(resp.Usage)
 		if err != nil {
-			return "", used, err
+			return "", used, err // E1
 		}
+		// 4.
 		text := strings.TrimSpace(resp.Message.Content)
 		missing := missingHeading(text)
 		switch {
 		case missing == "":
 			return text, used, nil
 		case try > 0 || text == "":
-			return "", used, errors.New("the summary lacks the heading " + missing)
+			return "", used, errors.New("the summary lacks the heading " + missing) // E2
 		}
+		// A4
 		ask = append(ask, Message{Role: RoleAssistant, Content: text}, Message{Role: RoleUser, Notice: true, Content: msgCompactAgain(missing)})
 	}
 }
@@ -209,17 +208,17 @@ func missingHeading(text string) string {
 	return ""
 }
 
-// compact makes the marker for msgs: the summary, and what den keeps.
-// asked says the turn asked for it (Turn.Compact), with t.Focus.
+// compact makes the marker for msgs: F-CTX-03's steps 2 to 7. asked says
+// the turn asked for it (Turn.Compact), with t.Focus.
 func (a *Agent) compact(ctx context.Context, t Turn, msgs []Message, size int, asked bool, emit func(Event)) (marker Message, used Usage, err error) {
 	focus := ""
 	if asked {
-		focus = t.Focus
+		focus = t.Focus // F-CTX-04 A1 · R-CTX-12
 	}
 	ctx, span := telemetry.Start(ctx, "compact", telemetry.CompactTokens.Int(size), telemetry.CompactAsked.Bool(asked),
 		telemetry.CompactFocusBytes.Int(len(focus)))
 	defer func() { telemetry.End(span, err) }()
-	emit(Event{Type: EventCompacting})
+	emit(Event{Type: EventCompacting}) // 2.
 	defer func() {
 		e := Event{Type: EventCompacted}
 		if err != nil {
@@ -228,53 +227,62 @@ func (a *Agent) compact(ctx context.Context, t Turn, msgs []Message, size int, a
 		emit(e)
 	}()
 	c, old := plan(msgs, a.limit())
+	// 3.
+	// A3: len(c.Viewed) · R-CTX-11
 	summary, used, err := a.compactSummary(ctx, msgs, t.Transcript != nil, asked, len(c.Viewed) > 0, focus)
 	if err != nil {
-		return Message{}, used, err
+		return Message{}, used, err // E1, E2
 	}
 	c.Summary, c.Tokens = summary, size
+	// 5. · R-CTX-10
+	// A5: no Transcript.
 	if t.Transcript != nil {
 		text, _ := live(old)
 		if path, terr := t.Transcript(ctx, c.Number, RenderMessages(view(text, a.cfg.Vision))); terr == nil {
 			c.Transcripts = append(c.Transcripts, path)
 		} else {
-			telemetry.Fail(span, terr) // the marker goes without it
+			telemetry.Fail(span, terr) // A6
 		}
 	}
+	// 6.
 	if t.Running != nil {
 		c.Running = t.Running(ctx)
 	}
+	// 7.
 	marker = Message{Role: RoleUser, Notice: true, Compaction: c}
 	span.SetAttributes(telemetry.CompactKeep.Int(c.Keep), telemetry.CompactSkills.Int(len(c.Skills)))
 	return marker, used, nil
 }
 
-// compactNow runs a turn that only compacts (Turn.Compact).
+// compactNow runs a turn that only compacts (Turn.Compact): F-CTX-04.
 func (a *Agent) compactNow(ctx context.Context, t Turn, emit func(Event)) (Result, error) {
 	var res Result
+	// 1.
 	msgs := slices.Clip(t.History)
 	marker, used, err := a.compact(ctx, t, msgs, a.estimate(msgs), true, emit)
 	res.Usage = used
 	if stop := ctxStop(ctx); stop != "" {
-		res.Stop = stop
+		res.Stop = stop // E1
 		return res, nil
 	}
 	if err != nil {
-		return res, err
+		return res, err // E2
 	}
+	// 2.
 	res.Messages = []Message{marker}
 	emit(Event{Type: EventStep, Messages: res.Messages})
 	res.Stop = StopDone
 	return res, nil
 }
 
-// plan works out what a compaction of history keeps, all but the summary:
-// the tail, the user's messages, and the state den reads from the
-// history. limit is the size at which the loop compacts, 0 for none. old is the history the marker replaces, as stored, ending
-// where the tail starts.
+// plan works out what a compaction of history keeps, all but the
+// summary: F-CTX-03's step 2 (R-CTX-09). limit is the size at which the
+// loop compacts, 0 for none. old is the history the marker replaces, as
+// stored, ending where the tail starts.
 func plan(history []Message, limit int) (c *Compaction, old []Message) {
+	// 2.
 	budget := func(n int) int {
-		if limit <= 0 { // no limit: a compaction the turn asked for
+		if limit <= 0 { // a compaction the turn asked for, with no limit
 			return n
 		}
 		return min(n, max(limit/8, 1))
@@ -299,8 +307,8 @@ func plan(history []Message, limit int) (c *Compaction, old []Message) {
 	for s < len(history) && history[s].Role == RoleTool {
 		s++
 	}
-	if prev == nil && s == 0 { // all of it fits the tail: keep none of it
-		s = len(history)
+	if prev == nil && s == 0 {
+		s = len(history) // A2
 	}
 	tail := history[s:]
 	old = history[:s]
@@ -309,6 +317,7 @@ func plan(history []Message, limit int) (c *Compaction, old []Message) {
 
 	c = &Compaction{Number: 1, Keep: len(tail)}
 	if prev != nil {
+		// A1
 		c.Number = prev.Number + 1
 		c.Transcripts = slices.Clone(prev.Transcripts)
 	}
@@ -432,8 +441,8 @@ func files(prev *Compaction, seen []Message) (written, attached, viewed []string
 }
 
 // Transcript returns what the compaction at history[i], a marker, saved
-// of the part it replaced (Turn.Transcript), as it saved it: so a caller
-// whose workspace lost the file can write it again from the history.
+// of the part it replaced (Turn.Transcript), as it saved it, so that a
+// workspace that lost the file can have it written again (F-CTX-05).
 // vision is the turn's, which shows images as the model would see them.
 func Transcript(history []Message, i int, vision bool) string {
 	c := history[i].Compaction

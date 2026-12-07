@@ -50,42 +50,22 @@ flowchart TD
   cuts -- no --> top
 ```
 
+## Steps and branches
+
+<Flow id="F-LOOP-01" />
+
+Each tool call of step 4 runs on its own:
+
+<Flow id="F-LOOP-02" />
+
 ## The rules, and why
 
-- **No step limit.** A long task is not a runaway one. A runaway turn is
-  stopped by the deadline and by the loop check, not by a count that also
-  cuts honest work short.
-- **The loop check** compares each step's calls and results with the step
-  before. Three identical steps in a row means the model is not getting
-  anywhere: `stop: loop`. A step after which something came in, such as
-  a job's or a subagent's notice, starts the count again: a model that
-  checks between notices is getting somewhere (E0072-r1).
-- **An answer after work says what remains undone.** It names the parts
-  of the request the model did not do or could not finish, and why; it
-  does not call the work complete when part of it is not (E0076-r5/r6).
-- **A cut tool call is not run.** When the output token limit cuts the
-  model off inside a tool call's input, what is left is not JSON. den
-  stores the input as `{}` (a provider refuses any later request that
-  carries broken JSON) and gives the model a failed result that says the
-  limit cut the call and how big the limit is, so it can split the work.
-  It does not say how much of the call came: a gateway that holds a
-  call's input until it is whole passes on only its first bytes, or
-  none, and the size it gave was false (E0026-r1).
-  The third cut in a row ends the turn with `stop: length`: a model that
-  splits its work after a cut often needs a second try to fit, and each
-  try costs a whole reply (E0029-r1).
-- **An empty cut reply is not stored, and counts as a cut.** If the limit
-  cut the reply before any text or whole tool call, there is nothing to
-  store: a gateway that holds a call's input dropped the call, or
-  reasoning took the whole limit. The loop emits `step_failed` and asks
-  the model again, so a cut costs a turn the same tries whatever the
-  gateway does with it (E0030-r1).
-- **A compaction comes before the call that would reach the size
-  limit** (see [Compaction](/design/context/#compaction)), at most three
-  failed ones in a row, and none twice in a row.
-- **A failed model call is not retried.** The finished steps are kept, and
-  the turn ends with the error. A retry would write a different reply on
-  top of the text the caller already showed.
+<Rules group="LOOP" />
+
+The text the model reads adds one rule of its own: **an answer after work
+says what remains undone.** It names the parts of the request the model
+did not do or could not finish, and why; it does not call the work
+complete when part of it is not (E0076-r5/r6).
 
 ## Steering and pausing
 
@@ -110,25 +90,22 @@ sequenceDiagram
   L->>M: step 4, the steer now in the history
 ```
 
-`Between` also brings the notices of [jobs](/design/sandbox/#jobs) that
-ended, and after an answer it may wait: while a command that outlasted its
-timeout still runs, it holds the turn until the job ends (or a control
-comes, or the deadline passes), then returns the notice, and the model is
-called again. A steer that comes while jobs run brings a notice of how
-far each has got, the end of its output so far, so the model can answer a
-user who asks without looking.
+`Between` also brings the notices of [jobs](/design/sandbox/#jobs),
+background calls and subagents that ended, and after an answer it may
+wait for them: while a command that outlasted its timeout still runs, it
+holds the turn until the job ends (or a control comes, or the deadline
+passes), then returns the notice, and the model is called again.
 
-When the model answers, no steer is waiting and no job is waited for, the
-turn closes to new controls at once. A steer that arrives after that is refused as `no_turn`
-(the turn is ending) instead of being silently dropped; the caller sends it as the next
-turn.
+<Flow id="F-CTL-02" />
+
+<Rules ids={["R-CTL-03", "R-CTL-04", "R-CTL-06"]} />
 
 A pause takes effect at the same point: the running tool calls finish, the
 step is stored, and the turn ends with `stop: paused`. The history then
 ends with tool results, and sending it again resumes the loop where it
 stopped. A stop does not wait: it cancels the turn's context, running
 commands are killed, and the model reads on the next turn that the user
-stopped them.
+stopped them ([F-CTL-01](/api/controls/)).
 
 ## Events
 

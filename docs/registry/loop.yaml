@@ -1,0 +1,78 @@
+# The agent loop (package agent). Conventions: README.md.
+
+groups:
+  - { id: LOOP, title: The agent loop, order: 20 }
+
+flows:
+  - id: F-LOOP-01
+    status: done
+    title: Run the agent loop
+    page: design/agent-loop
+    summary: >-
+      `agent.Run`: call the model, run the tools it asks for, and repeat
+      until it answers without a tool call or something stops it. Each step
+      is one model call and its tool calls; every stop leaves a history the
+      next turn can continue from.
+    main:
+      1: "Run checks that the history ends with a user message or tool results."
+      2: "Before each model call, `Between` adds what came in since the last step: steers, the notices of jobs that ended, attachments."
+      3: "The loop streams the model's reply, sending `text` and `reasoning` as they come."
+      4: "It runs the reply's tool calls one after another ([F-LOOP-02](/design/agent-loop/)), sending `tool_call` and `tool_result`."
+      5: "It adds the step, the assistant message and the tool results, and sends them as a `step` event."
+      6: "A reply with no tool call is the answer: `Between` is asked once more, and with nothing to add the turn ends with `stop: done`."
+    alt:
+      A1: { at: 1, text: "The history ends with the model's answer, and `Between` adds a message before the first call (a decision, a notice that came after the answer)." }
+      A2: { at: 3, rules: [R-LOOP-06], text: "The next request is at the size limit: the loop compacts the history first." }
+      A3: { at: 4, rules: [R-LOOP-03], text: "The output token limit cut the last tool call: its input is stored as `{}`, it is not run, and the model reads that the limit cut it and how big the limit is." }
+      A4: { at: 5, rules: [R-LOOP-04], text: "The limit cut the reply before any text or whole tool call: it is not stored, the loop sends `step_failed`, counts a cut, and asks the model again." }
+      A5: { at: 6, text: "`Between` adds messages after the answer (a steer that came while the model wrote, the notice of a job it waited for): they are added and the model is called again." }
+      A6: { at: 2, rules: [R-LOOP-05], text: "`Between` added a message: the loop check starts counting again." }
+      A7: { at: 1, text: "The turn asks for a compaction (`Turn.Compact`): the model writes the summary, the marker is added, and the turn ends with `stop: done`, with no other model call." }
+    exc:
+      E1: { at: 2, stop: deadline, text: "The turn's deadline passed." }
+      E2: { at: 2, stop: cancelled, text: "The turn's context was cancelled: the caller left." }
+      E3: { at: 2, stop: stopped, text: "A person stopped the turn (`agent.ErrStopped`)." }
+      E4: { at: 2, stop: paused, text: "`Between` asked to pause: its messages are added, and the history ends with the last step's results." }
+      E5: { at: 3, stop: context_full, text: "The request no longer fits the model's context window." }
+      E6: { at: 3, stop: budget, text: "The model gateway refused the call because the caller's budget is spent." }
+      E7: { at: 3, rules: [R-LOOP-02], result: error, text: "The model call failed for another reason: Run returns the error, with every finished step." }
+      E8: { at: 6, stop: length, text: "The output token limit cut the answer: it is kept." }
+      E9: { at: 5, stop: length, rules: [R-LOOP-03], text: "A cut tool call or an empty cut reply in {agent.maxCuts} steps in a row." }
+      E10: { at: 5, stop: loop, rules: [R-LOOP-05], text: "The same calls gave the same results {agent.loopSteps} steps in a row." }
+      E11: { at: 1, result: error, text: "The history is empty, or ends with a message the turn cannot start from." }
+      E12: { at: 2, result: error, text: "The history ends with the model's answer, and `Between` added nothing before the first call." }
+
+  - id: F-LOOP-02
+    status: done
+    title: Run a tool call
+    page: design/agent-loop
+    summary: >-
+      One tool call of a step, in a span of its own (`execute_tool`). Whatever
+      goes wrong, the model reads a result and the turn goes on.
+    main:
+      1: "The loop looks the tool up by the name the model gave."
+      2: "It reads the input (an empty one as `{}`), lets the tool prepare it, and checks it against the tool's schema."
+      3: "It runs the tool, with the call's id and a place for the images it shows in the context."
+      4: "The tool's output, and any images it added, are the call's result."
+    alt:
+      A1: { at: 4, text: "The tool returned nothing and added no image: the model reads `ok`, since by the tool contract a failure is an error." }
+    exc:
+      E1: { at: 1, text: "The turn has already ended: the call is not run, and the model reads that it was not, and whether the user stopped the turn." }
+      E2: { at: 1, text: "No tool has the name: the model reads the names it may call." }
+      E3: { at: 2, text: "The input breaks the schema: the model reads what is wrong." }
+      E4: { at: 3, text: "The tool returned an error: the model reads it, with what looks like a key redacted." }
+      E5: { at: 3, text: "The tool panicked: the model reads the panic's value; the stack goes to the logs and the span fails." }
+
+rules:
+  - id: R-LOOP-01
+    text: "No step limit. A runaway turn is ended by the deadline and the loop check, not by a count that would also cut honest work short."
+  - id: R-LOOP-02
+    text: "A failed model call is not retried: a retry would write a different reply on top of the text the caller already showed. The finished steps are kept."
+  - id: R-LOOP-03
+    text: "A tool call the output limit cut is not run, and its input is stored as `{}`: what was cut off is not JSON, and a provider refuses every later request that carries it. The model reads the limit's size but not how much of the call came, since a gateway that holds a call's input until it is whole passes on only its first bytes (E0026-r1). The {agent.maxCuts}th cut in a row ends the turn: a model that splits its work often needs a second try to fit, and each try costs a whole reply (E0029-r1)."
+  - id: R-LOOP-04
+    text: "An empty cut reply is not stored and counts as a cut: a gateway that holds a call's input dropped the call, or reasoning took the whole limit, and an empty answer tells no one anything. So a cut costs a turn the same tries whatever the gateway does with it (E0030-r1)."
+  - id: R-LOOP-05
+    text: "The loop check compares each step's calls and results with the step before; {agent.loopSteps} identical steps in a row end the turn. A step after which something came in, such as a job's or a subagent's notice, starts the count again: a model that checks between notices is getting somewhere (E0072-r1)."
+  - id: R-LOOP-06
+    text: "A compaction comes before the call that would reach the size limit. One that fails is tried again before the next call; after {agent.maxCompactFails} failures in a row, or one that leaves the history over the limit, the turn goes on without, until the model's window ends it."

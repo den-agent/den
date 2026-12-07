@@ -45,9 +45,9 @@ type Config struct {
 	Forwards  []Forward         // loopback ports inside the sandbox that connect to sockets in Sockets
 	ReadOnly  []string          // extra host paths to mount read-only at the same path, such as /opt/go
 	Mounts    []Mount           // host paths to mount read-only at a different path, such as the turn's skills
-	// ReadOnlyWorkspace mounts Workspace read-only, for a subagent that
-	// checks the work (experiment 0054). The home directory, the caches
-	// and saved output (SubagentOutDir) then go under /tmp.
+	// ReadOnlyWorkspace mounts Workspace read-only, for a subagent. The
+	// home directory, the caches and saved output (SubagentOutDir) then go
+	// under /tmp.
 	ReadOnlyWorkspace bool
 	// Commands adds commands to PATH, after the system's own. Each key is
 	// a command name and each value is the program it runs, as a path
@@ -58,7 +58,7 @@ type Config struct {
 	// order. One that does not exist yet is looked in once it does.
 	Path []string
 
-	MaxInline int // the most output bytes the model sees in full; 0 means 4KB. Longer output is saved.
+	MaxInline int // the most output bytes the model sees in full; 0 means defaultMaxInline. Longer output is saved.
 
 	// Cgroup, if set, is a cgroup v2 directory the runtime can write to.
 	// The sandbox gets its own cgroup under it, with Limits applied.
@@ -90,8 +90,7 @@ type Forward struct {
 	Socket string `json:"socket"`
 }
 
-// defaultEnv is the environment every command starts with. Caches live
-// under /workspace/.cache, which the workspace store does not upload.
+// defaultEnv is the environment every command starts with (R-BOX-02).
 var defaultEnv = map[string]string{
 	"PATH":             "/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin",
 	"HOME":             Workspace + "/.home",
@@ -107,12 +106,8 @@ var defaultEnv = map[string]string{
 	"NO_COLOR":         "1",
 	"PAGER":            "cat",
 	"GIT_PAGER":        "cat",
-	// Python writes each print at once, as on a terminal: a job's output
-	// file shows how far it got, a killed job loses nothing, and stdout
-	// and stderr stay in order.
 	"PYTHONUNBUFFERED": "1",
-	// Installing a package never runs code from the package. No registry
-	// is set here; a mirror's settings in Config.Env add one.
+	// No registry is set here; a mirror's settings in Config.Env add one.
 	"npm_config_ignore_scripts": "true",
 	"PIP_ONLY_BINARY":           ":all:",
 	"GOPROXY":                   "off",
@@ -159,11 +154,19 @@ type Sandbox struct {
 	exited  chan struct{}
 }
 
-// Start starts a sandbox. Close it when the turn ends, which kills every
-// process in it.
+const (
+	defaultMaxInline = 4 << 10          // Config.MaxInline when it is 0
+	startTimeout     = 10 * time.Second // how long Start waits for the supervisor
+	childWait        = 100 * time.Millisecond
+	killWait         = 5 * time.Second // how long Close waits for PID 1's namespace to empty
+)
+
+// Start starts a sandbox: F-BOX-01. Close it when the turn ends, which
+// kills every process in it.
 func Start(cfg Config) (*Sandbox, error) {
+	// 1.
 	if cfg.MaxInline <= 0 {
-		cfg.MaxInline = 4 << 10
+		cfg.MaxInline = defaultMaxInline
 	}
 	if cfg.Bwrap == "" {
 		cfg.Bwrap = "bwrap"
@@ -171,24 +174,25 @@ func Start(cfg Config) (*Sandbox, error) {
 	if cfg.Supervisor == "" {
 		exe, err := os.Executable()
 		if err != nil {
-			return nil, err
+			return nil, err // E1
 		}
 		cfg.Supervisor = exe
 	}
 	ws, err := filepath.Abs(cfg.Workspace)
 	if err != nil {
-		return nil, err
+		return nil, err // E1
 	}
 	if err = os.MkdirAll(ws, 0o755); err != nil {
-		return nil, err
+		return nil, err // E1
 	}
 	st := setup{MaxInline: cfg.MaxInline, Forwards: cfg.Forwards}
 	bind := "--bind"
-	if cfg.ReadOnlyWorkspace {
+	if cfg.ReadOnlyWorkspace { // A1
 		st.OutDir, bind = SubagentOutDir, "--ro-bind"
 	}
 	setupJSON, _ := json.Marshal(st)
 
+	// 2. · R-BOX-01
 	args := []string{
 		"--unshare-all", "--die-with-parent", "--new-session", "--info-fd", "3",
 		"--ro-bind", "/usr", "/usr",
@@ -201,7 +205,7 @@ func Start(cfg Config) (*Sandbox, error) {
 		args = append(args, "--ro-bind-try", p, p)
 	}
 	for _, m := range cfg.Mounts {
-		if !filepath.IsAbs(m.Path) || filepath.Clean(m.Path) != m.Path || m.Path == "/" {
+		if !filepath.IsAbs(m.Path) || filepath.Clean(m.Path) != m.Path || m.Path == "/" { // E2
 			return nil, fmt.Errorf("sandbox: mount path %q", m.Path)
 		}
 		args = append(args, "--ro-bind", m.Host, m.Path)
@@ -216,12 +220,13 @@ func Start(cfg Config) (*Sandbox, error) {
 	if len(cfg.Commands) > 0 {
 		args = append(args, "--dir", CommandDir)
 		for _, name := range slices.Sorted(maps.Keys(cfg.Commands)) {
-			if name == "" || strings.ContainsAny(name, "/\x00") || name == "." || name == ".." {
+			if name == "" || strings.ContainsAny(name, "/\x00") || name == "." || name == ".." { // E2
 				return nil, fmt.Errorf("sandbox: command name %q", name)
 			}
 			args = append(args, "--symlink", cfg.Commands[name], CommandDir+"/"+name)
 		}
 	}
+	// 3.
 	args = append(args, "--chdir", Workspace, "--clearenv")
 	env := map[string]string{}
 	maps.Copy(env, defaultEnv)
@@ -233,7 +238,7 @@ func Start(cfg Config) (*Sandbox, error) {
 		env["PATH"] += ":" + CommandDir
 	}
 	for _, p := range cfg.Path {
-		if !filepath.IsAbs(p) || filepath.Clean(p) != p || strings.Contains(p, ":") {
+		if !filepath.IsAbs(p) || filepath.Clean(p) != p || strings.Contains(p, ":") { // E3
 			return nil, fmt.Errorf("sandbox: path %q", p)
 		}
 		env["PATH"] += ":" + p
@@ -243,6 +248,7 @@ func Start(cfg Config) (*Sandbox, error) {
 	}
 	args = append(args, supervisorPath, superviseArg, string(setupJSON))
 
+	// 4.
 	s := &Sandbox{
 		child: make(chan int, 1), replies: make(chan reply), closing: make(chan struct{}), exited: make(chan struct{}), stderr: &tail{max: 4 << 10},
 		jobs: map[int]*job{}, changed: make(chan struct{}, 1),
@@ -255,10 +261,10 @@ func Start(cfg Config) (*Sandbox, error) {
 		logw = io.MultiWriter(s.stderr, cfg.Log)
 	}
 	s.cmd.Stderr = logw
-	if cfg.Cgroup != "" {
+	if cfg.Cgroup != "" { // A2 · R-BOX-20
 		fd, dir, cerr := newCgroup(cfg.Cgroup, cfg.Limits)
 		if cerr != nil {
-			return nil, fmt.Errorf("sandbox: cgroup: %w", cerr)
+			return nil, fmt.Errorf("sandbox: cgroup: %w", cerr) // E4
 		}
 		defer func() { _ = syscall.Close(fd) }()
 		s.cgroup = dir
@@ -281,7 +287,7 @@ func Start(cfg Config) (*Sandbox, error) {
 	if err != nil {
 		_ = info.Close()
 		s.removeCgroup()
-		return nil, fmt.Errorf("sandbox: %w", err)
+		return nil, fmt.Errorf("sandbox: %w", err) // E4
 	}
 	go func() {
 		defer func() { _ = info.Close() }()
@@ -304,7 +310,7 @@ func Start(cfg Config) (*Sandbox, error) {
 				continue
 			}
 			if r.Job > 0 {
-				s.begin(r) // before the reply goes on, so its end always finds it
+				s.begin(r) // F-BOX-03 2.
 			}
 			select {
 			case s.replies <- r:
@@ -315,26 +321,30 @@ func Start(cfg Config) (*Sandbox, error) {
 		close(s.exited)
 	}()
 
+	// 6.
 	select {
 	case r := <-s.replies:
 		if r.Ready {
 			return s, nil
 		}
 	case <-s.exited:
-	case <-time.After(10 * time.Second):
+	case <-time.After(startTimeout):
 	}
-	_ = s.Close()
+	_ = s.Close() // E5
 	return nil, fmt.Errorf("sandbox: did not start: %s", bytes.TrimSpace(s.stderr.bytes()))
 }
 
 // errClosed is returned for a request made after the sandbox is gone.
 var errClosed = errors.New("sandbox: closed")
 
+// do sends req to the supervisor and waits for its reply, one request at
+// a time: F-BOX-02's step 2, which write, edit and view share.
 func (s *Sandbox) do(ctx context.Context, req request) (reply, error) {
+	// 2.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return reply{}, err // the turn is over: do not start anything more
+		return reply{}, err // E2
 	}
 	s.jmu.Lock()
 	s.serving = served{ctx: ctx, req: req, busy: true}
@@ -346,52 +356,54 @@ func (s *Sandbox) do(ctx context.Context, req request) (reply, error) {
 	}()
 	data, _ := json.Marshal(req)
 	if _, err := s.stdin.Write(append(data, '\n')); err != nil {
-		return reply{}, errClosed
+		return reply{}, errClosed // E4
 	}
 	select {
 	case r := <-s.replies:
 		if r.Err != "" {
-			return reply{}, errors.New(r.Err) // the op failed; the model sees why
+			return reply{}, errors.New(r.Err) // E5
 		}
 		return r, nil
 	case <-s.exited:
-		return reply{}, fmt.Errorf("sandbox: exited: %s", bytes.TrimSpace(s.stderr.bytes()))
+		return reply{}, fmt.Errorf("sandbox: exited: %s", bytes.TrimSpace(s.stderr.bytes())) // E4
 	case <-ctx.Done():
-		// The turn is over, so nothing else will run in this sandbox.
+		// E3: nothing else will run in this sandbox.
 		_ = s.Close()
 		return reply{}, ctx.Err()
 	}
 }
 
-// Close kills every process in the sandbox and waits for them to exit. It
-// is safe to call more than once.
-//
-// It kills PID 1 of the sandbox. The kernel then kills every other process
-// in that PID namespace and waits for them before PID 1 is gone, and bwrap
-// exits only after that. So when Close returns, nothing in the sandbox is
-// still running.
+// Close kills every process in the sandbox and waits for them to exit, so
+// when it returns nothing in the sandbox is still running: F-BOX-07
+// (R-BOX-19). It is safe to call more than once.
 func (s *Sandbox) Close() error {
-	s.closeOnce.Do(func() {
+	s.closeOnce.Do(func() { // A1
+		// 1.
 		close(s.closing)
+		// 2.
 		select {
 		case pid := <-s.child:
 			select {
-			case <-s.exited: // gone already, and pid may be another process's now
+			case <-s.exited: // A2
 			default:
 				_ = syscall.Kill(pid, syscall.SIGKILL)
 				select {
 				case <-s.exited:
-				case <-time.After(5 * time.Second): // then bwrap itself is killed
+				case <-time.After(killWait):
 				}
 			}
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(childWait): // A2
 		}
+		// 3.
 		if s.cmd.Process != nil {
-			_ = s.cmd.Process.Kill() // bwrap itself, if it is still there
+			_ = s.cmd.Process.Kill()
 		}
 		_ = s.stdin.Close()
 		<-s.exited
+		// 4.
 		s.removeCgroup()
+		// 5.
+		// F-BOX-03 E1
 		s.jmu.Lock()
 		for _, j := range s.jobs {
 			j.span.SetAttributes(telemetry.JobKilled.Bool(true))
@@ -417,8 +429,7 @@ type job struct {
 	span    trace.Span
 }
 
-// begin records the job that a run's reply starts. Its span is a child of
-// the tool call's, and lasts until the job ends.
+// begin records the job that a run's reply starts: F-BOX-03's step 2.
 func (s *Sandbox) begin(r reply) {
 	s.jmu.Lock()
 	defer s.jmu.Unlock()
@@ -427,8 +438,10 @@ func (s *Sandbox) begin(r reply) {
 	s.jobs[r.Job] = &job{command: summary(s.serving.req.Command), waited: r.Moved, span: span}
 }
 
-// end records a job's end and keeps its notice for Ended.
+// end records a job's end and keeps its notice for Ended: step 5 of
+// F-BOX-03.
 func (s *Sandbox) end(e ended) {
+	// 5.
 	s.jmu.Lock()
 	j := s.jobs[e.Job]
 	delete(s.jobs, e.Job)
@@ -446,8 +459,9 @@ func (s *Sandbox) end(e ended) {
 
 // Ended returns a notice for each job that ended since the last call, in
 // the order they ended: what the model reads of it, with its output and
-// exit code.
+// exit code. It is F-BOX-03's step 6.
 func (s *Sandbox) Ended() []string {
+	// 6.
 	s.jmu.Lock()
 	defer s.jmu.Unlock()
 	out := s.ended
@@ -456,14 +470,13 @@ func (s *Sandbox) Ended() []string {
 }
 
 // Waiting reports whether a job the turn waits for is still running: a
-// command that outlasted its timeout, whose result the model asked for. A
-// command started in the background is not waited for; it ends with the
-// sandbox.
+// command that outlasted its timeout. A command started in the background
+// is not waited for. It is F-BOX-03's step 6 (R-BOX-10).
 func (s *Sandbox) Waiting() bool {
 	s.jmu.Lock()
 	defer s.jmu.Unlock()
 	for _, j := range s.jobs {
-		if j.waited {
+		if j.waited { // A4
 			return true
 		}
 	}
@@ -471,11 +484,11 @@ func (s *Sandbox) Waiting() bool {
 }
 
 // Running returns a notice for each job still running, with the end of
-// its output so far, so that the model can tell a user who writes while
-// it runs how far it has got. It asks the supervisor only if a job runs;
-// call it between tool calls, since the supervisor serves one request at a
-// time.
+// its output so far: F-BOX-03 A1. It asks the supervisor only if a job
+// runs; call it between tool calls, since the supervisor serves one
+// request at a time.
 func (s *Sandbox) Running(ctx context.Context) []string {
+	// A1
 	s.jmu.Lock()
 	n := len(s.jobs)
 	s.jmu.Unlock()
@@ -486,7 +499,7 @@ func (s *Sandbox) Running(ctx context.Context) []string {
 	r, err := s.do(ctx, request{Op: "jobs"})
 	telemetry.End(span, err)
 	if err != nil {
-		return nil // the span holds the error; the model is told nothing
+		return nil // E3
 	}
 	s.jmu.Lock()
 	defer s.jmu.Unlock()
@@ -518,9 +531,9 @@ func (s *Sandbox) Commands() []string {
 func (s *Sandbox) Changed() <-chan struct{} { return s.changed }
 
 // Paused returns a notice for each job still running, which closing the
-// sandbox at the end of a paused turn kills, so that the turn that
-// resumes it knows.
+// sandbox at the end of a paused turn kills: F-BOX-03 A3.
 func (s *Sandbox) Paused() []string {
+	// A3
 	s.jmu.Lock()
 	defer s.jmu.Unlock()
 	out := make([]string, 0, len(s.jobs))
@@ -530,12 +543,16 @@ func (s *Sandbox) Paused() []string {
 	return out
 }
 
+// summaryRunes is the most of a command's first line that its job's
+// notices show.
+const summaryRunes = 60
+
 // summary is what a job's notice shows of its command: its first line,
 // cut short.
 func summary(command string) string {
 	line, _, more := strings.Cut(strings.TrimSpace(command), "\n")
-	if r := []rune(line); len(r) > 60 {
-		line, more = string(r[:60]), true
+	if r := []rune(line); len(r) > summaryRunes {
+		line, more = string(r[:summaryRunes]), true
 	}
 	if more {
 		line += " …"
@@ -605,24 +622,26 @@ func (t *tail) bytes() []byte {
 }
 
 // PrepareCgroup sets up dir, a cgroup v2 directory this process can write
-// to, so it can be used as Config.Cgroup. In cgroup v2 only leaf cgroups
-// can hold processes, so it moves every process in dir into dir/runtime.
-// (In a container, that is the runtime and anything started with it.) It
-// then enables the memory, pids and cpu controllers for dir's children.
-// Call it once, at startup.
+// to, so it can be used as Config.Cgroup: it moves every process in dir
+// into dir/runtime, and enables the memory, pids and cpu controllers for
+// dir's children. Call it once, at startup. It is F-BOX-09.
 func PrepareCgroup(dir string) error {
+	// 1.
 	leaf := filepath.Join(dir, "runtime")
 	if err := os.MkdirAll(leaf, 0o755); err != nil { //nolint:gosec // dir is the operator's config, not input
-		return err
+		return err // E1
 	}
+	// 2.
 	procs, err := os.ReadFile(filepath.Join(dir, "cgroup.procs")) //nolint:gosec // as above
 	if err != nil {
-		return err
+		return err // E1
 	}
 	for pid := range strings.FieldsSeq(string(procs)) {
+		// A1: a process that exited is skipped.
 		if err := os.WriteFile(filepath.Join(leaf, "cgroup.procs"), []byte(pid), 0); err != nil && !errors.Is(err, syscall.ESRCH) { //nolint:gosec // as above
-			return err
+			return err // E1
 		}
 	}
+	// 3.
 	return os.WriteFile(filepath.Join(dir, "cgroup.subtree_control"), []byte("+memory +pids +cpu"), 0) //nolint:gosec // as above
 }

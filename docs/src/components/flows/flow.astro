@@ -1,0 +1,138 @@
+---
+import { anchor, flow, md, type Point, refLabel, refUrl, rule } from "../../lib/flows";
+
+/** One flow of docs/registry/: its main steps, alternates, exceptions and the code that runs it. */
+interface Props {
+  id: string;
+}
+const f = flow(Astro.props.id);
+const done = f.status === "done";
+const ends = (p: Point) => (p.error ? `refused: ${p.error}` : p.stop ? `stop: ${p.stop}` : p.result ? `result: ${p.result}` : "");
+const tested = (p: Point) => p.tests.length > 0;
+const all = [f.main, f.alt ?? [], f.exc ?? []].flat();
+const code = [...f.code, ...all.flatMap((p) => p.code)];
+const tests = [...f.tests, ...all.flatMap((p) => p.tests)];
+const uniq = <T extends { file: string; line: number }>(refs: T[]) =>
+  refs.filter((r, i) => refs.findIndex((x) => x.file === r.file && x.line === r.line) === i);
+---
+
+<article class="flow" id={anchor(f.id)}>
+  <header class="flow-head">
+    <a class="flow-id" href={`#${anchor(f.id)}`}>{f.id}</a>
+    <span class="flow-title">{f.title}</span>
+    {!done && <span class="flow-status">{f.status}</span>}
+  </header>
+  <p class="flow-summary" set:html={md(f.summary)} />
+  <p class="flow-label">Main flow</p>
+  <ol class="flow-steps">
+    {
+      f.main.map((s) => (
+        <li value={Number(s.id)}>
+          <span set:html={md(s.text)} />
+          {s.code.length > 0 && (
+            <span class="flow-refs">
+              {uniq(s.code).map((r) => (
+                <a href={refUrl(r)}>{refLabel(r)}</a>
+              ))}
+            </span>
+          )}
+        </li>
+      ))
+    }
+  </ol>
+  {
+    (
+      [
+        ["Alternate flows", f.alt],
+        ["Exceptions", f.exc],
+      ] as const
+    ).map(
+      ([label, points]) =>
+        points &&
+        points.length > 0 && (
+          <>
+            <p class="flow-label">{label}</p>
+            <div class="table-wrap">
+              <table class="flow-table">
+                <thead>
+                  <tr>
+                    <th>Flow</th>
+                    <th>Step</th>
+                    <th>What happens</th>
+                    {done && <th>Tested</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {points.map((p) => (
+                    <tr class={p.status === "retired" ? "flow-retired" : undefined}>
+                      <td>
+                        <code>{p.id}</code>
+                      </td>
+                      <td>{p.at}</td>
+                      <td>
+                        <span set:html={md(p.text)} />
+                        {ends(p) && (
+                          <>
+                            {" "}
+                            <code class="flow-end">{ends(p)}</code>
+                          </>
+                        )}
+                        {p.rules?.map((r) => (
+                          <>
+                            {" "}
+                            <span class="flow-rule" title={rule(r).text} set:html={md(r)} />
+                          </>
+                        ))}
+                        {p.code.length > 0 && (
+                          <span class="flow-refs">
+                            {uniq(p.code).map((r) => (
+                              <a href={refUrl(r)}>{refLabel(r)}</a>
+                            ))}
+                          </span>
+                        )}
+                      </td>
+                      {done && <td>{tested(p) ? "✓" : "—"}</td>}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ),
+    )
+  }
+  {
+    (code.length > 0 || tests.length > 0) && (
+      <details class="flow-trace">
+        <summary>
+          Code: {uniq(f.code).length} functions · Tests: {uniq(tests).length}
+        </summary>
+        {(
+          [
+            ["Code", uniq(f.code)],
+            ["Tests", uniq(tests)],
+          ] as const
+        ).map(
+          ([name, refs]) =>
+            refs.length > 0 && (
+              <>
+                <p class="flow-label">{name}</p>
+                <ul>
+                  {refs.map((r) => (
+                    <li>
+                      <a href={refUrl(r)}>
+                        <code>
+                          {r.file}:{r.line}
+                        </code>
+                      </a>
+                      {r.func && <> {r.func}</>}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ),
+        )}
+      </details>
+    )
+  }
+</article>

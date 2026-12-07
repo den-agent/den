@@ -20,18 +20,19 @@ const maxManifest = 1 << 20
 var bundleName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // ReadBundle reads and checks the manifest of an unpacked bundle in dir,
-// as a runtime does before it uses the bundle: its format, its name, and
-// each skill's directory, which must be in the bundle, reached through no
-// link, with a SKILL.md that names the skill as the manifest does. A
-// runtime follows none of a bundle's links: they lead somewhere only in
-// the sandbox.
+// as a runtime does before it uses the bundle (F-PLUG-02's step 5): its
+// format, its name, and each skill's directory, which must be in the
+// bundle, reached through no link (R-SKILL-09), with a SKILL.md that
+// names the skill as the manifest does.
 func ReadBundle(dir string) (Manifest, error) {
+	// 5.
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return Manifest{}, err
 	}
 	defer func() { _ = root.Close() }()
 	if lerr := noLinks(root, ManifestPath); errors.Is(lerr, fs.ErrNotExist) {
+		// E4
 		return Manifest{}, fmt.Errorf("the bundle has no %s", ManifestPath)
 	} else if lerr != nil {
 		return Manifest{}, lerr
@@ -56,6 +57,7 @@ func ReadBundle(dir string) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("%s: %w", ManifestPath, jerr)
 	}
 	switch {
+	// E4
 	case m.Format != ManifestFormat:
 		return Manifest{}, fmt.Errorf("%s: format %d, want %d", ManifestPath, m.Format, ManifestFormat)
 	case !bundleName.MatchString(m.Name) || len(m.Name) > maxName:
@@ -68,6 +70,7 @@ func ReadBundle(dir string) (Manifest, error) {
 		}
 		seen[s.Name] = true
 		if serr := checkSkillDir(root, dir, s); serr != nil {
+			// E4
 			return Manifest{}, fmt.Errorf("%s: skill %s: %w", ManifestPath, s.Name, serr)
 		}
 	}

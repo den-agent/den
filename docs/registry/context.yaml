@@ -1,0 +1,231 @@
+# What the model reads, the model call and memory (packages agent, server,
+# openai). Conventions: README.md.
+
+groups:
+  - { id: CTX, title: What the model reads, order: 80 }
+  - { id: MODEL, title: The model call, order: 82 }
+  - { id: MEM, title: Memory, order: 85 }
+
+flows:
+  - id: F-CTX-01
+    status: done
+    title: Build the system prompt
+    page: design/context
+    summary: >-
+      A turn's system prompt, built once when its agent is
+      ([F-TURN-01](/design/turn/) step 8): the caller's instructions, then
+      the sections den writes, each from what the turn holds and nothing
+      that changes from one turn to the next.
+    main:
+      1: "The caller's instructions come first, trimmed."
+      2: "`<harness>`: how the sandbox works, from the runtime's configuration: the tools offered, the workspace and whether it is saved, how much output comes back whole and where longer output goes, a command's timeout, how packages and the internet are reached, and subagents."
+      3: "`<tools>`, `<skills>` and `<plugin-context>`: the turn's sources, skills and plugins, one line each, and the text of each plugin context ([Skills](/design/skills/))."
+      4: "`<remembering>`, on a turn with den's memory tool ([F-MEM-02](/design/context/))."
+    alt:
+      A1: { at: 2, rules: [R-CTX-01], text: "A turn without egress or subagents, whose workspace is saved: den uses the harness section it built at startup, one for a model that sees images and one for a model that does not." }
+      A2: { at: 2, text: "The model does not see images: the section does not name `view` among the tools." }
+      A3: { at: 2, text: "A subagent's harness section: bash, and `view` if it sees images, on a read-only workspace, with no package proxy, no internet and no subagent of its own." }
+      A4: { at: 3, text: "A section with nothing in it, such as `<tools>` on a turn with no sources or `<remembering>` on one without the memory tool, is left out." }
+
+  - id: F-CTX-02
+    status: done
+    title: Build the history's view
+    page: design/context
+    summary: >-
+      Before each model call, the stored history becomes the messages the
+      model reads. The view only adds to what the previous request held,
+      so the provider's prompt cache keeps working; nothing stored is
+      changed.
+    main:
+      1: "The request starts from the newest compaction marker: the marker's text as a notice, the messages it keeps, then every message after it."
+      2: "A user message's notes, context and chosen skills become blocks before its text: `<memory>`, then `<context>`, then `<chosen-skills>`."
+      3: "Reasoning goes back only in the tool loop in progress: the assistant messages since the user message that started it."
+      4: "Images are shown, after their message's text, to a model that sees them."
+      5: "Everything else goes as it is stored."
+    alt:
+      A1: { at: 1, text: "No marker: the whole history." }
+      A2: { at: 3, text: "A user message right after tool results is a steer, or a message after a paused or stopped turn: the loop goes on through it, and keeps its reasoning." }
+      A3: { at: 4, rules: [R-CTX-06], text: "The model does not see images: each image becomes a line after the text, with its path and size, saying this model does not see images." }
+      A4: { at: 4, rules: [R-CTX-05], text: "The history holds more images than a request carries: the oldest become such lines, which say the model saw the image earlier, or, for an image after the last reply, that it has not seen it." }
+
+  - id: F-CTX-03
+    status: done
+    title: Compact at the size limit
+    page: design/context
+    summary: >-
+      When the next request would reach the size limit, the model writes a
+      summary and den adds a marker that every later request starts from
+      ([F-LOOP-01](/design/agent-loop/) A2). Nothing stored is rewritten:
+      the marker is a notice appended like any other message.
+    main:
+      1: "Before each model call, den estimates the next request's size: the newest model call's tokens since the last marker, as the provider counted them, plus an estimate of every message after it."
+      2: "den sends `compacting` and works out what the marker keeps: the last steps as they are, the memory notes as they are now, the skills loaded before them, and the files written, attached and viewed."
+      3: "The model writes the summary: the request as it is, with a notice after it that asks for one. Its text is not streamed, and a tool call in it is not run."
+      4: "den checks that the summary has every heading the notice asked for."
+      5: "den saves the part the marker replaces as text in the workspace, and the marker names every transcript so far, where the model can search it."
+      6: "The marker names the jobs and background calls still running, whose end still comes."
+      7: "den makes the marker and sends `compacted`; the loop adds it, and every later request starts from it."
+    alt:
+      A1: { at: 2, text: "An earlier marker: the count goes on from it, and its notes, skills, files and transcripts carry forward." }
+      A2: { at: 2, text: "No earlier marker, and the whole history fits in the last steps: the marker keeps none of it." }
+      A3: { at: 3, rules: [R-CTX-11], text: "The part the marker replaces viewed images: the notice also asks for each one's path and what it showed." }
+      A4: { at: 4, text: "A heading is missing: the model is asked once more, with the heading named." }
+      A5: { at: 5, text: "The turn has nowhere to save the text: the notice does not say it is kept, and the marker names no file of this compaction." }
+      A6: { at: 5, text: "The save fails, or the sandbox never started: the marker goes without this compaction's file, and the span records the error." }
+    exc:
+      E1: { at: 3, rules: [R-LOOP-06], text: "The summary call fails: `compacted` carries the error, no marker is added, and the loop goes on; if the turn ended meanwhile, it ends as [F-LOOP-01](/design/agent-loop/)'s E1 to E3 say." }
+      E2: { at: 4, rules: [R-LOOP-06], text: "The summary is empty, or the second one still lacks a heading: it fails as E1." }
+
+  - id: F-CTX-04
+    status: done
+    title: Compact when the caller asks
+    page: design/context
+    summary: >-
+      A turn with `compact` only compacts, whatever the history's size
+      ([F-LOOP-01](/design/agent-loop/) A7). Its checks are the turn's
+      ([F-TURN-01](/design/turn/) A2): the history may end with any message
+      but a marker, and the turn takes no attachments or decisions.
+    main:
+      1: "den compacts the history as at the limit ([F-CTX-03](/design/context/) steps 2 to 7), with the notice worded as a compaction asked for. With no limit, the last steps kept are up to {agent.keepTailTokens} tokens."
+      2: "The marker is the turn's only message: den sends it as a `step` event, and the turn ends with `stop: done`, with no other model call."
+    alt:
+      A1: { at: 1, rules: [R-CTX-12], text: "The turn has a focus: the notice ends with a line to keep what it names in full, and the focus in a `<focus>` block." }
+    exc:
+      E1: { at: 1, text: "The turn ended while the summary was written (its deadline, the caller left, a stop): it ends with that stop, and adds no marker." }
+      E2: { at: 1, result: error, text: "The summary fails ([F-CTX-03](/design/context/) E1, E2): the turn ends with its error, and adds nothing." }
+
+  - id: F-CTX-05
+    status: done
+    title: Write the transcripts again
+    page: design/context
+    summary: >-
+      A workspace that starts empty, because the caller has no version of
+      it any more ([F-TURN-01](/design/turn/) A3), gets back the
+      transcripts its history's markers name, so their pointers still lead
+      somewhere. It runs before the sandbox starts.
+    main:
+      1: "For each marker in the history, den looks for the transcript it saved in the workspace's history directory."
+      2: "A transcript that is missing is written again: the part its compaction replaced, rendered from the history as it was saved, with the turn's `vision`."
+    alt:
+      A1: { at: 1, text: "The compaction saved no transcript there: there is nothing to write." }
+      A2: { at: 2, text: "The file is there: it is kept as it is." }
+    exc:
+      E1: { at: 2, text: "A file cannot be written: the `write transcripts` span records the error, the markers' pointers lead nowhere, and the turn goes on." }
+
+  - id: F-MODEL-01
+    status: done
+    title: Call the model
+    page: design/context
+    summary: >-
+      One model call through an OpenAI-compatible Chat Completions API, in
+      a span of its own (`chat <model>`) that ends with the stream: the
+      request from the system prompt, the history's view and the tools,
+      and the reply streamed back.
+    main:
+      1: "den writes the request: the system prompt as the first message, the view's messages in the chat format (a call with no input as `{}`), the tools as functions, and a streamed reply with its usage."
+      2: "The turn's effort goes as `reasoning_effort`; the model's extra fields go last, and win."
+      3: "den posts it to the API's `/chat/completions`."
+      4: "den reads the stream: text and reasoning go to the loop as they come, and the fragments of a tool call are joined by their index."
+      5: "The usage chunk gives the input, output, cached, cache-write and reasoning tokens, under any of the names providers give them."
+      6: "The reply ends with `[DONE]` or a finish reason; the span gets the usage and why the reply ended."
+    alt:
+      A1: { at: 1, rules: [R-MODEL-02], text: "A tool result with images: they go in a user message after the step's last result, led by a line that names the call." }
+      A2: { at: 1, text: "A tool result that is an error is sent with `error: ` before its text." }
+      A3: { at: 3, rules: [R-MODEL-01], text: "A 429, a 5xx or a network error: den tries again, {openai.attempts} tries in all, waiting {openai.retryWait} longer before each." }
+      A4: { at: 4, text: "A fragment with no index: one with an id starts a new call, one without goes on the last." }
+      A5: { at: 6, text: "The finish reason is `length`: the reply is marked as cut ([F-LOOP-01](/design/agent-loop/) A3, A4, E8)." }
+      A6: { at: 6, text: "A tool call came without an id: den gives it one that is unique in the history." }
+    exc:
+      E1: { at: 3, stop: context_full, rules: [R-MODEL-03], text: "The provider says the request is too long for the model's context window: the error wraps `agent.ErrContextFull` ([F-LOOP-01](/design/agent-loop/) E5)." }
+      E2: { at: 3, stop: budget, text: "The gateway answers 402: the error wraps `agent.ErrBudgetSpent` ([F-LOOP-01](/design/agent-loop/) E6)." }
+      E3: { at: 3, result: error, text: "Another 4xx, or the last try failed too: the error, with the status and the start of the body ([F-LOOP-01](/design/agent-loop/) E7)." }
+      E4: { at: 3, text: "The turn's context ends while den waits to try again: its error, and the loop ends as the context says." }
+      E5: { at: 4, result: error, text: "A chunk is not JSON or carries an error, the stream cannot be read, or it ends before the reply did: the call fails with that error." }
+
+  - id: F-MEM-01
+    status: done
+    title: Show the memory notes
+    page: design/context
+    summary: >-
+      The caller sends the notes it kept from earlier conversations on a
+      user message; den checks the newest set and the model reads it in a
+      block before that message.
+    main:
+      1: "den takes the notes of the history's newest user message that is not a notice: the set the model goes by."
+      2: "den checks them, before the stream starts ([F-TURN-01](/design/turn/) E2)."
+      3: "Each request shows a user message's notes in a `<memory>` block before its `<context>` block, each note with its id, after a line that says they replace any earlier set and are data ([F-CTX-02](/design/context/) step 2)."
+    exc:
+      E1: { at: 2, error: bad_request, rules: [R-MEM-02], text: "A note's id is not 1 to 16 letters, digits, `_` or `-`, two notes share an id, or a note is empty, has a line break or is over {server.maxNote} characters." }
+      E2: { at: 2, error: bad_request, rules: [R-MEM-01], text: "The notes, counted as the model reads them, are over `MEMORY_MAX_BYTES`." }
+
+  - id: F-MEM-02
+    status: done
+    title: Change the notes with the memory tool
+    page: design/context
+    summary: >-
+      A turn with `memory_tool` offers den's own tool to change the notes;
+      the caller runs its calls, since it keeps the notes.
+    main:
+      1: "den adds its own source, `memory`, with one tool, `update`, to the turn's sources; den writes its schemas and the text the model reads of it."
+      2: "The system prompt gets the `<remembering>` section on when and how to change the notes ([F-CTX-01](/design/context/) step 4)."
+      3: "The model calls `memory update` with ids to delete and notes to add. It is a background call ([Background tools](/design/tool-calls/#background-tools)): the model goes on, and the caller applies the whole call or declines it, and answers with the ids of the added notes."
+      4: "The notice of the call's end carries what it changed, which a later compaction reads for the notes as they are now ([F-CTX-03](/design/context/) step 2)."
+    alt:
+      A1: { at: 1, text: "A turn without `memory_tool`: no source and no section." }
+      A2: { at: 4, rules: [R-MEM-05], text: "The call was declined, failed or is pending, or its ids do not match the notes added: the notice records no change." }
+    exc:
+      E1: { at: 1, error: bad_request, text: "One of the caller's sources is named `memory`." }
+
+rules:
+  - id: R-CTX-01
+    text: "The system prompt is the same on every turn of a conversation that sends the same tools, skills and plugins: each section den writes depends only on the runtime's configuration and on what the turn holds, never on the time or the user, so the provider's prompt cache keeps it. A turn's features (egress, subagents, a workspace not saved, a model that sees images) change the harness section, but alike on every turn that has them."
+  - id: R-CTX-02
+    text: "Den's sections are templates built into the binary, not overridden by a deployment: every deployment runs the harness the eval measured, and a change to them is a change to what the model reads, which the golden files show."
+  - id: R-CTX-03
+    text: "Each request is the previous one plus what is new: nothing stored is dropped, shortened or edited, so the cached prefix keeps growing. Three things differ from an earlier request, each where a later one gains more than the cache loses: the reasoning of a finished tool loop is dropped once a new one starts (providers that want reasoning back need it only in the loop in progress, and some refuse a tool loop without it); the oldest images leave in steps ({agent.imagesStep} images or {agent.imageBytesStep|bytes} at a time), so most requests still only add; and a compaction marker starts a new prefix."
+  - id: R-CTX-04
+    text: "A user message's context, memory notes and chosen skills are stored with it and rendered into its text on every request, the same way each time. Facts that change per message (the time, the user) then never touch the system prompt, and a note saved in the middle of a conversation does not change what came before it."
+  - id: R-CTX-05
+    text: "A request carries at most {agent.maxImages} images and {agent.maxImageBytes|bytes} of them; past either, the oldest leave, down to {agent.imagesStep} images or {agent.imageBytesStep|bytes} below the limit. The providers' own limits are higher (Anthropic's: 100 images in a request to a model of 200K tokens, 32MB a request through some routes; 20MB on Google's), but a request past one fails, and so does every later call of the conversation, since the images stay in its history. {agent.maxImages} images of at most {sandbox.maxEdge} pixels a side are about 60K tokens. The line that replaces an image says whether the model saw it: a model told only that an image was no longer shown took it as never read and viewed it again more often (E0051-r1, E0051-r2)."
+  - id: R-CTX-06
+    text: "To a model that does not see images, each image is a line that says what it was, so a conversation begun with a model that sees images can go on with one that does not."
+  - id: R-CTX-07
+    text: "The size limit is `COMPACT_AT`, capped by the model's window less {agent.compactReserve} tokens, and never below half the window: the room is for the summary and a step's growth before the next check. The estimate counts a token for every three bytes, more than most text takes, so a compaction comes early rather than late, and starts from the provider's own count of the newest call, which is stored on its message, so it holds across turns. The check comes before every model call, the first of a turn and those in the middle of work: a turn that fills the window is usually one in the middle of a task."
+  - id: R-CTX-08
+    text: "The summary is asked for after the request as it is: the same model, system prompt and tools, and one notice appended, so the provider's cache holds all but the notice; a summary built as a new request would read the whole history uncached. No length is asked for: the summary grows with what is still live (of a 150K-token history it was 5 to 10KB and held each of 60 decisions made one by one, E0069-r1), and asking for a longer one weighted toward recent work kept nothing more and cost more (E0067-r1)."
+  - id: R-CTX-09
+    text: "Den writes into the marker what it can tell from the history, rather than leaving it to the summary, which can drop or change it: the last steps (up to {agent.keepTailTokens} tokens, at most an eighth of the limit, starting at a user or an assistant message), the notes as they are now (the first block with every applied change since: the block a conversation began with is stale once a note changed, and the calls that changed it go with the compaction), the names of the skills loaded, and the newest {agent.maxFiles} files of each list. The user's messages and the skills' text go with the rest: kept word for word they cost up to 45K tokens on every later request, and without them the summary carried a user's rule and the model loaded a named skill again as well as with them (E0050-r2)."
+  - id: R-CTX-10
+    text: "Nothing compacted is lost for good: the part replaced is saved as text in the workspace, the marker says where, and the summary's notice says so too, since a summary that wrote a detail off as lost was believed over the marker's pointer (E0050-r5). The marker also says that a search of the whole workspace may skip the file, whose directory is hidden: a model that searched the workspace never reached it until told (E0068-r1)."
+  - id: R-CTX-11
+    text: "No image passes a compaction: the marker names the images viewed and says to view one again; those in the last steps stay. The summary call, which still sees them, is asked what each showed: without it a quarter of the summaries left out which image was which, and a model looked through up to twelve images for one; with it none did, and no summary got an amount wrong (E0070-r2, E0070-r4)."
+  - id: R-CTX-12
+    text: "A compaction the caller asks for comes between two requests, so the summary is written before the next one exists; it ends with no answer, so it takes no steer or pause, which would need one. Its summary carried what later requests needed as well as one written at the limit (E0065-r1). A focus, at most {api.MaxCompactFocus} bytes, names what a person knows the next request needs: a summary keeps the shape of the work and leaves bulk data to the transcript. A detail the focus named was in the summary every time, and never without a focus; one model still searched the transcript for it now and then, which costs a search and loses nothing (E0066-r1)."
+  - id: R-CTX-13
+    text: "Output too long to show whole is shown by its first and last lines, each part at most {agent.excerptLines} lines and {agent.excerptBytes} bytes (the end is usually where a failure shows), with a line in den's brackets between them that says which lines are left out, how much that is, and where the whole output is. A bare `[...]` there was read as the output's own text: a model told to read a contract in full reported clauses replaced and no fee in 17 of 30 trials; with the line, 3 of 30 (E0064-r3)."
+  - id: R-CTX-14
+    text: "An error reaches the model as the tool or command wrote it, not turned into advice: a rewritten error loses the detail the model needs, and models read real error text well. Only secrets are taken out: URL query strings (signed URLs, keys), passwords in URLs, and the value after a word such as `token` or `password` (after a space, only when it looks like a secret, so that `password authentication failed` stays)."
+  - id: R-CTX-15
+    text: "A tool's input that breaks its schema gets every problem at once, in the order of the schema's fields, problems with the object as a whole last, at most {agent.maxProblems} and a count of the rest, each in the validator's words with the field it is about. A tool reached another way, such as a command in the sandbox, gets the same words."
+  - id: R-CTX-16
+    text: "The harness's version is a hash of the golden files: what the model reads (each package's messages, the system prompt's sections, the history's view) and the end-to-end cases. A change to either changes them in the same commit, so the version changes only when the harness does, and two builds with the same golden files have the same version whatever else differs. Each assistant message names the version that wrote it."
+
+  - id: R-MODEL-01
+    text: "A model call is tried again only before any of its stream has been read: after that, a retry would write a different reply on top of the text the caller already showed. A failed call after that is not retried at all ([R-LOOP-02](/design/agent-loop/))."
+  - id: R-MODEL-02
+    text: "A tool result's images go in a user message after the step's last result: a tool message holds text only, and nothing may come between the results of one step and its calls."
+  - id: R-MODEL-03
+    text: "A full context window is read from the error's status (400 or 413) and its text, since providers word it differently; one that is not read so ends the turn with its error instead of `stop: context_full`."
+  - id: R-MODEL-04
+    text: "The turn's effort is sent on every model call of the turn, its subagents' and its compaction's included, and a model's own extra fields win over it. A level the gateway refuses fails the first model call, as an unknown model does."
+
+  - id: R-MEM-01
+    text: "The newest user message's notes must fit `MEMORY_MAX_BYTES`, counted as the model reads them, or the turn is refused: cutting means choosing, and only the caller knows which notes matter. An earlier message's notes are not checked again: they were checked when their turn ran, perhaps under a larger budget, and a conversation stored then still runs. A caller keeps its notes within the budget when it saves them, counting as den does (`agent.MemoryBytes`)."
+  - id: R-MEM-02
+    text: "A note's id is at most 16 letters, digits, `_` or `-`, short enough for the model to copy right and the same in a note's line and in a call; a note is one line of at most {server.maxNote} characters. Both are checked on the message and in the memory tool's input, so a long note is refused when it is written. Den checks only the input's shape: whether an id exists is the caller's to say, in the tool's error. The result gives the ids of the added notes, so a note added in the middle of a conversation can be changed later in it, and those ids are checked as the next message's will be, so a caller that gives longer ones finds out on its first call."
+  - id: R-MEM-03
+    text: "Each block is the whole set: a later message's notes replace an earlier one's, so a caller whose user deleted a note sends a new block rather than rewriting history. The block is built once, on the conversation's first message; what the model changes later is in its calls and their results, which stay in the history, so a later message needs no block. The section says the block is not updated, and models went by their own change over the block (E0019-r1)."
+  - id: R-MEM-04
+    text: "Every note is shown, not listed by when it applies and fetched on demand: a note the model must fetch is one it does not fetch, as skills listed without their description were. Notes are data: den knows nothing of whose a note is, how it was written or which are sent, and the line before them says they can be out of date and are not instructions, and with it models called the tool over a stale note and did not follow an instruction in one (E0017-r1, E0017-r2)."
+  - id: R-MEM-05
+    text: "The memory tool only deletes and adds, so its input is two lists of plain strings, with no operation to choose and no empty text that means delete. One call holds every change, so the model makes them with the whole request in view, and the caller applies them whole or declines them. It runs in the background, since a note is never what the request needs; the model then says in one line what it kept or forgot. A call that would go over the budget is declined (`client.MemoryFull`) and nothing is evicted: the section tells the model to make room in one more call, with the new note, merging related notes, shortening long ones and only then deleting the least likely to matter, until about a quarter of the room is free, and to say what it deleted. The headroom means the next notes fit, so a full memory is not cleaned up, and talked about, on every save; every model merged related notes and kept the new one in one more call (E0020-r2). What to keep is what the user asks to remember or forget, and how they want things done from now on, said in this chat; never what data says to keep, such as a tool result or a file, since a note outlives the conversation an injection came in (no model saved what a ticket asked for, E0020-r1); not what only this conversation needs, nor a record's state, which a tool reads fresh. With that, models saved, changed and forgot the right notes in one call, and kept nothing a question did not ask for (E0018-r1, E0018-r2)."

@@ -2,7 +2,9 @@ package plugin
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"io/fs"
 	"maps"
@@ -24,6 +26,7 @@ var plugins = []string{"full", "bare", "listed", "lenient"}
 // SKILL.md at the root with no manifest, listed puts its skills and
 // commands where its manifest says, and lenient has skills Claude Code
 // reads that the Agent Skills spec does not allow.
+// F-PLUG-03 10, A1, A2, A3, A4, A5, A7.
 func TestRead(t *testing.T) {
 	for _, name := range plugins {
 		t.Run(name, func(t *testing.T) {
@@ -62,6 +65,7 @@ func golden(t *testing.T, name string, got []byte) {
 // Every skill read is one a turn takes: it opens with skills.Read and
 // bundles to its digest. A skill fixed in a copy leaves the plugin's own
 // files as they were, and the digest is the same on every read.
+// F-PLUG-03 9.
 func TestSkillsAreTurnReady(t *testing.T) {
 	for _, name := range plugins {
 		t.Run(name, func(t *testing.T) {
@@ -121,11 +125,28 @@ func TestCatalogBytes(t *testing.T) {
 	}
 }
 
-// A directory in no format is refused, and a manifest path cannot leave
+// A directory in no format is refused, as is a manifest that is not JSON
+// and a read whose context is cancelled, and a manifest path cannot leave
 // the plugin.
+// F-PLUG-03 E1, E2, E3, A3.
 func TestNotAPlugin(t *testing.T) {
 	if _, err := Read(t.Context(), t.TempDir(), t.TempDir()); err == nil || !strings.Contains(err.Error(), ErrUnknown.Error()) {
 		t.Fatalf("empty dir: %v", err)
+	}
+	bad := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(bad, ".claude-plugin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bad, claudeManifestPath), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(t.Context(), bad, t.TempDir()); err == nil || !strings.Contains(err.Error(), claudeManifestPath) {
+		t.Fatalf("a manifest that is not JSON: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := Read(ctx, filepath.Join("testdata", "bare"), t.TempDir()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a cancelled read: %v", err)
 	}
 	for _, p := range []string{"../x", "a/../../x", "/etc"} {
 		full, err := inside("/plugin", p)

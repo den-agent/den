@@ -7,6 +7,7 @@ import (
 	"testing"
 )
 
+// F-BOX-05 3, 4, 5, A1, E3, E4, E5, E7.
 func TestEditMatching(t *testing.T) {
 	const fn = "func total(items []Item) int {\n\tsum := 0\n\tfor _, it := range items {\n\t\tsum += it.Price\n\t}\n\treturn sum\n}\n"
 	for _, c := range []struct {
@@ -31,6 +32,7 @@ func TestEditMatching(t *testing.T) {
 		{name: "loose not unique", file: "x \ny\nx \ny\n", edits: []Replace{{"x\ny", "z"}}, problems: []string{"old_text occurs 2 times in"}},
 		{name: "two edits against the original", file: "a b\n", edits: []Replace{{"a", "b"}, {"b\n", "c\n"}}, want: "b c\n"},
 		{name: "same text", file: "a\n", edits: []Replace{{"a", "a"}}, problems: []string{"old_text and new_text are the same"}},
+		{name: "empty old text", file: "a\n", edits: []Replace{{"", "x"}}, problems: []string{"old_text is empty"}},
 		{name: "no change", file: "x\u2019s\n", edits: []Replace{{"x's", "x\u2019s"}}, problems: []string{"as it was, so nothing was written"}},
 		{
 			name:  "closest lines",
@@ -87,6 +89,7 @@ func TestEditMatching(t *testing.T) {
 	}
 }
 
+// F-BOX-05 1.
 func TestPrepareEdit(t *testing.T) {
 	for in, want := range map[string]string{
 		`{"path":"f","edits":"[{\"old_text\":\"a\",\"new_text\":\"b\"}]"}`: `{"edits":[{"old_text":"a","new_text":"b"}],"path":"f"}`,
@@ -102,5 +105,21 @@ func TestPrepareEdit(t *testing.T) {
 		if got := prepareEdit(in); got != want {
 			t.Errorf("prepareEdit(%s)\n= %s\nwant %s", in, got, want)
 		}
+	}
+}
+
+// An edit that cannot write the file fails, and leaves it as it was.
+// F-BOX-05 E8.
+func TestEditReadOnly(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes a read-only file")
+	}
+	path := filepath.Join(t.TempDir(), "f")
+	os.WriteFile(path, []byte("a\n"), 0o444)
+	if _, _, err := edit(path, []Replace{{"a", "b"}}); err == nil {
+		t.Fatal("wrote a read-only file")
+	}
+	if got, _ := os.ReadFile(path); string(got) != "a\n" {
+		t.Fatalf("file %q", got)
 	}
 }

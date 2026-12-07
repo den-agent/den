@@ -56,6 +56,7 @@ func list(t *testing.T, dir string) string {
 	return strings.Join(out, " ")
 }
 
+// F-WS-02 2, E2.
 func TestPackExtract(t *testing.T) {
 	src := t.TempDir()
 	files(t, src, map[string]string{
@@ -94,6 +95,7 @@ func TestPackExtract(t *testing.T) {
 }
 
 // A tampered archive cannot write outside the directory.
+// F-WS-01 E3.
 func TestExtractStaysInside(t *testing.T) {
 	for name, entries := range map[string][]tar.Header{
 		"dotdot":       {{Name: "../x", Typeflag: tar.TypeReg}},
@@ -163,6 +165,7 @@ func newBucket(t *testing.T) (*bucket, *httptest.Server) {
 	return b, srv
 }
 
+// F-WS-01, F-WS-01 A1, A2, A3, E1. F-WS-02, F-WS-02 E2, E4. F-WS-03. F-WS-05 3, 4, 5.
 func TestStore(t *testing.T) {
 	b, srv := newBucket(t)
 	ctx := context.Background()
@@ -258,6 +261,7 @@ func TestStore(t *testing.T) {
 // The local copies are kept within MaxTotal: the copies released longest
 // ago go first, a copy a turn has open never does, and a copy left by an
 // earlier run counts too.
+// F-WS-04, F-WS-04 A1. F-WS-05 A1.
 func TestStoreEvicts(t *testing.T) {
 	_, srv := newBucket(t)
 	ctx := context.Background()
@@ -310,6 +314,7 @@ func TestStoreEvicts(t *testing.T) {
 
 // RemoveAll removes a tree with read-only directories in it, as a Go
 // module cache has.
+// F-WS-04 3.
 func TestRemoveAll(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ws")
 	ro := filepath.Join(dir, "mod", "pkg")
@@ -329,5 +334,30 @@ func TestRemoveAll(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("still there: %v", err)
+	}
+}
+
+// A bad id is refused by Open, Save and Release, a GET that fails other
+// than with 404 fails the open, and Prune fails on a cache it cannot list.
+// F-WS-01 E1, E2. F-WS-02 E1. F-WS-03 E1. F-WS-05 E1.
+func TestStoreRefusals(t *testing.T) {
+	ctx := context.Background()
+	s := &Store{Cache: t.TempDir()}
+	if _, _, err := s.Open(ctx, "a/b", nil); err == nil {
+		t.Error("open: a bad id")
+	}
+	if _, err := s.Save(ctx, "a/b", Version{Name: "v", URL: "http://127.0.0.1:1/v"}); err == nil {
+		t.Error("save: a bad id")
+	}
+	if err := s.Release(ctx, "a/b"); err == nil {
+		t.Error("release: a bad id")
+	}
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "denied", http.StatusForbidden) }))
+	defer bad.Close()
+	if _, _, err := s.Open(ctx, "conv-1", &Version{Name: "v", URL: bad.URL + "/v"}); err == nil || !strings.Contains(err.Error(), "403") {
+		t.Errorf("open: a refused get: %v", err)
+	}
+	if err := (&Store{Cache: filepath.Join(t.TempDir(), "gone")}).Prune(time.Hour); err == nil {
+		t.Error("prune: no cache")
 	}
 }

@@ -24,8 +24,7 @@ func Normalize(host string) string {
 }
 
 // Any is the pattern for every host: a turn that lists it reaches any
-// public host without asking (a research run, whose sources are not known
-// before it starts). A private address is still refused.
+// public host without asking. A private address is still refused.
 const Any = "*"
 
 // CheckPattern reports what is wrong with one of a turn's allowed hosts,
@@ -63,7 +62,7 @@ func CheckPattern(pattern string) error {
 }
 
 // Match reports whether a pattern that CheckPattern took allows host and
-// port.
+// port (R-EGR-03).
 func Match(pattern, host string, port int) bool {
 	ph, pp, err := splitPattern(pattern)
 	if err != nil {

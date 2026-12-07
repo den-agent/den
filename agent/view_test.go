@@ -36,6 +36,7 @@ func golden(t *testing.T, name, got string) {
 // user chose, and only the loop in progress
 // keeps its reasoning, a steer in it included. Nothing else changes, no matter how long or old the
 // history is.
+// F-CTX-02 2, 3, 5, A1, A2; F-MEM-01 3.
 func TestViewGolden(t *testing.T) {
 	big := strings.Repeat("order line\n", 100)
 	turn := func(n int, result string, isErr bool) []Message {
@@ -104,6 +105,7 @@ func shown(msgs []Message) (images int, lines []string) {
 	return images, lines
 }
 
+// R-CTX-05.
 func TestStepsOver(t *testing.T) {
 	for _, c := range []struct{ n, want int }{{0, 0}, {40, 0}, {41, 20}, {60, 20}, {61, 40}, {80, 40}, {81, 60}} {
 		if got := stepsOver(c.n, 40, 20); got != c.want {
@@ -112,6 +114,7 @@ func TestStepsOver(t *testing.T) {
 	}
 }
 
+// F-CTX-02 4, A4. R-CTX-03, R-CTX-05.
 func TestImageBudgetCount(t *testing.T) {
 	if h := viewedImages(maxImages, 1); !reflect.DeepEqual(view(h, true), h) {
 		t.Errorf("%d images: the view changed the history", maxImages)
@@ -142,6 +145,7 @@ func TestImageBudgetCount(t *testing.T) {
 	}
 }
 
+// F-CTX-02 A4.
 func TestImageBudgetBytes(t *testing.T) {
 	const mb = 1 << 20
 	if h := viewedImages(12, mb); !reflect.DeepEqual(view(h, true), h) {
@@ -154,6 +158,7 @@ func TestImageBudgetBytes(t *testing.T) {
 	}
 }
 
+// F-CTX-02 A4.
 func TestImageBudgetNotSeen(t *testing.T) {
 	// One step's results bring more images than a request holds: those
 	// left out were never shown, and the line says so.
@@ -175,6 +180,7 @@ func TestImageBudgetNotSeen(t *testing.T) {
 	}
 }
 
+// F-CTX-02 A3.
 func TestImageLineWithoutPath(t *testing.T) {
 	got := withoutImages("hi", []Image{{Width: 4, Height: 3}}, msgNoVision)
 	if want := "hi\n[an image, 4x3: " + msgNoVision + "]"; got != want {

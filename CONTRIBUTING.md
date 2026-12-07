@@ -78,6 +78,34 @@ The docs site is `docs/` (Astro). A pull request that changes a flow, a
 rule or a limit updates its page in the same pull request; a design
 decision goes in the Design pages. `docs/README.md` says how to run it.
 
+### Flows and rules: written in the docs, traced in the code
+
+What den does is written once, in `docs/registry/` (one YAML file per
+group, conventions in its README): each flow's
+numbered main steps, its alternates (`A1`, ...) and exceptions (`E1`,
+...), and the rules (`R-LOOP-03`) with why they hold. The design pages
+show them with `<Flow id="..." />` and `<Rules ... />`. The code does not
+repeat them; it points at them:
+
+- The doc comment of each function that runs part of a flow names it:
+  `// run is F-TURN-01's steps 6 to 10.`
+- Inside it, a comment marks where a step or a branch starts: `// 3.`,
+  `// A2`, `// E4, E5`, with a rule where one is enforced
+  (`// A3 · R-LOOP-03`). A word of what the code does is fine; why it is
+  so belongs in the registry or the design page, not in the comment, and
+  neither do experiment numbers (`go test ./docs` fails on one outside
+  `eval/`). A function that names a flow keeps in its doc only what the
+  registry does not say: what it takes, returns and fails with.
+- A test names what it covers above its `func Test`:
+  `// F-TURN-01 E5, E11.`
+- The registry names numbers from the code (`{agent.maxCuts}`,
+  `{server.maxBody|bytes}`), never copies them.
+
+`go test ./docs` fails when an id is unknown, a step or branch of a
+`done` flow is not marked in the code, or a flow's page does not show it;
+`go test ./docs -v` lists the exceptions no test names yet. A new flow is
+added to the registry with `status: planned` first.
+
 ## Commits
 
 One short line saying what changes, in English, with no body: the

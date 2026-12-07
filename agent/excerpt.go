@@ -7,14 +7,15 @@ import (
 	"unicode/utf8"
 )
 
+// The most lines and bytes of each part of an excerpt (R-CTX-13).
 const (
 	excerptLines = 20
 	excerptBytes = 1536
 )
 
 // Excerpt returns the first lines of start and the last lines of end, for
-// SavedOutput. Each part is at most 20 lines and 1.5KB. A line longer than
-// that is cut: head then ends inside it (with no newline), and tail starts
+// SavedOutput. Each part is at most excerptLines lines and excerptBytes
+// bytes (R-CTX-13). A line longer than that is cut: head then ends inside it (with no newline), and tail starts
 // inside one, which tailCut reports. Neither carries a marker of its own;
 // SavedOutput says what is left out between them.
 //
@@ -95,15 +96,14 @@ var (
 	urlQuery    = regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s?#"']*)\?[^\s#"']*[^\s#"':,.;)]`)
 	urlPassword = regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@"']+):[^\s/@"']+@`)
 	// A value after "key: " or "key=" is a secret; after a space, only
-	// after "bearer", or if it looks like one (see secretLike), so that
-	// "password authentication failed" stays as it is.
+	// after "bearer", or if it looks like one (see secretLike).
 	bearer   = regexp.MustCompile(`(?i)\b(bearer|token|api[_-]?key|password|secret)(["']?\s*[:=]\s*["']?|\s+)([A-Za-z0-9._~+/=-]{8,})`)
 	hasDigit = regexp.MustCompile(`\d`)
 )
 
-// Redact removes secrets from an error message before the model sees it.
-// It hides URL query strings (signed URLs, keys in queries), passwords in
-// URLs and DSNs, and values that follow words like "token" or "password".
+// Redact removes secrets from an error message before the model sees it
+// (R-CTX-14): URL query strings, passwords in URLs and DSNs, and values
+// that follow words like "token" or "password".
 func Redact(s string) string {
 	s = urlQuery.ReplaceAllString(s, "$1?REDACTED")
 	s = urlPassword.ReplaceAllString(s, "$1:REDACTED@")

@@ -68,7 +68,7 @@ const headerTimeout = 30 * time.Second
 
 // Serve answers the connections ln accepts until stop is called, which
 // closes ln and every connection still open, and returns once their
-// handlers are done.
+// handlers are done. It is F-EGR-01's steps 4 and 5.
 func (p *Proxy) Serve(ctx context.Context, ln net.Listener) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
@@ -93,15 +93,16 @@ func (p *Proxy) Serve(ctx context.Context, ln net.Listener) (stop func()) {
 			wg.Go(func() {
 				defer track(c, false)
 				defer func() { _ = c.Close() }()
-				p.handle(ctx, c, track)
+				p.handle(ctx, c, track) // 4.
 			})
 		}
 	})
 	return func() {
+		// 5.
 		cancel()
 		_ = ln.Close()
 		mu.Lock()
-		for c := range conns {
+		for c := range conns { // F-EGR-02 E11
 			_ = c.Close()
 		}
 		mu.Unlock()
@@ -109,22 +110,26 @@ func (p *Proxy) Serve(ctx context.Context, ln net.Listener) (stop func()) {
 	}
 }
 
+// handle passes one connection through: F-EGR-02.
 func (p *Proxy) handle(ctx context.Context, c net.Conn, track func(net.Conn, bool)) {
+	// 1.
 	_ = c.SetReadDeadline(time.Now().Add(headerTimeout))
 	br := bufio.NewReader(c)
 	req, err := http.ReadRequest(br)
 	if err != nil {
-		return
+		return // E1
 	}
 	_ = c.SetReadDeadline(time.Time{})
+	// 2.
 	host, port, err := target(req)
 	if err != nil {
-		answer(c, http.StatusBadRequest, err.Error())
+		answer(c, http.StatusBadRequest, err.Error()) // E2
 		return
 	}
 	ctx, span := telemetry.Start(ctx, "egress connect", telemetry.EgressHost.String(host), telemetry.EgressPort.Int(port))
 	conn := Conn{Host: host, Port: port}
 	defer func() {
+		// 7.
 		span.SetAttributes(telemetry.EgressVerdict.String(string(conn.Verdict)),
 			telemetry.EgressSent.Int64(conn.Sent), telemetry.EgressReceived.Int64(conn.Received))
 		telemetry.End(span, conn.Err)
@@ -133,28 +138,28 @@ func (p *Proxy) handle(ctx context.Context, c net.Conn, track func(net.Conn, boo
 		}
 	}()
 
-	// An address is checked before anyone is asked about it; a name, once
-	// the dial resolves it.
-	d := Decision{Verdict: Refused, Reason: ErrPrivate.Error()}
+	// 3. R-EGR-02
+	d := Decision{Verdict: Refused, Reason: ErrPrivate.Error()} // E3
 	if a, aerr := netip.ParseAddr(host); aerr != nil || !Private(a) {
-		d = p.Decide(ctx, host, port)
+		d = p.Decide(ctx, host, port) // 4.
 	}
 	conn.Verdict, conn.Reason = d.Verdict, d.Reason
 	if !d.Verdict.Allowed() {
 		answer(c, http.StatusForbidden, msgRefusal(host, d))
 		return
 	}
+	// 5.
 	dial := p.Dial
 	if dial == nil {
 		dial = (&Dialer{}).Dial
 	}
 	up, err := dial(ctx, host, port)
-	if errors.Is(err, ErrPrivate) {
+	if errors.Is(err, ErrPrivate) { // E9
 		conn.Verdict, conn.Reason = Refused, err.Error()
 		answer(c, http.StatusForbidden, msgRefusal(host, Decision{Verdict: Refused, Reason: conn.Reason}))
 		return
 	}
-	if err != nil {
+	if err != nil { // E10
 		conn.Err = err
 		answer(c, http.StatusBadGateway, msgUnreachable(host, err))
 		return
@@ -166,17 +171,17 @@ func (p *Proxy) handle(ctx context.Context, c net.Conn, track func(net.Conn, boo
 		_ = cu.Close()
 		conn.Sent, conn.Received = cu.sent.Load(), cu.received.Load()
 	}()
-	if req.Method == http.MethodConnect {
+	if req.Method == http.MethodConnect { // 6.
 		if _, werr := io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n"); werr != nil {
 			return
 		}
 		splice(c, br, cu)
 		return
 	}
-	conn.Err = forward(c, req, cu)
+	conn.Err = forward(c, req, cu) // A4
 }
 
-// target is the host and port a proxy request names.
+// target is the host and port a proxy request names: F-EGR-02's step 2.
 func target(req *http.Request) (host string, port int, err error) {
 	if req.Method == http.MethodConnect {
 		h, ps, serr := net.SplitHostPort(req.Host)
@@ -257,18 +262,18 @@ func closeWrite(c net.Conn) {
 }
 
 // forward sends a plain HTTP request on to the host in origin form and
-// its response back, then closes: one request a connection.
+// its response back, then closes: F-EGR-02's A4.
 func forward(c net.Conn, req *http.Request, up net.Conn) error {
 	for _, h := range []string{"Proxy-Connection", "Proxy-Authorization", "Proxy-Authenticate"} {
 		req.Header.Del(h)
 	}
 	req.Close = true
-	if err := req.Write(up); err != nil {
+	if err := req.Write(up); err != nil { // E10
 		answer(c, http.StatusBadGateway, msgUnreachable(req.URL.Host, err))
 		return err
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(up), req)
-	if err != nil {
+	if err != nil { // E10
 		answer(c, http.StatusBadGateway, msgUnreachable(req.URL.Host, err))
 		return err
 	}

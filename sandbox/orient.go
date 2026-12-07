@@ -8,8 +8,7 @@ import (
 )
 
 // exifOrientation is the EXIF orientation of a JPEG or WebP file, 1 to 8,
-// or 1 when it has none. A phone saves a photo as the sensor read it and
-// says in this tag how to turn it; Go's decoders do not read the tag.
+// or 1 when it has none (R-BOX-17).
 func exifOrientation(data []byte) int {
 	switch {
 	case len(data) > 2 && data[0] == 0xff && data[1] == 0xd8:

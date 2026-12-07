@@ -19,6 +19,8 @@ import (
 // sees images; the image is stored with its result. Another turn of the
 // same conversation, on a model that does not see images, is offered no
 // view and reads the image as a line.
+// F-BOX-06.
+// F-CTX-02 A3; F-CTX-01 A2.
 func TestView(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")

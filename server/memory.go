@@ -19,12 +19,13 @@ import (
 // right, and plain, so it reads the same in a note's line and in a call.
 var noteID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,16}$`)
 
-// maxNote is the most characters a note may have (experiment 0019).
+// maxNote is the most characters a note may have (R-MEM-02).
 const maxNote = 200
 
 // newestMemory returns the notes of the history's newest user message,
-// the set the model goes by (experiment 0017).
+// the set the model goes by: F-MEM-01's step 1.
 func newestMemory(history []agent.Message) []agent.Note {
+	// 1.
 	for _, m := range slices.Backward(history) {
 		if m.Role == agent.RoleUser && !m.Notice {
 			return m.Memory
@@ -33,14 +34,13 @@ func newestMemory(history []agent.Message) []agent.Note {
 	return nil
 }
 
-// memoryProblem says why notes cannot be shown, or "". Only the newest
-// user message's notes are checked: an earlier message's were checked
-// when its turn ran, perhaps under a larger budget, and a conversation
-// stored then still runs. The size counts each note as the model reads
-// it, a line with its id.
+// memoryProblem says why the newest user message's notes cannot be
+// shown, or "": F-MEM-01's step 2 (R-MEM-01, R-MEM-02).
 func memoryProblem(notes []agent.Note, budget int) string {
+	// 2.
 	seen := map[string]bool{}
 	for i, n := range notes {
+		// E1
 		switch {
 		case !noteID.MatchString(n.ID):
 			return fmt.Sprintf("memory note %d: an id must be 1 to 16 letters, digits, _ or -", i+1)
@@ -56,12 +56,13 @@ func memoryProblem(notes []agent.Note, budget int) string {
 		seen[n.ID] = true
 	}
 	if size := agent.MemoryBytes(notes); size > budget {
+		// E2
 		return fmt.Sprintf("the memory notes take %.1fKB, over this runtime's %.1fKB: send fewer or shorter notes", float64(size)/1024, float64(budget)/1024)
 	}
 	return ""
 }
 
-// memoryTool is den's memory tool (experiment 0018). den writes its
+// memoryTool is den's memory tool (F-MEM-02, R-MEM-05). den writes its
 // schemas and what the model reads of it; the caller runs its calls.
 var memoryTool = source.Tool{
 	Name:    api.MemoryTool,
@@ -73,42 +74,45 @@ var memoryTool = source.Tool{
 		`"delete":{"type":"array","description":"Ids of the notes to delete","items":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,16}$"}},` +
 		`"add":{"type":"array","description":"New notes, one line each","items":{"type":"string","maxLength":` + strconv.Itoa(maxNote) + `,"pattern":"^[^\\r\\n]*\\S[^\\r\\n]*$"}}` +
 		`},"additionalProperties":false}`),
-	// The output's ids are checked as the next message's will be, so a
-	// caller that gives longer ones finds out on its first call.
+	// The output's ids are checked as the next message's will be (R-MEM-02).
 	OutputSchema: json.RawMessage(`{"type":"object","properties":{"added":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,16}$"}}},"required":["added"]}`),
-	// Keeping notes is beside the work: the model goes on, and a caller may
-	// take its time, or ask a person, without holding the turn (0020).
+	// R-MEM-05: keeping notes is beside the work.
 	Background: true,
 }
 
 // withMemoryTool adds den's memory source to a turn's sources, for a turn
-// that asks for it. A caller's source may not take its name.
+// that asks for it: F-MEM-02's step 1.
 func withMemoryTool(list []api.Source, on bool) (out []api.Source, problem string) {
 	if !on {
-		return list, ""
+		return list, "" // A1
 	}
 	if slices.ContainsFunc(list, func(s api.Source) bool { return s.Name == api.MemorySource }) {
+		// E1
 		return nil, fmt.Sprintf("source %q: the name is den's memory tool's, which this turn asks for", api.MemorySource)
 	}
-	return append(slices.Clone(list), api.Source{Name: api.MemorySource, Tools: []source.Tool{memoryTool}}), ""
+	return append(slices.Clone(list), api.Source{Name: api.MemorySource, Tools: []source.Tool{memoryTool}}), "" // 1.
 }
 
 // memorySection returns the system prompt's section on when to use the
-// memory tool, or "" for a turn without it. It depends only on whether
-// the turn has the tool, so it is the same on every turn that does.
+// memory tool, or "" for a turn without it: F-CTX-01's step 4, and
+// F-MEM-02's step 2.
 func memorySection(sources []*opened) string {
 	if !slices.ContainsFunc(sources, func(o *opened) bool { return o.name == api.MemorySource }) {
+		// F-CTX-01 A4
+		// F-MEM-02 A1
 		return ""
 	}
+	// F-CTX-01 4.
+	// F-MEM-02 2.
 	return render("memory.tmpl", map[string]any{"Cmd": api.MemorySource + " " + api.MemoryTool, "MaxNote": maxNote})
 }
 
 // memoryChange is what a memory update call changed, for the notice of
-// its end, or nil if it was not applied: a compaction tells the notes as
-// they are now from it (experiment 0050).
+// its end, or nil if it was not applied: F-MEM-02's steps 3 and 4.
 func memoryChange(input string, out outcome) *agent.MemoryChange {
+	// 3.
 	if out.status != http.StatusOK || out.pending {
-		return nil
+		return nil // A2
 	}
 	var in struct {
 		Delete []string `json:"delete"`
@@ -118,8 +122,9 @@ func memoryChange(input string, out outcome) *agent.MemoryChange {
 		Added []string `json:"added"`
 	}
 	if json.Unmarshal([]byte(input), &in) != nil || json.Unmarshal(out.output, &res) != nil || len(res.Added) != len(in.Add) {
-		return nil
+		return nil // A2
 	}
+	// 4.
 	ch := &agent.MemoryChange{Delete: in.Delete}
 	for i, text := range in.Add {
 		ch.Add = append(ch.Add, agent.Note{ID: res.Added[i], Text: text})

@@ -1,13 +1,13 @@
 // Package plugin reads an agent plugin, a directory that bundles skills,
 // commands, tool servers and more for one harness, into a neutral form a
-// caller can store, review and turn into a turn's skills, instructions
-// and sources. den runs no plugin: what a plugin is, which ones a user
-// has and which version, is the caller's. This package only reads one,
-// and says which of its parts den can use and which it cannot.
+// caller can store, review and turn into a turn's plugins and sources.
+// Which plugins a user has, and which version, is the caller's. This
+// package reads one (Read), says which of its parts den can use and which
+// it cannot (Plugin.Report), and packs the bundle a turn names (Pack);
+// ReadBundle checks a bundle as a runtime does.
 //
 // Each manifest format has a Reader; Read tries them in turn. Reading
-// runs nothing from the plugin: a hook's output, for one, is not known
-// until something runs it.
+// runs nothing from the plugin.
 package plugin
 
 import (
@@ -164,14 +164,15 @@ var Readers = []Reader{Claude{}}
 // ErrUnknown means no Reader knows the directory's format.
 var ErrUnknown = errors.New("not a plugin in any format this package reads")
 
-// Read reads the plugin in dir. Skills made from other parts, such as
-// commands, are written under work, a directory the caller owns and
-// removes; it is made if it does not exist. Each skill is checked as a
+// Read reads the plugin in dir: F-PLUG-03. Skills made from other parts,
+// such as commands, are written under work, a directory the caller owns
+// and removes; it is made if it does not exist. Each skill is checked as a
 // turn's would be and bundled to get its digest; one that fails is
-// Unsupported, with why.
+// Unsupported, with why. It runs nothing from the plugin (R-PLUG-04).
 func Read(ctx context.Context, dir, work string) (p Plugin, err error) {
 	ctx, span := telemetry.Start(ctx, "read plugin")
 	defer func() { telemetry.End(span, err) }()
+	// 1.
 	for _, r := range Readers {
 		if !r.Detect(dir) {
 			continue
@@ -184,17 +185,18 @@ func Read(ctx context.Context, dir, work string) (p Plugin, err error) {
 		}
 		span.SetAttributes(telemetry.PluginName.String(p.Name))
 		if err = ctx.Err(); err != nil {
-			return Plugin{}, err
+			return Plugin{}, err // E3
 		}
 		p.Dir = dir
-		finish(&p)
+		finish(&p) // 9.
 		return p, nil
 	}
-	return Plugin{}, fmt.Errorf("%s: %w", dir, ErrUnknown)
+	return Plugin{}, fmt.Errorf("%s: %w", dir, ErrUnknown) // E1
 }
 
 // finish checks and bundles each skill, leaving out one that fails or
-// whose name another took, and adds what its text needs.
+// whose name another took, and adds what its text needs: F-PLUG-03's
+// step 9.
 func finish(p *Plugin) {
 	var kept []Skill
 	seen := map[string]string{}
@@ -204,10 +206,11 @@ func finish(p *Plugin) {
 			s.Digest, err = skills.Bundle(s.Dir, io.Discard)
 		}
 		if err != nil {
-			p.Unsupported = append(p.Unsupported, Unsupported{s.From, err.Error()})
+			p.Unsupported = append(p.Unsupported, Unsupported{s.From, err.Error()}) // A6
 			continue
 		}
 		if first, ok := seen[sk.Name]; ok {
+			// A6
 			p.Unsupported = append(p.Unsupported, Unsupported{s.From, fmt.Sprintf("its name, %s, is %s's", sk.Name, first)})
 			continue
 		}
@@ -274,8 +277,10 @@ func unique(list []Need) []Need {
 }
 
 // Report is the plugin as a person reviews it: what den can use, what
-// works differently, what it needs and what is left out.
+// works differently, what it needs and what is left out. It is
+// F-PLUG-03's step 10.
 func (p Plugin) Report() string {
+	// 10.
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s (%s)\n", p.Name, cmp.Or(p.Version, "(no version)"), p.Dialect)
 	if p.Description != "" {

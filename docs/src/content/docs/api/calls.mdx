@@ -65,10 +65,10 @@ Download it before you post the call's result, after which it is gone:
 {"call_file": {"conversation_id": "c-123", "turn_id": "t-9", "call_id": "call-3", "file": "f-1"}}
 ```
 
-The answer is the bytes, `application/zstd` for a directory and
-`application/octet-stream` for a file, or a refusal: `no_turn`, `no_call`
-when the call already has a result, `bad_request` when the call has no
-such file. Check the digest; the Go client's `File.Open` does.
+The answer is the bytes, or a refusal. Check the digest; the Go client's
+`File.Open` does.
+
+<Flow id="F-CALL-06" />
 
 Call ids are unique within a turn, not across turns. Run calls as they
 come and in parallel: the model can start several at once, in a pipeline
@@ -118,12 +118,14 @@ command, as for any call; one answer holds for the rest of the turn.
 Write `error` for the model, not for a log. `409 Conflict: order is in
 state shipped` tells it what to do next; `internal error` does not.
 
-The answer is `{}` when the result is taken, or a refusal: `no_turn` when
-no such turn is running, `no_call` when the call is not waiting (its
-command was killed, or it already has a result), `bad_request` when the
-body is wrong.
+The answer is `{}` when the result is taken, or a refusal; a body that
+is not JSON is refused as any invocation is, with `bad_request`.
+
+<Flow id="F-CALL-03" />
 
 ## How long a call waits
+
+<Rules ids={["R-CALL-02"]} />
 
 den sets no timeout of its own on a call: it waits for the result as long
 as the command that made the call runs. A command that outlasts its own
@@ -148,5 +150,7 @@ not carry out a change once its result can no longer be sent.
 
 If `output` does not match the tool's output schema, the model reads that
 the tool answered with a result that breaks its schema, *a fault in the
-tool rather than in your call*, with the problem. The caller's log gets
-the same line. Fix the schema or the handler; the model cannot.
+tool rather than in your call*, with the problem. Fix the schema or the
+handler; the model cannot.
+
+<Rules ids={["R-CALL-13"]} />

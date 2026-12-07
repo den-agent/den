@@ -20,6 +20,7 @@ const summaryReply = "## Goal\nx\n## Constraints and preferences\nx\n## Progress
 
 // A turn over its size limit is compacted: the compacted part is saved
 // in the workspace, where the marker says it is.
+// F-CTX-03 5, 6, 7.
 func TestCompaction(t *testing.T) {
 	m := &script{steps: []string{summaryReply, "$ head -c 40 /workspace/.agent/history/0001.md", "done"}}
 	hs, ws := setup(t, m)
@@ -50,6 +51,7 @@ func TestCompaction(t *testing.T) {
 	}
 }
 
+// F-MEM-02 3, 4, A2.
 func TestMemoryChange(t *testing.T) {
 	ok := outcome{status: http.StatusOK, output: []byte(`{"added":["m3","m4"]}`)}
 	ch := memoryChange(`{"delete":["m1"],"add":["one","two"]}`, ok)
@@ -65,6 +67,7 @@ func TestMemoryChange(t *testing.T) {
 
 // A compaction is a span in the turn, which holds none of the history or
 // the summary.
+// F-CTX-03.
 func TestCompactTrace(t *testing.T) {
 	rec := telemetrytest.Record(t)
 	m := &script{steps: []string{strings.ReplaceAll(summaryReply, "\nx", "\nsecret summary"), "secret answer"}}
@@ -93,6 +96,9 @@ func TestCompactTrace(t *testing.T) {
 // A turn that asks for a compaction compacts a short history that ends
 // with an answer, saves the transcript and ends with no other model call.
 // It takes no steer or pause while it runs.
+// F-TURN-01 A2.
+// F-CTX-04 1, 2. R-CTX-12.
+// F-CTL-01 E6.
 func TestCompactNow(t *testing.T) {
 	m := &script{steps: []string{summaryReply, "never"}, wait: make(chan struct{})}
 	hs, ws := setup(t, m)
@@ -141,6 +147,8 @@ func TestCompactNow(t *testing.T) {
 
 // A workspace that starts empty gets back the transcripts its history's
 // markers name, as they were saved; one that has them keeps its own.
+// F-TURN-01 A3.
+// F-CTX-05 1, 2, A2.
 func TestTranscriptsWrittenAgain(t *testing.T) {
 	m := &script{steps: []string{"ok", "ok"}}
 	hs, ws := setup(t, m)
@@ -166,5 +174,24 @@ func TestTranscriptsWrittenAgain(t *testing.T) {
 	start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", History: history, Workspace: savedAs("t1", "t2")})
 	if data, _ := os.ReadFile(file); string(data) != "kept" {
 		t.Fatalf("a restored transcript was written again: %q", data)
+	}
+}
+
+// A marker that saved no transcript there is skipped; a transcript that
+// cannot be written is an error, which the turn only records.
+// F-CTX-05 A1, E1.
+func TestWriteTranscriptsFails(t *testing.T) {
+	marker := func(transcripts ...string) agent.Message {
+		return agent.Message{Role: agent.RoleUser, Notice: true, Compaction: &agent.Compaction{Number: 1, Summary: "## Goal\nx", Transcripts: transcripts}}
+	}
+	notDir := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(notDir, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeTranscripts(notDir, []agent.Message{agent.User("hi"), marker()}, false); err != nil {
+		t.Errorf("a marker with no transcript: %v", err)
+	}
+	if err := writeTranscripts(notDir, []agent.Message{agent.User("hi"), marker("/workspace/.agent/history/0001.md")}, false); err == nil {
+		t.Error("a transcript written into a file")
 	}
 }

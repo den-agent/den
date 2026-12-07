@@ -2,11 +2,14 @@ package server
 
 import (
 	"context"
+	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +18,7 @@ import (
 	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/api"
 	"github.com/den-agent/harness/client"
+	"github.com/den-agent/harness/egress"
 )
 
 // egressHosts serves every host the proxy lets through: plain HTTP on
@@ -39,6 +43,7 @@ func egressHosts(t *testing.T) func(ctx context.Context, host string, port int) 
 // A turn's commands reach a listed host at once, a host the caller allows
 // once asked, and not a host it declines; the answer holds for the turn,
 // and the model reads a line for the declined one.
+// F-EGR-02 4, A1, A2, E5. F-EGR-03 1, 2. F-EGR-01 5.
 func TestEgress(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -118,6 +123,7 @@ func TestEgress(t *testing.T) {
 // Without ask, a host not listed is refused; a listed private address is
 // refused whatever the turn allows; and a turn without egress has no
 // proxy.
+// F-EGR-02 E3, E4. F-EGR-01 A1.
 func TestEgressRefused(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -167,6 +173,7 @@ func TestEgressRefused(t *testing.T) {
 	}
 }
 
+// F-EGR-01 1, E1, E2, E3, E4.
 func TestEgressChecks(t *testing.T) {
 	on, err := New(Config{Model: &script{}, Store: &dirs{}, Egress: true})
 	if err != nil {
@@ -201,6 +208,7 @@ func TestEgressChecks(t *testing.T) {
 }
 
 // Node, Python and git go through the proxy from the variables alone.
+// F-EGR-01 3.
 func TestEgressClients(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -230,5 +238,99 @@ func TestEgressClients(t *testing.T) {
 		if !strings.Contains(outs[i], want) {
 			t.Errorf("result %d: %q", i+1, outs[i])
 		}
+	}
+}
+
+// A turn's proxy that cannot open its socket fails the turn.
+// F-EGR-01 E5.
+func TestEgressSocketFails(t *testing.T) {
+	e := newEgressTurn(&api.Egress{Ask: true}, nil, func() []string { return nil }, slog.Default())
+	if _, err := e.serve(t.Context(), filepath.Join(t.TempDir(), "gone"), nil); err == nil {
+		t.Fatal("the proxy served on a directory that does not exist")
+	}
+}
+
+// A connection waits for the ask already open about its host, and is
+// refused if the turn ends first; a host refused with no one to ask stays
+// refused for the turn.
+// F-EGR-02 A2, A3, E4, E8.
+func TestEgressDecide(t *testing.T) {
+	e := newEgressTurn(&api.Egress{Hosts: []string{"listed.example.com"}, Ask: true}, nil, func() []string { return nil }, slog.Default())
+	if d := e.decide(t.Context(), "listed.example.com", 443); d.Verdict != egress.Listed {
+		t.Errorf("listed: %+v", d)
+	}
+	e.asking["asked.example.com:443"] = make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	go cancel()
+	if d := e.decide(ctx, "asked.example.com", 443); d.Verdict != egress.Refused || d.Reason != msgEgressTurnEnded {
+		t.Errorf("waiting on an ask when the turn ends: %+v", d)
+	}
+	for range 2 {
+		if d := e.decide(t.Context(), "other.example.com", 443); d.Verdict != egress.Refused || d.Reason != msgEgressNotListed {
+			t.Errorf("no caller to ask: %+v", d)
+		}
+	}
+	if len(e.decided) != 1 {
+		t.Errorf("decided %v", e.decided)
+	}
+}
+
+// Lines no bash result took come as a notice before the next model call,
+// and not after an answer that nothing follows.
+// F-EGR-03 A1, E1.
+func TestEgressNotices(t *testing.T) {
+	e := newEgressTurn(&api.Egress{Ask: true}, nil, func() []string { return nil }, slog.Default())
+	e.done(egress.Conn{Host: "a.example.com", Port: 8443, Verdict: egress.Refused, Reason: msgEgressNotListed})
+	between := withEgressNotices(func(context.Context, bool) ([]agent.Message, bool) { return nil, false }, e)
+	if add, _ := between(t.Context(), true); len(add) != 0 {
+		t.Errorf("after an answer: %+v", add)
+	}
+	add, _ := between(t.Context(), false)
+	if len(add) != 1 || !add[0].Notice || add[0].Content != "[egress: a.example.com:8443 was refused: "+msgEgressNotListed+"]" {
+		t.Errorf("before the next call: %+v", add)
+	}
+}
+
+// An ask whose call fails refuses the connection without an answer, so the
+// next connection to the host asks again.
+// F-EGR-02 E7.
+func TestEgressAskFails(t *testing.T) {
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("no bwrap")
+	}
+	m := &script{steps: []string{"$ curl -sSk https://x.example.com/a", "$ curl -sSk https://x.example.com/b", "done"}}
+	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Egress: true, EgressDial: egressHosts(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := httptest.NewServer(srv)
+	defer hs.Close()
+	var mu sync.Mutex
+	asks := 0
+	ask := client.Egress(func(context.Context, api.EgressAsk) error {
+		mu.Lock()
+		defer mu.Unlock()
+		asks++
+		if asks == 1 {
+			return errors.New("the console is offline")
+		}
+		return nil
+	})
+	events, res := start(t, hs.URL, api.TurnRequest{
+		ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")},
+		Egress: &api.Egress{Ask: true},
+	}, ask)
+	if res.Error != "" {
+		t.Fatal(res.Error)
+	}
+	var outs []string
+	for _, e := range events {
+		if e.Type == agent.EventToolResult {
+			outs = append(outs, e.Output)
+		}
+	}
+	if len(outs) != 2 || !strings.Contains(outs[0], "[egress: x.example.com was refused: the user could not be asked: the console is offline]") ||
+		!strings.Contains(outs[1], "hello from x.example.com/b") || asks != 2 {
+		t.Errorf("asked %d times: %q", asks, outs)
 	}
 }

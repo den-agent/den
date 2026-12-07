@@ -1,0 +1,357 @@
+# The sandbox (package sandbox) and the workspace (package workspace).
+# Conventions: README.md.
+
+groups:
+  - { id: BOX, title: The sandbox, order: 60 }
+  - { id: WS, title: The workspace, order: 65 }
+
+flows:
+  - id: F-BOX-01
+    status: done
+    title: Start a sandbox
+    page: design/sandbox
+    summary: >-
+      A turn starts its sandbox while the first model call runs
+      ([F-TURN-01](/design/turn/) step 7), and a subagent starts one of its
+      own: bubblewrap with the sandbox's filesystem and environment, and the
+      supervisor inside it, ready to run commands.
+    main:
+      1: "den fills in what the turn's configuration leaves out (bwrap from `PATH`, the runtime's own binary as the supervisor, output shown in full up to {sandbox.defaultMaxInline|bytes}) and makes the workspace's directory."
+      2: "It lays out the filesystem: every namespace unshared, the image's `/usr` and parts of `/etc` read-only, the operator's extra paths and the turn's mounts (its skills) read-only, `/workspace` read-write, an empty `/tmp`, the supervisor's binary, the turn's sockets at `/run/agent/sock`, and the caller's commands as links in `/run/agent/bin`."
+      3: "It clears the environment and sets den's own list, the configuration's additions (a package mirror's settings) and `PATH`: the system's, then the commands', then the configuration's directories, in order."
+      4: "It starts bwrap, with none of the runtime's environment and killed if the runtime dies, and learns the PID of bwrap's child, PID 1 of the sandbox."
+      5: "Inside, the supervisor makes its directories (the shell's state, saved output, the jobs' PID files), listens on each loopback forward ([F-BOX-08](/design/sandbox/)), and says it is ready."
+      6: "The sandbox is returned once the supervisor is ready."
+    alt:
+      A1: { at: 2, text: "A subagent's sandbox: `/workspace` is read-only, and the home directory, the caches and saved output go under `/tmp`." }
+      A2: { at: 4, rules: [R-BOX-20], text: "The runtime has a writable cgroup: the sandbox gets its own under it, with its limits." }
+    exc:
+      E1: { at: 1, result: error, text: "The runtime's own binary or the workspace's directory cannot be found or made: the turn ends with the error ([F-TURN-01](/design/turn/) E10)." }
+      E2: { at: 2, result: error, text: "A mount's path is not absolute and clean, or is `/`; or a command's name is empty, `.`, `..` or has a `/`." }
+      E3: { at: 3, result: error, text: "A directory for `PATH` is not absolute and clean, or has a `:`." }
+      E4: { at: 4, result: error, text: "The sandbox's cgroup cannot be made or limited, or bwrap does not start." }
+      E5: { at: 6, result: error, text: "The supervisor does not say it is ready within {sandbox.startTimeout}, or exits first (its setup is bad, a forward's port is taken): the sandbox is closed, and the error has the end of its stderr." }
+
+  - id: F-BOX-02
+    status: done
+    title: Run a bash command
+    page: design/sandbox
+    summary: >-
+      The `bash` tool. The supervisor runs the command in bash and waits for
+      it up to its timeout; the model reads its output and exit code. The
+      directory and exported variables carry over to the next command.
+    main:
+      1: "The tool sets the timeout, and waits for the sandbox if it is still starting."
+      2: "The sandbox sends the command to the supervisor, one request at a time, and notes which tool call it serves, for the span of a job it may start."
+      3: "The supervisor writes the command to a state file, opens a file for its output named after the tool call, and starts bash in a process group of its own, with a prelude: it restores the directory and exported variables of the last command that ended in the foreground, turns on `pipefail`, and sets a trap that saves where the command ends."
+      4: "stdout and stderr go to one pipe, read in order: the first {sandbox.maxSaved|bytes} to the file, all of it counted, its last {sandbox.chunk|bytes} kept."
+      5: "The command ends within its timeout: its directory and environment become the next command's."
+      6: "Output that fits in the runtime's `MaxInline` is shown whole, and its file removed; longer output stays in the file, and the model reads where, its size, its line count, its head and its tail."
+      7: "The model reads the output, then `[exit code N]`; a command killed by a signal has 128 plus the signal's number, as in bash."
+    alt:
+      A1: { at: 5, rules: [R-BOX-04], text: "The command outlasts its timeout: it goes on as a job ([F-BOX-03](/design/sandbox/)), and the model reads its output so far, the job's number, the file its output goes on to, and how to stop it." }
+      A2: { at: 3, text: "The model asked for `run_in_background`: the command is a job at once, and the model reads its number, its file and how to stop it." }
+      A3: { at: 4, rules: [R-BOX-07], text: "A process the command started with `&` still holds the pipe after bash exits: the read takes what is left and stops, and what the process writes later is dropped." }
+      A4: { at: 4, rules: [R-BOX-06], text: "The output is over {sandbox.maxSaved|bytes}: the file keeps its start, the rest is counted, and the model reads how much the file holds." }
+    exc:
+      E1: { at: 1, result: error, text: "The sandbox did not start: the call fails with its error, and so does the turn ([F-TURN-01](/design/turn/) E10)." }
+      E2: { at: 2, text: "The turn ended before the command started: nothing runs, and the model reads that the command was killed because the turn ended, or because the user stopped it." }
+      E3: { at: 5, text: "The turn ends while the command runs (its deadline, the caller leaving, a stop): the sandbox is closed ([F-BOX-07](/design/sandbox/)), which kills the command, and the model reads the same." }
+      E4: { at: 2, text: "The sandbox is gone (closed, or its supervisor exited): the model reads that, with the end of the supervisor's stderr." }
+      E5: { at: 3, text: "The supervisor cannot set the command up or read its output (a full disk, say): the model reads the error, and the command's state and file are removed." }
+
+  - id: F-BOX-03
+    status: done
+    title: Run a job to its end
+    page: design/sandbox
+    summary: >-
+      A command that outlasted its timeout, or that the model started in the
+      background, goes on as a job while the turn goes on. Its end reaches
+      the model as a notice, even after the model has answered.
+    main:
+      1: "The supervisor numbers the job, keeps its output's capture, writes its process group's PID to `/run/agent/jobs/N.pid`, and replies."
+      2: "Before the reply goes on, the runtime records the job: what the model sees of its command (its first line, at most {sandbox.summaryRunes} characters), whether the turn waits for it, and a `bash job` span under the tool call's, which lasts until the job ends."
+      3: "Once the reply is sent, the supervisor waits for the job's end in the background and serves the next requests meanwhile; the job's output goes on to its file."
+      4: "When it ends, the supervisor drops its directory and environment, removes its PID file, and sends its end: its output, shown as a command's is, and its exit code."
+      5: "The runtime ends the job's span, keeps its notice (`[background job N ended: ...]`, the output, the exit code), and signals that a job ended."
+      6: "The turn adds the notices before the next model call ([F-LOOP-01](/design/agent-loop/) step 2). Once the model has answered, the turn stays open while a job it waits for runs, and a job's end wakes it."
+    alt:
+      A1: { at: 3, rules: [R-BOX-09], text: "The user steers while jobs run: the turn asks the supervisor how far each has got, and the steer comes with a notice for each, with the end of its output so far." }
+      A2: { at: 3, rules: [R-BOX-11], text: "The model stops a job with the command its result gave, which kills its process group: it ends with 128 plus the signal's number, and its notice comes as any end's." }
+      A3: { at: 3, text: "The turn is paused: a notice for each job still running says it was killed before it ended, since closing the sandbox kills it, so the turn that resumes knows." }
+      A4: { at: 6, rules: [R-BOX-10], text: "A command the model started in the background is not waited for: the turn may end while it runs, and its notice comes only if it ends first." }
+    exc:
+      E1: { at: 3, text: "The turn ends while the job runs: closing the sandbox kills it, its span is marked killed, and no notice comes." }
+      E2: { at: 4, text: "The job's output cannot be read to its end: its notice holds the error in place of the output." }
+      E3: { at: 3, text: "Asking how far the jobs have got fails: the steer comes without those notices, and the span has the error." }
+
+  - id: F-BOX-04
+    status: done
+    title: Write a file
+    page: design/sandbox
+    summary: >-
+      The `write` tool: a whole file, created or replaced.
+    main:
+      1: "The tool sends the path and the content to the supervisor as an operation of its own."
+      2: "The supervisor reads a relative path from `/workspace`, makes the parent directories, and writes the file."
+      3: "The model reads how many bytes went to which path."
+    exc:
+      E1: { at: 2, text: "The file cannot be written (a read-only path, a directory in its place) or the sandbox is gone: the model reads the error." }
+
+  - id: F-BOX-05
+    status: done
+    title: Edit a file
+    page: design/sandbox
+    summary: >-
+      The `edit` tool: one or more replacements of exact text in a file, all
+      made or none.
+    main:
+      1: "Before the input is checked against the schema, a single `old_text` and `new_text` become a list of one edit, and two slips are repaired: the list sent as a JSON string, and one edit sent as an object."
+      2: "The tool checks that the input has one form, and sends the edits to the supervisor."
+      3: "The supervisor reads the file from `/workspace` when its path is relative, keeps a byte order mark, and matches a file whose every line ends in CRLF as LF."
+      4: "It finds each old text in the file as it was before the call, once."
+      5: "It makes the edits in the file's order, puts back CRLF and the byte order mark, and writes the file with its mode."
+      6: "The model reads that the file was edited, or how many edits were made."
+    alt:
+      A1: { at: 4, rules: [R-BOX-13], text: "An old text found nowhere as it is matches once each line's trailing whitespace is dropped and typographic quotes, dashes and spaces are read as ASCII: the result says so, and asks the model to check." }
+    exc:
+      E1: { at: 2, text: "Both forms, or half of one: the model reads which." }
+      E2: { at: 3, text: "No edit is given, or the file cannot be read." }
+      E3: { at: 4, text: "An old text is empty, or the same as its new text." }
+      E4: { at: 4, rules: [R-BOX-14], text: "An old text is not found: the model reads so, and either that the new text is already in the file or the lines most like the old text." }
+      E5: { at: 4, text: "An old text occurs more than once: the model reads how often." }
+      E6: { at: 5, text: "Two edits change overlapping text." }
+      E7: { at: 5, text: "The edits leave the file as it was: nothing is written." }
+      E8: { at: 5, text: "The file cannot be written." }
+
+  - id: F-BOX-06
+    status: done
+    title: View an image
+    page: design/sandbox
+    summary: >-
+      The `view` tool, offered only to a model that sees images: an image
+      file is read in the sandbox and joins the tool call's result, so the
+      model sees it on this and every later call.
+    main:
+      1: "The tool checks the turn has shown fewer than {sandbox.maxViews} images."
+      2: "The supervisor reads a relative path from `/workspace`, and checks that the file is not a directory and is at most {sandbox.maxViewFile|bytes}."
+      3: "It reads the image's size and format (PNG, JPEG, the first frame of a GIF, WebP), checks it has at most {sandbox.maxDecode} pixels, and decodes it."
+      4: "It downscales the image to at most {sandbox.maxEdge} pixels on its long side and {sandbox.maxPixels} in all, then turns it upright as its EXIF orientation says."
+      5: "An image it did not change, a PNG or a JPEG of at most {sandbox.maxShown|bytes}, is sent as the file has it."
+      6: "The image joins the tool call's result, and the model reads its path and size, and the size it is shown at when it was downscaled."
+    alt:
+      A1: { at: 5, text: "Any other image that is not a JPEG is sent as a PNG, if that is at most {sandbox.maxShown|bytes}." }
+      A2: { at: 5, text: "Otherwise it is sent as a JPEG at quality {sandbox.jpegQuality}, its transparent parts white." }
+    exc:
+      E1: { at: 1, text: "The turn has shown {sandbox.maxViews} images: the model reads that it should answer with what it has seen." }
+      E2: { at: 2, text: "The file is missing, a directory, or too large." }
+      E3: { at: 3, text: "The file is not an image `view` reads, or has too many pixels: the model reads that it should convert it, or make a smaller copy, first." }
+      E4: { at: 5, text: "The image cannot be encoded again." }
+      E5: { at: 6, text: "The image cannot join the tool call's result (the turn's model does not see images): the model reads why." }
+
+  - id: F-BOX-07
+    status: done
+    title: Close a sandbox
+    page: design/sandbox
+    summary: >-
+      At the turn's end ([F-TURN-01](/design/turn/) step 10), when a
+      request finds its turn over, and when a start fails: every process in
+      the sandbox is killed, and closing returns only once none is left.
+    main:
+      1: "Replies the supervisor still sends are no longer passed on: no one takes them now."
+      2: "den kills PID 1 of the sandbox, bwrap's child, and waits up to {sandbox.killWait} for bwrap to exit."
+      3: "It kills bwrap itself if it is still there, and waits for it to exit."
+      4: "It removes the sandbox's cgroup, if it has one, killing what is left in it."
+      5: "It ends the spans of the jobs still running, marked killed."
+    alt:
+      A1: { at: 1, text: "The sandbox is already closed: nothing happens." }
+      A2: { at: 2, text: "bwrap's child is not known within {sandbox.childWait} (the sandbox never started), or the sandbox has already exited, so the PID may be another process's now: only bwrap is killed." }
+
+  - id: F-BOX-08
+    status: done
+    title: Reach a socket from the sandbox
+    page: design/sandbox
+    summary: >-
+      A program in the sandbox connects to a loopback port, such as the
+      package mirror's or the egress proxy's; the supervisor passes the
+      connection on to a unix socket the runtime serves outside.
+    main:
+      1: "At start, the supervisor listens on `127.0.0.1` at each forward's port."
+      2: "It passes each connection to the forward's socket in `/run/agent/sock`."
+      3: "It copies bytes both ways until both sides are done, passing on each side's end."
+    exc:
+      E1: { at: 1, text: "The port is taken: the supervisor exits, and the sandbox does not start (F-BOX-01 E5)." }
+      E2: { at: 2, text: "The socket does not answer: the connection is closed." }
+
+  - id: F-BOX-09
+    status: done
+    title: Prepare the runtime's cgroup
+    page: design/sandbox
+    summary: >-
+      At startup, when the operator gives the runtime a writable cgroup v2
+      directory, den sets it up so each sandbox can have a cgroup of its own
+      under it.
+    main:
+      1: "den makes a leaf, `runtime`, in the directory."
+      2: "It moves every process of the directory into the leaf: in cgroup v2 only a leaf holds processes. In a container, that is the runtime and anything started with it."
+      3: "It turns on the memory, pids and cpu controllers for the directory's children."
+    alt:
+      A1: { at: 2, text: "A process exits before it is moved: it is skipped." }
+    exc:
+      E1: { at: 1, text: "A step fails: the runtime does not start, and says which setting is wrong." }
+
+  - id: F-WS-01
+    status: done
+    title: Open a workspace
+    page: design/workspace
+    summary: >-
+      At a turn's step 7 ([F-TURN-01](/design/turn/)), while the first model
+      call runs: the conversation's directory on local disk, with the version
+      the turn starts from. The turn's result says how it got it
+      (`workspace.restored`).
+    main:
+      1: "den checks the conversation's id."
+      2: "The turn names a version to start from, and the local copy is not that version."
+      3: "den GETs the version's URL."
+      4: "It unpacks the archive into a new directory beside the copies."
+      5: "It measures it, removes the old copy, puts the new one in its place and marks it in use: `download`."
+      6: "It keeps the local copies within their cap ([F-WS-04](/design/workspace/))."
+    alt:
+      A1: { at: 2, text: "The turn names no version: any local copy is dropped, and the turn starts empty: `new`." }
+      A2: { at: 2, rules: [R-WS-01], text: "The local copy is the version: it is used as it is, with its caches, and its version file removed: `local`." }
+      A3: { at: 3, text: "The URL answers 404, a version the caller deleted: the turn starts empty: `missing`." }
+    exc:
+      E1: { at: 1, result: error, text: "The id is not 1 to 128 letters, digits, `_` or `-`." }
+      E2: { at: 3, result: error, text: "The GET fails another way." }
+      E3: { at: 4, result: error, rules: [R-WS-02, R-WS-04], text: "The archive does not unpack (not tar.zst, a window over the limit, an entry that leads outside the directory): the error names the URL without its query." }
+      E4: { at: 5, result: error, text: "The local disk fails." }
+
+  - id: F-WS-02
+    status: done
+    title: Save a workspace
+    page: design/workspace
+    summary: >-
+      At a turn's step 10 ([F-TURN-01](/design/turn/)), once the sandbox is
+      closed and nothing runs in the workspace: it is packed and PUT as the
+      version the turn is saved as.
+    main:
+      1: "den checks the conversation's id."
+      2: "It packs the directory as tar.zst to a file beside the copies, leaving out the caches."
+      3: "It PUTs the file to the version's URL, with its length."
+      4: "It writes the version file next to the local copy, naming the version."
+      5: "The turn's result gives the version and the size put (`workspace.version`, `workspace.bytes`)."
+    exc:
+      E1: { at: 1, result: workspace_error, text: "The id is not 1 to 128 letters, digits, `_` or `-`." }
+      E2: { at: 2, result: workspace_error, rules: [R-WS-05], text: "The files are over the size limit: nothing is put, and the version the turn started from stays the latest." }
+      E3: { at: 2, result: workspace_error, text: "The file cannot be packed: the local disk fails." }
+      E4: { at: 3, result: workspace_error, text: "The PUT is refused or fails: no version file is written." }
+
+  - id: F-WS-03
+    status: done
+    title: Release a workspace
+    page: design/workspace
+    summary: >-
+      At the end of every turn whose workspace opened, after the save if
+      there is one: the local copy stays for the conversation's next turn on
+      this runtime.
+    main:
+      1: "den measures the copy: no turn writes in it now."
+      2: "One fewer turn has the copy open."
+      3: "It marks the copy as just used."
+      4: "It keeps the local copies within their cap ([F-WS-04](/design/workspace/))."
+    exc:
+      E1: { at: 1, text: "The id is bad, or the copy cannot be measured or marked: the turn logs a warning, and its result does not change." }
+
+  - id: F-WS-04
+    status: done
+    title: Keep the local copies within their cap
+    page: design/workspace
+    summary: >-
+      After every open and release: the copies of all conversations on this
+      runtime are brought within their cap, the ones released longest ago
+      removed first.
+    main:
+      1: "den lists the copies, each with its size when last measured and when it was last used; a copy an earlier run of the runtime left is measured once."
+      2: "While the copies take more than the cap, it moves aside the copy used longest ago, and removes its version file."
+      3: "It removes what it moved aside, outside the store's lock."
+    alt:
+      A1: { at: 2, rules: [R-WS-06], text: "A copy a turn has open, or the one just opened or released, is never removed." }
+    exc:
+      E1: { at: 1, rules: [R-WS-07], text: "The cache cannot be listed: a warning is logged, and nothing is removed." }
+      E2: { at: 2, rules: [R-WS-07], text: "A copy cannot be moved aside or removed: a warning is logged, and the next fit or the prune tries again." }
+
+  - id: F-WS-05
+    status: done
+    title: Prune old copies
+    page: design/workspace
+    summary: >-
+      The runtime prunes its cache on a timer: copies no turn has opened,
+      released or saved for a while, and what unfinished restores, saves and
+      evictions left behind.
+    main:
+      1: "den lists the cache."
+      2: "It removes a version file whose copy is gone."
+      3: "It removes a save's file older than the age: the save did not finish."
+      4: "It drops a copy, and its version file, not used within the age."
+      5: "It removes a directory an unfinished restore or an eviction left, older than the age."
+    alt:
+      A1: { at: 4, text: "A copy a turn has open is kept." }
+    exc:
+      E1: { at: 1, text: "The cache cannot be listed: the runtime logs a warning." }
+      E2: { at: 4, text: "A copy cannot be removed: the next prune tries again." }
+
+rules:
+  - id: R-BOX-01
+    text: "Only the image's `/usr` and a fixed list from its `/etc` reach the sandbox, read-only, so the image is the sandbox's system and the tools in it are the model's tools. Every namespace is unshared (no network, its own PIDs and `/proc`), the sandbox dies with the runtime, and none of the runtime's environment reaches bwrap, so the sandbox holds no secret."
+  - id: R-BOX-02
+    text: "The environment is cleared and set from den's list: `HOME` and the caches in the workspace (the caches under `/workspace/.cache`, which a save leaves out), no pager and no colour, Python's output unbuffered, and installs that never run a package's code (no install scripts, wheels only, no Go proxy unless a mirror sets one, the local Go toolchain). Output goes to a pipe, not a terminal, so a program that buffers it would show nothing while it runs, lose it when killed, and put its stderr before stdout it printed earlier; Python is the one most commands run, so a job's output file shows how far it got."
+  - id: R-BOX-03
+    text: "The sandbox's only ways out are the unix sockets the runtime serves in `/run/agent/sock`, and the loopback ports the supervisor forwards to them. This does not rely on a network policy, which cannot tell the sandbox's processes from the runtime's."
+  - id: R-BOX-04
+    text: "A timeout does not kill a command: after {sandbox.DefaultTimeout}, or the model's `timeout` (at most {sandbox.MaxTimeout}), it goes on as a job. Nothing is cut off half way: a build keeps building, and a tool call that waits for a person goes on waiting."
+  - id: R-BOX-05
+    text: "The directory and exported variables carry over from a command that ended in the foreground, and only from one: a job's do not, since commands have run since it started, and a command killed before its trap ran leaves the last ones. The command runs through `eval` in a prelude kept on one line, so bash's errors give the command's own line numbers."
+  - id: R-BOX-06
+    text: "The model sees a command's output whole up to the runtime's `MaxInline` ({sandbox.defaultMaxInline|bytes} unless set). Longer output is saved to a file in `/workspace/.agent/out`, named after the tool call and kept with the workspace, and the model reads where, its size, its line count and its first and last {sandbox.chunk|bytes}, so it can search the rest. The file holds at most {sandbox.maxSaved|bytes}; past that the output is counted and its end shown, but not stored."
+  - id: R-BOX-07
+    text: "Once bash has exited, the read takes what is left in the pipe, at most the pipe's size, without waiting: a process started with `&` that still holds the pipe cannot keep the result from coming back. What it writes after is dropped, as the harness section says; a job keeps its output."
+  - id: R-BOX-08
+    text: "A job's end comes as a notice before the next model call, with its whole output and exit code as a command's result shows them, even after the model has answered; so the model is told not to wait for a job or check whether it is still running. Without the ban, a model that looks at the job unasked goes on to wait for it (E0036-r4). The ban is in the harness section and again in the result: with the harness section's copy alone, models look unasked far more often, and one ran the job again (E0048-r2, E0048-r3)."
+  - id: R-BOX-09
+    text: "A steer while jobs run comes with a notice of how far each has got: the end of its output so far, at most {sandbox.progressMax|bytes}, from the start of a line, kept in memory so it is the latest output even past the file's cap. The harness looks so that the model need not: with the ban alone, some models read it as covering the output file too, and told a user who asked that they could not look (E0036-r2); telling the model to read the file fixed them but made another look unasked and wait (E0041-r2). With the notice, every model answered from it and none waited (E0046-r1)."
+  - id: R-BOX-10
+    text: "The turn waits for a job that outlasted its timeout, since the model asked for its result: once the model answers, the turn stays open until the job ends, then calls the model again with its notice. The turn's deadline still holds, and a steer or a pause wakes it. A command started in the background is for a process that keeps running while the model works, such as a server: it is not waited for, and the end of the turn kills it."
+  - id: R-BOX-11
+    text: "A job runs in a process group of its own, so stopping it stops its children too. Its PID is in a file, `/run/agent/jobs/N.pid`, not in what the model reads, so the same turn reads the same text on every run, which the golden files rely on."
+  - id: R-BOX-12
+    text: "`write`, `edit` and `view` go to the supervisor as operations of their own, so a file's content never passes through a shell's quoting: with bash alone, models wrote wrong files through heredocs and reported them as done. Their relative paths are from `/workspace`, whatever directory bash is in: a user's relative path names a file from the workspace's root, and a model that changed into a folder to read it would otherwise write the file the user asked for into that folder (E0077-r4)."
+  - id: R-BOX-13
+    text: "An edit makes every replacement or none, and each old text is found in the file as it was before the call, so one edit's new text never changes what another finds. Models write LF line breaks and often get trailing spaces or a curly quote wrong, so a file whose lines all end in CRLF is matched as LF and written back as CRLF, a byte order mark is kept, and an old text found nowhere as it is may match once those slips are ignored; the result then says so."
+  - id: R-BOX-14
+    text: "A failed edit helps the next try without a read of the file: when the new text (at least {sandbox.minAlreadyThere} bytes) is already in the file, the error says the edit may have been made before; otherwise it shows the lines most like the old text, at most {sandbox.hintLines}, each cut at {sandbox.hintLineRunes} characters, numbered as by `cat -n`, when at least half of the old text's lines agree on where it would start."
+  - id: R-BOX-15
+    text: "An image is decoded inside the sandbox, under its limits, so a file made to exhaust a decoder exhausts the sandbox, not the runtime. `view` reads a file of at most {sandbox.maxViewFile|bytes} and decodes at most {sandbox.maxDecode} pixels."
+  - id: R-BOX-16
+    text: "An image is downscaled to at most {sandbox.maxEdge} pixels on its long side and {sandbox.maxPixels} in all, the size past which the models' own APIs downscale it anyway, so a larger one costs tokens for nothing. One that fits, upright, as a PNG or a JPEG of at most {sandbox.maxShown|bytes}, is sent as the file has it: nothing is lost, and the bytes are the same on any runtime. A larger file is encoded again however few its pixels: data after the image or in its metadata would make an image the provider refuses, and the image stays in every later call."
+  - id: R-BOX-17
+    text: "A phone saves a photo as its sensor read it, with a note (EXIF orientation) on how to turn it, which image decoders ignore; `view` turns the image as the note says, so the model does not see a photo on its side. It downscales first and turns after, so the limits do not depend on which side is the long one, and there are fewer pixels to turn."
+  - id: R-BOX-18
+    text: "A turn shows at most {sandbox.maxViews} images: each one stays in the conversation, which the tool's description says."
+  - id: R-BOX-19
+    text: "Closing kills PID 1 of the sandbox's PID namespace; the kernel kills every other process in it before PID 1 is gone, and bwrap exits only after that. So processes live exactly as long as the turn: a background server never outlives it, and nothing writes to a workspace that is being packed."
+  - id: R-BOX-20
+    text: "With a writable cgroup, each sandbox has one of its own, with its memory (and no swap), process and CPU limits. Without one, the usual case in Kubernetes, there is no limit per sandbox, only the pod's."
+  - id: R-WS-01
+    text: "A local copy has a version file, naming its version, only while it is exactly that version: from a save or a download until the next open, which removes it. So the next turn on the same runtime fetches nothing, a turn on another runtime or from an older version fetches, and a copy changed by a turn that was not saved, or whose save failed, is never taken for a saved version."
+  - id: R-WS-02
+    text: "A download is limited only by the decoder's window ({workspace.maxWindow|bytes}): a saved workspace was packed within the size limit of whichever runtime saved it, and lowering the limit must not lock a conversation out of what it saved earlier."
+  - id: R-WS-03
+    text: "Caches are never saved: `/workspace/.cache`, `__pycache__` and `node_modules/.cache`. They stay in the local copy, so the next turn on the same runtime is faster, and are rebuilt anywhere else."
+  - id: R-WS-04
+    text: "Packing follows no link and reads every file through the directory's root, so nothing outside it is read; unpacking writes through the root and refuses an entry that leads outside. Sockets, pipes, devices and hard links are left out."
+  - id: R-WS-05
+    text: "The size limit ({workspace.defaultMaxSize|bytes} unless set) is checked as the workspace is packed: one over it is not saved, the result says so, and the version it started from stays the latest. There is no disk quota during the turn. It is packed to a file first, since a presigned PUT needs its length."
+  - id: R-WS-06
+    text: "The local copies together have a cap ({workspace.defaultMaxTotal|bytes} unless set), since the size limit bounds one workspace, and only when it is saved. Over the cap, the copies used longest ago are removed, never one a turn has open: a removed copy costs only a download, since the caller holds every saved version. The cap does not bound what a running turn writes: the disk needs room beyond it for the workspaces in use, one download as it is unpacked and one save as it is packed. One workspace must fit in the cap, or the runtime does not start."
+  - id: R-WS-07
+    text: "Keeping the copies within the cap fails nothing: a copy it cannot remove is logged, and tried again on the next open or release, or by the prune."

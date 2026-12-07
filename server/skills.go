@@ -24,37 +24,37 @@ import (
 // directory per skill, or per group (agent.SkillPath).
 const SkillDir = agent.SkillDir
 
-// checkSkills checks a turn's skills. It returns what is wrong, or "" if
-// nothing is.
+// checkSkills checks a turn's skills, F-SKILL-01's steps 2 and 3. It
+// returns what is wrong, or "" if nothing is.
 func (s *Server) checkSkills(refs []api.Skill, sources []api.Source) string {
+	// 2.
 	if len(refs) > 0 && s.cfg.Skills == nil {
-		return "this runtime has no skill store, so it takes no skills"
+		return "this runtime has no skill store, so it takes no skills" // E1
 	}
 	if len(refs) > 0 && slices.ContainsFunc(sources, func(src api.Source) bool { return src.Name == api.SkillSource }) {
-		return fmt.Sprintf("source %q: the name is the one den asks the caller for skills' bundles by", api.SkillSource)
+		return fmt.Sprintf("source %q: the name is the one den asks the caller for skills' bundles by", api.SkillSource) // E2
 	}
 	seen := map[string]bool{}
 	for _, r := range refs {
 		if problem := skills.Check(r); problem != "" {
-			return problem
+			return problem // E3
 		}
+		// 3.
 		if seen[r.Name] {
-			return fmt.Sprintf("two skills named %q", r.Name)
+			return fmt.Sprintf("two skills named %q", r.Name) // E4
 		}
 		seen[r.Name] = true
 	}
-	// A group's skills are in SkillDir/group, so no skill may be there
-	// itself.
 	for _, r := range refs {
 		if group := skills.Group(r.Name); seen[group] {
-			return fmt.Sprintf("skill %q and the group of skill %q are both %s", group, r.Name, agent.SkillPath(group))
+			return fmt.Sprintf("skill %q and the group of skill %q are both %s", group, r.Name, agent.SkillPath(group)) // E4
 		}
 	}
 	return ""
 }
 
 // newestChosen returns the skills the history's newest user message
-// chose (experiment 0023).
+// chose.
 func newestChosen(history []agent.Message) []string {
 	for _, m := range slices.Backward(history) {
 		if m.Role == agent.RoleUser && !m.Notice {
@@ -65,13 +65,13 @@ func newestChosen(history []agent.Message) []string {
 }
 
 // chosenProblem says why the skills the newest user message chose cannot
-// be used, or "": each must be one of the turn's skills, named once.
-// Only the newest message is checked, as its memory is: an earlier
-// message's skill may no longer be sent, and its conversation still runs.
+// be used, or "": F-SKILL-01's step 4.
 func chosenProblem(chosen []string, refs []api.Skill) string {
+	// 4.
 	seen := map[string]bool{}
 	for _, name := range chosen {
 		switch {
+		// E5
 		case seen[name]:
 			return fmt.Sprintf("the newest user message chooses the skill %q twice", name)
 		case !slices.ContainsFunc(refs, func(r api.Skill) bool { return r.Name == name }):
@@ -83,11 +83,10 @@ func chosenProblem(chosen []string, refs []api.Skill) string {
 }
 
 // chosenLeftOut says which skill the newest user message chose was left
-// out, or "": the turn is refused rather than run without it, since the
-// user asked for it.
+// out, or "": F-SKILL-01 E6.
 func chosenLeftOut(chosen []string, failed map[string]string) string {
 	for _, name := range chosen {
-		if why, ok := failed[name]; ok {
+		if why, ok := failed[name]; ok { // E6 · R-SKILL-02
 			return fmt.Sprintf("the skill %q, which the newest user message chooses, was left out: %s", name, why)
 		}
 	}
@@ -95,12 +94,12 @@ func chosenLeftOut(chosen []string, failed map[string]string) string {
 }
 
 // keepRunnable returns the turn's skills whose Requires the sandbox has,
-// in the turn's order. One that needs a command the sandbox lacks is left
-// out, and failed holds why, by name, for the caller. The model is not
-// told, since a skill it never saw is not one it can miss.
+// in the turn's order, and why each other one was left out, by name:
+// F-SKILL-01's step 5.
 func (s *Server) keepRunnable(ctx context.Context, log *slog.Logger, refs []api.Skill) (kept []api.Skill, failed map[string]string) {
+	// 5.
 	for _, r := range refs {
-		if missing := s.missing(r.Requires); missing != "" {
+		if missing := s.missing(r.Requires); missing != "" { // A1 · R-SKILL-02
 			log.WarnContext(ctx, "skill left out", "skill", r.Name, "missing", missing)
 			if failed == nil {
 				failed = map[string]string{}
@@ -148,34 +147,32 @@ func catalog(refs []api.Skill) (lines []string, size int) {
 }
 
 // overBudget returns why the turn's skills do not fit in the catalog's
-// budget, or "" if they do. Every skill a turn names is described in the
-// system prompt or the turn is refused: a skill listed without its line is
-// one a model does not look for (experiment 0012).
+// budget, or "" if they do: F-SKILL-01's step 6.
 func overBudget(refs []api.Skill, budget int) string {
+	// 6.
 	if _, size := catalog(refs); size > budget {
+		// E7 · R-SKILL-01
 		return fmt.Sprintf("the skills' catalog is %.1fKB, over this runtime's %.1fKB: send fewer skills, or give them a shorter when", float64(size)/1024, float64(budget)/1024)
 	}
 	return ""
 }
 
 // skillsSection returns the system prompt's section about the turn's
-// skills, which comes after the tools: one line per skill, its name and
-// when to use it. It depends only on the skills, and whether some are a
-// plugin's, so it is the same on every turn that sends the same list.
+// skills, F-SKILL-01's step 7; plugins is whether some are a plugin's.
 func skillsSection(refs []api.Skill, plugins bool) string {
+	// 7.
 	if len(refs) == 0 {
-		return ""
+		return "" // A4
 	}
 	lines, _ := catalog(refs)
-	grouped := slices.ContainsFunc(refs, func(r api.Skill) bool { return skills.Group(r.Name) != "" })
+	grouped := slices.ContainsFunc(refs, func(r api.Skill) bool { return skills.Group(r.Name) != "" }) // A2
+	// A3
 	return render("skills.tmpl", map[string]any{"Dir": SkillDir, "Tool": agent.SkillTool, "Lines": lines, "Grouped": grouped, "Plugins": plugins})
 }
 
 // skillLoader loads a turn's skills as the model asks for them, with the
-// skill tool: it gets a bundle the store lacks from a URL the caller
-// gives, and places the skill in the turn's directory, which the sandbox
-// mounts read-only at SkillDir. A skill is loaded once a turn; a load
-// that failed is tried again when the model asks again.
+// skill tool (F-SKILL-02), into the turn's directory, which the sandbox
+// mounts read-only at SkillDir.
 type skillLoader struct {
 	store   *skills.Store
 	refs    map[string]api.Skill   // the turn's skills that were not left out, by name
@@ -203,26 +200,28 @@ type skillLoad struct {
 // errNoSkill is a load of a name the turn does not give.
 var errNoSkill = errors.New("no such skill")
 
-// load loads a skill, or waits for the load another call started.
+// load loads a skill, or waits for the load another call started:
+// F-SKILL-02's step 2.
 func (l *skillLoader) load(ctx context.Context, name string) (*skillLoad, error) {
 	ref, ok := l.refs[name]
 	if !ok {
-		return nil, errNoSkill
+		return nil, errNoSkill // E1
 	}
+	// 2. · R-SKILL-05
 	l.mu.Lock()
 	ld := l.loads[name]
 	if ld == nil {
 		ld = &skillLoad{done: make(chan struct{}), in: agent.SkillPath(name)}
 		l.loads[name] = ld
 		l.mu.Unlock()
-		if p := l.plugins[skills.Group(name)]; p != nil {
+		if p := l.plugins[skills.Group(name)]; p != nil { // A4
 			ld.sk, ld.in, ld.vars, ld.err = l.placePluginSkill(ctx, p, ref)
 		} else {
 			ld.sk, ld.err = l.place(ctx, ref)
 		}
 		l.mu.Lock()
 		if ld.err != nil {
-			delete(l.loads, name)
+			delete(l.loads, name) // A2
 			l.failed[name] = agent.Redact(ld.err.Error())
 		} else {
 			delete(l.failed, name)
@@ -232,6 +231,7 @@ func (l *skillLoader) load(ctx context.Context, name string) (*skillLoad, error)
 		return ld, ld.err
 	}
 	l.mu.Unlock()
+	// A1
 	select {
 	case <-ld.done:
 		return ld, ld.err
@@ -241,42 +241,50 @@ func (l *skillLoader) load(ctx context.Context, name string) (*skillLoad, error)
 }
 
 // place gets a skill's bundle if the store lacks it, opens it and places
-// it in the turn's directory, in a span of its own.
+// it in the turn's directory, in a span of its own: F-SKILL-02's steps 3
+// to 8.
 func (l *skillLoader) place(ctx context.Context, ref api.Skill) (sk skills.Skill, err error) {
 	ctx, span := telemetry.Start(ctx, "load skill", telemetry.SkillName.String(ref.Name), telemetry.SkillDigest.String(ref.Digest))
 	defer func() { telemetry.End(span, err) }()
-	cached := l.store.Has(ref.Digest)
+	cached := l.store.Has(ref.Digest) // A3
 	span.SetAttributes(telemetry.SkillCached.Bool(cached))
 	if !cached {
+		// 3. · R-SKILL-03
 		u, uerr := l.askURL(ctx, api.SkillSource, api.SkillURLTool, ref)
 		if uerr != nil {
-			return skills.Skill{}, uerr
+			return skills.Skill{}, uerr // E2, E3
 		}
+		// 4.
 		if problem := l.store.CheckURL(u); problem != "" {
-			return skills.Skill{}, fmt.Errorf("the caller's url for it: %s", problem)
+			return skills.Skill{}, fmt.Errorf("the caller's url for it: %s", problem) // E4
 		}
+		// 5.
 		if err = l.store.Fetch(ctx, ref, u); err != nil {
-			return skills.Skill{}, err
+			return skills.Skill{}, err // E5
 		}
 	}
+	// 6.
 	if sk, err = l.store.Open(ref); err != nil {
-		return skills.Skill{}, err
+		return skills.Skill{}, err // E6
 	}
+	// 7.
 	if missing := l.missing(sk.Requires()); missing != "" {
-		return skills.Skill{}, fmt.Errorf("it needs %s, which this image lacks", missing)
+		return skills.Skill{}, fmt.Errorf("it needs %s, which this image lacks", missing) // E7
 	}
+	// 8.
 	if err = skills.Place(sk, l.dir, strings.Replace(ref.Name, ":", "/", 1)); err != nil {
 		return skills.Skill{}, err
 	}
 	return sk, nil
 }
 
-// askURL asks the caller where to fetch a bundle from: a call of src and
-// tool (api.SkillSource and api.SkillURLTool for a skill's, the plugin
-// ones for a plugin's) with ref as its input, in a span of its own. The
-// caller's error is its words, which stay out of the span.
+// askURL asks the caller where to fetch a bundle from, with a call of src
+// and tool whose input is ref: F-SKILL-02's step 3 and F-PLUG-02's step 2.
+// The caller's error is its words, which stay out of the span.
 func (l *skillLoader) askURL(ctx context.Context, src, tool string, ref any) (u string, err error) {
 	if l.b == nil {
+		// F-SKILL-02 E2
+		// F-PLUG-02 E1
 		return "", errors.New("this runtime does not have its bundle, and the turn has no caller to ask for it")
 	}
 	ctx, span := telemetry.Start(ctx, "call "+src+" "+tool, telemetry.Source.String(src))
@@ -288,6 +296,8 @@ func (l *skillLoader) askURL(ctx context.Context, src, tool string, ref any) (u 
 	id, wait := l.b.send(ctx, src, tool, input, nil)
 	res, err := l.b.wait(ctx, id, wait, nil)
 	var out api.SkillURL // api.PluginURL is the same
+	// F-SKILL-02 E3
+	// F-PLUG-02 E1
 	switch {
 	case err != nil:
 		telemetry.Fail(span, err)
@@ -307,9 +317,7 @@ func (l *skillLoader) askURL(ctx context.Context, src, tool string, ref any) (u 
 }
 
 // preload loads, before any command runs, the skills the history's earlier
-// turns loaded: their SKILL.md is in the history, and the model may run
-// their scripts without loading them again. A load that fails is in
-// failed, as any other.
+// turns loaded: F-SKILL-03.
 func (l *skillLoader) preload(ctx context.Context, history []agent.Message) {
 	seen := map[string]bool{}
 	var wg sync.WaitGroup
@@ -319,16 +327,18 @@ func (l *skillLoader) preload(ctx context.Context, history []agent.Message) {
 		}
 		seen[name] = true
 		if _, ok := l.refs[name]; !ok {
-			return
+			return // A1
 		}
+		// 2.
 		wg.Go(func() {
-			if _, err := l.load(ctx, name); err != nil {
+			if _, err := l.load(ctx, name); err != nil { // E1
 				l.log.WarnContext(ctx, "skill not loaded again", "skill", name, "error", agent.Redact(err.Error()))
 			}
 		})
 	}
+	// 1.
 	for _, m := range history {
-		if c := m.Compaction; c != nil { // the skills a compaction names, whose loads it replaced
+		if c := m.Compaction; c != nil {
 			for _, name := range c.Skills {
 				again(name)
 			}
@@ -340,7 +350,7 @@ func (l *skillLoader) preload(ctx context.Context, history []agent.Message) {
 			}
 		}
 	}
-	wg.Wait()
+	wg.Wait() // 3.
 }
 
 // skillErrors returns why the turn's skills that failed to load did, by
@@ -358,18 +368,19 @@ type skillInput struct {
 	Name string `json:"name" jsonschema:"The skill's name, as <skills> lists it"`
 }
 
-// maxShownSkill is the most of a SKILL.md the skill tool shows. The rest
-// is in the file, which the model reads with bash.
+// maxShownSkill is the most of a SKILL.md the skill tool shows
+// (R-SKILL-04).
 const maxShownSkill = 64 << 10
 
-// tool is the skill tool.
+// tool is the skill tool: F-SKILL-02.
 func (l *skillLoader) tool() agent.Tool {
 	return agent.NewTool(agent.SkillTool,
 		"Load one of the skills listed in <skills>. The result is its SKILL.md.",
 		func(ctx context.Context, in skillInput) (string, error) {
+			// 1.
 			ld, err := l.load(ctx, in.Name)
 			switch {
-			case errors.Is(err, errNoSkill):
+			case errors.Is(err, errNoSkill): // E1
 				return "", errors.New(msgNoSkill(in.Name))
 			case err != nil:
 				l.log.WarnContext(ctx, "skill not loaded", "skill", in.Name, "error", agent.Redact(err.Error()))
@@ -380,10 +391,10 @@ func (l *skillLoader) tool() agent.Tool {
 				return "", errors.New(msgSkillNotLoaded(in.Name, err))
 			}
 			content := string(data)
-			if ld.vars != nil {
+			if ld.vars != nil { // F-PLUG-02 9.
 				content = ld.vars.Replace(content)
 			}
-			return msgSkillLoaded(ld.in, content), nil
+			return msgSkillLoaded(ld.in, content), nil // 9.
 		})
 }
 
@@ -397,11 +408,11 @@ func msgSkillNotLoaded(name string, err error) string {
 	return fmt.Sprintf("the skill %s could not be loaded: %v", name, err)
 }
 
-// msgSkillLoaded is a loaded skill's SKILL.md, after where its files are.
-// A SKILL.md over maxShownSkill is cut, and the rest is in the file.
+// msgSkillLoaded is a loaded skill's SKILL.md, after where its files are:
+// F-SKILL-02's step 9.
 func msgSkillLoaded(dir, content string) string {
 	head := fmt.Sprintf("[loaded into %s; the paths in its SKILL.md are relative to it]\n", dir)
-	if len(content) > maxShownSkill {
+	if len(content) > maxShownSkill { // A5 · R-SKILL-04
 		cut := strings.LastIndexByte(content[:maxShownSkill], '\n') + 1
 		lines := strings.Count(content[:cut], "\n")
 		return head + content[:cut] + fmt.Sprintf("[SKILL.md goes on after line %d: read the rest in %s/SKILL.md]", lines, dir)

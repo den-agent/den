@@ -16,8 +16,7 @@ import (
 
 // Source is a set of tools that the model runs as one command in the
 // sandbox, named after the source: `shop listOrders status=open`. Each tool
-// carries the handler that runs it, so the place that registers a tool is
-// the place that runs it.
+// carries the handler that runs it (R-CLIENT-01).
 //
 // Register a source's tools once, and give each turn the ones it may use
 // with Only.
@@ -318,9 +317,10 @@ func CallOf(ctx context.Context) Call {
 	return c
 }
 
-// run runs a call with the tool that matches it. A panic in the handler
-// becomes the call's error.
+// run runs a call with the tool that matches it: F-CLIENT-03's steps 2
+// and 3. A panic in the handler becomes the call's error.
 func run(ctx context.Context, sources []*Source, c api.Call) (res Result, err error) {
+	// 2.
 	var t Tool
 	ok := false
 	for _, s := range sources {
@@ -330,12 +330,12 @@ func run(ctx context.Context, sources []*Source, c api.Call) (res Result, err er
 		}
 	}
 	if !ok {
-		return Result{}, fmt.Errorf("%s has no tool %s", c.Source, c.Tool)
+		return Result{}, fmt.Errorf("%s has no tool %s", c.Source, c.Tool) // E1
 	}
 	defer func() {
-		if p := recover(); p != nil {
+		if p := recover(); p != nil { // A3 · R-CLIENT-02
 			err = fmt.Errorf("panic: %v", p)
 		}
 	}()
-	return t.Run(ctx, c.Input)
+	return t.Run(ctx, c.Input) // 3.
 }

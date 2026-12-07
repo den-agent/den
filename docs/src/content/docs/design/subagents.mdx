@@ -66,19 +66,10 @@ same, so the prompt cache holds.
 | Packages, internet | as the turn allows | none |
 | Subagents | when the turn turns them on | none of its own |
 
-- **Its task holds what it needs.** By default it reads only its task,
-  so the harness tells the model to say what to do and where, not what
-  it concluded. An operator can let it read what the user wrote in the
-  conversation as well (the newest 16KB), or make it a fork, which reads
-  the turn so far. A fork was not shown to help (E0062-r1 to E0062-r4).
-- **It changes nothing.** The workspace is read-only and the caller's
-  tools are those marked read-only, so a subagent cannot leave a change
-  that the turn's model did not make and does not know of. What it finds
-  comes back in its answer.
-- **At most four run at once.** A fifth waits for one of them to end.
-- **The model it runs on**: the turn's `subagents.model`, or the
-  runtime's `SUBAGENT_MODEL`, or the turn's own model. Only the turn's
-  own model is taken to see images.
+The harness tells the model to put in the task what to do and where,
+not what it concluded. The runtime's subagent model is `SUBAGENT_MODEL`.
+
+<Rules ids={["R-SUB-05", "R-SUB-01", "R-SUB-02", "R-SUB-06"]} />
 
 ## Its answer comes as a job's does
 
@@ -104,43 +95,42 @@ sequenceDiagram
   M-->>L: the answer with both
 ```
 
-- **While the model works**, a subagent's notice is added before its next
-  model call. **Once it has answered**, the notices wait until the last
-  subagent ends, and come together, so the model answers once with all
-  of them rather than once per subagent.
-- **The turn does not end while a subagent runs.** Before, `agent-run`
-  waited for the answer, and a model that started several in the
-  shell's background, or answered before they reported, ended the turn
-  and lost them (E0063-r1, E0064-r3). Now none is lost that way, and a
-  model that had waited on each in turn no longer does: gpt-6-luna's
-  median time fell from 516s to 144s (E0072-r1).
-- **The notice** is `[subagent-2 ended: <the task's first line>]` and the
-  answer, or `[subagent-2 stopped before it finished, <why>: <task>]`
-  and what it had written.
-- **A model that answers in full while one still runs** answers again
-  when its notice comes, with what the notice adds (E0072-r4). The user
-  sees two answers in the turn.
-- **`agent-steer <id> '<message>'`** adds to a running subagent's task,
-  before its next model call, as a user's steer does to a turn.
-  **`agent-stop <id>`** ends it and waits until it has, so its notice is
-  there for the next step.
-- **A user's steer** while subagents run comes with a line for each:
-  `[subagent-1 is still running: <task>]`.
-- **A pause** stops them, with a notice for each, so the turn that
-  resumes knows they did not finish. The deadline and an error stop them
-  too. Only a turn that ends `done` has waited for every one.
+<Rules ids={["R-SUB-03", "R-SUB-04", "R-SUB-09", "R-SUB-08"]} />
+
+A model that answers in full while one still runs answers again when
+its notice comes, with what the notice adds (E0072-r4). The user sees
+two answers in the turn.
+
+`agent-steer <id> '<message>'` adds to a running subagent's task, as a
+user's steer does to a turn, and `agent-stop <id>` ends it (below).
 
 ## What the caller sees
 
-- **Events** on the turn's stream: `subagent_start` (with the task),
-  `subagent_step` for each step it finished, and `subagent_end` (with
-  its answer, or why it stopped), each with `agent` set to its id. A
-  subagent's steps are its own: store them apart from the
-  conversation, or not at all. What the conversation keeps is the
-  notice.
+- **Events** on the turn's stream: `subagent_start`, `subagent_step`
+  and `subagent_end`, each with `agent` set to the subagent's id.
 - **Calls** a subagent makes to the caller's tools carry `agent`, so the
   caller can tell them from the turn's.
 - **A transcript** of each subagent, `.agent/agents/<id>.md` in the
-  workspace, for a person to read later. The model is not told of it.
+  workspace.
 - **Tokens**: the turn's `usage` counts every subagent's model calls.
 - **A span** per subagent, `invoke_agent <id>`, under the turn's.
+
+<Rules ids={["R-SUB-07"]} />
+
+## Steps and branches
+
+Starting a subagent, its own run, how its answer reaches the turn,
+`agent-steer`, `agent-stop`, and the end of the turn. A subagent's loop
+is the [agent loop](/design/agent-loop/)'s.
+
+<Flow id="F-SUB-01" />
+
+<Flow id="F-SUB-02" />
+
+<Flow id="F-SUB-03" />
+
+<Flow id="F-SUB-04" />
+
+<Flow id="F-SUB-05" />
+
+<Flow id="F-SUB-06" />

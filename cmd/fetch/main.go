@@ -34,22 +34,28 @@ import (
 	"golang.org/x/net/html/charset"
 )
 
-// maxBody is the most of a response that is read.
-const maxBody = 20 << 20
+// maxBody is the most of a response that is read, and timeout how long a
+// fetch may take.
+const (
+	maxBody = 20 << 20
+	timeout = 2 * time.Minute
+)
 
 func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr, http.DefaultClient))
 }
 
+// run is F-EGR-04: it fetches the URL args name and returns the exit code.
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, client *http.Client) int {
+	// 1.
 	fs := flag.NewFlagSet("fetch", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	raw := fs.Bool("raw", false, "print the body as it came, without making a page Markdown")
 	out := fs.String("o", "", "save the body as it came to this file, and print where")
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return 2 // E1
 	}
-	if fs.NArg() != 1 {
+	if fs.NArg() != 1 { // E1
 		_, _ = fmt.Fprintln(stderr, msgUsage)
 		return 2
 	}
@@ -58,37 +64,39 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, client *h
 		target = "https://" + target
 	}
 	u, err := url.Parse(target)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" { // E2
 		_, _ = fmt.Fprintln(stderr, msgBadURL(fs.Arg(0)))
 		return 2
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	// 2.
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "fetch:", err)
-		return 1
+		return 1 // E3
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; fetch)")
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,text/*;q=0.9,*/*;q=0.8")
 	resp, err := client.Do(req)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "fetch:", err)
-		return 1
+		return 1 // E3
 	}
 	defer func() { _ = resp.Body.Close() }()
+	// 3.
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "fetch:", err)
-		return 1
+		return 1 // E5
 	}
 	cut := len(body) > maxBody
-	if cut {
+	if cut { // A5
 		body = body[:maxBody]
 	}
 	code := 0
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 400 { // E4
 		_, _ = fmt.Fprintln(stderr, msgStatus(resp.Status))
 		code = 1
 	}
@@ -97,22 +105,22 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, client *h
 	media, _, _ := mime.ParseMediaType(ctype)
 
 	switch {
-	case *out != "":
+	case *out != "": // A4
 		if werr := os.WriteFile(*out, body, 0o644); werr != nil {
 			_, _ = fmt.Fprintln(stderr, "fetch:", werr)
-			return 1
+			return 1 // E5
 		}
 		_, _ = fmt.Fprintln(stdout, msgSaved(len(body), media, *out))
-	case !textual(media, body):
+	case !textual(media, body): // A3
 		name := saveName(final)
 		if werr := os.WriteFile(name, body, 0o644); werr != nil {
 			_, _ = fmt.Fprintln(stderr, "fetch:", werr)
-			return 1
+			return 1 // E5
 		}
 		_, _ = fmt.Fprintln(stdout, msgSaved(len(body), media, name))
-	case *raw || !isHTML(media, body):
+	case *raw || !isHTML(media, body): // A2
 		_, _ = stdout.Write(decode(body, ctype))
-	default:
+	default: // 4.
 		_, _ = io.WriteString(stdout, page(decode(body, ctype), final))
 	}
 	if cut {
@@ -158,11 +166,12 @@ func decode(body []byte, ctype string) []byte {
 
 // page is an HTML page as the model reads it: its title and URL, then
 // its main content as Markdown, or the whole page's when no main content
-// is found.
+// is found. It is F-EGR-04's step 4.
 func page(body []byte, final *url.URL) string {
+	// 4.
 	doc, err := html.Parse(bytes.NewReader(body))
 	if err != nil {
-		return string(body)
+		return string(body) // A1
 	}
 	title := ""
 	var md []byte
@@ -171,7 +180,7 @@ func page(body []byte, final *url.URL) string {
 		absolute(art.Node, final)
 		md, err = markdown(art.Node)
 	}
-	if len(bytes.TrimSpace(md)) == 0 || err != nil {
+	if len(bytes.TrimSpace(md)) == 0 || err != nil { // A1
 		absolute(doc, final)
 		md, err = markdown(doc)
 		if err != nil {

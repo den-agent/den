@@ -78,6 +78,8 @@ metadata:
 Run scripts/make.py.
 `
 
+// F-SKILL-04 A1, A2.
+// F-SKILL-02 E6.
 func TestOpen(t *testing.T) {
 	s := &Store{Cache: t.TempDir()}
 	ref, data := pack(t, write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "scripts/make.py": "print(1)\n"}))
@@ -128,6 +130,7 @@ func TestOpen(t *testing.T) {
 
 // A bundle that contains the skill's directory itself, as
 // `tar -C parent name` produces.
+// F-SKILL-04 4.
 func TestTopLevelDir(t *testing.T) {
 	parent := t.TempDir()
 	write(t, parent, map[string]string{"docx/SKILL.md": docx})
@@ -146,6 +149,7 @@ func TestTopLevelDir(t *testing.T) {
 	}
 }
 
+// F-SKILL-04 E2, E4.
 func TestBadBundles(t *testing.T) {
 	s := &Store{Cache: t.TempDir()}
 	_, data := pack(t, write(t, t.TempDir(), map[string]string{"SKILL.md": docx}))
@@ -185,6 +189,7 @@ func TestBadBundles(t *testing.T) {
 	}
 }
 
+// F-SKILL-01 E3.
 func TestCheck(t *testing.T) {
 	good := api.Skill{Name: "docx", Digest: "sha256:" + strings.Repeat("a", 64), When: "Use for Word documents."}
 	for _, name := range []string{"docx", "office:docx", "my-plugin:word-docs", strings.Repeat("a", 64) + ":" + strings.Repeat("b", 64)} {
@@ -216,6 +221,7 @@ func TestCheck(t *testing.T) {
 
 // Ref is what a caller keeps of a bundle it imports: its name, its When
 // and its Requires, which a turn sends with the digest.
+// F-SKILL-06 3.
 func TestRef(t *testing.T) {
 	sk, err := Read(write(t, t.TempDir(), map[string]string{"SKILL.md": "---\nname: docx\ndescription: Word.\nmetadata:\n  when: Use for Word.\n  requires: pandoc soffice\n---\n"}))
 	if err != nil {
@@ -229,6 +235,7 @@ func TestRef(t *testing.T) {
 
 // A URL must be at one of the store's origins, and a store with none
 // takes no URL.
+// F-SKILL-02 E4.
 func TestCheckURL(t *testing.T) {
 	s := &Store{Origins: []string{"https://bucket.s3.example.com", "http://minio:9000/"}}
 	for _, u := range []string{"https://bucket.s3.example.com/docx.tar.zst?X-Amz-Signature=x", "HTTPS://Bucket.S3.example.com/x", "http://minio:9000/x"} {
@@ -248,6 +255,7 @@ func TestCheckURL(t *testing.T) {
 
 // Fetch keeps a bundle as Put does. It follows no redirect, and its
 // errors leave out the URL's query.
+// F-SKILL-02 5, E5.
 func TestFetch(t *testing.T) {
 	ref, data := pack(t, write(t, t.TempDir(), map[string]string{"SKILL.md": docx}))
 	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -285,6 +293,8 @@ func TestFetch(t *testing.T) {
 
 // A bundle that takes the cache over MaxTotal removes the ones used
 // longest ago, never itself.
+// F-SKILL-04 6.
+// F-SKILL-05 1, E1.
 func TestCacheLimit(t *testing.T) {
 	s := &Store{Cache: t.TempDir(), MaxTotal: 10 << 10}
 	bundle := func(n string) api.Skill {
@@ -309,6 +319,7 @@ func TestCacheLimit(t *testing.T) {
 // Place puts a skill's files in a turn's directory, at its path, linked
 // to the cache's: they stay when the cache removes the bundle. Placing it
 // again changes nothing.
+// F-SKILL-02 8.
 func TestPlace(t *testing.T) {
 	s := &Store{Cache: t.TempDir()}
 	ref := put(t, s, write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "scripts/make.py": "print(1)\n"}))
@@ -350,6 +361,7 @@ func TestPlace(t *testing.T) {
 
 // Sweep removes what unfinished fetches, removals and turns left, and
 // keeps the bundles.
+// F-SKILL-05 2.
 func TestSweep(t *testing.T) {
 	s := &Store{Cache: t.TempDir()}
 	kept := put(t, s, write(t, t.TempDir(), map[string]string{"SKILL.md": docx}))
@@ -374,6 +386,7 @@ func TestSweep(t *testing.T) {
 
 // Sweep creates a missing cache, and stops the runtime when it cannot
 // write there, as when the image's user does not own the directory.
+// F-SKILL-05 E2, E3.
 func TestSweepNeedsAWritableCache(t *testing.T) {
 	s := &Store{Cache: filepath.Join(t.TempDir(), "a", "skills")}
 	if err := s.Sweep(); err != nil || !isDir(s.Cache) {
@@ -401,6 +414,7 @@ func TestSweepNeedsAWritableCache(t *testing.T) {
 
 // The same files give the same digest, whatever their times and modes
 // apart from the executable bit.
+// F-SKILL-06 2.
 func TestBundleIsStable(t *testing.T) {
 	files := map[string]string{"SKILL.md": docx, "scripts/make.py": "print(1)\n"}
 	digest := func(dir string) string {
@@ -428,6 +442,7 @@ func TestBundleIsStable(t *testing.T) {
 	}
 }
 
+// F-SKILL-06 E1.
 func TestRead(t *testing.T) {
 	cases := map[string]string{
 		"no frontmatter":   "# docx\n",
@@ -455,6 +470,7 @@ func TestRead(t *testing.T) {
 }
 
 // A bundle that exceeds the store's limits is refused and not kept.
+// F-SKILL-04 E1, E3.
 func TestLimits(t *testing.T) {
 	ref, data := pack(t, write(t, t.TempDir(), map[string]string{"SKILL.md": docx, "zeros": strings.Repeat("\x00", 2<<20), "a": "1", "b": "2"}))
 	if len(data) > 4<<10 {

@@ -12,6 +12,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
+// The timeouts of bash (R-BOX-04).
 const (
 	DefaultTimeout = 2 * time.Minute  // how long bash waits before a command goes on as a job
 	MaxTimeout     = 30 * time.Minute // the longest timeout a call can set
@@ -32,8 +33,7 @@ type viewInput struct {
 	Path string `json:"path" jsonschema:"Image file path, absolute or relative to /workspace"`
 }
 
-// maxViews is the most images view shows in a turn: each one stays in
-// the conversation.
+// maxViews is the most images view shows in a turn (R-BOX-18).
 const maxViews = 20
 
 type editInput struct {
@@ -73,12 +73,13 @@ func (s *Sandbox) Tools() []agent.Tool {
 
 // ToolsOf returns the bash, write, edit and view tools of the sandbox that get
 // returns, so a model can be offered them while the sandbox starts. Each
-// call waits for get, and fails with its error.
+// call waits for get, and fails with its error. The tools are F-BOX-02,
+// F-BOX-04, F-BOX-05 and F-BOX-06.
 func ToolsOf(get func(ctx context.Context) (*Sandbox, error)) []agent.Tool {
 	do := func(ctx context.Context, req request) (reply, error) {
 		s, err := get(ctx)
 		if err != nil {
-			return reply{}, err
+			return reply{}, err // F-BOX-02 E1
 		}
 		return s.do(ctx, req)
 	}
@@ -86,30 +87,31 @@ func ToolsOf(get func(ctx context.Context) (*Sandbox, error)) []agent.Tool {
 		"Run a bash script in the sandbox. It starts in the directory the last script ended in, with the variables it exported. "+
 			"The result is the output (stdout and stderr, in order) and the exit code.",
 		func(ctx context.Context, in bashInput) (string, error) {
+			// F-BOX-02 1.
 			timeout := DefaultTimeout
 			if in.Timeout > 0 {
 				timeout = min(time.Duration(in.Timeout)*time.Second, MaxTimeout)
 			}
 			r, err := do(ctx, request{Op: opRun, Name: agent.CallID(ctx), Command: in.Command, Timeout: timeout.Milliseconds(), Background: in.RunInBackground})
-			if ctx.Err() != nil {
+			if ctx.Err() != nil { // F-BOX-02 E2, F-BOX-02 E3
 				if errors.Is(context.Cause(ctx), agent.ErrStopped) {
 					return msgStopped, nil
 				}
 				return msgCancelled, nil
 			}
 			if err != nil {
-				return "", err
+				return "", err // F-BOX-02 E4
 			}
 			var b strings.Builder
 			if out := shownText(r.shown); out != "" {
 				b.WriteString(out + "\n")
 			}
 			switch {
-			case r.Moved:
+			case r.Moved: // F-BOX-02 A1
 				b.WriteString(msgMoved(timeout, r.Job, r.File))
-			case r.Job > 0:
+			case r.Job > 0: // F-BOX-02 A2
 				b.WriteString(msgStarted(r.Job, r.File))
-			default:
+			default: // F-BOX-02 7.
 				b.WriteString(msgExit(r.Exit))
 			}
 			return b.String(), nil
@@ -118,11 +120,12 @@ func ToolsOf(get func(ctx context.Context) (*Sandbox, error)) []agent.Tool {
 	write := agent.NewTool("write",
 		"Create a file, or replace all of a file. Parent directories are created. Use edit to change part of a file.",
 		func(ctx context.Context, in writeInput) (string, error) {
+			// F-BOX-04 1. · R-BOX-12
 			r, err := do(ctx, request{Op: "write", Path: in.Path, Content: in.Content})
 			if err != nil {
-				return "", err
+				return "", err // F-BOX-04 E1
 			}
-			return msgWrote(len(in.Content), r.Path), nil
+			return msgWrote(len(in.Content), r.Path), nil // F-BOX-04 3.
 		})
 
 	edit := agent.NewToolWith(editSchema, "edit",
@@ -130,19 +133,19 @@ func ToolsOf(get func(ctx context.Context) (*Sandbox, error)) []agent.Tool {
 			"Each old_text must match the file exactly and occur once in it; include enough of the lines around it to make it unique. "+
 			"Either all the edits are made, or none.",
 		func(ctx context.Context, in editInput) (string, error) {
-			// prepareEdit has turned a complete old_text and new_text into
-			// edits, so what is left of them here is a mistake.
+			// F-BOX-05 2. prepareEdit has turned a complete old_text and
+			// new_text into edits, so what is left of them here is a mistake.
 			switch {
-			case len(in.Edits) > 0 && (in.OldText != "" || in.NewText != ""):
+			case len(in.Edits) > 0 && (in.OldText != "" || in.NewText != ""): // F-BOX-05 E1
 				return "", errors.New(msgEditForms)
-			case len(in.Edits) == 0 && (in.OldText != "" || in.NewText != ""):
+			case len(in.Edits) == 0 && (in.OldText != "" || in.NewText != ""): // F-BOX-05 E1
 				return "", errors.New(msgEditHalf)
 			}
 			r, err := do(ctx, request{Op: "edit", Path: in.Path, Edits: in.Edits})
 			if err != nil {
 				return "", err
 			}
-			return msgEdited(r.Path, len(in.Edits), r.Loose), nil
+			return msgEdited(r.Path, len(in.Edits), r.Loose), nil // F-BOX-05 6.
 		})
 	edit.Prepare = prepareEdit
 
@@ -151,16 +154,18 @@ func ToolsOf(get func(ctx context.Context) (*Sandbox, error)) []agent.Tool {
 		"Show you an image file: PNG, JPEG, GIF or WebP. To see a page of a document, a chart or a slide, make an image of it first. "+
 			"An image stays in the conversation, so view only those you need.",
 		func(ctx context.Context, in viewInput) (string, error) {
+			// F-BOX-06 1.
 			if views.Load() >= maxViews {
-				return "", errors.New(msgTooManyViews(maxViews))
+				return "", errors.New(msgTooManyViews(maxViews)) // F-BOX-06 E1
 			}
 			r, err := do(ctx, request{Op: "view", Path: in.Path})
 			if err != nil {
 				return "", err
 			}
+			// F-BOX-06 6.
 			v := r.Image
 			if err = agent.AddImage(ctx, agent.Image{Path: r.Path, MediaType: v.MediaType, Width: v.Width, Height: v.Height, Data: v.Data}); err != nil {
-				return "", err
+				return "", err // F-BOX-06 E5
 			}
 			views.Add(1)
 			return msgViewed(r.Path, v), nil

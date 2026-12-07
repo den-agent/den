@@ -94,11 +94,10 @@ This exact shape (uid 10001, no capabilities, read-only root,
 every sandbox test on k3s. The pod's root is an idmapped overlay, and each
 sandbox gets its own `/proc`.
 
-The grace period must cover `SHUTDOWN_WAIT`, one command's timeout and a
-workspace save. A draining runtime pauses a turn once its running command
-returns, and a command returns by its timeout at the latest (120 seconds
-unless the model sets one): one still running, such as one whose call waits
-for a person, goes on as a job, which the pause kills.
+The grace period is what a draining runtime
+([Shutdown](/design/turn/#shutdown)) needs:
+
+<Rules ids={["R-RUN-02"]} />
 
 ### Who may reach den
 
@@ -167,8 +166,4 @@ save as packed. The skill cache is bounded by its cap alone.
 
 ## Replicas
 
-The conversation lock is per process. With more than one replica, the
-caller keeps its own rule of one turn per conversation, or routes a
-conversation to one replica. Workspaces move between replicas through
-the caller's versions, so any replica can serve any conversation's next
-turn.
+<Rules ids={["R-RUN-04"]} />

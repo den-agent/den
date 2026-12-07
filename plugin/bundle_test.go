@@ -9,6 +9,7 @@ import (
 )
 
 // A packed bundle reads back to the manifest Pack wrote.
+// F-PLUG-02 5.
 func TestReadBundle(t *testing.T) {
 	for _, name := range plugins {
 		t.Run(name, func(t *testing.T) {
@@ -27,6 +28,7 @@ func TestReadBundle(t *testing.T) {
 // A bundle whose manifest is missing, of another format, or names a skill
 // that is not at its path, outside the bundle, behind a link, or by
 // another name, is refused.
+// F-PLUG-02 E4.
 func TestReadBundleRefuses(t *testing.T) {
 	skill := "---\nname: report\ndescription: Reports.\n---\nBody.\n"
 	for name, c := range map[string]struct {

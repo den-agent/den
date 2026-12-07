@@ -60,14 +60,15 @@ caller and checks them against their schemas.
 it by one line; the model loads it with the `skill` tool, read-only under
 `/skills`.
 
-**Harness.** What den adds around the model: the `<harness>`, `<tools>` and
-`<skills>` sections of the system prompt, the shape of every tool result,
-and the loop's rules. It is the same for every model and every deployment,
-and every change to it is measured. Its version is a hash of the golden
-files that record it (what the model reads, and the end-to-end cases),
-so it changes only when the harness does. Each assistant message names
-the version that wrote it, and each eval trial the version it ran, so a
-step in production can be compared with the runs of the same harness.
+**Harness.** What den adds around the model: the sections of the system
+prompt den writes (`<harness>`, `<tools>`, `<skills>` and the like), the
+shape of every tool result, and the loop's rules. It is the same for every
+model and every deployment, and every change to it is measured. Its
+version is a hash of the golden files that record it (R-CTX-16, on
+[What the model reads](/design/context/)), so it changes only when the
+harness does. Each assistant message names the version that wrote it, and
+each eval trial the version it ran, so a step in production can be
+compared with the runs of the same harness.
 
 **Approval.** The caller's: its handler holds a call until a person
 decides, and den waits for it. The model reads the real result, or that

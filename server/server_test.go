@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -281,6 +282,9 @@ func setup(t *testing.T, m *script) (*httptest.Server, *dirs) {
 	return hs, ws
 }
 
+// F-TURN-01.
+// F-RUN-04.
+// F-CALL-02 A2, E12.
 func TestTurn(t *testing.T) {
 	m := &script{steps: []string{
 		"$ echo hello > note.txt && cat note.txt",
@@ -376,6 +380,7 @@ func (g *gated) Open(ctx context.Context, id string, from *workspace.Version) (d
 // lets Open finish only once the model has been called still gives a turn
 // whose tools run. A workspace that fails ends the turn with its error,
 // and is not saved.
+// F-TURN-01 7, E10.
 func TestSandboxStartsAlongside(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -414,6 +419,7 @@ func TestSandboxStartsAlongside(t *testing.T) {
 // from, its error reaches the model as is with secrets removed, a pending
 // result says so, and a declined call says that it did not run and must
 // not be worked around.
+// F-CALL-02 A2, A3, E9, E10. F-CLIENT-03.
 func TestCallerRunsCalls(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -446,6 +452,7 @@ func TestCallerRunsCalls(t *testing.T) {
 // A call waits for the caller as long as it takes, such as a person who
 // approves it: the command that made it outlasts its timeout and goes on
 // as a job, whose end brings the call's result.
+// F-CALL-02 6. R-CALL-02.
 func TestCallWaits(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -474,6 +481,7 @@ func TestCallWaits(t *testing.T) {
 // A turn whose sources are wrong is refused: a source named like a
 // command the sandbox has or not a plain name, two of the same name, or a
 // tool with a bad name or a schema that does not compile.
+// F-CALL-01 E1, E2, E3, E4, E5, E6, E7.
 func TestSourceProblems(t *testing.T) {
 	tool := func(name, schema string) source.Tool {
 		return source.Tool{Name: name, InputSchema: json.RawMessage(schema)}
@@ -519,6 +527,10 @@ func TestToolChoice(t *testing.T) {
 	}
 }
 
+// F-TURN-01 E1, E2, E3, E4, E7.
+// F-CTL-01 E1, E4.
+// F-RUN-03 1, 2, A1.
+// F-CALL-03 E1.
 func TestRequests(t *testing.T) {
 	m := &script{steps: []string{"ok"}, wait: make(chan struct{})}
 	hs, _ := setup(t, m)
@@ -622,6 +634,7 @@ func TestRequests(t *testing.T) {
 
 // A quiet stream gets a comment line every keepalive, and the events are
 // still whole.
+// F-TURN-01 5.
 func TestKeepalive(t *testing.T) {
 	defer func(d time.Duration) { keepalive = d }(keepalive)
 	keepalive = 50 * time.Millisecond
@@ -643,6 +656,7 @@ func TestKeepalive(t *testing.T) {
 	}
 }
 
+// F-BOX-02 E3.
 func TestDeadline(t *testing.T) {
 	m := &script{steps: []string{"$ sleep 30", "never"}}
 	hs, ws := setup(t, m)
@@ -658,6 +672,7 @@ func TestDeadline(t *testing.T) {
 	}
 }
 
+// F-TURN-01 A5.
 func TestModelPerTurn(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -687,6 +702,8 @@ func TestModelPerTurn(t *testing.T) {
 // has answered, the turn waits for it, and its end wakes the model with a
 // notice. A pause while it waits ends the turn with a notice that the job
 // was killed, so the turn that resumes it knows.
+// F-CTL-02 A2, A3, A4.
+// F-BOX-02 A1. F-BOX-03 5, 6, A1, A3.
 func TestJobs(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -770,7 +787,10 @@ func control(t *testing.T, base, action string, body api.ControlRequest) string 
 
 // Pause lets the running command finish. A steer is added before the next
 // model call. Stop kills the command at once. A control for a different
-// turn gets a 404.
+// turn, or one that ended, is refused as no_turn.
+// F-CTL-01 A1, A2, E4.
+// F-CTL-02 3, 4, A5.
+// F-BOX-02 E3.
 func TestControls(t *testing.T) {
 	turn := func(t *testing.T, hs *httptest.Server, steps func(), conv string) api.TurnResult {
 		t.Helper()
@@ -926,6 +946,8 @@ func toolResults(msgs []agent.Message) []string {
 // the turn does not give, fail to load. The next turn has the skills the
 // history loaded without loading them again, and without asking the
 // caller for a bundle the runtime has.
+// F-TURN-01 4, A4.
+// F-SKILL-01 A1, E1, E2, E3, E4. F-SKILL-02 A3, E1, E6. F-SKILL-03.
 func TestSkills(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -1004,6 +1026,7 @@ func TestSkills(t *testing.T) {
 // origin the runtime does not fetch from, one the bucket refuses, or an
 // error of its own. The error names a URL without its query, which holds
 // its signature.
+// F-SKILL-02 E3, E4, E5.
 func TestSkillLoadFails(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -1046,6 +1069,7 @@ func TestSkillLoadFails(t *testing.T) {
 // tool names it, and its SKILL.md gives the name without the group. Only a
 // turn with such a skill reads where it is. A skill named as a group of
 // the same turn is refused, since both would be one directory.
+// F-SKILL-01 A2, E4. F-SKILL-02 8.
 func TestGroupedSkills(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -1092,6 +1116,7 @@ func TestGroupedSkills(t *testing.T) {
 
 // The catalog shows each skill's when, on one line. A turn whose catalog
 // does not fit in the budget is refused before the stream starts.
+// F-SKILL-01 7, E7.
 func TestSkillCatalogBudget(t *testing.T) {
 	list := []api.Skill{{Name: "a", When: "Use when\n  asked for a."}, {Name: "b", When: "B is\n  long."}}
 	got := skillsSection(list, false)
@@ -1109,6 +1134,8 @@ func TestSkillCatalogBudget(t *testing.T) {
 
 // A turn whose skills' catalog is over the budget gets a 400, with no
 // stream.
+// F-TURN-01 E8.
+// F-SKILL-01 E7.
 func TestSkillsOverBudget(t *testing.T) {
 	report := api.Skill{Name: "report", Digest: "sha256:" + strings.Repeat("a", 64), When: "Monthly reports, for whenever someone asks for one."}
 	srv, err := New(Config{Model: &script{}, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir()}, MaxCatalogBytes: 20})
@@ -1125,6 +1152,8 @@ func TestSkillsOverBudget(t *testing.T) {
 
 // Drain refuses new turns, and pauses a turn still running when its wait
 // ends: the turn stops once its command finishes and says "paused".
+// F-TURN-01 E6.
+// F-RUN-02 2, 3, A1.
 func TestDrain(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -1179,6 +1208,8 @@ func (m *script) requestsSoFar() []agent.Request {
 // text, and the turn is refused with no stream when the newest message
 // chooses a skill the turn does not send, one twice, or one left out. An
 // earlier message's are not checked.
+// F-TURN-01 E8.
+// F-SKILL-01 E5, E6.
 func TestChosenSkills(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -1224,6 +1255,7 @@ func TestChosenSkills(t *testing.T) {
 // A turn starts from the version it names and is saved as its To; one
 // with no To is not saved, and its harness says the workspace lasts only
 // the turn.
+// F-TURN-01 A6.
 func TestWorkspaceVersions(t *testing.T) {
 	m := &script{steps: []string{"ok", "ok", "ok"}}
 	hs, ws := setup(t, m)
@@ -1251,6 +1283,190 @@ func TestWorkspaceVersions(t *testing.T) {
 		}
 		if sys := m.reqs[len(m.reqs)-1].System; strings.Contains(sys, saved) || !strings.Contains(sys, unsaved) {
 			t.Fatalf("turn %d with no To, the harness:\n%s", i, sys)
+		}
+	}
+}
+
+// failedSave is a workspace store whose saves fail.
+type failedSave struct{ dirs }
+
+func (*failedSave) Save(context.Context, string, workspace.Version) (int64, error) {
+	return 0, errors.New("the bucket is gone")
+}
+
+// F-TURN-01 E5, E11.
+func TestTurnLimits(t *testing.T) {
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("no bwrap")
+	}
+	m := &script{steps: []string{"Done."}, wait: make(chan struct{})}
+	store := &failedSave{dirs{root: t.TempDir()}}
+	srv, err := New(withTools(Config{Model: m, Store: store, WorkspaceOrigins: []string{wsOrigin}, MaxTurns: 1}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := httptest.NewServer(srv)
+	defer hs.Close()
+	turn := api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}, Workspace: savedAs("", "t1")}
+	done := make(chan []event)
+	go func() { _, ev := post(t, hs.URL, turn); done <- ev }()
+	time.Sleep(300 * time.Millisecond)
+	other := turn
+	other.ConversationID = "d"
+	if code, _ := post(t, hs.URL, other); code != api.CodeUnavailable {
+		t.Errorf("a turn past MaxTurns: %q", code)
+	}
+	close(m.wait)
+	ev := <-done
+	var res api.TurnResult
+	json.Unmarshal([]byte(ev[len(ev)-1].data), &res)
+	if res.Stop != agent.StopDone || res.WorkspaceError != "the bucket is gone" || res.Workspace == nil || res.Workspace.Version != "" {
+		t.Errorf("a turn whose save failed: %+v", res)
+	}
+}
+
+// A control is refused when it is malformed, names no running turn, or
+// asks what the turn cannot take; a good steer waits in the turn.
+// F-CTL-01 3, E1, E2, E3, E4, E5, E6, E7.
+// F-ATT-01 E2.
+func TestControlRefusals(t *testing.T) {
+	srv, err := New(Config{Model: &script{}, Store: &dirs{root: t.TempDir()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := httptest.NewServer(srv)
+	defer hs.Close()
+	r := newRunning("t1", nil, func(error) {})
+	srv.mu.Lock()
+	srv.busy["c"] = r
+	srv.mu.Unlock()
+	decision := []api.Decision{{Call: api.Call{Source: "shop", Tool: "refund", Input: json.RawMessage(`{}`)}, Output: json.RawMessage(`{}`)}}
+	for name, c := range map[string]struct {
+		action string
+		body   api.ControlRequest
+		code   string
+	}{
+		"unknown action":           {"resume", api.ControlRequest{TurnID: "t1"}, api.CodeBadRequest},
+		"empty steer":              {"steer", api.ControlRequest{TurnID: "t1", Content: " "}, api.CodeBadRequest},
+		"files with no content":    {"steer", api.ControlRequest{TurnID: "t1", Decisions: decision, Attachments: []api.Attachment{{Name: "a.txt", URL: "http://x/a"}}}, api.CodeBadRequest},
+		"attachment elsewhere":     {"steer", api.ControlRequest{TurnID: "t1", Content: "this", Attachments: []api.Attachment{{Name: "a.txt", URL: "http://x/a"}}}, api.CodeBadRequest},
+		"another turn":             {"pause", api.ControlRequest{TurnID: "t2"}, api.CodeNoTurn},
+		"a skill it does not send": {"steer", api.ControlRequest{TurnID: "t1", Content: "this", Skills: []string{"docx"}}, api.CodeBadRequest},
+		"a good steer":             {"steer", api.ControlRequest{TurnID: "t1", Content: "only today"}, ""},
+	} {
+		if code := control(t, hs.URL, c.action, c.body); code != c.code {
+			t.Errorf("%s: %q, want %q", name, code, c.code)
+		}
+	}
+	if len(r.steers) != 1 || r.steers[0].msg.Content != "only today" {
+		t.Errorf("steers %+v", r.steers)
+	}
+	r.compact = true
+	if code := control(t, hs.URL, "steer", api.ControlRequest{TurnID: "t1", Content: "more"}); code != api.CodeBadRequest {
+		t.Errorf("a steer of a turn that compacts: %q", code)
+	}
+	r.close()
+	if code := control(t, hs.URL, "pause", api.ControlRequest{TurnID: "t1"}); code != api.CodeNoTurn {
+		t.Errorf("a pause of a turn that is ending: %q", code)
+	}
+}
+
+// Once the model has answered, Between waits for a background call and
+// brings its notice; it gives up when the turn's context ends, and a pause
+// says which calls it leaves without a result.
+// F-CTL-02 A1, A3, A4, E1.
+func TestBetweenWaits(t *testing.T) {
+	r := newRunning("t1", nil, nil)
+	env := &turnSandbox{done: make(chan struct{})}
+	b := between(r, env, nil, attacher(env, nil, 0), decider(env, nil, 0))
+	r.startBackground("call-1", "shop refund")
+	if add, _ := b(t.Context(), false); len(add) != 0 {
+		t.Fatalf("while the model works: %+v", add)
+	}
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		r.endBackground("call-1", agent.Message{Role: agent.RoleUser, Content: "refunded", Notice: true})
+	}()
+	if add, _ := b(t.Context(), true); len(add) != 1 || add[0].Content != "refunded" || r.closed {
+		t.Fatalf("after the answer: %+v, closed %v", add, r.closed)
+	}
+	r.startBackground("call-2", "shop refund")
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if add, pause := b(ctx, true); add != nil || pause {
+		t.Fatalf("once the context ended: %+v, %v", add, pause)
+	}
+	r.mu.Lock()
+	r.setPause()
+	r.mu.Unlock()
+	if add, pause := b(t.Context(), false); !pause || len(add) != 1 || add[0].Content != msgBackgroundPaused("call-2") {
+		t.Fatalf("a pause: %+v, %v", add, pause)
+	}
+}
+
+// The tunnel passes bytes both ways and a side's end; a connection whose
+// dial fails is closed, and a socket that cannot be opened is an error.
+// F-RUN-04 2, 3, 4, 5, E1, E2.
+func TestTunnel(t *testing.T) {
+	up, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer up.Close()
+	go func() {
+		for {
+			c, err := up.Accept()
+			if err != nil {
+				return
+			}
+			data, _ := io.ReadAll(c)
+			c.Write(append([]byte("got: "), data...))
+			c.Close()
+		}
+	}()
+	dead, _ := net.Listen("tcp", "127.0.0.1:0")
+	deadAddr := dead.Addr().String()
+	dead.Close()
+	dir := t.TempDir()
+	log := slog.New(slog.DiscardHandler)
+	for upstream, want := range map[string]string{up.Addr().String(): "got: hi", deadAddr: ""} {
+		path := filepath.Join(dir, fmt.Sprintf("%d.sock", len(want)))
+		closeTunnel, err := tunnel(path, upstream, log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := net.Dial("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Write([]byte("hi"))
+		c.(*net.UnixConn).CloseWrite()
+		got, _ := io.ReadAll(c)
+		c.Close()
+		closeTunnel()
+		if string(got) != want {
+			t.Errorf("through %s: %q, want %q", upstream, got, want)
+		}
+	}
+	if _, err := tunnel(filepath.Join(dir, "none", "p.sock"), up.Addr().String(), log); err == nil {
+		t.Error("a socket in a missing directory opened")
+	}
+}
+
+// F-RUN-01 E6.
+func TestNewRefuses(t *testing.T) {
+	store := &dirs{root: t.TempDir()}
+	for name, cfg := range map[string]Config{
+		"no model":          {Store: store},
+		"no store":          {Model: &script{}},
+		"no bash":           {Model: &script{}, Store: store, Tools: []string{"write"}},
+		"an unknown tool":   {Model: &script{}, Store: store, Tools: []string{"bash", "web"}},
+		"subagent":          {Model: &script{}, Store: store, Subagent: "all"},
+		"fork":              {Model: &script{}, Store: store, Subagent: SubagentTask, SubagentFork: "sometimes"},
+		"fork, no subagent": {Model: &script{}, Store: store, SubagentFork: SubagentForkAlways},
+	} {
+		if _, err := New(cfg); err == nil {
+			t.Errorf("%s: no error", name)
 		}
 	}
 }

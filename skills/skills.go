@@ -63,8 +63,9 @@ func (s Skill) When() string {
 }
 
 // Ref is the skill as a turn names it, given its bundle's digest: what a
-// caller keeps when it imports the bundle.
+// caller keeps when it imports the bundle, F-SKILL-06's step 3.
 func (s Skill) Ref(digest string) api.Skill {
+	// 3.
 	return api.Skill{Name: s.Name, Digest: digest, When: s.When(), Requires: s.Requires()}
 }
 
@@ -93,6 +94,21 @@ const MaxWhen = 200
 // spec says. A turn's When, which may be a description, has the same cap.
 const maxDescription = 1024
 
+// maxCompatibility is the most characters a compatibility may have, as the
+// spec says.
+const maxCompatibility = 500
+
+// The store's limits when a Store leaves them 0.
+const (
+	defaultMaxSize     = 256 << 20
+	defaultMaxUnpacked = 1 << 30
+	defaultMaxEntries  = 10000
+	defaultMaxTotal    = 2 << 30
+)
+
+// maxPack is the most file content Bundle packs.
+const maxPack = 256 << 20
+
 // Store keeps bundles unpacked in Cache, one directory per digest. A turn
 // names its skills by digest; one the store lacks is fetched from a URL
 // the caller gives (Fetch). It is safe for two turns to open the same
@@ -102,8 +118,7 @@ type Store struct {
 	// Origins are where bundles may be fetched from, each a scheme and
 	// host with an optional port (https://bucket.s3.us-east-1.amazonaws.com,
 	// http://minio.storage.svc:9000). A URL elsewhere is refused before
-	// anything is fetched, so a caller cannot point the runtime at another
-	// host. With none, no bundle can be fetched.
+	// anything is fetched. With none, no bundle can be fetched.
 	Origins []string
 	// Limits on a bundle. MaxSize is its size as fetched (0
 	// means 256MB). MaxUnpacked is the total size of its files (0 means
@@ -115,13 +130,11 @@ type Store struct {
 	MaxEntries  int
 	// MaxTotal is how much the unpacked bundles may take together (0
 	// means 2GB). When a new one takes them over it, the ones used longest
-	// ago are removed, never the new one. A turn keeps the copies Place
-	// gave it, so a removal never takes a skill from a running turn; the
-	// disk holds them until the turn ends. The disk under Cache needs room
-	// beyond MaxTotal for one bundle as sent and one as it is unpacked.
+	// ago are removed, never the new one; the copies Place gave a running
+	// turn stay until it ends.
 	MaxTotal int64
-	// Log receives a line for each bundle removed to make room, the sign
-	// that the skills in use outgrow MaxTotal. nil means slog.Default().
+	// Log receives a line for each bundle removed to make room. nil means
+	// slog.Default().
 	Log *slog.Logger
 
 	mu    sync.Mutex       // between the use of a cached skill (Has, Open) and its removal
@@ -135,10 +148,12 @@ var ErrMissing = errors.New("the bundle is not on this runtime")
 // ErrTooLarge means a bundle is over the store's MaxSize.
 var ErrTooLarge = errors.New("the bundle is too large")
 
-// CheckLimits reports limits that cannot work together: the largest
-// bundle must fit in the cache beside another one.
+// CheckLimits reports limits that cannot work together: F-SKILL-05's
+// step 1.
 func (s *Store) CheckLimits() error {
-	if unpacked, total := or(s.MaxUnpacked, 1<<30), or(s.MaxTotal, 2<<30); unpacked > total/2 {
+	// 1. · R-SKILL-08
+	if unpacked, total := or(s.MaxUnpacked, defaultMaxUnpacked), or(s.MaxTotal, defaultMaxTotal); unpacked > total/2 {
+		// E1
 		return fmt.Errorf("a bundle may unpack to %dMB, over half of the cache's %dMB", unpacked>>20, total>>20)
 	}
 	return nil
@@ -151,7 +166,8 @@ var (
 )
 
 // Check checks a turn's skill: its name, the form of its digest, its
-// When and its Requires. It returns what is wrong, or "" if nothing is.
+// When and its Requires (F-SKILL-01's step 2). It returns what is wrong,
+// or "" if nothing is.
 func Check(r api.Skill) string {
 	if problem := checkRef(r); problem != "" {
 		return problem
@@ -220,11 +236,10 @@ func checkRef(r api.Skill) string {
 }
 
 // MaxBundle is the largest bundle Put takes.
-func (s *Store) MaxBundle() int64 { return or(s.MaxSize, 256<<20) }
+func (s *Store) MaxBundle() int64 { return or(s.MaxSize, defaultMaxSize) }
 
 // Has reports whether the store has the bundle of a digest. It counts as a
-// use, so the bundle is not the next one removed before the turn that
-// asked opens it.
+// use (R-SKILL-06).
 func (s *Store) Has(digest string) bool {
 	m := digestForm.FindStringSubmatch(digest)
 	if len(m) != 2 {
@@ -243,7 +258,6 @@ func (s *Store) Open(r api.Skill) (Skill, error) {
 		return Skill{}, errors.New(problem)
 	}
 	dir := filepath.Join(s.Cache, digestForm.FindStringSubmatch(r.Digest)[1])
-	// The touch puts the copy last in line for eviction.
 	s.mu.Lock()
 	err := touch(dir)
 	s.mu.Unlock()
@@ -266,8 +280,7 @@ func (s *Store) Open(r api.Skill) (Skill, error) {
 
 // Fetch gets a skill's bundle from rawURL and keeps it, as Put does, in a
 // span of its own. The skill must have passed Check, and the URL
-// CheckURL. Its errors name the URL without its query, which holds a
-// presigned URL's signature.
+// CheckURL. Its errors name the URL without its query (R-SKILL-11).
 func (s *Store) Fetch(ctx context.Context, r api.Skill, rawURL string) (err error) {
 	ctx, span := telemetry.Start(ctx, "fetch skill", telemetry.SkillName.String(r.Name), telemetry.SkillDigest.String(r.Digest))
 	defer func() { telemetry.End(span, err) }()
@@ -284,15 +297,15 @@ func (s *Store) Fetch(ctx context.Context, r api.Skill, rawURL string) (err erro
 
 // Put reads a bundle (a tar.zst of the skill's directory, as Bundle
 // writes it), checks that its sha256 is digest and that it holds a valid
-// SKILL.md, and keeps it unpacked. Putting a bundle the store has is a
-// no-op. The sizes go on ctx's span.
+// SKILL.md, and keeps it unpacked: F-SKILL-04. Putting a bundle the store
+// has is a no-op. The sizes go on ctx's span.
 func (s *Store) Put(ctx context.Context, digest string, body io.Reader) error {
 	m := digestForm.FindStringSubmatch(digest)
 	if m == nil {
 		return fmt.Errorf("digest %q: want sha256:<64 hex digits>", digest)
 	}
 	if isDir(filepath.Join(s.Cache, m[1])) {
-		return nil
+		return nil // A1
 	}
 	return s.keep(ctx, m[1], body, skillBundle)
 }
@@ -310,17 +323,17 @@ func skillBundle(unpacked string) (string, error) {
 
 // FetchBundle gets a bundle that is not one skill's, such as a plugin's,
 // from rawURL and keeps it under its digest, as Fetch does a skill's,
-// within the same limits and cache. check is given the unpacked bundle
-// and says what is wrong with it; a bundle it refuses is not kept.
-// Fetching a bundle the store has is a no-op. The caller's span is the
-// fetch's; the URL must have passed CheckURL.
+// within the same limits and cache: F-SKILL-04. check is given the
+// unpacked bundle and says what is wrong with it; a bundle it refuses is
+// not kept. Fetching a bundle the store has is a no-op. The caller's span
+// is the fetch's; the URL must have passed CheckURL.
 func (s *Store) FetchBundle(ctx context.Context, digest, rawURL string, check func(dir string) error) error {
 	m := digestForm.FindStringSubmatch(digest)
 	if m == nil {
 		return fmt.Errorf("digest %q: want sha256:<64 hex digits>", digest)
 	}
 	if isDir(filepath.Join(s.Cache, m[1])) {
-		return nil
+		return nil // A1
 	}
 	body, err := fetch.Get(ctx, rawURL)
 	if err != nil {
@@ -350,9 +363,11 @@ func (s *Store) BundleDir(digest string) (string, error) {
 	return dir, err
 }
 
-// keep keeps a bundle whose sha256 in hex must be want. rootOf finds the
-// unpacked bundle's root and checks it. Its sizes go on ctx's span.
+// keep keeps a bundle whose sha256 in hex must be want: F-SKILL-04's
+// steps 1 to 5. rootOf finds the unpacked bundle's root and checks it.
+// Its sizes go on ctx's span.
 func (s *Store) keep(ctx context.Context, want string, body io.Reader, rootOf func(unpacked string) (string, error)) error {
+	// 1.
 	limit := s.MaxBundle()
 	if err := os.MkdirAll(s.Cache, 0o755); err != nil {
 		return err
@@ -369,17 +384,18 @@ func (s *Store) keep(ctx context.Context, want string, body io.Reader, rootOf fu
 		return fmt.Errorf("read the bundle: %w", err)
 	}
 	if n > limit {
-		return fmt.Errorf("%w: over %dMB", ErrTooLarge, limit>>20)
+		return fmt.Errorf("%w: over %dMB", ErrTooLarge, limit>>20) // E1
 	}
 	span := trace.SpanFromContext(ctx)
 	span.SetAttributes(telemetry.BundleBytes.Int64(n))
+	// 2. · R-SKILL-10
 	sum := hex.EncodeToString(h.Sum(nil))
 	if sum != want {
-		return fmt.Errorf("the bundle's sha256 is %s, not the digest", sum)
+		return fmt.Errorf("the bundle's sha256 is %s, not the digest", sum) // E2
 	}
 	dir := filepath.Join(s.Cache, sum)
 	if isDir(dir) {
-		return nil
+		return nil // A1
 	}
 	if _, err = tmp.Seek(0, io.SeekStart); err != nil {
 		return err
@@ -389,35 +405,36 @@ func (s *Store) keep(ctx context.Context, want string, body io.Reader, rootOf fu
 		return err
 	}
 	defer func() { _ = workspace.RemoveAll(unpacked) }()
-	if err = workspace.Extract(tmp, unpacked, workspace.Limits{Bytes: or(s.MaxUnpacked, 1<<30), Entries: or(s.MaxEntries, 10000)}); err != nil {
-		return fmt.Errorf("unpack: %w", err)
+	// 3.
+	if err = workspace.Extract(tmp, unpacked, workspace.Limits{Bytes: or(s.MaxUnpacked, defaultMaxUnpacked), Entries: or(s.MaxEntries, defaultMaxEntries)}); err != nil {
+		return fmt.Errorf("unpack: %w", err) // E3
 	}
+	// 4.
 	root, err := rootOf(unpacked)
 	if err != nil {
-		return err
+		return err // E4
 	}
+	// 5.
 	size, err := dirSize(root) // measured here, outside the lock fit takes
 	if err != nil {
 		return err
 	}
 	span.SetAttributes(telemetry.UnpackedBytes.Int64(size))
-	// Touched before it is in place, so it is never first in line for eviction.
-	if err = touch(root); err != nil {
+	if err = touch(root); err != nil { // before it is in place, so it is never first in line for eviction
 		return err
 	}
-	// Another fetch of the same digest may have finished first. Its copy
-	// is identical, so that is fine.
-	if err = os.Rename(root, dir); err != nil && !isDir(dir) {
+	if err = os.Rename(root, dir); err != nil && !isDir(dir) { // A2
 		return err
 	}
 	return s.fit(ctx, sum, size)
 }
 
 // fit removes the bundles used longest ago until the cache is within
-// MaxTotal, sparing the one just kept, sum, of the given size. A bundle
-// never changes, so each one's size is measured once. Each removal is an
-// event on ctx's span, and a log line.
+// MaxTotal, sparing the one just kept, sum, of the given size: F-SKILL-04's
+// step 6. A bundle never changes, so each one's size is measured once.
+// Each removal is an event on ctx's span, and a log line.
 func (s *Store) fit(ctx context.Context, sum string, size int64) error {
+	// 6. · R-SKILL-06
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.sizes == nil {
@@ -454,7 +471,7 @@ func (s *Store) fit(ctx context.Context, sum string, size int64) error {
 		copies = append(copies, copyInfo{e.Name(), size, info.ModTime()})
 		total += size
 	}
-	limit := or(s.MaxTotal, 2<<30)
+	limit := or(s.MaxTotal, defaultMaxTotal)
 	slices.SortFunc(copies, func(a, b copyInfo) int { return a.used.Compare(b.used) })
 	var errs []error
 	for _, c := range copies {
@@ -465,7 +482,7 @@ func (s *Store) fit(ctx context.Context, sum string, size int64) error {
 			continue
 		}
 		if err := s.remove(c.name); err != nil {
-			errs = append(errs, err)
+			errs = append(errs, err) // E5
 			continue
 		}
 		total -= c.size
@@ -475,8 +492,7 @@ func (s *Store) fit(ctx context.Context, sum string, size int64) error {
 	return errors.Join(errs...)
 }
 
-// remove removes a cached copy. It is moved aside first, so a removal that
-// fails half way never leaves a broken copy that Open would use. The
+// remove removes a cached copy, moved aside first (R-SKILL-07). The
 // caller holds s.mu.
 func (s *Store) remove(name string) error {
 	p := filepath.Join(s.Cache, name)
@@ -501,10 +517,10 @@ func (s *Store) TurnDir() (string, error) {
 }
 
 // Place puts a copy of an opened skill in a turn's directory, at dir/rel.
-// Its files are hard links to the cache's, so the copy takes no more disk
-// and stays whole when the cache removes the bundle; on a file system
-// that cannot link them they are copied. The copy appears whole, or not at
-// all. Placing a skill that is there already is a no-op.
+// Its files are hard links to the cache's, or copies on a file system
+// that cannot link them (R-SKILL-07); links stay links (R-SKILL-09). The
+// copy appears whole, or not at all. Placing a skill that is there
+// already is a no-op.
 func Place(sk Skill, dir, rel string) error { return PlaceDir(sk.Dir, dir, rel) }
 
 // PlaceDir is Place for any unpacked bundle of the store, such as a
@@ -534,7 +550,7 @@ func PlaceDir(src, dir, rel string) error {
 		switch {
 		case d.IsDir():
 			return os.Mkdir(to, 0o755)
-		case d.Type()&fs.ModeSymlink != 0: // followed only in the sandbox
+		case d.Type()&fs.ModeSymlink != 0: // R-SKILL-09
 			target, lerr := os.Readlink(path)
 			if lerr != nil {
 				return lerr
@@ -610,14 +626,14 @@ func touch(dir string) error {
 	return os.Chtimes(dir, now, now)
 }
 
-// Sweep readies the cache for startup, before any runs. It creates the
-// cache and checks the runtime can write in it, so a cache on a read-only
-// or foreign directory stops the runtime instead of failing the first
-// fetch. It removes what fetches, removals and turns that did not finish
-// left behind, such as when the runtime was killed.
+// Sweep readies the cache for startup, before any runs: F-SKILL-05's
+// steps 2 and 3. It creates the cache, removes what fetches, removals and
+// turns that did not finish left behind, and checks the runtime can write
+// in it.
 func (s *Store) Sweep() error {
+	// 2.
 	if err := os.MkdirAll(s.Cache, 0o755); err != nil {
-		return err
+		return err // E2
 	}
 	entries, err := os.ReadDir(s.Cache)
 	if err != nil {
@@ -630,11 +646,12 @@ func (s *Store) Sweep() error {
 		}
 	}
 	if err = errors.Join(errs...); err != nil {
-		return err
+		return err // E2
 	}
+	// 3.
 	probe, err := os.CreateTemp(s.Cache, "bundle.put-")
 	if err != nil {
-		return err
+		return err // E3
 	}
 	_ = probe.Close()
 	return os.Remove(probe.Name())
@@ -668,8 +685,8 @@ func skillRoot(dir string) (string, error) {
 	return "", errors.New("bundle has no SKILL.md at its root or in its one top-level directory")
 }
 
-// isFile reports whether path is a regular file itself, not a link to one:
-// a bundle's links are followed only in the sandbox, never by the runtime.
+// isFile reports whether path is a regular file itself, not a link to one
+// (R-SKILL-09).
 func isFile(path string) bool {
 	info, err := os.Lstat(path)
 	return err == nil && info.Mode().IsRegular()
@@ -678,11 +695,13 @@ func isFile(path string) bool {
 // maxSkillFile is the most of SKILL.md that is read.
 const maxSkillFile = 1 << 20
 
-// Read reads and checks the frontmatter of dir/SKILL.md.
+// Read reads and checks the frontmatter of dir/SKILL.md: F-SKILL-06's
+// step 1, and the check of every SKILL.md den reads.
 func Read(dir string) (Skill, error) {
+	// 1.
 	path := filepath.Join(dir, "SKILL.md")
 	if !isFile(path) {
-		return Skill{}, errors.New("SKILL.md is not a file")
+		return Skill{}, errors.New("SKILL.md is not a file") // E1
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -711,13 +730,14 @@ func Read(dir string) (Skill, error) {
 	}
 	v.Description = strings.TrimSpace(v.Description)
 	switch {
+	// E1
 	case !nameForm.MatchString(v.Name) || utf8.RuneCountInString(v.Name) > 64:
 		return Skill{}, fmt.Errorf("SKILL.md: name %q: want at most 64 lowercase letters, digits and single hyphens", v.Name)
 	case v.Description == "":
 		return Skill{}, errors.New("SKILL.md: description is empty")
-	case utf8.RuneCountInString(v.Description) > 1024:
+	case utf8.RuneCountInString(v.Description) > maxDescription:
 		return Skill{}, errors.New("SKILL.md: description is over 1024 characters")
-	case utf8.RuneCountInString(v.Compatibility) > 500:
+	case utf8.RuneCountInString(v.Compatibility) > maxCompatibility:
 		return Skill{}, errors.New("SKILL.md: compatibility is over 500 characters")
 	case utf8.RuneCountInString(strings.TrimSpace(v.Metadata["when"])) > MaxWhen:
 		return Skill{}, fmt.Errorf("SKILL.md: metadata.when is over %d characters", MaxWhen)
@@ -745,16 +765,17 @@ func frontmatter(data []byte) ([]byte, error) {
 }
 
 // Bundle packs a skill's directory into a bundle, writes it to w, and
-// returns its digest. Callers use it to create bundles. The same files
-// give the same digest, whatever their times, owners and umask, so a
-// caller can tell an import that changed nothing by it.
+// returns its digest: F-SKILL-06's step 2. Callers use it to create
+// bundles. The same files give the same digest, whatever their times,
+// owners and umask (R-SKILL-10).
 func Bundle(dir string, w io.Writer) (string, error) {
 	if _, err := Read(dir); err != nil {
 		return "", err
 	}
+	// 2.
 	h := sha256.New()
-	if err := workspace.PackStable(dir, io.MultiWriter(w, h), 256<<20); err != nil {
-		return "", err
+	if err := workspace.PackStable(dir, io.MultiWriter(w, h), maxPack); err != nil {
+		return "", err // E2
 	}
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
 }

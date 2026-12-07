@@ -9,10 +9,7 @@ import (
 // The sections of the system prompt that den writes are templates in
 // prompts/, so that they read as the model reads them. The logic that
 // picks what goes in them (which tools, which skills fit) stays in Go and
-// hands them plain data. They are part of the binary and not overridden
-// by a deployment: every deployment runs the harness the eval measures. A
-// change to them is a change to what the model reads, which the golden
-// files in testdata/ show (see CONTRIBUTING.md).
+// hands them plain data. They are part of the binary (R-CTX-02).
 //
 //go:embed prompts/*.tmpl
 var promptFiles embed.FS

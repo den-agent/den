@@ -17,6 +17,7 @@ var update = flag.Bool("update", false, "rewrite testdata/*.golden")
 // The whole system prompt, byte for byte, for configurations that cover
 // every branch of the harness, tools and skills sections. A change here is
 // a change to what the model reads: see CONTRIBUTING.md.
+// F-CTX-01 1, 2, 3, 4, A1, A2, A3, A4; F-MEM-02 1, 2.
 func TestSystemPromptGolden(t *testing.T) {
 	mk := func(name, summary, input string) source.Tool {
 		return source.Tool{
@@ -91,7 +92,7 @@ func TestSystemPromptGolden(t *testing.T) {
 		t.Fatalf("a turn without subagents is offered agent-run:\n%s", got)
 	}
 	// What a subagent reads: its own harness section, and only the tools
-	// that change nothing (experiment 0054).
+	// that change nothing.
 	s, err := New(Config{Model: &script{}, Store: &dirs{}, Subagent: SubagentTask})
 	if err != nil {
 		t.Fatal(err)

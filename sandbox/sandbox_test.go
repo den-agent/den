@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -58,6 +59,7 @@ func bash(t *testing.T, tools map[string]agent.Tool, command string) string {
 	return out
 }
 
+// F-BOX-01. F-BOX-02 3, 5, 7.
 func TestBash(t *testing.T) {
 	ws := t.TempDir()
 	_, tools := startSandbox(t, Config{Workspace: ws})
@@ -90,6 +92,7 @@ func TestBash(t *testing.T) {
 
 type ctxKey struct{}
 
+// F-BOX-02 6.
 func TestLongOutputIsSaved(t *testing.T) {
 	ws := t.TempDir()
 	_, tools := startSandbox(t, Config{Workspace: ws})
@@ -114,6 +117,7 @@ func TestLongOutputIsSaved(t *testing.T) {
 // A background process that writes to the command's output keeps
 // writing after the command ends; the result has only what was there when
 // it ended, and comes back at once.
+// F-BOX-02 A3.
 func TestBackgroundWriter(t *testing.T) {
 	_, tools := startSandbox(t, Config{})
 	start := time.Now()
@@ -130,6 +134,7 @@ func TestBackgroundWriter(t *testing.T) {
 
 // A command that prints more than maxSaved fills its file only up to
 // maxSaved, and is still counted to the end.
+// F-BOX-02 A4.
 func TestOutputCap(t *testing.T) {
 	ws := t.TempDir()
 	_, tools := startSandbox(t, Config{Workspace: ws})
@@ -159,6 +164,7 @@ func waitEnded(t *testing.T, s *Sandbox, n int) []string {
 	return got
 }
 
+// F-BOX-02 A1, A2. F-BOX-03 1, 2, 3, 4, 5, 6, A1, A2, A3, A4.
 func TestJobs(t *testing.T) {
 	s, tools := startSandbox(t, Config{})
 	// A process started with & keeps running between commands.
@@ -228,6 +234,7 @@ func TestJobs(t *testing.T) {
 
 // TestPythonUnbuffered checks that Python's output reaches the pipe as it
 // is printed: in order with stderr, and in a job's output so far.
+// F-BOX-01 3. F-BOX-02 A1.
 func TestPythonUnbuffered(t *testing.T) {
 	_, tools := startSandbox(t, Config{})
 	if got := bash(t, tools, `python3 -c 'import sys; print("out"); sys.stderr.write("err\n")'`); got != "out\nerr\n[exit code 0]" {
@@ -241,6 +248,7 @@ func TestPythonUnbuffered(t *testing.T) {
 
 // TestCaptureEnd checks the end of a long output: whole lines, at most n
 // bytes, and cut set when it leaves output out.
+// F-BOX-03 A1.
 func TestCaptureEnd(t *testing.T) {
 	c := &capture{}
 	if tail, cut := c.end(10); tail != "" || cut {
@@ -262,6 +270,7 @@ func TestCaptureEnd(t *testing.T) {
 // TestCaptureLateRead checks that what a command wrote before it ended is
 // all read however late the reader gets to it, and that a process still
 // holding the pipe does not keep the read going.
+// F-BOX-02 4, A3.
 func TestCaptureLateRead(t *testing.T) {
 	pr, pw, err := os.Pipe()
 	if err != nil {
@@ -293,6 +302,7 @@ func TestCaptureLateRead(t *testing.T) {
 
 // TestTimeoutSchema checks that the timeout field's description gives
 // the timeouts the code uses.
+// F-BOX-02 1.
 func TestTimeoutSchema(t *testing.T) {
 	f, _ := reflect.TypeFor[bashInput]().FieldByName("Timeout")
 	want := fmt.Sprintf("default %d, at most %d", int(DefaultTimeout.Seconds()), int(MaxTimeout.Seconds()))
@@ -301,12 +311,13 @@ func TestTimeoutSchema(t *testing.T) {
 	}
 }
 
+// F-BOX-04, F-BOX-04 E1. F-BOX-05, F-BOX-05 E1, E2, E4, E5, E6.
 func TestWriteEdit(t *testing.T) {
 	ws := t.TempDir()
 	_, tools := startSandbox(t, Config{Workspace: ws})
 	bash(t, tools, "mkdir -p src && cd src")
 	// A relative path is from /workspace, whatever directory bash is in
-	// (experiment 0077).
+	// (R-BOX-12).
 	if out, err := call(t, tools["write"], map[string]any{"path": "src/main.go", "content": "package main\n\nfunc main() {}\n"}); err != nil || out != "wrote 29 bytes to /workspace/src/main.go" {
 		t.Fatalf("write: %q %v", out, err)
 	}
@@ -353,6 +364,7 @@ func TestWriteEdit(t *testing.T) {
 	}
 }
 
+// F-BOX-08.
 func TestForwardAndSocket(t *testing.T) {
 	sockets := t.TempDir()
 	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", filepath.Join(sockets, "mirror.sock"))
@@ -372,6 +384,7 @@ func TestForwardAndSocket(t *testing.T) {
 	}
 }
 
+// F-BOX-07. F-BOX-02 E4.
 func TestCloseKillsEverything(t *testing.T) {
 	s, tools := startSandbox(t, Config{})
 	bash(t, tools, "sleep 300 >/dev/null 2>&1 &")
@@ -385,6 +398,7 @@ func TestCloseKillsEverything(t *testing.T) {
 	}
 }
 
+// F-BOX-02 E3.
 func TestCancel(t *testing.T) {
 	_, tools := startSandbox(t, Config{})
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -399,6 +413,8 @@ func TestCancel(t *testing.T) {
 // example by running it under
 //
 //	systemd-run --user --scope -p Delegate=yes env SANDBOX_TEST_CGROUP=1 go test -run Cgroup
+//
+// F-BOX-09. F-BOX-01 A2. F-BOX-07 4.
 func TestCgroup(t *testing.T) {
 	if os.Getenv("SANDBOX_TEST_CGROUP") == "" {
 		t.Skip("set SANDBOX_TEST_CGROUP=1 inside a delegated cgroup")
@@ -427,6 +443,7 @@ func TestCgroup(t *testing.T) {
 
 // A command comes after the system's on PATH, and its program receives the
 // command name as argv[0].
+// F-BOX-01 2, 3.
 func TestCommands(t *testing.T) {
 	_, tools := startSandbox(t, Config{Commands: map[string]string{"hello": "/usr/bin/bash", "ls": "/usr/bin/false"}})
 	out := bash(t, tools, `hello -c 'echo "$0 says hi"'; ls -d /workspace`)
@@ -438,6 +455,7 @@ func TestCommands(t *testing.T) {
 // Path's directories come after the system's and Commands', so neither
 // is shadowed by them, and one made after the sandbox started is looked
 // in once it is there.
+// F-BOX-01 3, E3.
 func TestPath(t *testing.T) {
 	_, tools := startSandbox(t, Config{Commands: map[string]string{"hello": "/usr/bin/true"}, Path: []string{"/workspace/later", "/workspace/bin"}})
 	out := bash(t, tools, `mkdir -p bin later && printf '#!/bin/sh\necho mine\n' > bin/hello && cp bin/hello bin/ls && cp bin/hello later/fresh && chmod +x bin/* later/*; hello; ls -d /workspace; fresh; echo "$PATH" | tr : '\n' | tail -3`)
@@ -446,5 +464,107 @@ func TestPath(t *testing.T) {
 	}
 	if _, err := Start(Config{Workspace: t.TempDir(), Path: []string{"relative/bin"}}); err == nil {
 		t.Error("a relative path was taken")
+	}
+}
+
+// Start refuses a mount or a command it cannot lay out, and fails when
+// bwrap does not start or the supervisor never says it is ready.
+// F-BOX-01 E2, E4, E5.
+func TestStartRefuses(t *testing.T) {
+	for name, cfg := range map[string]Config{
+		"relative mount": {Mounts: []Mount{{Host: t.TempDir(), Path: "skills"}}},
+		"root mount":     {Mounts: []Mount{{Host: t.TempDir(), Path: "/"}}},
+		"command name":   {Commands: map[string]string{"a/b": "/usr/bin/true"}},
+		"no bwrap":       {Bwrap: filepath.Join(t.TempDir(), "bwrap")},
+		"never ready":    {Bwrap: "/usr/bin/true"},
+	} {
+		cfg.Workspace = t.TempDir()
+		if s, err := Start(cfg); err == nil {
+			s.Close()
+			t.Errorf("%s: started", name)
+		}
+	}
+}
+
+// A tool call fails with the sandbox's error when it did not start, and
+// one made after its turn ended runs nothing and says why.
+// F-BOX-02 E1, E2.
+func TestToolErrors(t *testing.T) {
+	failed := map[string]agent.Tool{}
+	for _, tool := range ToolsOf(func(context.Context) (*Sandbox, error) { return nil, errors.New("sandbox: did not start") }) {
+		failed[tool.Name] = tool
+	}
+	if _, err := call(t, failed["bash"], map[string]any{"command": "true"}); err == nil || err.Error() != "sandbox: did not start" {
+		t.Errorf("a sandbox that did not start: %v", err)
+	}
+	tools := map[string]agent.Tool{}
+	for _, tool := range ToolsOf(func(context.Context) (*Sandbox, error) { return &Sandbox{}, nil }) {
+		tools[tool.Name] = tool
+	}
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	stopped, stop := context.WithCancelCause(context.Background())
+	stop(agent.ErrStopped)
+	for ctx, want := range map[context.Context]string{ended: msgCancelled, stopped: msgStopped} {
+		if out, err := tools["bash"].Run(ctx, `{"command":"true"}`); err != nil || out != want {
+			t.Errorf("after the turn: %q %v, want %q", out, err, want)
+		}
+	}
+}
+
+// A command the supervisor cannot set up fails with the reason, and the
+// sandbox goes on serving.
+// F-BOX-02 E5.
+func TestCommandSetupFails(t *testing.T) {
+	ws := t.TempDir()
+	_, tools := startSandbox(t, Config{Workspace: ws})
+	out := filepath.Join(ws, ".agent", "out")
+	if err := os.Chmod(out, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(out, 0o755) })
+	if _, err := call(t, tools["bash"], map[string]any{"command": "echo hi"}); err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("no output file: %v", err)
+	}
+	os.Chmod(out, 0o755)
+	if got := bash(t, tools, "echo hi"); got != "hi\n[exit code 0]" {
+		t.Fatalf("after: %q", got)
+	}
+}
+
+// Closing the sandbox kills a job that still runs: no notice comes, and
+// the turn waits for nothing.
+// F-BOX-03 E1. F-BOX-07.
+func TestCloseKillsJobs(t *testing.T) {
+	s, tools := startSandbox(t, Config{})
+	if out, _ := call(t, tools["bash"], map[string]any{"command": "sleep 30", "timeout": 1}); !strings.Contains(out, "as job 1") {
+		t.Fatalf("moved: %q", out)
+	}
+	s.Close()
+	if s.Waiting() || len(s.Ended()) != 0 || len(s.Paused()) != 0 {
+		t.Fatal("a killed job is still counted")
+	}
+}
+
+// A connection to a forward whose socket does not answer is closed, and a
+// forward whose port is taken keeps the sandbox from starting.
+// F-BOX-08 E1, E2. F-BOX-01 E5.
+func TestForwardFails(t *testing.T) {
+	_, tools := startSandbox(t, Config{Sockets: t.TempDir(), Forwards: []Forward{{Port: 4875, Socket: "none.sock"}}})
+	if got := bash(t, tools, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4875/; true"); got != "000\n[exit code 0]" {
+		t.Errorf("no socket: %q", got)
+	}
+	twice := []Forward{{Port: 4876, Socket: "a.sock"}, {Port: 4876, Socket: "b.sock"}}
+	if s, err := Start(Config{Workspace: t.TempDir(), Sockets: t.TempDir(), Forwards: twice}); err == nil {
+		s.Close()
+		t.Error("started with a port taken")
+	}
+}
+
+// PrepareCgroup fails on a directory that is not a cgroup.
+// F-BOX-09 E1.
+func TestPrepareCgroupFails(t *testing.T) {
+	if err := PrepareCgroup(t.TempDir()); err == nil {
+		t.Fatal("prepared a directory that is not a cgroup")
 	}
 }

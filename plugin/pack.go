@@ -74,36 +74,37 @@ const (
 	VarSkillDir   = "${SKILL_DIR}"
 )
 
-// Pack writes the plugin's bundle to w and returns its digest. It reads
-// the plugin's directory and the skills Read made under work, so it runs
-// before the caller removes work. The same plugin read twice packs to
-// the same bytes. A plugin whose files already have a ManifestDir is
-// refused: that name is the bundle's.
+// Pack writes the plugin's bundle to w and returns its digest: F-PLUG-04.
+// It reads the plugin's directory and the skills Read made under work, so
+// it runs before the caller removes work. The same plugin read twice packs
+// to the same bytes (R-SKILL-10). A plugin whose files already have a
+// ManifestDir is refused: that name is the bundle's.
 func Pack(ctx context.Context, p Plugin, w io.Writer) (digest string, err error) {
 	_, span := telemetry.Start(ctx, "pack plugin")
 	defer func() { telemetry.End(span, err) }()
 	span.SetAttributes(telemetry.PluginName.String(p.Name))
+	// 1.
 	if p.Dir == "" {
-		return "", errors.New("plugin: Pack needs a Plugin that Read returned")
+		return "", errors.New("plugin: Pack needs a Plugin that Read returned") // E1
 	}
 	if _, err = os.Lstat(filepath.Join(p.Dir, ManifestDir)); err == nil {
-		return "", fmt.Errorf("plugin: %s has a %s of its own", p.Name, ManifestDir)
+		return "", fmt.Errorf("plugin: %s has a %s of its own", p.Name, ManifestDir) // E2
 	}
+	// 2.
 	stage, err := os.MkdirTemp("", "plugin-pack-")
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = workspace.RemoveAll(stage) }()
-	// Every write goes through dst, so a link among the plugin's files
-	// cannot lead one outside the stage.
 	dst, err := os.OpenRoot(stage)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = dst.Close() }()
 	if err = copyTree(p.Dir, dst, "."); err != nil {
-		return "", err
+		return "", err // E3
 	}
+	// 3.
 	m := Manifest{Format: ManifestFormat, Name: p.Name, Version: p.Version, Description: p.Description}
 	vars := strings.NewReplacer(p.vars()...)
 	for _, s := range p.Skills {
@@ -113,6 +114,7 @@ func Pack(ctx context.Context, p Plugin, w io.Writer) (digest string, err error)
 		}
 		m.Skills = append(m.Skills, ManifestSkill{Name: s.Name, Path: rel, When: s.When, Requires: s.Requires})
 	}
+	// 4.
 	for _, c := range p.Context {
 		m.Context = append(m.Context, ManifestFile{Name: c.Name, Path: c.From})
 	}
@@ -126,9 +128,10 @@ func Pack(ctx context.Context, p Plugin, w io.Writer) (digest string, err error)
 	if err = dst.WriteFile(ManifestPath, append(js, '\n'), 0o644); err != nil {
 		return "", err
 	}
+	// 5.
 	h := sha256.New()
 	if err = workspace.PackRootStable(dst, io.MultiWriter(w, h), MaxBundle); err != nil {
-		return "", err
+		return "", err // E4
 	}
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
 }

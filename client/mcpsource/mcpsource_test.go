@@ -56,6 +56,7 @@ func find(t *testing.T, tools []client.Tool, name string) client.Tool {
 	return client.Tool{}
 }
 
+// F-CLIENT-05 2, A1. F-CLIENT-06 4, A2, E3. R-CLIENT-04, R-CLIENT-05.
 func TestNew(t *testing.T) {
 	long := "Find a ticket by its id, with its status, its owner and every comment on it, newest first. " + strings.Repeat("More words. ", 30) + "\nUse it before you answer."
 	cs := Connect(t, map[*mcp.Tool]mcp.ToolHandler{
@@ -109,6 +110,7 @@ func TestNew(t *testing.T) {
 // With Upload, a result's images and blobs are files the runtime
 // fetches, named for the tool, and the rest of the result is as it would
 // be without them. A file upload fails for stays a line.
+// F-CLIENT-06 3, A1.
 func TestUpload(t *testing.T) {
 	blob := &mcp.EmbeddedResource{Resource: &mcp.ResourceContents{URI: "file:///exports/sales.xlsx", MIMEType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", Blob: []byte("xlsx")}}
 	cs := Connect(t, map[*mcp.Tool]mcp.ToolHandler{
@@ -151,6 +153,7 @@ func TestUpload(t *testing.T) {
 	}
 }
 
+// F-CLIENT-06 1, E1.
 func TestGate(t *testing.T) {
 	ran := false
 	cs := Connect(t, map[*mcp.Tool]mcp.ToolHandler{
@@ -174,6 +177,22 @@ func TestGate(t *testing.T) {
 	}
 }
 
+// A call the server does not answer, because its session has closed, is
+// the call's error.
+// F-CLIENT-06 E2.
+func TestServerGone(t *testing.T) {
+	cs := Connect(t, map[*mcp.Tool]mcp.ToolHandler{{Name: "list", Description: "List.", InputSchema: object}: text()})
+	tools, _, err := list(t.Context(), "tickets", cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = cs.Close()
+	if _, err := find(t, tools, "list").Run(t.Context(), json.RawMessage(`{}`)); err == nil || !strings.HasPrefix(err.Error(), "tickets list: ") {
+		t.Errorf("a closed session: %v", err)
+	}
+}
+
+// F-CLIENT-07 2, 3, E1, E2, E3, E4.
 func TestTransport(t *testing.T) {
 	vars := func(name string) (string, bool) {
 		v, ok := map[string]string{"TOKEN": "s3cret", "CLAUDE_PLUGIN_ROOT": "/plugins/x"}[name]
@@ -194,5 +213,11 @@ func TestTransport(t *testing.T) {
 	_, err = Transport(t.Context(), plugin.MCPServer{Name: "s", Transport: "http", URL: "https://x/mcp", Headers: map[string]string{"Authorization": "Bearer ${OTHER}"}}, Options{Vars: vars})
 	if err == nil || !strings.Contains(err.Error(), "OTHER") || strings.Contains(err.Error(), "s3cret") {
 		t.Errorf("a missing variable: %v", err)
+	}
+	if _, err = Transport(t.Context(), plugin.MCPServer{Name: "s", Transport: "stdio"}, Options{Run: run}); err == nil || !strings.Contains(err.Error(), "no command") {
+		t.Errorf("stdio with no command: %v", err)
+	}
+	if _, err = Transport(t.Context(), plugin.MCPServer{Name: "s", Transport: "ws"}, Options{}); err == nil || !strings.Contains(err.Error(), "unknown") {
+		t.Errorf("an unknown transport: %v", err)
 	}
 }

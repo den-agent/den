@@ -1,0 +1,29 @@
+---
+import { anchor, md, refUrl, registry, rule } from "../../lib/flows";
+
+/** Rules of docs/registry/: the ids given, or every rule of a group. */
+interface Props {
+  ids?: string[];
+  group?: string;
+}
+const { ids, group } = Astro.props;
+const rules = ids ? ids.map(rule) : registry.rules.filter((r) => !group || r.id.startsWith(`R-${group}-`));
+---
+
+<dl class="flow-rules">
+  {
+    rules.map((r) => (
+      <>
+        <dt id={anchor(r.id)}>
+          <a href={`#${anchor(r.id)}`}>{r.id}</a>
+          {r.code.map((c, i) => (
+            <a class="flow-rule-code" href={refUrl(c)} title={`${c.file}:${c.line}`}>
+              {i === 0 ? "code" : i + 1}
+            </a>
+          ))}
+        </dt>
+        <dd set:html={md(r.text)} />
+      </>
+    ))
+  }
+</dl>

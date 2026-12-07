@@ -60,44 +60,43 @@ type tool struct {
 }
 
 // openSources checks a turn's tool sources and compiles their tools'
-// schemas. If the caller sent something wrong, it says what, and the turn
-// is refused: a source's name must be a plain command name that the
-// sandbox does not already have (the system command would come first on
-// PATH), and each tool needs a name that agent-tool can take and schemas
-// that compile.
+// schemas: F-CALL-01. problem says what the caller sent wrong.
 func openSources(list []api.Source) (out []*opened, problem string) {
 	seen := map[string]bool{}
 	for _, src := range list {
+		// 1.
 		switch {
-		case !sourceName.MatchString(src.Name) || src.Name == "agent-tool":
+		case !sourceName.MatchString(src.Name) || src.Name == "agent-tool": // E1 · R-CALL-06
 			return nil, fmt.Sprintf("source %q: a source's name must be lowercase letters, digits and -, at most 32", src.Name)
-		case seen[src.Name]:
+		case seen[src.Name]: // E2
 			return nil, fmt.Sprintf("two sources named %q", src.Name)
-		case len(src.Tools) == 0:
+		case len(src.Tools) == 0: // E3
 			return nil, fmt.Sprintf("source %q has no tools", src.Name)
 		}
 		seen[src.Name] = true
+		// 2.
 		for _, dir := range systemPath {
 			if _, err := os.Stat(filepath.Join(dir, src.Name)); err == nil {
-				return nil, fmt.Sprintf("source %q: the sandbox already has a command of that name (%s)", src.Name, dir)
+				return nil, fmt.Sprintf("source %q: the sandbox already has a command of that name (%s)", src.Name, dir) // E4
 			}
 		}
+		// 3.
 		o := &opened{name: src.Name, tools: map[string]tool{}}
 		for _, t := range src.Tools {
-			if !source.ValidName(t.Name) {
+			if !source.ValidName(t.Name) { // E5
 				return nil, fmt.Sprintf("source %q, tool %q: a tool's name must be letters, digits, _, . and -, start with a letter, and not be help", src.Name, t.Name)
 			}
-			if _, dup := o.tools[t.Name]; dup {
+			if _, dup := o.tools[t.Name]; dup { // E6
 				return nil, fmt.Sprintf("source %q has two tools named %q", src.Name, t.Name)
 			}
 			tl, err := compileTool(t)
-			if err != nil {
+			if err != nil { // E7
 				return nil, fmt.Sprintf("source %q, tool %q: %v", src.Name, t.Name, err)
 			}
 			o.tools[t.Name] = tl
 			o.list = append(o.list, t)
 		}
-		out = append(out, o)
+		out = append(out, o) // 4.
 	}
 	return out, ""
 }
@@ -127,13 +126,13 @@ const attachedHeader = "Agent-Attached"
 //	GET  /v1/sources/{source}               returns {"tools": [...]}
 //	POST /v1/sources/{source}/tools/{tool}  takes the input, returns the result
 //
-// It checks the input against the tool's input schema, hands the call to
-// the caller (a "call" event, answered by a CallResult), and checks the
-// result against the output schema. An error is returned as text/plain,
-// which agent-tool prints for the model; so is a declined call, as 403. A
-// pending result has the header Agent-Pending: true, and one with
-// attachments the header Agent-Attached. Each call is a span, a
-// child of the turn's.
+// A result is JSON, with the header Agent-Pending: true when pending,
+// Agent-Background with the call's id for a background call, and
+// Agent-Attached with where its attachments are. An error is text/plain,
+// which agent-tool prints for the model: 400 for a bad input, 404 for an
+// unknown source or tool, 403 for a declined call, 202 for an awaiting
+// one, 409 for one a pause ended, 502 for any other. Each call is a span,
+// a child of the turn's.
 type broker struct {
 	sources []*opened
 	turn    *running
@@ -150,11 +149,16 @@ type broker struct {
 	origins      []string // where a result's attachments may be fetched from
 	// agent is the subagent whose sandbox the broker serves, which its calls
 	// name; "" for the turn's own. subagents, if set, runs agent-run's
-	// subagents (experiment 0054).
+	// subagents.
 	agent     string
 	subagents *subagents
 }
 
+// maxInput is the largest input a call takes.
+const maxInput = 8 << 20
+
+// serve starts the broker on the socket at path, and returns what closes
+// it. Its handlers run F-CALL-02's steps 4 to 7, F-CALL-04 and F-CALL-08.
 func (b *broker) serve(path string) (func(), error) {
 	if b.turn == nil {
 		return nil, errors.New("a turn with tool sources needs a caller to run its calls")
@@ -183,31 +187,51 @@ func (b *broker) serve(path string) (func(), error) {
 		mux.HandleFunc("POST /v1/agents/{id}/steer", b.subagents.steer)
 		mux.HandleFunc("POST /v1/agents/{id}/stop", b.subagents.stopOne)
 	}
-	mux.HandleFunc("GET /v1/sources/{source}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v1/sources/{source}", listTools(find))
+	mux.HandleFunc("POST /v1/sources/{source}/tools/{tool}", b.callTool(find))
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			b.log.Warn("tool broker", "error", err)
+		}
+	}()
+	return func() { _ = srv.Close() }, nil
+}
+
+// listTools answers a source's tools, in the caller's order: F-CALL-08.
+func listTools(find func(http.ResponseWriter, *http.Request) *opened) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		o := find(w, r)
 		if o == nil {
-			return
+			return // E2
 		}
+		// 2.
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"tools": o.list})
-	})
-	mux.HandleFunc("POST /v1/sources/{source}/tools/{tool}", func(w http.ResponseWriter, r *http.Request) {
+	}
+}
+
+// callTool runs a call: F-CALL-02's steps 4 to 7, or a background call,
+// F-CALL-04.
+func (b *broker) callTool(find func(http.ResponseWriter, *http.Request) *opened) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		// F-CALL-02 4.
 		o := find(w, r)
 		if o == nil {
-			return
+			return // F-CALL-02 E3
 		}
 		name := r.PathValue("tool")
 		t, ok := o.tools[name]
-		if !ok {
+		if !ok { // F-CALL-02 E3
 			http.Error(w, msgNoTool(o.name, name), http.StatusNotFound)
 			return
 		}
-		// The span belongs to the turn. A call's request ends with the
-		// command, and a background call's span goes on after it.
+		// The span belongs to the turn: a background call's goes on after
+		// the command's request.
 		ctx, span := telemetry.Start(trace.ContextWithSpan(r.Context(), b.span), "call "+o.name+" "+name,
 			telemetry.Source.String(o.name), semconv.GenAIToolName(name), telemetry.Background.Bool(t.Background))
-		input, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
-		if err != nil {
+		input, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxInput))
+		if err != nil { // F-CALL-02 E4
 			telemetry.Fail(span, err)
 			span.End()
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -217,44 +241,33 @@ func (b *broker) serve(path string) (func(), error) {
 		if in == "" {
 			in = "{}"
 		}
-		if problem := t.input.CheckInput(name, in); problem != "" {
+		if problem := t.input.CheckInput(name, in); problem != "" { // F-CALL-02 E5
 			telemetry.Fail(span, errors.New("the input breaks the tool's schema"))
 			span.End()
 			http.Error(w, problem, http.StatusBadRequest)
 			return
 		}
+		// F-CALL-02 5.
 		in, files, problem := b.takeFiles(ctx, t, in, r.Header.Get(cwdHeader))
-		if problem != "" {
+		if problem != "" { // F-CALL-02 E6
 			telemetry.Fail(span, errors.New("a file the input names cannot be given"))
 			span.End()
 			http.Error(w, problem, http.StatusBadRequest)
 			return
 		}
-		if t.Background {
-			// The call goes on without the command: its result comes as
-			// a notice once the model has answered (experiment 0020).
-			bctx := trace.ContextWithSpan(context.WithoutCancel(b.ctx), span)
-			id, wait := b.send(bctx, o.name, name, json.RawMessage(in), files)
-			b.turn.startBackground(id, o.name+" "+name)
-			go func() {
-				defer span.End()
-				start := time.Now()
-				res, werr := b.wait(b.ctx, id, wait, nil)
-				out := b.outcome(bctx, o.name, t, res, werr, time.Since(start))
-				notice := agent.Message{Role: agent.RoleUser, Notice: true, Content: msgBackgroundEnded(id, o.name, name, out)}
-				if o.name == api.MemorySource && name == api.MemoryTool {
-					notice.MemoryChange = memoryChange(in, out)
-				}
-				b.turn.endBackground(id, notice)
-			}()
+		if t.Background { // F-CALL-02 A1 · R-CALL-10
+			id := b.background(span, o.name, t, in, files)
+			// F-CALL-04 2.
 			w.Header().Set("Agent-Background", id)
 			w.WriteHeader(http.StatusOK)
 			return
 		}
 		defer span.End()
 		start := time.Now()
+		// F-CALL-02 6.
 		id, wait := b.send(ctx, o.name, name, json.RawMessage(in), files)
 		res, err := b.wait(ctx, id, wait, b.turn.pausing)
+		// F-CALL-02 7.
 		out := b.outcome(ctx, o.name, t, res, err, time.Since(start))
 		if out.status != http.StatusOK {
 			http.Error(w, out.text, out.status)
@@ -268,22 +281,39 @@ func (b *broker) serve(path string) (func(), error) {
 			w.Header().Set(attachedHeader, url.PathEscape(out.attached))
 		}
 		_, _ = w.Write(out.output)
-	})
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	}
+}
+
+// background sends a background call, and waits for its result apart from
+// the command that made it: F-CALL-04. It returns the call's id; span ends
+// with the call.
+func (b *broker) background(span trace.Span, src string, t tool, in string, files []callFile) string {
+	// 1.
+	bctx := trace.ContextWithSpan(context.WithoutCancel(b.ctx), span)
+	id, wait := b.send(bctx, src, t.Name, json.RawMessage(in), files)
+	b.turn.startBackground(id, src+" "+t.Name)
 	go func() {
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			b.log.Warn("tool broker", "error", err)
+		defer span.End()
+		start := time.Now()
+		// 3.
+		res, werr := b.wait(b.ctx, id, wait, nil) // E1, E2: a pause does not end it; the turn's end does
+		// 4.
+		out := b.outcome(bctx, src, t, res, werr, time.Since(start))
+		notice := agent.Message{Role: agent.RoleUser, Notice: true, Content: msgBackgroundEnded(id, src, t.Name, out)}
+		if src == api.MemorySource && t.Name == api.MemoryTool { // A1
+			notice.MemoryChange = memoryChange(in, out)
 		}
+		b.turn.endBackground(id, notice) // 5.
 	}()
-	return func() { _ = srv.Close() }, nil
+	return id
 }
 
 // errToolFailed marks the span of a call whose tool returned an error.
 var errToolFailed = errors.New("the tool returned an error")
 
 // send hands a call to the caller, with ctx's trace context, and returns
-// its ID and where its result comes. The files its input gives can be
-// downloaded from the moment the caller sees the call.
+// its ID and where its result comes: F-CALL-02's step 6. The files its
+// input gives can be downloaded from the moment the caller sees the call.
 func (b *broker) send(ctx context.Context, src, tool string, input json.RawMessage, files []callFile) (id string, wait chan api.CallResult) {
 	t := b.turn
 	t.mu.Lock()
@@ -300,15 +330,15 @@ func (b *broker) send(ctx context.Context, src, tool string, input json.RawMessa
 	}
 	t.mu.Unlock()
 	trace.SpanFromContext(ctx).SetAttributes(semconv.GenAIToolCallID(id))
+	// 6.
 	b.emit(api.EventCall, api.Call{ID: id, Source: src, Tool: tool, Input: input, Agent: b.agent, TraceContext: telemetry.Inject(ctx)})
 	return id, wait
 }
 
-// wait waits for a call's result, for as long as the caller takes: ctx
-// ends only when the command that made the call is killed or the turn
-// ends. A command that outlasts its own timeout goes on as a job, so a
-// call that waits for a person is not cut off. Once pausing is closed it
-// waits no more and returns errPaused: a pause does not wait on a person.
+// wait waits for a call's result, for as long as the caller takes
+// (F-CALL-02, R-CALL-02): ctx ends only when the command that made the
+// call is killed or the turn ends. Once pausing is closed it waits no more
+// and returns errPaused (R-CTL-05). It forgets the call and its files.
 func (b *broker) wait(ctx context.Context, id string, wait chan api.CallResult, pausing <-chan struct{}) (api.CallResult, error) {
 	defer func() {
 		b.turn.mu.Lock()
@@ -323,9 +353,9 @@ func (b *broker) wait(ctx context.Context, id string, wait chan api.CallResult, 
 	select {
 	case res := <-wait:
 		return res, nil
-	case <-ctx.Done():
+	case <-ctx.Done(): // E7
 		return api.CallResult{}, ctx.Err()
-	case <-pausing:
+	case <-pausing: // E8
 		return api.CallResult{}, errPaused
 	}
 }
@@ -334,8 +364,7 @@ func (b *broker) wait(ctx context.Context, id string, wait chan api.CallResult, 
 var errPaused = errors.New("the turn paused before the call's result came")
 
 // outcome is what the model reads of a call's result: the output, or an
-// error with the status agent-tool gets it with. It logs the call, and
-// marks its span.
+// error with the status agent-tool gets it with.
 type outcome struct {
 	output   []byte
 	pending  bool
@@ -344,25 +373,28 @@ type outcome struct {
 	attached string // where the result's attachments are, for the model
 }
 
+// outcome turns a call's result into what the model reads, F-CALL-02's
+// step 7; it logs the call and marks its span.
 func (b *broker) outcome(ctx context.Context, src string, t tool, res api.CallResult, err error, took time.Duration) outcome {
 	span := trace.SpanFromContext(ctx)
 	name, dur := t.Name, took.Round(time.Millisecond).String()
+	// 7.
 	switch {
-	case errors.Is(err, errPaused): // not a fault: the caller may still do it
+	case errors.Is(err, errPaused): // E8, not a fault: the caller may still do it
 		span.SetAttributes(telemetry.Paused.Bool(true))
 		b.log.InfoContext(ctx, "tool", "source", src, "tool", name, "paused", true, "took", dur)
 		return outcome{status: http.StatusConflict, text: msgCallPaused(src, name)}
-	case err != nil: // the command was killed, or the turn ended: den's own words
+	case err != nil: // E7: den's own words
 		telemetry.Fail(span, err)
-	case res.Declined != nil: // not a fault: a person said no
+	case res.Declined != nil: // E10 · R-CALL-08, not a fault
 		span.SetAttributes(telemetry.Declined.Bool(true))
 		b.log.InfoContext(ctx, "tool", "source", src, "tool", name, "declined", true, "took", dur)
 		return outcome{status: http.StatusForbidden, text: agent.Redact(msgDeclined(src, name, res.Declined.Reason))}
-	case res.Awaiting: // not a fault: a person will decide
+	case res.Awaiting: // E11 · R-CALL-07, not a fault
 		span.SetAttributes(telemetry.Awaiting.Bool(true))
 		b.log.InfoContext(ctx, "tool", "source", src, "tool", name, "awaiting", true, "took", dur)
 		return outcome{status: http.StatusAccepted, text: agent.Redact(msgAwaiting(src, name, res.Output))}
-	case res.Error != "": // the caller's words are the tool's output, which stays out of the trace
+	case res.Error != "": // E9 · R-CALL-11
 		telemetry.Fail(span, errToolFailed)
 		err = errors.New(res.Error)
 	default:
@@ -372,9 +404,9 @@ func (b *broker) outcome(ctx context.Context, src string, t tool, res api.CallRe
 		b.log.InfoContext(ctx, "tool", "source", src, "tool", name, "error", msg, "took", dur)
 		return outcome{status: http.StatusBadGateway, text: msg}
 	}
-	// A pending result, or an empty one, has no body to check.
+	// A3 · R-CALL-13: a pending result, or an empty one, has no body to check.
 	if sch := t.output; sch != nil && !res.Pending && strings.TrimSpace(string(res.Output)) != "" {
-		if problem := sch.CheckValue(string(res.Output)); problem != "" {
+		if problem := sch.CheckValue(string(res.Output)); problem != "" { // E12
 			telemetry.Fail(span, errors.New("the result breaks the tool's output schema"))
 			b.log.WarnContext(ctx, "tool", "source", src, "tool", name, "output_schema", problem, "took", dur)
 			return outcome{status: http.StatusBadGateway, text: msgBadOutput(src, name, problem)}
@@ -386,11 +418,13 @@ func (b *broker) outcome(ctx context.Context, src string, t tool, res api.CallRe
 }
 
 // attach fetches a result's attachments into the workspace, and returns
-// what tells the model where they are.
+// what tells the model where they are: F-CALL-02 A4.
 func (b *broker) attach(ctx context.Context, list []api.Attachment) string {
 	if len(list) == 0 {
 		return ""
 	}
+	// A4
+
 	trace.SpanFromContext(ctx).SetAttributes(telemetry.Attachments.Int(len(list)))
 	dir, err := b.workspace(ctx)
 	if err != nil {
@@ -403,29 +437,29 @@ func (b *broker) attach(ctx context.Context, list []api.Attachment) string {
 	return msgAttached(false, attach(ctx, dir, b.origins, list, b.maxFileBytes))
 }
 
-// callResult takes a call's result from the caller. It is refused if no
-// such call is waiting: the turn ended, or the command that made it was
-// killed.
+// callResult takes a call's result from the caller: F-CALL-03.
 func (s *Server) callResult(ctx context.Context, w http.ResponseWriter, req api.CallResult) {
+	// 1.
 	s.mu.Lock()
-	t := s.busy[req.ConversationID]
+	t := s.busy[req.ConversationID] // 2.
 	s.mu.Unlock()
 	if t == nil || t.turnID != req.TurnID {
-		refuse(ctx, w, api.CodeNoTurn, "no such turn is running")
+		refuse(ctx, w, api.CodeNoTurn, "no such turn is running") // E1
 		return
 	}
 	t.mu.Lock()
 	wait := t.calls[req.CallID]
 	t.mu.Unlock()
 	if wait == nil {
-		refuse(ctx, w, api.CodeNoCall, "no such call is waiting")
+		refuse(ctx, w, api.CodeNoCall, "no such call is waiting") // E2 · R-CALL-02
 		return
 	}
+	// 3.
 	select {
 	case wait <- req:
 		answer(w, struct{}{})
 	default:
-		refuse(ctx, w, api.CodeNoCall, "the call already has a result")
+		refuse(ctx, w, api.CodeNoCall, "the call already has a result") // E3
 	}
 }
 

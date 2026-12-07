@@ -93,6 +93,7 @@ func runtime(t *testing.T, calls ...api.Call) (*httptest.Server, map[string]api.
 	return hs, got, &req
 }
 
+// F-CLIENT-01. F-CLIENT-02. F-CLIENT-03 A1, A2, A3, E1.
 func TestStream(t *testing.T) {
 	calls := make(chan Call, 1)
 	hs, got, sent := runtime(t,
@@ -135,6 +136,7 @@ func TestStream(t *testing.T) {
 	}
 }
 
+// F-CLIENT-01 E3, E4. F-CLIENT-04 E1.
 func TestRefusals(t *testing.T) {
 	hs, _, _ := runtime(t)
 	if _, err := (&Client{URL: hs.URL + "/invocations"}).Start(t.Context(), api.TurnRequest{ConversationID: "busy"}); !errors.Is(err, ErrBusy) {
@@ -174,6 +176,7 @@ func TestNewTool(t *testing.T) {
 // SkillURLs sends no source, and answers the runtime's call for a skill's
 // bundle with the URL it gives. A turn with skills and no SkillURLs is not
 // sent.
+// F-CLIENT-01 E1.
 func TestSkillURLs(t *testing.T) {
 	ref := api.Skill{Name: "pdf", Digest: "sha256:aa", When: "Use for PDFs."}
 	input, _ := json.Marshal(ref)
@@ -207,6 +210,7 @@ func TestSkillURLs(t *testing.T) {
 
 // NewMemory sends no spec, sets the turn's memory_tool, and runs the
 // memory tool's calls with the update it was given.
+// F-CLIENT-01 1.
 func TestMemory(t *testing.T) {
 	hs, got, sent := runtime(t, api.Call{ID: "call-1", Source: api.MemorySource, Tool: api.MemoryTool, Input: json.RawMessage(`{"delete":["m2"],"add":["Wants amounts newest first."]}`)})
 	var update api.MemoryUpdate
@@ -244,4 +248,63 @@ func TestMemoryIDsCounted(t *testing.T) {
 	if e := got["c/call-1"].Error; !strings.Contains(e, "1 ids for 2 added notes") {
 		t.Fatalf("error %q", e)
 	}
+}
+
+// A stream that ends without a result, or carries an event that does not
+// decode, leaves Result with an error, and Result before Events has one
+// too.
+// F-CLIENT-02 E1, E3, E4, E5.
+func TestStreamBroken(t *testing.T) {
+	for name, body := range map[string]string{
+		"no result":  "event: text\ndata: {\"type\":\"text\",\"delta\":\"hi\"}\n\n",
+		"bad event":  "event: text\ndata: {\"type\":\n\n",
+		"bad result": "event: result\ndata: [\n\n",
+	} {
+		hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, body)
+		}))
+		stream, err := (&Client{URL: hs.URL}).Start(t.Context(), api.TurnRequest{ConversationID: "c", TurnID: "t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := stream.Result(); err == nil {
+			t.Errorf("%s: a result before Events", name)
+		}
+		for range stream.Events() {
+		}
+		hs.Close()
+		if res, err := stream.Result(); err == nil {
+			t.Errorf("%s: result %+v and no error", name, res)
+		}
+	}
+}
+
+// A turn answered with a refusal other than busy, or with JSON that is
+// not one, is not started, and neither is one whose request fails; a
+// control refused for another reason than no_turn returns the refusal.
+// F-CLIENT-01 E2, E5, E6. F-CLIENT-04 E2.
+func TestStartRefused(t *testing.T) {
+	answer := `{"error":"instructions are empty","code":"bad_request"}`
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, answer) }))
+	c := &Client{URL: hs.URL}
+	if _, err := c.Start(t.Context(), api.TurnRequest{ConversationID: "c"}); !isRefusal(err, api.CodeBadRequest) {
+		t.Errorf("refused: %v", err)
+	}
+	if err := c.Pause(t.Context(), "c", "t"); !isRefusal(err, api.CodeBadRequest) {
+		t.Errorf("control refused: %v", err)
+	}
+	answer = `{}`
+	if _, err := c.Start(t.Context(), api.TurnRequest{ConversationID: "c"}); err == nil || !strings.Contains(err.Error(), "without a stream") {
+		t.Errorf("no stream: %v", err)
+	}
+	hs.Close()
+	if _, err := c.Start(t.Context(), api.TurnRequest{ConversationID: "c"}); err == nil {
+		t.Error("started on a closed server")
+	}
+}
+
+func isRefusal(err error, code string) bool {
+	r, ok := errors.AsType[*RefusalError](err)
+	return ok && r.Code == code
 }

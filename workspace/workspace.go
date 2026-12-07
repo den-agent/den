@@ -39,14 +39,11 @@ import (
 // of the conversation on this runtime need not fetch it.
 type Store struct {
 	Cache   string // local directory that holds the workspaces in use
-	MaxSize int64  // the most file content a workspace may hold, in bytes; 0 means 1GB
-	// MaxTotal is how much the local copies may take together, in bytes
-	// (0 means 8GB). When an Open or a Release finds them over it, the
-	// copies released longest ago are removed; a copy a turn has open is
-	// counted but never removed. A removed copy is only a copy: the next
-	// turn fetches the version it starts from. The disk under Cache needs
-	// room beyond MaxTotal for what the open workspaces write during
-	// their turns, one download as it is unpacked and one save as packed.
+	MaxSize int64  // the most file content a workspace may hold, in bytes; 0 means defaultMaxSize (R-WS-05)
+	// MaxTotal is how much the local copies may take together, in bytes;
+	// 0 means defaultMaxTotal. When an Open or a Release finds them over
+	// it, the copies released longest ago are removed; a copy a turn has
+	// open is counted but never removed (R-WS-06).
 	MaxTotal int64
 	// Log receives a line for each copy removed to make room, the sign
 	// that the workspaces in use outgrow MaxTotal. nil means slog.Default().
@@ -58,7 +55,7 @@ type Store struct {
 }
 
 // CheckLimits reports limits that cannot work together: one workspace
-// must fit in the cache.
+// must fit in the cache (R-WS-06).
 func (s *Store) CheckLimits() error {
 	if s.maxSize() > s.maxTotal() {
 		return fmt.Errorf("a workspace may hold %dMB, over the cache's %dMB", s.maxSize()>>20, s.maxTotal()>>20)
@@ -90,9 +87,8 @@ var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 // ValidVersion is what a version's name may be.
 var ValidVersion = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
-// skipped reports whether a directory is left out of the saved workspace.
-// These are caches that can be rebuilt. They stay on local disk as long as
-// the workspace is cached there.
+// skipped reports whether a directory is left out of the saved workspace:
+// a cache (R-WS-03).
 func skipped(rel string, d fs.DirEntry) bool {
 	if !d.IsDir() {
 		return false
@@ -104,16 +100,13 @@ func (s *Store) dir(id string) string     { return filepath.Join(s.Cache, id) }
 func (s *Store) version(id string) string { return filepath.Join(s.Cache, id+".version") }
 
 // A local copy has a version file, the name of the version it is, only
-// while it is that version: from a Save or a download until the next
-// Open, which removes it. A copy changed by a turn that was not saved, or
-// whose Save failed, then has none, and the next Open fetches the version
-// it asks for instead of using the copy.
+// while it is that version (R-WS-01).
 
 // Open returns the local directory of conversation id's workspace, with
 // the content of version from, and how it got it (Local, Download, New or
 // Missing). A local copy of that version is used; otherwise it is fetched.
 // No version, or one whose URL answers 404, gives an empty directory. The
-// span says which it was.
+// span says which it was. It is F-WS-01.
 func (s *Store) Open(ctx context.Context, id string, from *Version) (_, restored string, err error) {
 	ctx, span := telemetry.Start(ctx, "open workspace")
 	defer func() {
@@ -122,67 +115,68 @@ func (s *Store) Open(ctx context.Context, id string, from *Version) (_, restored
 		}
 		telemetry.End(span, err)
 	}()
+	// 1.
 	if !validID.MatchString(id) {
-		return "", "", fmt.Errorf("workspace: bad conversation id %q", id)
+		return "", "", fmt.Errorf("workspace: bad conversation id %q", id) // E1
 	}
 	dir := s.dir(id)
 	defer func() {
 		if err == nil {
-			s.fit(ctx, id)
+			s.fit(ctx, id) // 6.
 		}
 	}()
 	empty := func(how string) (string, string, error) {
 		if derr := s.drop(id); derr != nil {
-			return "", "", derr
+			return "", "", derr // E4
 		}
 		if merr := errors.Join(os.MkdirAll(dir, 0o755), touch(dir)); merr != nil {
-			return "", "", merr
+			return "", "", merr // E4
 		}
 		s.opened(id, 0)
 		return dir, how, nil
 	}
-	if from == nil {
+	// 2.
+	if from == nil { // A1
 		return empty(New)
 	}
-	if s.useLocal(id, from.Name) {
+	if s.useLocal(id, from.Name) { // A2
 		return dir, Local, nil
 	}
+	// 3.
 	body, err := fetch.Get(ctx, from.URL)
-	if se, ok := errors.AsType[*fetch.StatusError](err); ok && se.Code == http.StatusNotFound {
+	if se, ok := errors.AsType[*fetch.StatusError](err); ok && se.Code == http.StatusNotFound { // A3
 		return empty(Missing)
 	}
 	if err != nil {
-		return "", "", err
+		return "", "", err // E2
 	}
 	defer func() { _ = body.Close() }()
+	// 4.
 	tmp, err := os.MkdirTemp(s.Cache, id+".restore-")
 	if err != nil {
-		return "", "", err
+		return "", "", err // E4
 	}
-	// A saved workspace was packed within MaxSize, but by whichever
-	// runtime saved it, so the only limit is the decoder's window:
-	// lowering MaxSize must not lock a conversation out of what it
-	// saved earlier.
 	n := &counter{r: body}
-	if xerr := Extract(n, tmp, Limits{}); xerr != nil {
+	if xerr := Extract(n, tmp, Limits{}); xerr != nil { // E3 · R-WS-02
 		_ = RemoveAll(tmp)
 		return "", "", fmt.Errorf("workspace: restore %s: %w", fetch.Shown(from.URL), xerr)
 	}
 	span.SetAttributes(telemetry.WorkspaceBytes.Int64(n.n))
+	// 5.
 	size, err := dirSize(tmp)
 	if err != nil {
 		_ = RemoveAll(tmp)
-		return "", "", err
+		return "", "", err // E4
 	}
 	if err := s.drop(id); err != nil {
 		_ = RemoveAll(tmp)
-		return "", "", err
+		return "", "", err // E4
 	}
 	if err := os.Rename(tmp, dir); err != nil {
-		return "", "", err
+		return "", "", err // E4
 	}
 	if err := touch(dir); err != nil {
-		return "", "", err
+		return "", "", err // E4
 	}
 	s.opened(id, size)
 	return dir, Download, nil
@@ -208,47 +202,54 @@ func (s *Store) markOpen(id string) {
 // Release gives back a workspace a turn opened, once nothing runs in it
 // and it is saved, if it is. Its copy stays for the next turn: it is
 // measured, marked as just used, and the copies are brought within
-// MaxTotal.
+// MaxTotal. It is F-WS-03.
 func (s *Store) Release(ctx context.Context, id string) error {
 	if !validID.MatchString(id) {
-		return fmt.Errorf("workspace: bad conversation id %q", id)
+		return fmt.Errorf("workspace: bad conversation id %q", id) // E1
 	}
+	// 1.
 	size, err := dirSize(s.dir(id)) // outside s.mu: no turn writes in it now
+	// 2.
 	s.mu.Lock()
 	if s.open[id] > 1 {
 		s.open[id]--
 	} else {
 		delete(s.open, id)
 	}
+	// 3.
 	if err == nil {
 		s.sizes[id] = size
 		err = touch(s.dir(id))
 	}
 	s.mu.Unlock()
-	s.fit(ctx, id)
-	return err
+	s.fit(ctx, id) // 4.
+	return err     // E1 when it is set
 }
+
+// Defaults of Store's limits.
+const (
+	defaultMaxSize  = 1 << 30
+	defaultMaxTotal = 8 << 30
+)
 
 func (s *Store) maxTotal() int64 {
 	if s.MaxTotal <= 0 {
-		return 8 << 30
+		return defaultMaxTotal
 	}
 	return s.MaxTotal
 }
 
 // fit removes the copies released longest ago until the copies take at
-// most MaxTotal. Open copies count at the size they had when last
-// measured, and are never removed; nor is the copy of id, the one just
-// opened or released. Each removal is an event on ctx's span, and a log
-// line. It fails nothing: a copy it could not remove is logged and tried
-// again on the next call, or by Prune.
+// most MaxTotal: F-WS-04. Open copies count at the size they had when last
+// measured. Each removal is an event on ctx's span, and a log line.
 func (s *Store) fit(ctx context.Context, id string) {
+	// 1.
 	log := cmp.Or(s.Log, slog.Default())
 	s.mu.Lock()
 	entries, err := os.ReadDir(s.Cache)
 	if err != nil {
 		s.mu.Unlock()
-		log.WarnContext(ctx, "workspace", "evict", err)
+		log.WarnContext(ctx, "workspace", "evict", err) // E1
 		return
 	}
 	type copyInfo struct {
@@ -280,6 +281,7 @@ func (s *Store) fit(ctx context.Context, id string) {
 		copies = append(copies, copyInfo{name, size, used})
 		total += size
 	}
+	// 2.
 	limit := s.maxTotal()
 	slices.SortFunc(copies, func(a, b copyInfo) int { return a.used.Compare(b.used) })
 	var aside []string
@@ -287,12 +289,12 @@ func (s *Store) fit(ctx context.Context, id string) {
 		if total <= limit {
 			break
 		}
-		if c.id == id || s.open[c.id] > 0 {
+		if c.id == id || s.open[c.id] > 0 { // A1
 			continue
 		}
 		p, err := s.moveAside(c.id)
 		if err != nil {
-			continue
+			continue // E2
 		}
 		aside = append(aside, p)
 		total -= c.size
@@ -301,9 +303,10 @@ func (s *Store) fit(ctx context.Context, id string) {
 	}
 	trace.SpanFromContext(ctx).SetAttributes(telemetry.WorkspaceCacheBytes.Int64(total))
 	s.mu.Unlock()
+	// 3.
 	for _, p := range aside { // outside s.mu: a large tree takes a while
 		if err := RemoveAll(p); err != nil {
-			log.WarnContext(ctx, "workspace", "evict", err) // Prune tries again
+			log.WarnContext(ctx, "workspace", "evict", err) // E2
 		}
 	}
 }
@@ -386,39 +389,42 @@ func touch(dir string) error {
 
 // Save packs the workspace and PUTs it as version to, in a span of its
 // own, and returns the size it put. Call it only when nothing is running
-// in it anymore. The workspace is packed to a file first, since a
-// presigned PUT takes its length.
+// in it anymore. It is F-WS-02.
 func (s *Store) Save(ctx context.Context, id string, to Version) (_ int64, err error) {
 	ctx, span := telemetry.Start(ctx, "save workspace")
 	defer func() { telemetry.End(span, err) }()
+	// 1.
 	if !validID.MatchString(id) {
-		return 0, fmt.Errorf("workspace: bad conversation id %q", id)
+		return 0, fmt.Errorf("workspace: bad conversation id %q", id) // E1
 	}
+	// 2. · R-WS-05
 	f, err := os.CreateTemp(s.Cache, id+".save-*.tar.zst")
 	if err != nil {
-		return 0, err
+		return 0, err // E3
 	}
 	defer func() { _ = f.Close(); _ = os.Remove(f.Name()) }()
 	if err = Pack(s.dir(id), f, s.maxSize()); err != nil {
-		return 0, err
+		return 0, err // E2, E3
 	}
 	size, err := f.Seek(0, io.SeekCurrent)
 	if err != nil {
-		return 0, err
+		return 0, err // E3
 	}
 	if _, err = f.Seek(0, io.SeekStart); err != nil {
-		return 0, err
+		return 0, err // E3
 	}
 	span.SetAttributes(telemetry.WorkspaceBytes.Int64(size))
+	// 3.
 	if err = fetch.Put(ctx, to.URL, f, size, "application/zstd"); err != nil {
-		return 0, err
+		return 0, err // E4
 	}
-	return size, os.WriteFile(s.version(id), []byte(to.Name), 0o644)
+	// 4. · R-WS-01
+	return size, os.WriteFile(s.version(id), []byte(to.Name), 0o644) // 5.
 }
 
 func (s *Store) maxSize() int64 {
 	if s.MaxSize <= 0 {
-		return 1 << 30
+		return defaultMaxSize
 	}
 	return s.MaxSize
 }
@@ -433,29 +439,31 @@ func humanSize(n int64) string {
 
 // Prune removes local copies that no turn has opened or saved for
 // maxAge, and what restores and failed saves left behind. Saved versions
-// are the caller's, and stay. A copy a turn has open is kept.
+// are the caller's, and stay. A copy a turn has open is kept. It is
+// F-WS-05.
 func (s *Store) Prune(maxAge time.Duration) error {
+	// 1.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entries, err := os.ReadDir(s.Cache)
 	if err != nil {
-		return err
+		return err // E1
 	}
 	for _, e := range entries {
 		name := e.Name()
 		if !e.IsDir() {
 			if id, ok := strings.CutSuffix(name, ".version"); ok {
 				if _, err := os.Stat(s.dir(id)); err != nil {
-					_ = os.Remove(s.version(id)) // its copy is gone
+					_ = os.Remove(s.version(id)) // 2.
 				}
 			} else if strings.Contains(name, ".save-") {
 				if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > maxAge {
-					_ = os.Remove(filepath.Join(s.Cache, name)) // a save that did not finish
+					_ = os.Remove(filepath.Join(s.Cache, name)) // 3.
 				}
 			}
 			continue
 		}
-		if s.open[name] > 0 {
+		if s.open[name] > 0 { // A1
 			continue
 		}
 		last, err := s.lastUsed(name)
@@ -464,10 +472,11 @@ func (s *Store) Prune(maxAge time.Duration) error {
 		}
 		if time.Since(last) > maxAge {
 			if validID.MatchString(name) {
-				_ = s.drop(name) // the next prune tries again
+				// 4.
+				_ = s.drop(name) // E2: the next prune tries again
 				delete(s.sizes, name)
 			} else {
-				_ = RemoveAll(filepath.Join(s.Cache, name)) // a restore that did not finish, or an eviction
+				_ = RemoveAll(filepath.Join(s.Cache, name)) // 5.
 			}
 		}
 	}
@@ -504,7 +513,7 @@ func RemoveAll(dir string) error {
 // and a skill bundle. It leaves out caches (see skipped) and stops with
 // ErrTooLarge once file content exceeds limit bytes. It does not follow
 // symlinks: they are stored as links, and files are opened through an
-// [os.Root], so nothing outside dir is read.
+// [os.Root], so nothing outside dir is read (R-WS-04).
 func Pack(dir string, w io.Writer, limit int64) error {
 	return packTar(dir, w, limit, false)
 }
@@ -623,7 +632,7 @@ const maxWindow = 128 << 20
 
 // Extract unpacks a tar.zst stream into dir, which must be empty, within
 // limits. Every write goes through an [os.Root], so no entry, and no symlink
-// created by an entry, can reach outside dir.
+// created by an entry, can reach outside dir (R-WS-04).
 func Extract(r io.Reader, dir string, limits Limits) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {

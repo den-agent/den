@@ -37,15 +37,16 @@ var fileType = reflect.TypeFor[File]()
 // IsDir says whether the model gave a directory, which comes packed.
 func (f File) IsDir() bool { return f.Type == api.FileDirectory }
 
-// Open downloads the file, from the runtime that runs the turn. ctx must
-// be the handler's. The reader fails, instead of ending, if the bytes do
-// not have the file's digest.
+// Open downloads the file, from the runtime that runs the turn: F-CALL-06.
+// ctx must be the handler's. The reader fails, instead of ending, if the
+// bytes do not have the file's digest.
 func (f File) Open(ctx context.Context) (io.ReadCloser, error) {
 	c, _ := ctx.Value(clientKey{}).(*Client)
 	call := CallOf(ctx)
 	if c == nil || call.ID == "" {
-		return nil, errors.New("client: File.Open takes the context of the call's handler")
+		return nil, errors.New("client: File.Open takes the context of the call's handler") // E1
 	}
+	// 1.
 	data, err := json.Marshal(api.Invocation{CallFile: &api.CallFile{
 		ConversationID: call.ConversationID, TurnID: call.TurnID, CallID: call.ID, File: f.ID,
 	}})
@@ -56,7 +57,7 @@ func (f File) Open(ctx context.Context) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	if mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); mt == "application/json" {
+	if mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); mt == "application/json" { // E2, E3, E4, E5: a refusal
 		defer func() { _ = resp.Body.Close() }()
 		if err := answer(resp.Body, nil); err != nil {
 			return nil, err
@@ -74,11 +75,12 @@ type checked struct {
 	path string
 }
 
+// Read reads the download: F-CALL-06's step 4.
 func (c *checked) Read(p []byte) (int, error) {
 	n, err := c.body.Read(p)
 	c.h.Write(p[:n])
-	if errors.Is(err, io.EOF) {
-		if got := "sha256:" + hex.EncodeToString(c.h.Sum(nil)); got != c.want {
+	if errors.Is(err, io.EOF) { // 4.
+		if got := "sha256:" + hex.EncodeToString(c.h.Sum(nil)); got != c.want { // E6
 			return n, fmt.Errorf("den: %s came with digest %s, not %s", c.path, got, c.want)
 		}
 	}

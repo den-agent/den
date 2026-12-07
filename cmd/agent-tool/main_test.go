@@ -43,6 +43,7 @@ func (r rewrite) RoundTrip(req *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(req)
 }
 
+// F-CALL-02 2.
 func TestInput(t *testing.T) {
 	for name, c := range map[string]struct {
 		args  []string
@@ -72,6 +73,7 @@ func TestInput(t *testing.T) {
 	}
 }
 
+// F-CALL-02 E1, E2. F-CALL-08 E1, E3.
 func TestInputErrors(t *testing.T) {
 	for name, c := range map[string]struct {
 		args []string
@@ -103,6 +105,7 @@ func TestInputErrors(t *testing.T) {
 	}
 }
 
+// F-CALL-08 3, A1.
 func TestListAndHelp(t *testing.T) {
 	c, _ := fake(t)
 	var out bytes.Buffer
@@ -123,6 +126,7 @@ func TestListAndHelp(t *testing.T) {
 
 // TestNotes checks what is written to stderr about a call's outcome when
 // the result does not say it.
+// F-CALL-02 8, A2, A3.
 func TestNotes(t *testing.T) {
 	for name, c := range map[string]struct {
 		body, header, out, notes string

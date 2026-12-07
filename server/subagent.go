@@ -26,14 +26,14 @@ import (
 )
 
 // The modes of Config.Subagent: what a subagent started with agent-run reads
-// besides its task (experiment 0054).
+// besides its task.
 const (
 	SubagentTask    = "task"    // the task only
 	SubagentRequest = "request" // the user's messages in the conversation, then the task
 )
 
-// The modes of Config.SubagentFork (experiment 0062): every agent-run
-// forks, or agent-run --fork does.
+// The modes of Config.SubagentFork: every agent-run forks, or agent-run
+// --fork does.
 const (
 	SubagentForkAlways = "always"
 	SubagentForkChoose = "choose"
@@ -52,17 +52,21 @@ const (
 // subagentDir is where a subagent's transcript is written in the workspace.
 const subagentDir = ".agent/agents"
 
-// maxSubagents is how many subagents of a turn run at once; more wait.
+// maxSubagents is how many subagents of a turn run at once (R-SUB-02).
 const maxSubagents = 4
 
 // maxSaid is how many bytes of the user's messages a subagent reads in
-// SubagentRequest mode, the newest kept.
+// SubagentRequest mode, the newest kept (R-SUB-05).
 const maxSaid = 16 << 10
 
-// subagents runs a turn's subagents: each one an agent loop of its own, on a
-// fresh history, in a sandbox of its own whose workspace is the turn's,
-// read-only, with only the tools of the turn's sources that change
-// nothing.
+// maxSubagentRequest is the largest body agent-run or agent-steer sends.
+const maxSubagentRequest = 1 << 20
+
+// maxTaskLine is how much of a task's first line a notice shows (R-SUB-09).
+const maxTaskLine = 120
+
+// subagents runs a turn's subagents, each an agent loop of its own
+// (R-SUB-01).
 type subagents struct {
 	s            *Server
 	ctx          context.Context //nolint:containedctx // the turn's, which every subagent's ends with
@@ -91,9 +95,7 @@ type subagents struct {
 	usage agent.Usage
 	live  map[string]*liveSubagent // the subagents running, by id
 	steps []agent.Message          // what the turn's finished steps added, for a fork
-	// ended are the notices of the subagents that ended, with their
-	// answers, which the turn reads between steps (experiment 0072).
-	ended []agent.Message
+	ended []agent.Message          // the notices of the subagents that ended, for the turn
 }
 
 // stepped keeps what a step of the turn added, which a fork reads.
@@ -104,8 +106,7 @@ func (h *subagents) stepped(msgs []agent.Message) {
 }
 
 // forkHistory is what a fork reads before its task: the turn's history
-// and the steps the turn has finished. The step that runs agent-run is
-// not finished, so it is not in it.
+// and the steps the turn has finished (R-SUB-05).
 func (h *subagents) forkHistory() []agent.Message {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -124,7 +125,7 @@ type liveSubagent struct {
 }
 
 // readOnlySources returns the sources with only their tools that change
-// nothing and answer at once, leaving out a source with none.
+// nothing and answer at once, leaving out a source with none (R-SUB-01).
 func readOnlySources(list []*opened) []*opened {
 	var out []*opened
 	for _, o := range list {
@@ -142,45 +143,43 @@ func readOnlySources(list []*opened) []*opened {
 	return out
 }
 
-// stop ends every subagent still running and waits for them, so none
-// writes to the workspace while it is saved.
+// stop ends every subagent still running and waits for them: F-SUB-06
+// (R-SUB-08).
 func (h *subagents) stop() {
+	// 1.
 	h.cancel()
 	h.wg.Wait()
 }
 
-// used returns the tokens the turn's subagents used.
+// used returns the tokens the turn's subagents used: F-SUB-06.
 func (h *subagents) used() agent.Usage {
+	// 2.
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.usage
 }
 
-// serve answers agent-run's POST /v1/agents: it starts a subagent on the
-// task and answers with its id at once. The subagent runs on its own, as
-// a job does: its answer comes to the turn as a notice when it ends, and
-// the turn does not end while one runs (experiment 0072). agent-run
-// does not wait, so a subagent cannot be lost with the command that
-// started it (E0063, E0064-r3).
+// serve answers agent-run's POST /v1/agents: F-SUB-01 (R-SUB-03).
 func (h *subagents) serve(w http.ResponseWriter, r *http.Request) {
+	// 1.
 	var in struct {
 		Task string `json:"task"`
 		Fork bool   `json:"fork"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil || strings.TrimSpace(in.Task) == "" {
-		http.Error(w, msgSubagentNoTask, http.StatusBadRequest)
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSubagentRequest)).Decode(&in); err != nil || strings.TrimSpace(in.Task) == "" {
+		http.Error(w, msgSubagentNoTask, http.StatusBadRequest) // E1
 		return
 	}
 	if in.Fork && h.s.cfg.SubagentFork == "" {
-		http.Error(w, msgSubagentNoFork, http.StatusBadRequest)
+		http.Error(w, msgSubagentNoFork, http.StatusBadRequest) // E2
 		return
 	}
-	// A fork reads the turn as it was when agent-run ran.
 	var prior []agent.Message
 	if h.s.cfg.SubagentFork == SubagentForkAlways || in.Fork {
-		prior = h.forkHistory()
+		prior = h.forkHistory() // A1
 	}
 	task := strings.TrimSpace(in.Task)
+	// 2.
 	ctx, cancel := context.WithCancelCause(h.ctx)
 	h.mu.Lock()
 	h.next++
@@ -193,30 +192,36 @@ func (h *subagents) serve(w http.ResponseWriter, r *http.Request) {
 		defer h.wg.Done()
 		defer cancel(nil)
 		ans := h.run(ctx, id, lh, task, prior)
+		// 4.
 		h.mu.Lock()
 		if lh.stopped {
-			ans.Error = msgSubagentStoppedByAgent
+			ans.Error = msgSubagentStoppedByAgent // F-SUB-05 3.
 		}
 		delete(h.live, id)
+		// F-SUB-03 1.
 		h.ended = append(h.ended, agent.Message{Role: agent.RoleUser, Notice: true, Content: msgSubagentEnded(id, lh.task, ans)})
 		h.mu.Unlock()
 		close(lh.done)
 		h.turn.poke()
 	}()
+	// 3.
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(subagentStarted{ID: id})
 }
 
-// waiting says whether a subagent is still running.
+// waiting says whether a subagent is still running, which the turn waits
+// for once the model has answered: F-SUB-03 (R-SUB-04).
 func (h *subagents) waiting() bool {
+	// 3.
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return len(h.live) > 0
 }
 
 // takeEnded returns the notices of the subagents that ended since the last
-// call.
+// call: F-SUB-03.
 func (h *subagents) takeEnded() []agent.Message {
+	// 2.
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	out := h.ended
@@ -225,8 +230,9 @@ func (h *subagents) takeEnded() []agent.Message {
 }
 
 // running returns a notice for each subagent still running, in the order
-// they started.
+// they started: F-SUB-03's lines for a steer and a pause.
 func (h *subagents) running(msg func(id, task string) string) []string {
+	// A2, A3
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	ids := slices.SortedFunc(maps.Keys(h.live), func(a, b string) int {
@@ -244,11 +250,11 @@ func subagentNumber(id string) int {
 	return n
 }
 
-// firstLine is a task's first line, cut to 120 bytes, for a notice.
+// firstLine is a task's first line, for a notice (R-SUB-09).
 func firstLine(task string) string {
 	l, _, more := strings.Cut(task, "\n")
-	if len(l) > 120 {
-		l = strings.ToValidUTF8(l[:120], "")
+	if len(l) > maxTaskLine {
+		l = strings.ToValidUTF8(l[:maxTaskLine], "")
 		more = true
 	}
 	if more {
@@ -262,35 +268,37 @@ type subagentStarted struct {
 	ID string `json:"id"`
 }
 
-// find returns the subagent running as id, or answers that none is.
+// find returns the subagent running as id, or answers that none is:
+// F-SUB-04's step 2 and F-SUB-05's step 1.
 func (h *subagents) find(w http.ResponseWriter, r *http.Request) *liveSubagent {
 	id := r.PathValue("id")
 	h.mu.Lock()
 	lh := h.live[id]
 	h.mu.Unlock()
 	if lh == nil {
+		// F-SUB-04 E2, F-SUB-05 E1
 		http.Error(w, msgSubagentNotRunning(id), http.StatusNotFound)
 		return nil
 	}
 	return lh
 }
 
-// steer answers agent-steer's POST /v1/agents/{id}/steer: the message is
-// added to the subagent's history before its next model call, as a user's
-// steer is to a turn's. A subagent that has answered and is closing takes
-// none.
+// steer answers agent-steer's POST /v1/agents/{id}/steer: F-SUB-04.
 func (h *subagents) steer(w http.ResponseWriter, r *http.Request) {
+	// 1.
 	var in struct {
 		Message string `json:"message"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil || strings.TrimSpace(in.Message) == "" {
-		http.Error(w, msgSubagentNoMessage, http.StatusBadRequest)
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSubagentRequest)).Decode(&in); err != nil || strings.TrimSpace(in.Message) == "" {
+		http.Error(w, msgSubagentNoMessage, http.StatusBadRequest) // E1
 		return
 	}
+	// 2.
 	lh := h.find(w, r)
 	if lh == nil {
 		return
 	}
+	// 3.
 	t := lh.turn
 	t.mu.Lock()
 	closed := t.closed
@@ -299,7 +307,7 @@ func (h *subagents) steer(w http.ResponseWriter, r *http.Request) {
 	}
 	t.mu.Unlock()
 	if closed {
-		http.Error(w, msgSubagentNotRunning(r.PathValue("id")), http.StatusNotFound)
+		http.Error(w, msgSubagentNotRunning(r.PathValue("id")), http.StatusNotFound) // E3
 		return
 	}
 	t.poke()
@@ -312,14 +320,14 @@ func (h *subagents) steer(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// stopOne answers agent-stop's POST /v1/agents/{id}/stop: it ends the
-// subagent and waits until it has, so its notice is there for the next
-// step.
+// stopOne answers agent-stop's POST /v1/agents/{id}/stop: F-SUB-05.
 func (h *subagents) stopOne(w http.ResponseWriter, r *http.Request) {
+	// 1.
 	lh := h.find(w, r)
 	if lh == nil {
 		return
 	}
+	// 2.
 	h.mu.Lock()
 	lh.stopped = true
 	if lh.span != nil {
@@ -327,9 +335,10 @@ func (h *subagents) stopOne(w http.ResponseWriter, r *http.Request) {
 	}
 	h.mu.Unlock()
 	lh.turn.stop(agent.ErrStopped)
+	// 3.
 	select {
 	case <-lh.done:
-	case <-r.Context().Done():
+	case <-r.Context().Done(): // A1
 	}
 	w.WriteHeader(http.StatusOK)
 }
@@ -342,9 +351,10 @@ type subagentAnswer struct {
 	Error  string `json:"error,omitempty"`
 }
 
-// run runs one subagent on task, in a span that is the child of the turn's.
+// run runs one subagent on task: F-SUB-02.
 func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task string, prior []agent.Message) (ans subagentAnswer) {
 	fork := prior != nil
+	// 1.
 	ctx, span := telemetry.Start(trace.ContextWithSpan(ctx, h.span), "invoke_agent "+id, semconv.GenAIOperationNameInvokeAgent,
 		semconv.GenAIAgentID(id), telemetry.Harness.String(harness.Version), telemetry.SubagentFork.Bool(fork))
 	defer func() {
@@ -355,35 +365,39 @@ func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task s
 			telemetry.Fail(span, fmt.Errorf("%s", agent.Redact(ans.Error)))
 		}
 		span.End()
-		h.emit(EventSubagentEnd, agent.Event{Type: EventSubagentEnd, Agent: id, Output: ans.Answer, Err: ans.Error})
+		h.emit(EventSubagentEnd, agent.Event{Type: EventSubagentEnd, Agent: id, Output: ans.Answer, Err: ans.Error}) // 9.
 	}()
 	h.mu.Lock()
 	lh.span = span
 	h.mu.Unlock()
 	h.emit(EventSubagentStart, agent.Event{Type: EventSubagentStart, Agent: id, Input: task})
+	// 2. · R-SUB-02
 	select {
 	case h.slots <- struct{}{}:
 		defer func() { <-h.slots }()
 	case <-ctx.Done():
-		return subagentAnswer{Error: context.Cause(ctx).Error()}
+		return subagentAnswer{Error: context.Cause(ctx).Error()} // E1
 	}
+	// 3.
 	dir, err := h.workspace(ctx)
 	if err != nil {
-		return subagentAnswer{Error: err.Error()}
+		return subagentAnswer{Error: err.Error()} // E2
 	}
+	// 4.
 	sb, closeAll, err := h.sandbox(ctx, id, dir)
 	if err != nil {
-		return subagentAnswer{Error: err.Error()}
+		return subagentAnswer{Error: err.Error()} // E3
 	}
 	defer closeAll()
 	env := &turnSandbox{done: make(chan struct{}), dir: dir, sb: sb}
 	close(env.done)
+	// 5.
 	tools := slices.DeleteFunc(sb.Tools(), func(t agent.Tool) bool {
 		return t.Name != toolBash && (t.Name != toolView || !h.vision || !h.s.offers(toolView, true))
 	})
 	system := h.s.subagentSystem
 	if h.vision && h.s.offers(toolView, true) {
-		system = h.s.subagentSystemVision
+		system = h.s.subagentSystemVision // A3 · R-SUB-06
 	}
 	a, err := agent.New(agent.Config{
 		Model:        h.model,
@@ -396,33 +410,36 @@ func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task s
 		Harness:      harness.Version,
 	})
 	if err != nil {
-		return subagentAnswer{Error: err.Error()}
+		return subagentAnswer{Error: err.Error()} // E4
 	}
 	var history []agent.Message
 	switch {
-	case fork:
+	case fork: // A2
 		history = append(slices.Clip(prior), agent.User(msgSubagentFork(task)))
-	case h.s.cfg.Subagent == SubagentRequest:
+	case h.s.cfg.Subagent == SubagentRequest: // A1
 		history = []agent.Message{agent.User(msgSubagentTask(task, h.said()))}
-	default:
+	default: // 6.
 		history = []agent.Message{agent.User(msgSubagentTask(task, nil))}
 	}
+	// 7.
 	out, err := a.Run(ctx, agent.Turn{
 		History: history,
+		// F-SUB-04 4.
 		Between: between(lh.turn, env, nil, func(context.Context, []api.Attachment) []agent.Message { return nil }, func(context.Context, []api.Decision) []agent.Message { return nil }),
 	}, func(e agent.Event) {
 		if e.Type == agent.EventStep {
 			h.emit(EventSubagentStep, agent.Event{Type: EventSubagentStep, Agent: id, Messages: e.Messages})
 		}
 	})
+	// 8.
 	h.mu.Lock()
 	h.usage.Add(out.Usage)
 	h.mu.Unlock()
 	span.SetAttributes(semconv.GenAIUsageInputTokens(out.Usage.InputTokens), semconv.GenAIUsageOutputTokens(out.Usage.OutputTokens))
-	h.saveTranscript(dir, id, slices.Concat(history[len(prior):], out.Messages)) // a fork's from its task: the turn has the rest
+	h.saveTranscript(dir, id, slices.Concat(history[len(prior):], out.Messages))
 	ans = subagentAnswer{Answer: lastText(out.Messages), Stop: out.Stop}
 	if err != nil {
-		ans.Error = err.Error()
+		ans.Error = err.Error() // E5
 	}
 	return ans
 }
@@ -435,9 +452,8 @@ func (h *subagents) workspace(ctx context.Context) (string, error) {
 	return h.env.dir, nil
 }
 
-// sandbox starts a subagent's sandbox on the turn's workspace, read-only,
-// with a broker of its own that serves only h.sources and tags each call
-// with the subagent's id. closeAll closes both and removes their files.
+// sandbox starts a subagent's sandbox and its broker, F-SUB-02's step 4
+// (R-SUB-01). closeAll closes both and removes their files.
 func (h *subagents) sandbox(ctx context.Context, id, dir string) (sb *sandbox.Sandbox, closeAll func(), err error) {
 	var closers []func()
 	closeAll = func() {
@@ -462,14 +478,15 @@ func (h *subagents) sandbox(ctx context.Context, id, dir string) (sb *sandbox.Sa
 	}
 	sockets, err := os.MkdirTemp("", "agent-subagent-")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, err // E3
 	}
 	closers = append(closers, func() { _ = os.RemoveAll(sockets) })
 	cfg.Sockets = sockets
+	// A4: none of the sources has such a tool.
 	if len(h.sources) > 0 {
 		files, ferr := os.MkdirTemp("", "agent-files-")
 		if ferr != nil {
-			return nil, nil, ferr
+			return nil, nil, ferr // E3
 		}
 		closers = append(closers, func() { _ = os.RemoveAll(files) })
 		b := &broker{
@@ -479,7 +496,7 @@ func (h *subagents) sandbox(ctx context.Context, id, dir string) (sb *sandbox.Sa
 		}
 		c, berr := b.serve(filepath.Join(sockets, toolSocket))
 		if berr != nil {
-			return nil, nil, fmt.Errorf("tool broker: %w", berr)
+			return nil, nil, fmt.Errorf("tool broker: %w", berr) // E3
 		}
 		closers = append(closers, c)
 		cfg.Commands = map[string]string{}
@@ -491,7 +508,7 @@ func (h *subagents) sandbox(ctx context.Context, id, dir string) (sb *sandbox.Sa
 	sb, err = sandbox.Start(cfg)
 	telemetry.End(span, err)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, err // E3
 	}
 	closers = append(closers, func() { _ = sb.Close() })
 	return sb, closeAll, nil
@@ -499,7 +516,7 @@ func (h *subagents) sandbox(ctx context.Context, id, dir string) (sb *sandbox.Sa
 
 // said returns what the user wrote in the conversation, oldest first:
 // the history's user messages and the turn's steers, the newest kept
-// within maxSaid.
+// within maxSaid (R-SUB-05).
 func (h *subagents) said() []string {
 	var all []string
 	for _, m := range h.history {
@@ -516,16 +533,16 @@ func (h *subagents) said() []string {
 	return all[i:]
 }
 
-// saveTranscript writes what a subagent read and did to the workspace, for
-// the caller; the model is not told of it.
+// saveTranscript writes what a subagent read and did to the workspace:
+// F-SUB-02's step 8 (R-SUB-07).
 func (h *subagents) saveTranscript(dir, id string, msgs []agent.Message) {
 	d := filepath.Join(dir, filepath.FromSlash(subagentDir))
 	if err := os.MkdirAll(d, 0o755); err != nil {
-		h.log.Warn("subagent transcript", "error", err)
+		h.log.Warn("subagent transcript", "error", err) // A5
 		return
 	}
 	if err := os.WriteFile(filepath.Join(d, id+".md"), []byte(agent.RenderMessages(msgs)), 0o644); err != nil {
-		h.log.Warn("subagent transcript", "error", err)
+		h.log.Warn("subagent transcript", "error", err) // A5
 	}
 }
 
@@ -570,7 +587,7 @@ const (
 )
 
 // msgSubagentEnded is the notice of a subagent that ended: its answer, or
-// why it stopped before it finished.
+// why it stopped before it finished. It is F-SUB-03's step 1.
 func msgSubagentEnded(id, task string, ans subagentAnswer) string {
 	why := ans.Error
 	if why == "" && ans.Stop != "" && ans.Stop != agent.StopDone {
@@ -580,7 +597,7 @@ func msgSubagentEnded(id, task string, ans subagentAnswer) string {
 	if text == "" {
 		text = "(no answer)"
 	}
-	if why != "" {
+	if why != "" { // A1
 		return fmt.Sprintf("[%s stopped before it finished, %s: %s]\n%s", id, agent.Redact(why), task, text)
 	}
 	return fmt.Sprintf("[%s ended: %s]\n%s", id, task, text)

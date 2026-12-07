@@ -23,7 +23,7 @@ import (
 )
 
 // egressPort is the port the sandbox reaches the egress proxy on, and
-// egressSocket the socket it is forwarded to.
+// egressSocket the socket it is forwarded to (F-EGR-01).
 const (
 	egressPort   = 4874
 	egressSocket = "egress.sock"
@@ -33,33 +33,34 @@ const (
 // egressEnv points the sandbox's programs at the egress proxy, and keeps
 // the package proxy and agent-tool's socket direct.
 var egressEnv = map[string]string{
-	"HTTPS_PROXY": egressURL,
-	"HTTP_PROXY":  egressURL,
-	"https_proxy": egressURL,
-	"http_proxy":  egressURL,
-	"NO_PROXY":    "127.0.0.1,localhost",
-	"no_proxy":    "127.0.0.1,localhost",
-	// Node's fetch and http use the variables only when told to.
+	"HTTPS_PROXY":        egressURL,
+	"HTTP_PROXY":         egressURL,
+	"https_proxy":        egressURL,
+	"http_proxy":         egressURL,
+	"NO_PROXY":           "127.0.0.1,localhost",
+	"no_proxy":           "127.0.0.1,localhost",
 	"NODE_USE_ENV_PROXY": "1",
 }
 
-// checkEgress says what is wrong with a turn's egress, or "".
+// checkEgress says what is wrong with a turn's egress, or "": F-EGR-01's
+// step 1.
 func (s *Server) checkEgress(e *api.Egress, sources []api.Source) string {
-	if e == nil {
+	// 1.
+	if e == nil { // A1
 		return ""
 	}
-	if !s.cfg.Egress {
+	if !s.cfg.Egress { // E1
 		return "egress: this runtime has no egress"
 	}
-	if len(e.Hosts) == 0 && !e.Ask {
+	if len(e.Hosts) == 0 && !e.Ask { // E2
 		return "egress: want hosts, ask, or both"
 	}
 	for _, h := range e.Hosts {
-		if err := egress.CheckPattern(h); err != nil {
+		if err := egress.CheckPattern(h); err != nil { // E3
 			return "egress: " + err.Error()
 		}
 	}
-	if e.Ask && slices.ContainsFunc(sources, func(src api.Source) bool { return src.Name == api.EgressSource }) {
+	if e.Ask && slices.ContainsFunc(sources, func(src api.Source) bool { return src.Name == api.EgressSource }) { // E4
 		return fmt.Sprintf("source %q: the name is the one den asks the caller about hosts by", api.EgressSource)
 	}
 	return ""
@@ -90,19 +91,21 @@ func newEgressTurn(e *api.Egress, b *broker, commands func() []string, log *slog
 }
 
 // serve starts the turn's proxy on a socket in dir, which the sandbox
-// reaches at egressPort.
+// reaches at egressPort: F-EGR-01's step 2.
 func (e *egressTurn) serve(ctx context.Context, dir string, dial func(context.Context, string, int) (net.Conn, error)) (func(), error) {
+	// 2.
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "unix", filepath.Join(dir, egressSocket))
 	if err != nil {
-		return nil, err
+		return nil, err // E5
 	}
 	p := &egress.Proxy{Decide: e.decide, Dial: dial, Done: e.done, Log: e.log}
 	return p.Serve(ctx, ln), nil
 }
 
 // sandboxConfig adds the proxy's forward and variables to a turn's
-// sandbox.
+// sandbox: F-EGR-01's step 3.
 func sandboxConfig(cfg sandbox.Config) sandbox.Config {
+	// 3. R-EGR-01
 	env := make(map[string]string, len(cfg.Env)+len(egressEnv))
 	maps.Copy(env, cfg.Env)
 	maps.Copy(env, egressEnv)
@@ -111,9 +114,9 @@ func sandboxConfig(cfg sandbox.Config) sandbox.Config {
 	return cfg
 }
 
-// decide is the proxy's: a listed host goes through; any other is asked
-// of the caller once a turn, and the answer kept, or refused.
+// decide is the proxy's Decide, F-EGR-02's step 4.
 func (e *egressTurn) decide(ctx context.Context, host string, port int) egress.Decision {
+	// 4.
 	for _, p := range e.hosts {
 		if egress.Match(p, host, port) {
 			return egress.Decision{Verdict: egress.Listed}
@@ -122,7 +125,7 @@ func (e *egressTurn) decide(ctx context.Context, host string, port int) egress.D
 	key := net.JoinHostPort(host, strconv.Itoa(port))
 	e.mu.Lock()
 	for {
-		if d, ok := e.decided[key]; ok {
+		if d, ok := e.decided[key]; ok { // A2 · R-EGR-04
 			e.mu.Unlock()
 			return d
 		}
@@ -130,20 +133,22 @@ func (e *egressTurn) decide(ctx context.Context, host string, port int) egress.D
 		if !ok {
 			break
 		}
+		// A3
 		e.mu.Unlock()
 		select {
 		case <-ch:
-		case <-ctx.Done():
+		case <-ctx.Done(): // E8
 			return egress.Decision{Verdict: egress.Refused, Reason: msgEgressTurnEnded}
 		}
 		e.mu.Lock()
 	}
-	if !e.ask || e.b == nil {
+	if !e.ask || e.b == nil { // E4
 		d := egress.Decision{Verdict: egress.Refused, Reason: msgEgressNotListed}
 		e.decided[key] = d
 		e.mu.Unlock()
 		return d
 	}
+	// A1
 	ch := make(chan struct{})
 	e.asking[key] = ch
 	e.mu.Unlock()
@@ -158,9 +163,9 @@ func (e *egressTurn) decide(ctx context.Context, host string, port int) egress.D
 	return d
 }
 
-// askCaller asks the caller whether the turn may reach host: a call of
-// api.EgressSource and api.EgressAskTool, in a span of its own. final is
-// false when no answer came, so the next connection asks again.
+// askCaller is F-EGR-02's A1: it asks the caller whether the turn may
+// reach host with a call of api.EgressSource and api.EgressAskTool, in a
+// span of its own. final is false when no answer came (R-EGR-04).
 func (e *egressTurn) askCaller(ctx context.Context, host string, port int) (d egress.Decision, final bool) {
 	ctx, span := telemetry.Start(ctx, "call "+api.EgressSource+" "+api.EgressAskTool, telemetry.Source.String(api.EgressSource),
 		telemetry.EgressHost.String(host), telemetry.EgressPort.Int(port))
@@ -169,28 +174,29 @@ func (e *egressTurn) askCaller(ctx context.Context, host string, port int) (d eg
 	id, wait := e.b.send(ctx, api.EgressSource, api.EgressAskTool, input, nil)
 	res, err := e.b.wait(ctx, id, wait, e.b.turn.pausing)
 	switch {
-	case errors.Is(err, errPaused):
+	case errors.Is(err, errPaused): // E8
 		span.SetAttributes(telemetry.Paused.Bool(true))
 		return egress.Decision{Verdict: egress.Refused, Reason: msgEgressTurnPaused}, false
-	case err != nil:
+	case err != nil: // E8
 		telemetry.Fail(span, err)
 		return egress.Decision{Verdict: egress.Refused, Reason: msgEgressTurnEnded}, false
-	case res.Awaiting: // the person has not decided: no connection until they do
+	case res.Awaiting: // E6
 		span.SetAttributes(telemetry.Awaiting.Bool(true))
 		return egress.Decision{Verdict: egress.Refused, Reason: msgEgressUndecided}, false
-	case res.Declined != nil:
+	case res.Declined != nil: // E5
 		span.SetAttributes(telemetry.Declined.Bool(true))
 		return egress.Decision{Verdict: egress.Declined, Reason: cmp.Or(strings.TrimSpace(res.Declined.Reason), "no reason given")}, true
-	case res.Error != "":
+	case res.Error != "": // E7
 		telemetry.Fail(span, errToolFailed)
 		return egress.Decision{Verdict: egress.Refused, Reason: msgEgressNotAsked(res.Error)}, false
 	}
 	return egress.Decision{Verdict: egress.Asked}, true
 }
 
-// done is the proxy's: it counts the connection, and keeps a line for the
-// model if it was not let through.
+// done is the proxy's Done: F-EGR-02's step 7, which counts the
+// connection, and F-EGR-03's step 1.
 func (e *egressTurn) done(c egress.Conn) {
+	// F-EGR-02 7.
 	key := net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -203,7 +209,7 @@ func (e *egressTurn) done(c egress.Conn) {
 	u.Connections++
 	u.Sent += c.Sent
 	u.Received += c.Received
-	if !c.Verdict.Allowed() {
+	if !c.Verdict.Allowed() { // F-EGR-03 1.
 		if n := msgEgress(c); !slices.Contains(e.notes, n) {
 			e.notes = append(e.notes, n)
 		}
@@ -244,8 +250,9 @@ func (e *egressTurn) take() []string {
 	return n
 }
 
-// used is what the turn reached, for its result.
+// used is what the turn reached, for its result: F-EGR-01's step 5.
 func (e *egressTurn) used() []api.EgressUse {
+	// 5.
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	out := make([]api.EgressUse, 0, len(e.uses))
@@ -258,9 +265,9 @@ func (e *egressTurn) used() []api.EgressUse {
 	return out
 }
 
-// withEgressLines adds the lines of connections not let through to the
-// result of the bash call that ran while they were made, before its last
-// line, which stays the exit code.
+// withEgressLines is F-EGR-03's step 2: it adds the lines of connections
+// not let through to the result of the bash call that ran while they were
+// made.
 func withEgressLines(tools []agent.Tool, e *egressTurn) []agent.Tool {
 	if e == nil {
 		return tools
@@ -273,6 +280,8 @@ func withEgressLines(tools []agent.Tool, e *egressTurn) []agent.Tool {
 		run := t.Run
 		out[i].Run = func(ctx context.Context, input string) (string, error) {
 			res, err := run(ctx, input)
+			// 2. R-EGR-05
+			// E2: an error drops the lines taken.
 			if lines := e.take(); len(lines) > 0 && err == nil {
 				head, last := "", strings.TrimRight(res, "\n")
 				if i := strings.LastIndexByte(last, '\n'); i >= 0 {
@@ -287,14 +296,15 @@ func withEgressLines(tools []agent.Tool, e *egressTurn) []agent.Tool {
 }
 
 // withEgressNotices gives, as a notice before the next model call, the
-// lines no bash result took, such as a job's: unless the model has
-// answered and nothing else comes, when the job's own end says it.
+// lines no bash result took: F-EGR-03's A1.
 func withEgressNotices(next func(context.Context, bool) ([]agent.Message, bool), e *egressTurn) func(context.Context, bool) ([]agent.Message, bool) {
 	if e == nil {
 		return next
 	}
 	return func(ctx context.Context, answered bool) ([]agent.Message, bool) {
 		add, pause := next(ctx, answered)
+		// A1
+		// E1: the model answered and nothing else came.
 		if len(add) > 0 || !answered {
 			if lines := e.take(); len(lines) > 0 {
 				add = append(add, agent.Message{Role: agent.RoleUser, Content: strings.Join(lines, "\n"), Notice: true})

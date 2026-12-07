@@ -8,25 +8,20 @@
 //	<source> <tool> name=value ...   call a tool with top-level fields
 //
 // It reaches the tools only through the runtime's broker, on the unix
-// socket $AGENT_TOOLS_SOCKET. The broker checks the input, makes the call
-// outside the sandbox and checks the result, so agent-tool holds no
-// secrets. A result is written to stdout as JSON. An error is written to
-// stderr, with exit code 1. A call that returns nothing writes "ok" to
-// stderr, and one the source accepted but has not finished writes
-// "accepted, not finished yet", so that stdout stays JSON for jq and the
-// model still sees what happened (experiment 0009). A call to a
-// background tool writes only that it was accepted, on stderr: its
-// result comes later (experiment 0020). Where the files that came with a
-// result were saved is written to stderr after it.
+// socket $AGENT_TOOLS_SOCKET, and holds no secrets. A result is written to
+// stdout as JSON; an error to stderr, with exit code 1; and a note on
+// stderr when the result does not say what happened: ok, accepted and not
+// finished, gone on in the background, where its files were saved. A call
+// is the flow F-CALL-02 of docs/registry/calls.yaml.
 //
-// Linked as agent-run, it starts a subagent with a fresh context
-// (experiment 0054):
+// Linked as agent-run, agent-steer and agent-stop, it starts, steers and
+// stops a subagent:
 //
 //	agent-run '<task>'   the task as its words; it can also come on stdin
 //
 // The broker runs the subagent outside the sandbox and answers with its id
 // at once; the subagent's answer comes to the turn as a notice when it
-// ends (experiment 0072).
+// ends.
 package main
 
 import (
@@ -55,22 +50,20 @@ func main() {
 	if st, err := os.Stdin.Stat(); err == nil && st.Mode()&os.ModeCharDevice == 0 {
 		stdin = os.Stdin
 	}
-	// No timeout: a call lasts as long as the caller takes, such as a
-	// person deciding on it, and a subagent as long as its work; past
-	// bash's timeout the command goes on as a job, and the broker ends the
-	// call when the turn ends or pauses.
+	// No timeout: the broker ends a call (R-CALL-02).
 	if err := run(filepath.Base(os.Args[0]), os.Args[1:], stdin, os.Stdout, os.Stderr, client()); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-// client returns an HTTP client that connects to the broker's socket.
+// client returns an HTTP client that connects to the broker's socket. A
+// turn with no sources has none: F-CALL-02 E1, F-CALL-08 E1.
 func client() *http.Client {
 	sock := os.Getenv("AGENT_TOOLS_SOCKET")
 	return &http.Client{
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			if sock == "" {
+			if sock == "" { // F-CALL-02 E1, F-CALL-08 E1
 				return nil, errors.New(msgNoSocket)
 			}
 			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
@@ -78,8 +71,11 @@ func client() *http.Client {
 	}
 }
 
+// run runs agent-tool as cmd, the name it was run under: a call to a
+// source's tool (F-CALL-02, F-CALL-04), a source's tool list (F-CALL-08),
+// or a subagent's command.
 func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *http.Client) error {
-	if cmd == "agent-tool" {
+	if cmd == "agent-tool" { // F-CALL-02 E1, F-CALL-08 E1
 		return errors.New(msgNotASource)
 	}
 	switch cmd {
@@ -91,18 +87,19 @@ func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *ht
 		return stopSubagent(args, notes, c)
 	default:
 	}
-	b := broker{c: c, source: cmd}
+	b := broker{c: c, source: cmd} // F-CALL-02 1.
 	if len(args) == 0 || isHelp(args[0]) || (args[0] == "help" && len(args) == 1) {
+		// F-CALL-08 1.
 		list, err := b.tools()
 		if err != nil {
 			return err
 		}
-		_, err = io.WriteString(out, msgToolList(cmd, list))
+		_, err = io.WriteString(out, msgToolList(cmd, list)) // F-CALL-08 3.
 		return err
 	}
-	if args[0] == "help" {
+	if args[0] == "help" { // F-CALL-08 A1
 		if len(args) != 2 {
-			return fmt.Errorf(msgHelpUsage, cmd)
+			return fmt.Errorf(msgHelpUsage, cmd) // F-CALL-08 E3
 		}
 		t, err := b.tool(args[1])
 		if err != nil {
@@ -111,44 +108,46 @@ func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *ht
 		_, err = io.WriteString(out, msgHelp(cmd, t))
 		return err
 	}
+	// F-CALL-02 2.
 	input, err := b.input(args[0], args[1:], stdin)
 	if err != nil {
 		return err
 	}
+	// F-CALL-02 3.
 	result, pending, background, attached, err := b.call(args[0], input)
 	if err != nil {
 		return err
 	}
-	if background != "" {
+	if background != "" { // F-CALL-04 2.
 		_, err = fmt.Fprintf(notes, msgBackground+"\n", background)
 		return err
 	}
+	// F-CALL-02 8.
 	if len(result) > 0 {
 		if _, err = out.Write(append(result, '\n')); err != nil {
 			return err
 		}
 	}
 	switch {
-	case pending:
+	case pending: // F-CALL-02 A3
 		_, err = fmt.Fprintf(notes, msgPending+"\n", b.source, args[0])
-	case len(result) == 0:
+	case len(result) == 0: // F-CALL-02 A2
 		_, err = fmt.Fprintf(notes, msgDone+"\n", b.source, args[0])
 	default:
 	}
-	if err == nil && attached != "" {
+	if err == nil && attached != "" { // F-CALL-02 A4
 		_, err = fmt.Fprintln(notes, attached)
 	}
 	return err
 }
 
-// What agent-tool says about a call's outcome when its result does not.
-// Each names the source and the tool, so a note that comes through a pipe
-// reads as the tool's, not as another command's (experiment 0025).
+// What agent-tool says about a call's outcome when its result does not
+// (R-CALL-03).
 const (
 	msgDone    = "%s %s: ok, no result"
 	msgPending = "%s %s: accepted, not finished yet"
 	// msgBackground is what a call to a background tool says at once
-	// (experiment 0020).
+	// (R-CALL-10).
 	msgBackground = "went on in the background as %s, not finished yet: its result comes after you answer. Do not wait for it, and in your answer, say it is under way, not done; once its result comes, say in a line what it did"
 	// msgEmptyStdin is the error for a call whose input was to come on
 	// stdin, which held nothing.
@@ -179,12 +178,11 @@ func textArg(args []string, stdin io.Reader) (string, error) {
 	return text, nil
 }
 
-// runSubagent starts a subagent, a fork with --fork, with the task in args, or on stdin, says its
-// id on stderr once it has started, and prints its answer. A subagent that
-// ended without answering is an error; one that answered but stopped
-// short says so on stderr.
+// runSubagent starts a subagent, a fork with --fork, with the task in
+// args or on stdin, and prints its id: its answer comes to the turn as a
+// notice.
 func runSubagent(args []string, stdin io.Reader, out io.Writer, c *http.Client) error {
-	fork := len(args) > 0 && args[0] == "--fork" // a subagent that reads the turn so far (experiment 0062)
+	fork := len(args) > 0 && args[0] == "--fork" // a subagent that reads the turn so far
 	if fork {
 		args = args[1:]
 	}
@@ -318,13 +316,12 @@ type broker struct {
 	source string
 }
 
-// input builds the JSON object a call sends. It comes from the single JSON
-// argument, the name=value arguments, or stdin, and is {} if there is
-// none. Stdin that is a pipe or a file but holds nothing is an error, not
-// {}: it is what the command before this one in a pipe printed, and
-// nothing means that command failed or found nothing, so the call must
-// not go out with an empty input.
+// input builds the JSON object a call sends, F-CALL-02's step 2: from the
+// single JSON argument, the name=value arguments, or stdin, and {} if
+// there is none. Stdin that is a pipe or a file but holds nothing is an
+// error (R-CALL-04).
 func (b broker) input(tool string, args []string, stdin io.Reader) ([]byte, error) {
+	// 2.
 	if len(args) == 1 && strings.HasPrefix(strings.TrimSpace(args[0]), "{") { //nolint:gosec // len(args) is 1
 		return []byte(args[0]), nil //nolint:gosec // as above
 	}
@@ -334,16 +331,16 @@ func (b broker) input(tool string, args []string, stdin io.Reader) ([]byte, erro
 		}
 		data, err := io.ReadAll(stdin)
 		if err != nil {
-			return nil, fmt.Errorf(msgReadStdin+": %w", err)
+			return nil, fmt.Errorf(msgReadStdin+": %w", err) // E2
 		}
 		if len(bytes.TrimSpace(data)) == 0 {
-			return nil, fmt.Errorf(msgEmptyStdin, b.source, tool)
+			return nil, fmt.Errorf(msgEmptyStdin, b.source, tool) // E2 · R-CALL-04
 		}
 		return data, nil
 	}
 	for _, a := range args {
 		name, _, ok := strings.Cut(a, "=")
-		switch {
+		switch { // E2
 		case strings.HasPrefix(a, "-"):
 			return nil, fmt.Errorf(msgNoOption, b.source, tool, a)
 		case strings.HasPrefix(strings.TrimSpace(a), "{"):
@@ -366,7 +363,7 @@ func (b broker) input(tool string, args []string, stdin io.Reader) ([]byte, erro
 	for i, a := range args {
 		name, value, _ := strings.Cut(a, "=")
 		if seen[name] {
-			return nil, fmt.Errorf(msgFieldTwice, name)
+			return nil, fmt.Errorf(msgFieldTwice, name) // E2
 		}
 		seen[name] = true
 		v, err := coerce(name, value, types[name])
@@ -386,9 +383,8 @@ func (b broker) input(tool string, args []string, stdin io.Reader) ([]byte, erro
 }
 
 // coerce converts the value of a name=value field to JSON of the type its
-// schema gives. A value that does not fit that type is sent as a string.
-// The broker's check then reports the problem in the same words it uses
-// for any tool call's input.
+// schema gives; a value that does not fit is sent as a string (R-CALL-05).
+// A list or an object that is not JSON is an error.
 func coerce(name, value, typ string) ([]byte, error) {
 	switch typ {
 	case "integer", "number":
@@ -432,6 +428,8 @@ func (b broker) tools() ([]source.Tool, error) {
 	return v.Tools, nil
 }
 
+// tool returns the source's tool named name: F-CALL-02 and F-CALL-08 E3
+// when it has none.
 func (b broker) tool(name string) (source.Tool, error) {
 	list, err := b.tools()
 	if err != nil {
@@ -442,7 +440,7 @@ func (b broker) tool(name string) (source.Tool, error) {
 			return t, nil
 		}
 	}
-	return source.Tool{}, fmt.Errorf(msgNoTool, b.source, name, b.source)
+	return source.Tool{}, fmt.Errorf(msgNoTool, b.source, name, b.source) // E3
 }
 
 // call makes a call. attached says where the result's attachments are.
@@ -464,7 +462,7 @@ func (b broker) send(method, u string, body []byte) ([]byte, http.Header, error)
 	if err != nil {
 		return nil, nil, err
 	}
-	// A relative path in a field that takes a file is from here.
+	// A relative path in a field that takes a file is from here (F-CALL-05).
 	if wd, werr := os.Getwd(); werr == nil {
 		req.Header.Set("Agent-Cwd", wd)
 	}

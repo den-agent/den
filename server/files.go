@@ -34,7 +34,7 @@ const cwdHeader = "Agent-Cwd"
 
 // callFile is a file a call's input gives the caller: a copy of a file in
 // the workspace, or a directory packed as a tar.zst, taken when the model
-// called (experiment 0022).
+// called (R-CALL-09).
 type callFile struct {
 	api.File
 
@@ -53,12 +53,11 @@ func (f callFile) contentType() string {
 var errTooLarge = errors.New("over the cap")
 
 // takeFiles replaces the path the model gave in each of a tool's
-// WorkspacePath fields with an api.File: it copies the file, or packs the
-// directory, into the turn's files directory. A relative path is from
-// cwd. problem is what the model reads when a path is wrong, and the call
-// then does not go out. The fields are top-level, as name=value has them;
-// the input has passed the tool's schema, so each is a string.
+// WorkspacePath fields with an api.File: F-CALL-05. A relative path is
+// from cwd. problem is what the model reads when a path is wrong; the call
+// then does not go out. The fields are top-level, as name=value has them.
 func (b *broker) takeFiles(ctx context.Context, t tool, input, cwd string) (out string, files []callFile, problem string) {
+	// 1.
 	var fields []string
 	for _, f := range source.FieldsOf(t.InputSchema) {
 		if f.Format == api.WorkspacePath {
@@ -66,11 +65,11 @@ func (b *broker) takeFiles(ctx context.Context, t tool, input, cwd string) (out 
 		}
 	}
 	if len(fields) == 0 {
-		return input, nil, ""
+		return input, nil, "" // A1
 	}
 	members, err := orderedMembers([]byte(input))
 	if err != nil {
-		return "", nil, msgNotObject(err)
+		return "", nil, msgNotObject(err) // E1
 	}
 	var dir string
 	left := b.maxFileBytes
@@ -80,11 +79,11 @@ func (b *broker) takeFiles(ctx context.Context, t tool, input, cwd string) (out 
 		}
 		var p string
 		if json.Unmarshal(m.value, &p) != nil {
-			continue // the schema let something else through, such as null
+			continue // A2
 		}
 		if dir == "" {
 			if dir, err = b.workspace(ctx); err != nil {
-				return "", nil, "the workspace is not ready: " + err.Error()
+				return "", nil, "the workspace is not ready: " + err.Error() // E2
 			}
 		}
 		f, problem := b.takeFile(dir, m.name, p, cwd, left)
@@ -94,7 +93,7 @@ func (b *broker) takeFiles(ctx context.Context, t tool, input, cwd string) (out 
 		}
 		left -= f.Size
 		files = append(files, f)
-		members[i].value, _ = json.Marshal(f.File)
+		members[i].value, _ = json.Marshal(f.File) // 5.
 	}
 	var total int64
 	for _, f := range files {
@@ -105,10 +104,12 @@ func (b *broker) takeFiles(ctx context.Context, t tool, input, cwd string) (out 
 }
 
 // takeFile copies or packs the file at p, the path the model gave in
-// field, into a file of the turn's own, of at most left bytes.
+// field, into a file of the turn's own, of at most left bytes: F-CALL-05's
+// steps 2 to 4.
 func (b *broker) takeFile(dir, field, p, cwd string, left int64) (f callFile, problem string) {
+	// 2.
 	if p = strings.TrimSpace(p); p == "" {
-		return callFile{}, msgNoPath(field)
+		return callFile{}, msgNoPath(field) // E3
 	}
 	if !path.IsAbs(p) {
 		p = path.Join(cmp.Or(cwd, sandbox.Workspace), p)
@@ -116,31 +117,33 @@ func (b *broker) takeFile(dir, field, p, cwd string, left int64) (f callFile, pr
 	p = path.Clean(p)
 	rel, ok := strings.CutPrefix(p, sandbox.Workspace)
 	if !ok || (rel != "" && rel[0] != '/') {
-		return callFile{}, msgPathOutside(field, p)
+		return callFile{}, msgPathOutside(field, p) // E4 · R-CALL-09
 	}
 	rel = cmp.Or(strings.TrimPrefix(rel, "/"), ".")
+	// 3.
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return callFile{}, "the workspace is not ready: " + err.Error()
+		return callFile{}, "the workspace is not ready: " + err.Error() // E2
 	}
 	defer func() { _ = root.Close() }()
 	info, err := root.Stat(rel) // follows a link only if it stays in the workspace
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return callFile{}, msgPathMissing(field, p)
+		return callFile{}, msgPathMissing(field, p) // E5
 	case err != nil:
-		return callFile{}, msgPathOutside(field, p)
+		return callFile{}, msgPathOutside(field, p) // E4: a link out
 	case !info.IsDir() && !info.Mode().IsRegular():
-		return callFile{}, msgPathKind(field, p)
+		return callFile{}, msgPathKind(field, p) // E6
 	}
 	b.turn.mu.Lock()
 	b.turn.nextFile++
 	id := "f-" + strconv.Itoa(b.turn.nextFile)
 	b.turn.mu.Unlock()
+	// 4.
 	f = callFile{ID: id, Path: p, Type: api.FileRegular, local: filepath.Join(b.filesDir, id)}
 	out, err := os.OpenFile(f.local, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return callFile{}, "could not keep the file: " + err.Error()
+		return callFile{}, "could not keep the file: " + err.Error() // E8
 	}
 	h := sha256.New()
 	w := &capped{w: io.MultiWriter(out, h), left: left}
@@ -156,9 +159,9 @@ func (b *broker) takeFile(dir, field, p, cwd string, left int64) (f callFile, pr
 	if err != nil {
 		_ = os.Remove(f.local)
 		if errors.Is(err, errTooLarge) || errors.Is(err, workspace.ErrTooLarge) {
-			return callFile{}, msgPathTooLarge(field, p, b.maxFileBytes)
+			return callFile{}, msgPathTooLarge(field, p, b.maxFileBytes) // E7
 		}
-		return callFile{}, msgUnreadable(field, p, err)
+		return callFile{}, msgUnreadable(field, p, err) // E8
 	}
 	f.Size, f.Digest = w.n, "sha256:"+hex.EncodeToString(h.Sum(nil))
 	return f, ""
@@ -209,13 +212,14 @@ func removeFiles(files []callFile) {
 }
 
 // callFileServe answers a CallFile: the bytes of a file of a call that
-// waits for its result.
+// waits for its result, F-CALL-06's steps 2 and 3.
 func (s *Server) callFileServe(ctx context.Context, w http.ResponseWriter, req api.CallFile) {
+	// 2.
 	s.mu.Lock()
 	t := s.busy[req.ConversationID]
 	s.mu.Unlock()
 	if t == nil || t.turnID != req.TurnID {
-		refuse(ctx, w, api.CodeNoTurn, "no such turn is running")
+		refuse(ctx, w, api.CodeNoTurn, "no such turn is running") // E2
 		return
 	}
 	t.mu.Lock()
@@ -223,16 +227,17 @@ func (s *Server) callFileServe(ctx context.Context, w http.ResponseWriter, req a
 	f, ok := t.files[req.CallID][req.File]
 	t.mu.Unlock()
 	switch {
-	case !waiting:
+	case !waiting: // E3 · R-CALL-09
 		refuse(ctx, w, api.CodeNoCall, "no such call is waiting: a call's files can be downloaded until it has a result")
 		return
-	case !ok:
+	case !ok: // E4
 		refuse(ctx, w, api.CodeBadRequest, "the call has no file "+strconv.Quote(req.File))
 		return
 	}
+	// 3.
 	in, err := os.Open(f.local)
 	if err != nil {
-		refuse(ctx, w, api.CodeNoCall, "the file is gone: "+err.Error())
+		refuse(ctx, w, api.CodeNoCall, "the file is gone: "+err.Error()) // E5
 		return
 	}
 	defer func() { _ = in.Close() }()

@@ -35,11 +35,12 @@ type Model struct {
 var defaultClient = &http.Client{Transport: telemetry.Transport(nil)}
 
 // Stream sends req as a streaming chat completion, in a span of its own
-// that ends with the stream. It implements agent.Model.
+// that ends with the stream: F-MODEL-01. It implements agent.Model.
 func (m *Model) Stream(ctx context.Context, req agent.Request, delta func(agent.Delta)) (res agent.Response, err error) {
 	ctx, span := telemetry.Start(ctx, strings.TrimSpace("chat "+m.Model),
 		semconv.GenAIOperationNameChat, semconv.GenAIRequestModel(m.Model), semconv.ServerAddress(host(m.BaseURL)))
 	defer func() {
+		// 6.
 		span.SetAttributes(
 			semconv.GenAIUsageInputTokens(res.Usage.InputTokens),
 			semconv.GenAIUsageCacheReadInputTokens(res.Usage.CachedTokens),
@@ -61,6 +62,7 @@ func (m *Model) Stream(ctx context.Context, req agent.Request, delta func(agent.
 			next(d)
 		}
 	}
+	// 1.
 	body := map[string]any{
 		"model":          m.Model,
 		"messages":       wireMessages(req),
@@ -70,6 +72,7 @@ func (m *Model) Stream(ctx context.Context, req agent.Request, delta func(agent.
 	if len(req.Tools) > 0 {
 		body["tools"] = wireTools(req.Tools)
 	}
+	// 2. · R-MODEL-04
 	if req.Effort != "" {
 		body["reasoning_effort"] = req.Effort
 		span.SetAttributes(telemetry.Effort.String(req.Effort))
@@ -87,21 +90,32 @@ func (m *Model) Stream(ctx context.Context, req agent.Request, delta func(agent.
 	return readStream(resp.Body, delta)
 }
 
-// post sends the request. On a 429, a 5xx or a network error it retries up
-// to twice. It only retries before any of the stream has been read.
+// attempts is how many times a model call is tried; retryWait is how much
+// longer each try waits than the one before (R-MODEL-01).
+const (
+	attempts  = 3
+	retryWait = time.Second
+)
+
+// maxErrorBody is how much of an error response's body the error keeps.
+const maxErrorBody = 4 << 10
+
+// post sends the request: F-MODEL-01's step 3. It retries only before any
+// of the stream has been read (R-MODEL-01).
 func (m *Model) post(ctx context.Context, data []byte) (*http.Response, error) {
+	// 3.
 	client := m.HTTPClient
 	if client == nil {
 		client = defaultClient
 	}
 	endpoint := strings.TrimRight(m.BaseURL, "/") + "/chat/completions"
 	var lastErr error
-	for attempt := range 3 {
+	for attempt := range attempts {
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(time.Duration(attempt) * time.Second):
+				return nil, ctx.Err() // E4
+			case <-time.After(time.Duration(attempt) * retryWait):
 			}
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
@@ -116,28 +130,29 @@ func (m *Model) post(ctx context.Context, data []byte) (*http.Response, error) {
 		resp, err := client.Do(req)
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return nil, ctx.Err() // E4
 			}
 			lastErr = err
-			continue
+			continue // A3
 		}
 		if resp.StatusCode == http.StatusOK {
 			return resp, nil
 		}
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 		_ = resp.Body.Close()
 		lastErr = fmt.Errorf("openai: %s: %s", resp.Status, bytes.TrimSpace(msg))
 		if contextFull(resp.StatusCode, msg) {
-			return nil, fmt.Errorf("%w: %w", agent.ErrContextFull, lastErr)
+			return nil, fmt.Errorf("%w: %w", agent.ErrContextFull, lastErr) // E1
 		}
 		if resp.StatusCode == http.StatusPaymentRequired {
-			return nil, fmt.Errorf("%w: %w", agent.ErrBudgetSpent, lastErr)
+			return nil, fmt.Errorf("%w: %w", agent.ErrBudgetSpent, lastErr) // E2
 		}
 		if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500 {
-			return nil, lastErr
+			return nil, lastErr // E3
 		}
+		// A3
 	}
-	return nil, lastErr
+	return nil, lastErr // E3
 }
 
 // host is the host of the model's URL, for the span.
@@ -162,13 +177,13 @@ func finishReason(res agent.Response) string {
 	}
 }
 
-// contextFull reports whether an error response means the request is too
-// long for the model's context window. Providers word this differently.
-// The phrases below cover OpenAI, DeepSeek, Anthropic's compatible API,
 // typeFunction is the type of a tool and of a tool call.
 const typeFunction = "function"
 
-// Gemini's compatible API and vLLM; Bifrost passes them through as is.
+// contextFull reports whether an error response means the request is too
+// long for the model's context window (R-MODEL-03). The phrases cover
+// OpenAI, DeepSeek, Anthropic's compatible API, Gemini's compatible API
+// and vLLM; Bifrost passes them through as is.
 func contextFull(status int, body []byte) bool {
 	if status != http.StatusBadRequest && status != http.StatusRequestEntityTooLarge {
 		return false
@@ -219,16 +234,18 @@ func imagePart(img agent.Image) wirePart {
 	return p
 }
 
-// msgToolImages leads the user message that carries a tool call's images:
-// a tool message holds text only.
+// msgToolImages leads the user message that carries a tool call's images
+// (R-MODEL-02).
 const msgToolImages = "[the images of tool call %s]"
 
+// wireMessages is a request's messages in the chat format: F-MODEL-01's
+// step 1.
 func wireMessages(req agent.Request) []wireMessage {
+	// 1.
 	out := make([]wireMessage, 0, 1+len(req.Messages))
 	out = append(out, wireMessage{Role: "system", Content: req.System})
 	// pending holds the images of the tool results so far, sent as a user
-	// message once the step's last result is sent: the results of one
-	// step must follow its calls with nothing between them.
+	// message once the step's last result is sent (R-MODEL-02).
 	var pending []wirePart
 	flush := func() {
 		if len(pending) > 0 {
@@ -243,10 +260,11 @@ func wireMessages(req agent.Request) []wireMessage {
 		w := wireMessage{Role: string(m.Role), ToolCallID: m.ToolCallID, ReasoningContent: m.Reasoning}
 		content := m.Content
 		if m.IsError {
-			content = "error: " + content
+			content = "error: " + content // A2
 		}
 		switch {
 		case len(m.Images) > 0 && m.Role == agent.RoleTool:
+			// A1
 			w.Content = content
 			pending = append(pending, textPart(fmt.Sprintf(msgToolImages, m.ToolCallID)))
 			for _, img := range m.Images {
@@ -323,7 +341,12 @@ type chunk struct {
 	} `json:"error"`
 }
 
+// maxLine is the longest line of a stream den reads.
+const maxLine = 8 << 20
+
+// readStream reads a streamed reply: F-MODEL-01's steps 4 to 6.
 func readStream(r io.Reader, delta func(agent.Delta)) (agent.Response, error) {
+	// 4.
 	var (
 		msg       = agent.Message{Role: agent.RoleAssistant}
 		usage     agent.Usage
@@ -335,7 +358,7 @@ func readStream(r io.Reader, delta func(agent.Delta)) (agent.Response, error) {
 		done      bool
 	)
 	sc := bufio.NewScanner(r)
-	sc.Buffer(nil, 8<<20)
+	sc.Buffer(nil, maxLine)
 	for sc.Scan() {
 		line, ok := strings.CutPrefix(sc.Text(), "data:")
 		if !ok {
@@ -348,11 +371,12 @@ func readStream(r io.Reader, delta func(agent.Delta)) (agent.Response, error) {
 		}
 		var c chunk
 		if err := json.Unmarshal([]byte(line), &c); err != nil {
-			return agent.Response{Usage: usage}, fmt.Errorf("openai: bad stream chunk: %w", err)
+			return agent.Response{Usage: usage}, fmt.Errorf("openai: bad stream chunk: %w", err) // E5
 		}
 		if c.Error != nil {
-			return agent.Response{Usage: usage}, fmt.Errorf("openai: %s", c.Error.Message)
+			return agent.Response{Usage: usage}, fmt.Errorf("openai: %s", c.Error.Message) // E5
 		}
+		// 5.
 		if u := c.Usage; u != nil {
 			usage = agent.Usage{
 				InputTokens:      u.PromptTokens,
@@ -371,14 +395,11 @@ func readStream(r io.Reader, delta func(agent.Delta)) (agent.Response, error) {
 				delta(agent.Delta{Text: d.Content, Reasoning: r})
 			}
 			for _, tc := range d.ToolCalls {
-				// Fragments of the same call share an index. A fragment
-				// without an index starts a new call if it has an ID, and
-				// otherwise belongs to the last call.
 				var call *agent.ToolCall
 				if tc.Index != nil {
 					call = byIndex[*tc.Index]
 				} else if tc.ID == "" && len(calls) > 0 {
-					call = calls[len(calls)-1]
+					call = calls[len(calls)-1] // A4
 				}
 				if call == nil {
 					call = &agent.ToolCall{}
@@ -399,18 +420,19 @@ func readStream(r io.Reader, delta func(agent.Delta)) (agent.Response, error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return agent.Response{Usage: usage}, fmt.Errorf("openai: reading stream: %w", err)
+		return agent.Response{Usage: usage}, fmt.Errorf("openai: reading stream: %w", err) // E5
 	}
 	if !done && finish == "" {
-		return agent.Response{Usage: usage}, errors.New("openai: stream ended before the response finished")
+		return agent.Response{Usage: usage}, errors.New("openai: stream ended before the response finished") // E5
 	}
+	// 6.
 	msg.Content = text.String()
 	msg.Reasoning = reasoning.String()
 	for i, c := range calls {
-		if c.ID == "" { // IDs must stay unique across the whole history
-			c.ID = fmt.Sprintf("call_%d_%d", time.Now().UnixNano(), i)
+		if c.ID == "" {
+			c.ID = fmt.Sprintf("call_%d_%d", time.Now().UnixNano(), i) // A6
 		}
 		msg.ToolCalls = append(msg.ToolCalls, *c)
 	}
-	return agent.Response{Message: msg, Usage: usage, Truncated: finish == "length"}, nil
+	return agent.Response{Message: msg, Usage: usage, Truncated: finish == "length"}, nil // A5
 }

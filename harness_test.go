@@ -16,6 +16,7 @@ import (
 // file the formula in its comment lists, read from disk, so that no
 // golden file is left out of the binary (go:embed skips names that start
 // with . or _).
+// R-CTX-16.
 func TestVersionCoversEveryGolden(t *testing.T) {
 	disk := fstest.MapFS{}
 	patterns := make([]string, 0, 1+len(packages))

@@ -1,0 +1,163 @@
+# A running turn's controls, and the runtime around turns. Conventions:
+# README.md.
+
+groups:
+  - { id: CTL, title: Controls, order: 30 }
+  - { id: RUN, title: The runtime, order: 100 }
+
+flows:
+  - id: F-CTL-01
+    status: done
+    title: Control a running turn
+    page: api/controls
+    summary: >-
+      The caller sends `{"control": ...}` to `POST /invocations` to pause,
+      stop or steer the turn running in a conversation. den answers `{}` at
+      once; the control takes effect in the turn, at once for a stop and at
+      the next model call for a pause or a steer.
+    main:
+      1: "den checks the control: its action is `pause`, `stop` or `steer`; a steer has content or decisions, and its attachments and decisions are allowed, as a turn's are."
+      2: "den finds the turn the control names: the one running in the conversation, with that `turn_id` (R-CTL-01)."
+      3: "A steer waits in the turn for its next model call ([F-CTL-02](/design/agent-loop/)), its chosen skills checked as the newest user message's are (R-CTL-03)."
+      4: "den wakes the turn if it waits for a job, so it reads the control at once, and answers `{}`."
+    alt:
+      A1: { at: 3, rules: [R-CTL-05], text: "A pause: the turn is marked to pause, and ends at its next `Between`, once its running tool calls finish, with `stop: paused` ([F-LOOP-01](/design/agent-loop/) E4). A call held for the caller's result ends at once, as one that may or may not have been done." }
+      A2: { at: 3, text: "A stop: the turn's context is cancelled at once, running commands are killed, and the model reads that the user stopped them; `stop: stopped` ([F-LOOP-01](/design/agent-loop/) E3)." }
+      A3: { at: 3, text: "A steer with decisions and no content adds only the decisions' notice, with no user message." }
+    exc:
+      E1: { at: 1, error: bad_request, text: "The action is none of `pause`, `stop` and `steer`." }
+      E2: { at: 1, error: bad_request, text: "A steer's content is empty and it brings no decisions, or it has attachments and no content: a steer's files are the user's, with what they wrote." }
+      E3: { at: 1, error: bad_request, text: "A steer's attachment is not at an allowed origin, or a decision is malformed." }
+      E4: { at: 2, error: no_turn, text: "No turn is running in the conversation, or the one running has another `turn_id`." }
+      E5: { at: 3, error: no_turn, text: "The turn is ending: the model answered with nothing left to add or wait for ([F-CTL-02](/design/agent-loop/) A5), or its loop has returned (R-CTL-04)." }
+      E6: { at: 3, error: bad_request, text: "The turn only compacts (`compact`), which takes a stop alone." }
+      E7: { at: 3, error: bad_request, text: "A steer chooses a skill the turn does not send, one twice, or one left out." }
+
+  - id: F-CTL-02
+    status: done
+    title: Bring what came in between steps
+    page: design/agent-loop
+    summary: >-
+      A turn's `Between`, which the loop calls before each model call and
+      once more after an answer ([F-LOOP-01](/design/agent-loop/) steps 2
+      and 6): the steers and pause of the turn's controls, and the notices
+      of the jobs, background calls and subagents that ended. After an
+      answer it may wait for them, and it closes the turn to controls when
+      nothing is left.
+    main:
+      1: "`Between` looks at what still runs: the sandbox's jobs, the background calls and the subagents."
+      2: "It takes the notices of the jobs that ended, and the answers of the subagents: while the model works, each as it comes; once it has answered, all together when the last one ends (R-CTL-06)."
+      3: "It takes the steers that came since the last call, and whether a pause came."
+      4: "It adds each steer's message, then the notice of its attachments, then that of its decisions, then the notices."
+      5: "It gives them to the loop, which adds them before the next model call, or, after an answer, calls the model again ([F-LOOP-01](/design/agent-loop/) A5)."
+    alt:
+      A1: { at: 2, rules: [R-CTL-06], text: "The model has answered: the notices of the background calls that got their result come too." }
+      A2: { at: 3, text: "A steer came while jobs or subagents run: a notice of how far each job has got (the end of its output so far), the subagents' answers that came, and a notice for each subagent still running, so the model can answer the user without looking." }
+      A3: { at: 3, text: "A pause came: a notice for each subagent and job the pause stops, the notices of the background calls that ended, and one for each left without its result. The loop then ends the turn with `stop: paused`." }
+      A4: { at: 5, text: "The model has answered, nothing came, and a job, a background call or a subagent still runs: `Between` waits until a job ends, a control comes, or a background call or subagent ends, then looks again from step 1." }
+      A5: { at: 3, rules: [R-CTL-04], text: "The model has answered, nothing runs and nothing came: the turn closes to controls in the same step, so a later steer is refused as `no_turn` ([F-CTL-01](/api/controls/) E5)." }
+    exc:
+      E1: { at: 5, text: "The turn's context ends while `Between` waits (the deadline, a stop, the caller leaving): it adds nothing, and the loop ends the turn with the context's stop." }
+
+  - id: F-RUN-01
+    status: done
+    title: Start the runtime
+    page: operations/index
+    summary: >-
+      `agent` reads its settings from the environment (R-RUN-01), opens its
+      caches, and serves den's API on `LISTEN`. A setting it cannot use
+      stops it before it listens, with every such error in one log line.
+    main:
+      1: "den reads its settings: `MODEL_BASE_URL` is required, numbers and durations are parsed, and an unset one takes its default."
+      2: "It sets up tracing: the W3C trace context, and an OTLP/HTTP export when `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set."
+      3: "It checks the workspace cache's limits and creates its directory."
+      4: "It builds the sandbox's template: with `SANDBOX_CGROUP`, it moves itself into a leaf of that cgroup and sets the per-sandbox limits; `SANDBOX_READ_ONLY` adds host paths."
+      5: "It checks the skill cache's limits and sweeps the cache, which must be writable."
+      6: "It builds the default model from `MODEL` and `MODEL_API_KEY`, the builder of the model a turn names, and the subagents' model."
+      7: "`server.New` checks the configuration and fills in the defaults of what is left unset."
+      8: "Every hour it prunes the workspace copies unused for a day."
+      9: "It serves den's API on `LISTEN` until a signal ([F-RUN-02](/design/turn/))."
+    alt:
+      A1: { at: 1, text: "The sandbox runs the binary as its supervisor: it supervises the sandbox's commands and never serves." }
+      A2: { at: 2, text: "No OTLP endpoint is set: spans still get ids, so a log line names the trace of the request that wrote it, but none is exported." }
+      A3: { at: 6, text: "`MODEL` is unset: there is no default model, and a turn that names none is refused ([F-TURN-01](/design/turn/) E4)." }
+    exc:
+      E1: { at: 1, text: "A required setting is unset, or a number or a duration does not parse: the runtime exits with every such error." }
+      E2: { at: 2, text: "The tracing setup fails: the runtime exits." }
+      E3: { at: 3, text: "`WORKSPACE_CACHE_MAX_BYTES` is under `WORKSPACE_MAX_BYTES`, or the cache cannot be created: the runtime exits." }
+      E4: { at: 4, text: "The cgroup cannot be prepared: the runtime exits." }
+      E5: { at: 5, text: "`SKILLS_MAX_UNPACKED_BYTES` is over half of `SKILLS_CACHE_MAX_BYTES`, or the skill cache cannot be written: the runtime exits." }
+      E6: { at: 7, text: "The configuration is refused: no model and no model builder, no workspace store, tools other than `bash` and optionally `write`, `edit` and `view`, a `SUBAGENT` other than `task` or `request`, a `SUBAGENT_FORK` other than `always` or `choose`, or one without `SUBAGENT`." }
+      E7: { at: 9, text: "It cannot listen on `LISTEN`: the runtime exits." }
+
+  - id: F-RUN-02
+    status: done
+    title: Drain on shutdown
+    page: design/turn
+    summary: >-
+      On SIGTERM or SIGINT the runtime stops taking turns, lets the running
+      ones finish for `SHUTDOWN_WAIT`, pauses those still running, and exits
+      once every turn has sent its result. The caller resumes a paused turn
+      on another runtime by sending its stored history again.
+    main:
+      1: "The signal comes: the runtime logs that it drains, and gives the running turns `SHUTDOWN_WAIT`."
+      2: "New turns are refused as `unavailable` ([F-TURN-01](/design/turn/) E6)."
+      3: "It waits for the running turns to end."
+      4: "Once every turn has sent its result, the HTTP server shuts down and closes the connections, the traces left are exported, and the process exits."
+    alt:
+      A1: { at: 3, rules: [R-RUN-02], text: "`SHUTDOWN_WAIT` passes with turns still running: each is paused ([F-CTL-01](/api/controls/) A1) and woken if it waits for a job, and the runtime waits for each to end with `stop: paused`." }
+
+  - id: F-RUN-03
+    status: done
+    title: Answer a health probe
+    page: api/index
+    summary: >-
+      `GET /ping` is AgentCore's health check, and `GET /healthz` a
+      cluster's probe. Neither is a span.
+    main:
+      1: "A probe asks: `GET /ping` or `GET /healthz`."
+      2: "den answers: `/healthz` with `ok`, `/ping` with `{\"status\": \"Healthy\"}`."
+    alt:
+      A1: { at: 2, text: "A turn is running: `/ping` answers `HealthyBusy`, which keeps an AgentCore session alive between its requests." }
+
+  - id: F-RUN-04
+    status: done
+    title: Reach the package proxy
+    page: operations/index
+    summary: >-
+      How a command in the sandbox, which has only `lo`, installs packages:
+      a forward in the sandbox, a unix socket of the turn's, and a tunnel in
+      the runtime to `PACKAGE_PROXY`.
+    main:
+      1: "A runtime with `PACKAGE_PROXY` gives every sandbox a forward at `127.0.0.1:{server.packageProxyPort}` to a socket of the turn's, and points npm, pip and go at it (R-RUN-03)."
+      2: "At a turn's start, den listens on that socket ([F-TURN-01](/design/turn/) step 6)."
+      3: "For each connection, den dials `PACKAGE_PROXY`, waiting at most {server.packageDialTimeout}."
+      4: "Bytes pass both ways until each side ends; one side's end is passed on to the other."
+      5: "At the turn's end, den closes the socket and every connection still open, and waits for them."
+    alt:
+      A1: { at: 1, text: "No `PACKAGE_PROXY`: the sandbox gets no forward and no package settings, and a command that installs a package finds no route out." }
+    exc:
+      E1: { at: 3, text: "The dial fails: the sandbox's connection is closed, and the runtime logs a warning (`egress`)." }
+      E2: { at: 2, result: error, text: "The socket cannot be opened: the turn ends with the error before any model call ([F-TURN-01](/design/turn/) E9)." }
+
+rules:
+  - id: R-CTL-01
+    text: "A control names its turn by conversation and `turn_id`, both the caller's, so a control meant for a turn that already ended never reaches the next one."
+  - id: R-CTL-02
+    text: "Controls are requests of their own, not messages on the stream, so any of the caller's replicas can send one and it reaches the turn directly."
+  - id: R-CTL-03
+    text: "A steer joins the history only between steps, never between a tool call and its result, so the history stays valid for every provider."
+  - id: R-CTL-04
+    text: "A turn closes to controls in the same step that finds nothing left to add, so a steer sent after that is refused as `no_turn` rather than silently lost; the caller sends it as the next turn."
+  - id: R-CTL-05
+    text: "A pause does not wait on a person: a call held for the caller's result ends at once, and the model reads it as one that may or may not have been done. The caller, which still has the request, settles it later with a decision."
+  - id: R-CTL-06
+    text: "A background call's notice comes only once the model has answered, so it never comes in the middle of the work. Subagents run as jobs do: their answers come between steps while the model works, and once it has answered, all together when the last one ends (E0072-r1)."
+  - id: R-RUN-01
+    text: "The runtime reads its settings from the environment, and none comes with a turn: a limit is the operator's, and a caller that could send one could lift it."
+  - id: R-RUN-02
+    text: "A pod's grace period must cover `SHUTDOWN_WAIT`, one command's timeout ({sandbox.DefaultTimeout} unless the model sets one) and a workspace save (at most {server.saveTimeout}). A draining runtime pauses a turn once its running command returns, and a command returns by its timeout at the latest; one still running then, such as one whose call waits for a person, goes on as a job, which the pause kills."
+  - id: R-RUN-03
+    text: "The sandbox reaches the package proxy at `127.0.0.1:{server.packageProxyPort}`, which must be the proxy's `base_url`: the proxy writes that address into the download URLs it returns."
+  - id: R-RUN-04
+    text: "The conversation lock is per process. With more than one replica, the caller keeps its own rule of one turn per conversation, or routes a conversation to one replica. Workspaces move between replicas through the caller's versions, so any replica can serve any conversation's next turn."

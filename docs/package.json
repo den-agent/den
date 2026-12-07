@@ -4,10 +4,11 @@
   "type": "module",
   "version": "0.1.0",
   "scripts": {
-    "dev": "astro dev",
-    "build": "astro build && pagefind --site dist",
+    "dev": "bun run trace && astro dev",
+    "build": "bun run trace && astro build && pagefind --site dist",
     "preview": "astro preview",
-    "check": "astro check",
+    "check": "bun run trace && astro check",
+    "trace": "cd .. && go run ./docs/trace/cmd/flows",
     "lint": "biome check .",
     "format": "biome format --write ."
   },

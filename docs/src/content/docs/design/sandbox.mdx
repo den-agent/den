@@ -32,24 +32,10 @@ document's text comes out with a command (a PDF's, a spreadsheet's), and
 JPEG, GIF or WebP; a page of a document, a chart or a slide is made into
 one first, with a command.
 
-- **Read in the sandbox.** The file is decoded and downscaled inside the
-  sandbox, under its limits, so a file made to exhaust a decoder exhausts
-  the sandbox, not the runtime.
-- **Downscaled to what a model takes.** At most 1568 pixels on the long
-  side and about 1.15 megapixels in all, the size past which the models'
-  own APIs downscale anyway. An image that fits, as a PNG or a JPEG of at
-  most 1MB, is sent as the file has it: nothing is lost, and the bytes are
-  the same on any runtime. A larger file is encoded again, however few its
-  pixels: data after the image or in its metadata would make an image the
-  provider refuses, and the image stays in every later call.
-- **Turned upright.** A phone saves a photo as its sensor read it, with a
-  note (EXIF orientation) on how to turn it, which image decoders ignore.
-  `view` turns the image as the note says, so the model does not see a
-  photo on its side.
+<Rules ids={["R-BOX-15", "R-BOX-16", "R-BOX-17", "R-BOX-18"]} />
+
 - **Kept in the history.** The image is stored with the tool's result,
   so the model sees it on every later call and the caller can show it.
-  An image stays in the conversation, which the tool's description says,
-  and a turn shows at most 20.
 - **The oldest leave a full request.** A provider refuses a request with
   too many images or bytes, and since the images stay in the history,
   every later call would fail too. Past 40 images or 12MB of them, the
@@ -66,6 +52,8 @@ one first, with a command.
   setting for its default. A model that does not is offered no `view`,
   and an image already in the history reaches it as a line that says what
   it was, so a conversation can go on with another model.
+
+<Flow id="F-BOX-06" />
 
 ## What the sandbox sees
 
@@ -97,18 +85,16 @@ flowchart LR
   bin --> s_sup
 ```
 
-- **Only `/usr` of the image reaches the sandbox**, which is where apt, a
-  system pip and `npm -g` install. That is why the image is also the
-  sandbox's system: the tools in the image are the model's tools.
-- **Every namespace is unshared**: no network, its own PIDs, its own
-  `/proc`. The sandbox dies with the runtime.
-- **The environment is cleared** and set from a fixed list: `PATH`, `HOME`
-  in the workspace, caches under `/workspace/.cache`, no pager, no colour,
-  Python's output unbuffered, and the settings that keep installs from
-  running package code. Output goes to a pipe, not a terminal, so a program
-  that buffers it would show nothing while it runs, lose it when killed,
-  and put its stderr before stdout it printed earlier; Python is the one
-  most commands run, so it is set not to.
+`/usr` is where apt, a system pip and `npm -g` install, which is why the
+image is also the sandbox's system.
+
+<Rules ids={["R-BOX-01", "R-BOX-02"]} />
+
+The sandbox starts alongside the turn's first model call
+([a turn](/design/turn/), step 7); a subagent starts one of its own, on a
+read-only workspace.
+
+<Flow id="F-BOX-01" />
 
 ## How a command runs
 
@@ -140,21 +126,25 @@ one request at a time.
   ]}
 />
 
-- **State carries over between calls**: the current directory, exported
-  variables and background processes. A server started in one call
-  answers in the next.
-- **Output is captured** up to 64MB per command. What a process started
-  with `&` prints after its command ends is dropped; a
-  [job](#jobs) keeps its output.
-- **A timeout does not kill the command.** After 120 seconds, or the
-  model's `timeout`, the command goes on as a job.
-- **`write` and `edit`** go to the supervisor as their own operations, so
-  a file's content never passes through a shell's quoting. A relative
-  path, theirs and `view`'s, is from `/workspace`, whatever directory bash
-  is in: a user's relative path names a file from the workspace's root,
-  and a model that changed into a folder to read it would otherwise write
-  the file the user asked for into that folder. Claude Code's and Codex's
-  file tools work the same way (experiment 0077).
+State carries over between calls: the current directory, exported
+variables and background processes. A server started in one call answers
+in the next.
+
+<Rules ids={["R-BOX-04", "R-BOX-05", "R-BOX-06", "R-BOX-07"]} />
+
+<Flow id="F-BOX-02" />
+
+### Writing and editing files
+
+`write` and `edit` go to the supervisor as their own operations. Claude
+Code's and Codex's file tools read a relative path the same way
+(experiment 0077).
+
+<Rules ids={["R-BOX-12", "R-BOX-13", "R-BOX-14"]} />
+
+<Flow id="F-BOX-04" />
+
+<Flow id="F-BOX-05" />
 
 ## Jobs
 
@@ -180,53 +170,24 @@ sequenceDiagram
   M-->>L: "It is built."
 ```
 
-- **The model gets control back.** The call's result is what the command
-  printed so far, the job's number, the file its output goes on to, and how
-  to stop it (`kill -- -$(cat /run/agent/jobs/N.pid)`, which stops its
-  whole process group). It can carry on with other work or answer.
-- **Its end comes as a notice**: a user message with `notice` set, added
-  before the next model call, with the job's whole output and exit code as
-  a command's result shows them. The model is told not to wait for a job
-  or check whether it is still running (`sleep`, `ps`, its pid file),
-  since the notice comes anyway. Without the ban, a model that looks at
-  the job unasked goes on to wait for it (E0036-r4). The ban is in the
-  harness section and again in the result: with the harness section's
-  copy alone, models look at the job unasked far more often, and one
-  ran it again (E0048-r2, E0048-r3).
-- **A user who writes while jobs run learns how far they got.** A steer
-  comes with a notice for each running job: the end of its output so far
-  (at most 2KB, from the start of a line), which the supervisor keeps in
-  memory, so it is the latest output even past the saved file's cap. The
-  harness looks so that the model need not choose to. With the ban alone,
-  some models read it as covering the output file too, and tell a user
-  who asks how a job is going that they cannot look (E0036-r2); telling
-  the model to read the file fixes them but makes another look unasked
-  and wait (E0041-r2). With the notice, every model answers from it and
-  none waits (E0046-r1).
-- **The turn waits for a command that outlasted its timeout.** Its result
-  was asked for, so once the model answers, the turn stays open until the
-  job ends, then calls the model again with the notice. The turn's
-  deadline still holds, and a steer or a pause wakes it.
-- **A command started in the background is not waited for.** It is for a
-  process that keeps running while the model works, such as a server; the
-  end of the turn kills it. Its notice comes only if it ends during the
-  turn.
-- **A pause kills the jobs.** The turn ends with a notice for each one, so
-  the history ends with a user message and the turn that resumes it knows
-  they did not finish.
-- **A job's directory and environment do not carry over.** Commands have
-  run since it started, so the next command starts where the last
-  command that ended in the foreground left off.
+The model gets control back: it can carry on with other work or answer.
+The job's end is a user message with `notice` set, and the model is told
+not to look for it (`sleep`, `ps`, its pid file). A pause kills the jobs,
+and the turn ends with a notice for each, so the history ends with a user
+message.
 
-The PID is in a file rather than in what the model reads, so the same
-turn reads the same text on every run, which the golden files rely on.
+<Rules ids={["R-BOX-08", "R-BOX-09", "R-BOX-10", "R-BOX-11"]} />
+
+<Flow id="F-BOX-03" />
 
 ## Closing
 
-Closing kills every process in the sandbox (bwrap's child is PID 1 of its
-namespace), then the runtime saves the workspace. Processes live exactly as
-long as the turn, which is why a background server never outlives it and
-never writes to a workspace that is being packed.
+The turn closes the sandbox first and only then saves the workspace
+([a turn](/design/turn/), step 10).
+
+<Rules ids={["R-BOX-19"]} />
+
+<Flow id="F-BOX-07" />
 
 ## Reaching the outside
 
@@ -264,20 +225,25 @@ flowchart TB
   pointed there through `HTTPS_PROXY` and `HTTP_PROXY`; the package
   proxy and the broker stay direct.
 
-Nothing else leaves. This does not rely on a network policy, which cannot
-tell the sandbox's processes from the runtime's. See
-[Network and secrets](/design/security/).
+Nothing else leaves. See [Network and secrets](/design/security/).
+
+<Rules ids={["R-BOX-03"]} />
+
+<Flow id="F-BOX-08" />
 
 ## Limits
 
 | Limit | Default | Where |
 |---|---|---|
 | Memory, processes, CPU per sandbox | 2GB, 512, 2 | a cgroup, when the runtime has a writable one (`SANDBOX_CGROUP`) |
-| Command timeout, before it becomes a job | 120 seconds | the model may set `timeout`, at most 30 minutes |
-| Output kept per command | 64MB | the rest is counted, its end shown |
-| Workspace size | 1GB | checked when the workspace is saved |
+| Command timeout, before it becomes a job | [R-BOX-04](#r-box-04) | the model may set `timeout` |
+| Output kept per command | [R-BOX-06](#r-box-06) | the rest is counted, its end shown |
+| Workspace size | [R-WS-05](/design/workspace/#r-ws-05) | checked when the workspace is saved |
 | Turn | 30 minutes | the turn's deadline, capped by `TURN_MAX_DEADLINE` |
 
-Without a writable cgroup (the usual case in Kubernetes) there is no limit
-per sandbox, only the pod's. See [Containers and Kubernetes](/operations/containers/)
-for how to keep one sandbox from taking the runtime down with it.
+See [Containers and Kubernetes](/operations/containers/) for how to keep
+one sandbox from taking the runtime down with it.
+
+<Rules ids={["R-BOX-20"]} />
+
+<Flow id="F-BOX-09" />

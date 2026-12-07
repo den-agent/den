@@ -44,8 +44,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 USER agent
 ```
 
-- **Only `/usr` reaches the sandbox**, which is where apt, a system pip
-  and `npm -g` install. Anything elsewhere (`/opt/tool`) must be added with
+- **Only `/usr` reaches the sandbox** ([R-BOX-01](/design/sandbox/#r-box-01)),
+  which is where apt, a system pip and `npm -g` install. Anything elsewhere (`/opt/tool`) must be added with
   `SANDBOX_READ_ONLY`.
 - **The model learns of the extra tools** from the skills that use them, or
   from the caller's instructions. den's harness section lists only the

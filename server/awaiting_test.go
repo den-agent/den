@@ -33,6 +33,7 @@ func held(release <-chan struct{}) *client.Source {
 
 // A pause does not wait for a call held for a person: the call ends at
 // once, as one that may or may not have been done.
+// F-CALL-02 E8.
 func TestPauseWithHeldCall(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -72,6 +73,7 @@ func awaited() *client.Source {
 // A call that waits for a person ends its command with an error and
 // nothing on stdout, so a pipe gets no placeholder, and the turn does not
 // wait for the decision.
+// F-CALL-02 E11.
 func TestAwaiting(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -93,6 +95,7 @@ func TestAwaiting(t *testing.T) {
 
 // A turn may start from decisions on calls that waited: the history ends
 // with the answer, and the model reads one notice with each decision.
+// F-TURN-01 A1. F-CALL-07 2, 4, A3.
 func TestDecisions(t *testing.T) {
 	m := &script{steps: []string{"Refunded."}}
 	hs, _ := setup(t, m)
@@ -117,6 +120,7 @@ func TestDecisions(t *testing.T) {
 
 // Decisions are refused when malformed, and so is a turn whose history
 // ends with tool calls that want their results.
+// F-CALL-07 E1, E4.
 func TestDecisionsRefused(t *testing.T) {
 	hs, _ := setup(t, &script{})
 	ok := api.Decision{Call: api.Call{Source: "shop", Tool: "refund"}}
@@ -138,6 +142,8 @@ func TestDecisionsRefused(t *testing.T) {
 
 // A steer may bring decisions alone: the notice comes before the next
 // model call, with no user message.
+// F-CALL-07 2, A2. F-CLIENT-04.
+// F-CTL-01 A3.
 func TestSteerDecisions(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -170,5 +176,28 @@ func TestSteerDecisions(t *testing.T) {
 	}
 	if len(users) != 1 || users[0] != want || !res.Messages[2].Notice {
 		t.Fatalf("user messages: %q", users)
+	}
+}
+
+// A decision whose call input or output is not JSON, or whose attachment
+// is not at an allowed origin, is refused; a whole one is not.
+// F-CALL-07 E2, E3, E5.
+// F-ATT-01 E2.
+func TestCheckDecisions(t *testing.T) {
+	call := api.Call{Source: "shop", Tool: "refund"}
+	origins := []string{"https://bucket.example.com"}
+	for name, c := range map[string]struct {
+		d    api.Decision
+		want string
+	}{
+		"whole":          {api.Decision{Call: call, Output: json.RawMessage(`{"refund_id":"R-1"}`), Attachments: []api.Attachment{{Name: "receipt.pdf", URL: "https://bucket.example.com/r?sig=x"}}}, ""},
+		"input":          {api.Decision{Call: api.Call{Source: "shop", Tool: "refund", Input: json.RawMessage(`{"id":`)}}, "its call's input is not JSON"},
+		"output":         {api.Decision{Call: call, Output: json.RawMessage(`R-1`)}, "its output is not JSON"},
+		"attachment URL": {api.Decision{Call: call, Attachments: []api.Attachment{{Name: "r.pdf", URL: "http://169.254.169.254/r"}}}, "attachment"},
+	} {
+		got := checkDecisions(origins, []api.Decision{c.d})
+		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
 	}
 }

@@ -27,8 +27,9 @@ import (
 	"github.com/den-agent/harness/workspace"
 )
 
+// main starts the runtime: F-RUN-01.
 func main() {
-	sandbox.MaybeSupervise() // the sandbox runs this binary as its supervisor
+	sandbox.MaybeSupervise() // A1
 	log := slog.New(telemetry.LogHandler(slog.NewJSONHandler(os.Stderr, nil)))
 	if err := run(log); err != nil {
 		log.Error("agent", "error", err)
@@ -62,7 +63,9 @@ func number[T int | int64 | float64](name string, fallback T) (T, error) {
 	return T(f), nil
 }
 
+// run is F-RUN-01's steps 1 to 9: it serves until a signal, then drains.
 func run(log *slog.Logger) error {
+	// 1.
 	var errs []error
 	get := func(name string) string {
 		v, err := need(name)
@@ -105,12 +108,13 @@ func run(log *slog.Logger) error {
 	window, err := number("MODEL_CONTEXT", 0)
 	errs = append(errs, err)
 	if err = errors.Join(errs...); err != nil {
-		return err
+		return err // E1
 	}
 
+	// 2.
 	shutdownTracing, err := setupTracing(context.Background())
 	if err != nil {
-		return err
+		return err // E2
 	}
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -120,26 +124,29 @@ func run(log *slog.Logger) error {
 		}
 	}()
 
+	// 3.
 	store := &workspace.Store{Cache: env("WORKSPACE_CACHE", "/var/lib/agent/workspaces"), MaxSize: maxBytes, MaxTotal: workspaceCache, Log: log}
 	if err = store.CheckLimits(); err != nil {
-		return fmt.Errorf("WORKSPACE_MAX_BYTES, WORKSPACE_CACHE_MAX_BYTES: %w", err)
+		return fmt.Errorf("WORKSPACE_MAX_BYTES, WORKSPACE_CACHE_MAX_BYTES: %w", err) // E3
 	}
 	if err = os.MkdirAll(store.Cache, 0o755); err != nil {
-		return err
+		return err // E3
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// 4.
 	sb := sandbox.Config{Log: os.Stderr}
 	if cg := os.Getenv("SANDBOX_CGROUP"); cg != "" {
 		if err = sandbox.PrepareCgroup(cg); err != nil {
-			return fmt.Errorf("SANDBOX_CGROUP: %w", err)
+			return fmt.Errorf("SANDBOX_CGROUP: %w", err) // E4
 		}
 		sb.Cgroup, sb.Limits = cg, sandbox.Limits{Memory: memory, PIDs: pids, CPUs: cpus}
 	}
 	if ro := os.Getenv("SANDBOX_READ_ONLY"); ro != "" {
 		sb.ReadOnly = strings.Split(ro, ":")
 	}
+	// 5.
 	skillStore := &skills.Store{
 		Cache:       env("SKILLS_CACHE", "/var/lib/agent/skills"),
 		Origins:     origins("SKILLS_ORIGINS"),
@@ -150,30 +157,26 @@ func run(log *slog.Logger) error {
 		Log:         log,
 	}
 	if err = skillStore.CheckLimits(); err != nil {
-		return fmt.Errorf("SKILLS_MAX_UNPACKED_BYTES, SKILLS_CACHE_MAX_BYTES: %w", err)
+		return fmt.Errorf("SKILLS_MAX_UNPACKED_BYTES, SKILLS_CACHE_MAX_BYTES: %w", err) // E5
 	}
 	if err = skillStore.Sweep(); err != nil {
-		return fmt.Errorf("SKILLS_CACHE: %w", err)
+		return fmt.Errorf("SKILLS_CACHE: %w", err) // E5
 	}
 
-	// A turn can name its model and gateway key. MODEL and MODEL_API_KEY
-	// are the defaults for a turn that doesn't.
+	// 6.
 	defaultModel, defaultKey := os.Getenv("MODEL"), os.Getenv("MODEL_API_KEY")
 	newModel := func(model, key string) agent.Model {
 		return &openai.Model{BaseURL: modelURL, APIKey: cmp.Or(key, defaultKey), Model: cmp.Or(model, defaultModel)}
 	}
 	var model agent.Model
-	if defaultModel != "" {
+	if defaultModel != "" { // A3 when unset
 		model = newModel("", "")
 	}
-	// SUBAGENT lets a turn that asks for subagents have agent-run
-	// (experiments 0054 and 0072), SUBAGENT_FORK its forks
-	// (always or choose, experiment 0062); SUBAGENT_MODEL is the model
-	// its subagents run on, for a turn that names none.
 	var subagentModel agent.Model
 	if m := os.Getenv("SUBAGENT_MODEL"); m != "" {
 		subagentModel = newModel(m, "")
 	}
+	// 7.
 	srv, err := server.New(server.Config{
 		Model:             model,
 		NewModel:          newModel,
@@ -201,9 +204,10 @@ func run(log *slog.Logger) error {
 		Log:               log,
 	})
 	if err != nil {
-		return err
+		return err // E6
 	}
 
+	// 8.
 	go func() {
 		for range time.Tick(time.Hour) {
 			if perr := store.Prune(24 * time.Hour); perr != nil {
@@ -211,23 +215,22 @@ func run(log *slog.Logger) error {
 			}
 		}
 	}()
+	// 9.
 	hs := &http.Server{Addr: env("LISTEN", ":8080"), Handler: srv, ReadHeaderTimeout: 10 * time.Second}
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
 		<-ctx.Done()
-		// Running turns get shutdownWait to finish, and are then paused,
-		// which ends them once their tool calls finish. The pod's grace
-		// period must cover that and the workspace saves.
+		// F-RUN-02 1.
 		log.Info("agent", "shutdown", "draining", "wait", shutdownWait.String())
 		drain, cancel := context.WithTimeout(context.Background(), shutdownWait)
 		defer cancel()
 		srv.Drain(drain)
-		_ = hs.Shutdown(context.Background()) // Drain has ended every turn
+		_ = hs.Shutdown(context.Background()) // F-RUN-02 4. Drain has ended every turn
 	}()
 	log.Info("agent", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"), "egress", os.Getenv("EGRESS") == "on", "skill_origins", skillStore.Origins)
 	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-		return err
+		return err // E7
 	}
 	<-stopped // ListenAndServe returns as soon as Shutdown starts
 	return nil

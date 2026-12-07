@@ -142,17 +142,10 @@ flowchart TD
   evict --> fits
 ```
 
-- **The cap is the only thing that removes a bundle.** There is no expiry:
-  a bundle stays until the cache is full and it is the one used longest
-  ago. The cap alone bounds the disk.
-- **A removal never takes a skill from a running turn.** A loaded skill's
-  files are linked into the turn's own directory, so they stay until the
-  turn ends, though the cache has dropped the bundle. Each removal logs
-  `skill evicted`; frequent ones mean the cap is too small for the skills
-  in use.
-- **Leftovers are swept at startup.** What a killed fetch or turn left
-  behind is removed when the runtime starts.
-- **The disk needs room beyond the cap** for one bundle as fetched and one
-  as it is unpacked, and for the skills of running turns that the cache
-  has dropped. `SKILLS_MAX_UNPACKED_BYTES` must be at most half the cap,
-  or the runtime does not start.
+<Flow id="F-SKILL-04" />
+
+<Rules ids={["R-SKILL-06", "R-SKILL-07", "R-SKILL-08", "R-SKILL-09"]} />
+
+At startup, what a killed fetch or turn left behind is swept:
+
+<Flow id="F-SKILL-05" />

@@ -65,7 +65,7 @@ curl -N http://localhost:8080/invocations \
 | `vision` | no | The turn's `model` sees images, so the turn offers `view`. Counts only with `model`: for the runtime's default model, its `MODEL_VISION` says. See [Images](/design/sandbox/#images). |
 | `context_window` | no | The turn's `model`'s context window in tokens. Counts only with `model`, as `vision` does (`MODEL_CONTEXT` for the default model). It caps the size at which the history is compacted, `COMPACT_AT`, with room for the summary. See [Compaction](/design/context/#compaction). |
 | `effort` | no | How much the model thinks before it answers: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. Sent to the gateway as `reasoning_effort` on every model call of the turn, its subagents' and its compaction's included. Empty sends none, so the model's default holds. Which levels a model takes is the gateway's to say: one it refuses fails the turn's first model call, as an unknown `model` does. |
-| `attachments` | no | The files the user attached to the newest message: `[{name, url, digest?}]`, at most 10, at most `MAX_CALL_FILE_BYTES` in all. The runtime fetches each from `url`, which must be at one of its `ATTACHMENT_ORIGINS`, into `/workspace/attachments/<name>` (numbered when the name is taken), checks `digest` (`sha256:<hex>`) if given, and adds a notice after the user's message with the paths. A file that cannot be fetched is named in the notice with why. See [Files from the caller](/design/tool-calls/#files-from-the-caller). |
+| `attachments` | no | The files the user attached to the newest message: `[{name, url, digest?}]`, at most `MAX_CALL_FILE_BYTES` in all. The runtime fetches each from `url`, which must be at one of its `ATTACHMENT_ORIGINS`, into `/workspace/attachments/<name>`, checks `digest` (`sha256:<hex>`) if given, and adds a notice after the user's message with the paths. See [Attachments](#attachments) and [Files from the caller](/design/tool-calls/#files-from-the-caller). |
 | `egress` | no | Lets the turn's commands reach the internet through the runtime's proxy: `{hosts?: [host], ask?: bool}`. A host is a name (`api.example.com`), `*.` and a name for its subdomains, an IP address, or `*` for every host (for work whose sources are not known before it starts, such as research), with `:port` for a port other than 443 and 80. With `ask`, a host not in `hosts` is asked of the caller with a call of source `egress`, tool `ask` (see [Calls](/api/calls/)); without it, refused. A private address is refused whatever the turn says. A runtime without `EGRESS=on` refuses the turn. See [The internet](/design/security/#the-internet-when-a-turn-allows-it). |
 | `subagents` | no | `{}`, or `{"model": "..."}`: the model may start subagents with `agent-run`, when the user, the instructions or a skill asks for one, on `model` at the gateway (else the runtime's `SUBAGENT_MODEL`, else the turn's model). Send the same on every turn of a conversation, so a steer can ask for one too. A runtime without `SUBAGENT` refuses the turn. See [Subagents](/design/subagents/). |
 | `deadline` | no | When the turn must end. Capped at the runtime's longest, 30 minutes by default. |
@@ -73,6 +73,18 @@ curl -N http://localhost:8080/invocations \
 | `compact` | no | `{}`, or `{"focus": "..."}`: compact the history now, whatever its size, as when a person asks to free the context. The model writes the summary, keeping in full what `focus` names (at most 2000 bytes), and the turn adds the `compaction` notice and ends with stop `done`, with no answer. It takes no `attachments`, steer or pause; a stop ends it. A summary that fails ends it with `error`, and adds nothing. See [Compaction](/design/context/#compaction). |
 | `decisions` | no | People's decisions on calls an earlier turn got as `awaiting`: `[{call, at?, output?, error?, pending?, declined?, attachments?}]`. `call` is the call's event as it came (`id`, `source`, `tool`, `input`); `at` is when it was decided; the rest is the outcome, as a [call result](/api/calls/#the-result)'s: `output` for a call that was approved and has run (with `pending` or `attachments` if so), `error` for one approved that failed, `declined` for one the person said no to. Before the first model call the model reads one notice with each, naming the call's command and input. Send a decision once you have acted on it: the model does not run the call itself. See [Decisions that come later](/design/tool-calls/#decisions-that-come-later). |
 | `memory_tool` | no | Offer den's memory tool, `memory update`, whose calls come as calls of source `memory`, tool `update`, input `{delete?: [id], add?: [text]}`, in the background; answer with `{added: [id]}`. See [The memory tool](/design/context/#the-memory-tool). |
+
+### Attachments
+
+Sign a short GET for each file a user attached, on your own storage, and
+send it in `attachments`; a steer's go in the control's. The model reads
+where each file is in its workspace, never the URL, which the sandbox
+cannot reach. A file that cannot come is named in the notice with why,
+and the others still come.
+
+<Flow id="F-ATT-01" />
+
+<Flow id="F-ATT-02" />
 
 ### Messages
 

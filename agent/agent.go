@@ -27,9 +27,8 @@ type Config struct {
 	// tool that adds an image fails.
 	Vision bool
 	// CompactAt is the request size, in tokens, at which the loop
-	// compacts the history (experiment 0050): the model writes a summary,
-	// and a marker the next requests start from takes the place of what
-	// came before. Window is the model's context window in tokens, which
+	// compacts the history: the model writes a summary, and a marker the
+	// next requests start from takes the place of what came before. Window is the model's context window in tokens, which
 	// caps it with room for the summary. 0 for both means never.
 	CompactAt int
 	Window    int
@@ -137,10 +136,8 @@ func (a *Agent) request(history []Message) Request {
 	return Request{System: a.system, Messages: view(history, a.cfg.Vision), Tools: a.specs, Effort: a.cfg.Effort}
 }
 
-// maxCuts is how many steps in a row may have a tool call the output token
-// limit cut before the turn ends with StopLength: each costs a whole reply,
-// and a model that splits its work often needs a second try to fit
-// (experiments 0011, 0029).
+// maxCuts is how many steps in a row may have a cut tool call or an empty
+// cut reply before the turn ends with StopLength (R-LOOP-03).
 const maxCuts = 3
 
 // Event types, in the order a turn produces them.
@@ -168,8 +165,8 @@ type Event struct {
 	IsError    bool      `json:"is_error,omitempty"`
 	Err        string    `json:"err,omitempty"`
 	Messages   []Message `json:"messages,omitempty"`
-	// Agent names the subagent an event is about (experiment 0054), for the
-	// subagent events the runtime adds; "" for the turn's own.
+	// Agent names the subagent an event is about, for the subagent events
+	// the runtime adds; "" for the turn's own.
 	Agent string `json:"agent,omitempty"`
 }
 
@@ -187,7 +184,7 @@ const (
 	StopBudget      = "budget"       // the model gateway refused the call because the caller's budget is spent
 )
 
-// loopSteps is how many identical steps in a row count as a loop.
+// loopSteps is how many identical steps in a row count as a loop (R-LOOP-05).
 const loopSteps = 3
 
 // Result is the outcome of one Run.
@@ -197,34 +194,35 @@ type Result struct {
 	Stop     string
 }
 
-// Run runs one turn. It calls the model, runs the tools the model asks for,
-// and repeats until the model answers without calling a tool. There is no
-// step limit; a runaway turn is ended by the context's deadline or by the
-// loop check. emit, which may be nil, receives events as they happen.
+// Run runs one turn (F-LOOP-01): it calls the model, runs the tools the
+// model asks for, and repeats until the model answers without a tool call
+// or something stops it. There is no step limit (R-LOOP-01). emit, which
+// may be nil, receives the events as they happen.
 //
 // Run returns an error only when a model call fails for a reason other than
 // the context. Even then, Result holds every step that finished, so the
 // caller can store them and the history stays valid.
 func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, error) {
 	var res Result
+	// 1.
 	if len(t.History) == 0 {
-		return res, errors.New("agent: empty history")
+		return res, errors.New("agent: empty history") // E11
 	}
 	last := t.History[len(t.History)-1]
 	switch {
 	case t.Compact && last.Compaction != nil:
-		return res, errors.New("agent: nothing to compact: the history ends with a compaction")
+		return res, errors.New("agent: nothing to compact: the history ends with a compaction") // E11
 	case !t.Compact && last.Role == RoleAssistant && len(last.ToolCalls) == 0 && t.Between != nil:
-		// The first Between must add a message; checked below.
+		// A1
 	case !t.Compact && last.Role != RoleUser && last.Role != RoleTool:
-		return res, fmt.Errorf("agent: history ends with a %s message; want user or tool", last.Role)
+		return res, fmt.Errorf("agent: history ends with a %s message; want user or tool", last.Role) // E11
 	default:
 	}
 	if emit == nil {
 		emit = func(Event) {}
 	}
 	if t.Compact {
-		return a.compactNow(ctx, t, emit)
+		return a.compactNow(ctx, t, emit) // A7
 	}
 	onDelta := func(d Delta) {
 		if d.Reasoning != "" {
@@ -245,28 +243,27 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 	same, cuts := 0, 0
 	limit, fails := a.limit(), 0
 	for {
+		// E1, E2, E3
 		if stop := ctxStop(ctx); stop != "" {
 			res.Stop = stop
 			return res, nil
 		}
+		// 2.
 		if t.Between != nil {
 			steers, pause := t.Between(ctx, false)
 			if len(steers) > 0 {
 				add(steers)
-				lastStep = "" // something came in: the next step, even the same, is not a loop (experiment 0072)
+				lastStep = "" // A6
 			}
 			if pause {
-				res.Stop = StopPaused
+				res.Stop = StopPaused // E4
 				return res, nil
 			}
 		}
 		if msgs[len(msgs)-1].Role == RoleAssistant {
-			return res, errors.New("agent: history ends with an assistant message, and nothing came after it")
+			return res, errors.New("agent: history ends with an assistant message, and nothing came after it") // E12
 		}
-		// A compaction comes before the call that would reach the limit.
-		// One that fails is tried again before the next call; after
-		// maxCompactFails, or one that leaves the history over the limit,
-		// the turn goes on without, until the model's window ends it.
+		// A2 · R-LOOP-06
 		if size := a.estimate(msgs); limit > 0 && fails < maxCompactFails && size >= limit && msgs[len(msgs)-1].Compaction == nil {
 			marker, used, cerr := a.compact(ctx, t, msgs, size, false, emit)
 			res.Usage.Add(used)
@@ -283,22 +280,24 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 				}
 			}
 		}
+		// 3.
 		resp, err := a.cfg.Model.Stream(ctx, a.request(msgs), onDelta)
 		res.Usage.Add(resp.Usage)
 		if err != nil {
 			emit(Event{Type: EventStepFailed, Err: err.Error()})
 			switch stop := ctxStop(ctx); {
 			case stop != "":
+				// E1, E2, E3
 				res.Stop = stop
 				return res, nil
 			case errors.Is(err, ErrContextFull):
-				res.Stop = StopContextFull
+				res.Stop = StopContextFull // E5
 				return res, nil
 			case errors.Is(err, ErrBudgetSpent):
-				res.Stop = StopBudget
+				res.Stop = StopBudget // E6
 				return res, nil
 			}
-			return res, err
+			return res, err // E7 · R-LOOP-02
 		}
 		msg := resp.Message
 		msg.Role = RoleAssistant
@@ -309,9 +308,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		msg.Harness = a.cfg.Harness
 		answered := len(msg.ToolCalls) == 0
 
-		// A tool call the output limit cut is not run, and its input is
-		// stored as {}: what was cut off is not JSON, and a provider would
-		// refuse every later request that carries it.
+		// A3 · R-LOOP-03
 		cut := -1
 		if last := len(msg.ToolCalls) - 1; resp.Truncated && last >= 0 && !isObject(msg.ToolCalls[last].Input) {
 			msg.ToolCalls = slices.Clone(msg.ToolCalls)
@@ -319,6 +316,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			msg.ToolCalls[last].Input = "{}"
 		}
 
+		// 4.
 		added := []Message{msg}
 		var step strings.Builder
 		for i, call := range msg.ToolCalls {
@@ -335,18 +333,16 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			added = append(added, Message{Role: RoleTool, ToolCallID: call.ID, Content: out, IsError: isErr, Images: images})
 			fmt.Fprintf(&step, "%s\x00%s\x00%s\x00", call.Name, call.Input, out)
 		}
-		// The limit cut the reply before any text: a gateway that drops a
-		// cut tool call, or reasoning that took the whole limit. An empty
-		// answer tells no one anything, so it is not stored; it counts as
-		// a cut, and the model is asked again (experiment 0030).
+		// A4 · R-LOOP-04
 		dropped := answered && resp.Truncated && strings.TrimSpace(msg.Content) == ""
 		if dropped {
 			emit(Event{Type: EventStepFailed, Err: "the output token limit cut the reply before any text or whole tool call"})
 			answered = false
 		} else {
-			add(added)
+			add(added) // 5.
 		}
 
+		// R-LOOP-05
 		if step.String() == lastStep {
 			same++
 		} else {
@@ -355,31 +351,34 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		if cut >= 0 || dropped {
 			cuts++
 		} else {
-			cuts = 0 // a step with no cut call: the model is making progress
+			cuts = 0
 		}
+		// 6.
 		if answered && t.Between != nil {
 			if steers, pause := t.Between(ctx, true); len(steers) > 0 {
+				// A5
 				add(steers)
 				if pause {
-					res.Stop = StopPaused
+					res.Stop = StopPaused // E4
 					return res, nil
 				}
 				continue
 			}
-			if stop := ctxStop(ctx); stop != "" { // it waited, and the turn ended meanwhile
+			if stop := ctxStop(ctx); stop != "" {
+				// E1, E2, E3: Between waited, and the turn ended meanwhile.
 				res.Stop = stop
 				return res, nil
 			}
 		}
 		switch {
 		case cuts >= maxCuts, answered && resp.Truncated:
-			res.Stop = StopLength
+			res.Stop = StopLength // E8, E9
 			return res, nil
 		case answered:
 			res.Stop = StopDone
 			return res, nil
 		case same >= loopSteps:
-			res.Stop = StopLoop
+			res.Stop = StopLoop // E10
 			return res, nil
 		}
 	}
@@ -410,16 +409,15 @@ func ctxStop(ctx context.Context) string {
 	return ""
 }
 
-// runTool runs one tool call, in a span of its own. It returns what the
-// model will see, whether that is an error, and extra detail for the logs
-// (such as a panic's stack).
-//
-// Once the turn's context is done, a call is not run: a step's calls run
-// one after another, and those after a stop must not start.
+// runTool runs one tool call, in a span of its own: F-LOOP-02. It returns
+// what the model will see, whether that is an error, and extra detail for
+// the logs (such as a panic's stack).
 func (a *Agent) runTool(ctx context.Context, call ToolCall) (out string, isErr bool, detail string, images []Image) {
+	// E1: the calls of a step run one after another, and those after a stop do not start.
 	if stop := ctxStop(ctx); stop != "" {
 		return msgNotRun(stop == StopStopped), true, "", nil
 	}
+	// 1.
 	t, ok := a.tools[call.Name]
 	name := "execute_tool"
 	if ok { // a name the model made up stays out of the span's name
@@ -435,13 +433,15 @@ func (a *Agent) runTool(ctx context.Context, call ToolCall) (out string, isErr b
 		span.End()
 	}()
 	if !ok {
-		return msgUnknownTool(call.Name, a.names), true, "", nil
+		return msgUnknownTool(call.Name, a.names), true, "", nil // E2
 	}
 	defer func() {
 		if r := recover(); r != nil {
+			// E5
 			out, isErr, detail, images = msgPanic(r), true, fmt.Sprintf("panic: %v\n%s", r, debug.Stack()), nil
 		}
 	}()
+	// 2.
 	input := call.Input
 	if strings.TrimSpace(input) == "" {
 		input = "{}"
@@ -450,18 +450,19 @@ func (a *Agent) runTool(ctx context.Context, call ToolCall) (out string, isErr b
 		input = t.Prepare(input)
 	}
 	if problem := check(a.schemas[call.Name], input); problem != "" {
-		return msgInvalidInput(call.Name, problem), true, "", nil
+		return msgInvalidInput(call.Name, problem), true, "", nil // E3
 	}
+	// 3.
 	shown := &imageSink{vision: a.cfg.Vision}
 	ctx = context.WithValue(ctx, callIDKey{}, call.ID)
 	result, err := t.Run(context.WithValue(ctx, imagesKey{}, shown), input)
 	switch {
 	case err != nil:
-		return Redact(err.Error()), true, "", nil
+		return Redact(err.Error()), true, "", nil // E4
 	case strings.TrimSpace(result) == "" && len(shown.images) == 0:
-		return msgNoOutput, false, "", nil
+		return msgNoOutput, false, "", nil // A1
 	}
-	return result, false, "", shown.images
+	return result, false, "", shown.images // 4.
 }
 
 type imagesKey struct{}

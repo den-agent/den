@@ -3,8 +3,12 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
+	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -12,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/api"
@@ -81,6 +87,7 @@ func errText(err error) string {
 // path: a directory packed as a skill bundle is, a file as it is, both
 // taken when the model called and downloaded by the handler. A relative
 // path is from the command's directory.
+// F-CALL-05. F-CALL-06 E4.
 func TestCallFile(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -117,8 +124,10 @@ func TestCallFile(t *testing.T) {
 }
 
 // A path outside the workspace, through .. or a link, is refused, and so
-// are one that does not exist and one over the cap: the model reads why,
-// and the call does not go out.
+// are an empty one, one that does not exist, one that is not a file or a
+// directory and one over the cap: the model reads why, and the call does
+// not go out.
+// F-CALL-05 E3, E4, E5, E6, E7. F-CALL-02 E6.
 func TestCallFileRefused(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		t.Skip("no bwrap")
@@ -128,6 +137,8 @@ func TestCallFileRefused(t *testing.T) {
 		{"ln -sf /etc out && portal send name=out doc=x", "/workspace/out is not in /workspace"},
 		{"ln -sf /etc/hostname h && mkdir -p d && portal send name=d doc=h", "/workspace/h is not in /workspace"},
 		{"mkdir -p d && portal send name=d doc=missing.txt", "there is no file or directory at /workspace/missing.txt"},
+		{"mkdir -p d && portal send name=d doc=", "field doc takes the path of a file or a directory in /workspace, and is empty"},
+		{"mkdir -p d && mkfifo p && portal send name=d doc=p", "/workspace/p is not a file or a directory"},
 		{"mkdir -p d && head -c 2000 /dev/urandom > big && portal send name=d doc=big", "is over 1000 bytes"},
 	}
 	for _, c := range cases {
@@ -157,6 +168,7 @@ func TestCallFileRefused(t *testing.T) {
 
 // The tool list marks a field that takes a file, and the tools section
 // says what it means, only when a tool has one.
+// F-CALL-01. R-CALL-14.
 func TestPathHint(t *testing.T) {
 	type in struct {
 		Name client.File `json:"name"`
@@ -179,5 +191,104 @@ func TestPathHint(t *testing.T) {
 	}
 	if !bytes.Contains(tl.Spec.InputSchema, []byte(`"format":"workspace-path"`)) {
 		t.Errorf("schema: %s", tl.Spec.InputSchema)
+	}
+}
+
+// A call's result, or a download of its file, is refused when no such
+// turn runs, the call does not wait, or it already has its result; a file
+// whose copy is gone is refused too.
+// F-CALL-03 E1, E2, E3. F-CALL-06 E2, E3, E5.
+func TestCallResultRefused(t *testing.T) {
+	srv, err := New(Config{Model: &script{}, Store: &dirs{root: t.TempDir()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := newRunning("t", nil, nil)
+	run.calls["call-1"] = make(chan api.CallResult, 1)
+	run.files["call-1"] = map[string]callFile{"f-1": {File: api.File{ID: "f-1"}, local: filepath.Join(t.TempDir(), "gone")}}
+	srv.busy["c"] = run
+	code := func(answer func(w http.ResponseWriter)) string {
+		rec := httptest.NewRecorder()
+		answer(rec)
+		var e api.Error
+		_ = json.Unmarshal(rec.Body.Bytes(), &e)
+		return e.Code
+	}
+	result := func(conversation, call string) string {
+		return code(func(w http.ResponseWriter) {
+			srv.callResult(t.Context(), w, api.CallResult{ConversationID: conversation, TurnID: "t", CallID: call})
+		})
+	}
+	file := func(conversation, call, id string) string {
+		return code(func(w http.ResponseWriter) {
+			srv.callFileServe(t.Context(), w, api.CallFile{ConversationID: conversation, TurnID: "t", CallID: call, File: id})
+		})
+	}
+	for _, c := range []struct{ name, got, want string }{
+		{"file, no turn", file("other", "call-1", "f-1"), api.CodeNoTurn},
+		{"file, not waiting", file("c", "call-9", "f-1"), api.CodeNoCall},
+		{"file gone", file("c", "call-1", "f-1"), api.CodeNoCall},
+		{"result, no turn", result("other", "call-1"), api.CodeNoTurn},
+		{"result, not waiting", result("c", "call-9"), api.CodeNoCall},
+		{"result", result("c", "call-1"), ""},
+		{"result, twice", result("c", "call-1"), api.CodeNoCall},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s: code %q, want %q", c.name, c.got, c.want)
+		}
+	}
+}
+
+// The broker answers a source or a tool it does not have, an input over
+// its cap and one that breaks the tool's schema without asking the
+// caller.
+// F-CALL-02 E3, E4, E5. F-CALL-08 2, E2.
+func TestBrokerRefuses(t *testing.T) {
+	sources, problem := openSources([]api.Source{{Name: "shop", Tools: []source.Tool{{
+		Name: "getOrder", InputSchema: []byte(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`),
+	}}}})
+	if problem != "" {
+		t.Fatal(problem)
+	}
+	asked := 0
+	b := &broker{
+		sources: sources, turn: newRunning("t", nil, nil), ctx: t.Context(), span: trace.SpanFromContext(t.Context()),
+		emit: func(string, any) { asked++ }, log: slog.New(slog.DiscardHandler),
+	}
+	sock := filepath.Join(t.TempDir(), "tools.sock")
+	closeBroker, err := b.serve(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeBroker()
+	c := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+	}}}
+	do := func(method, path, body string) (int, string) {
+		req, _ := http.NewRequestWithContext(t.Context(), method, "http://broker"+path, strings.NewReader(body))
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(data)
+	}
+	for _, c := range []struct {
+		method, path, body, want string
+		status                   int
+	}{
+		{"GET", "/v1/sources/shop", "", `{"tools":[{"name":"getOrder"`, http.StatusOK},
+		{"GET", "/v1/sources/mail", "", `no tool source "mail" in this conversation`, http.StatusNotFound},
+		{"POST", "/v1/sources/shop/tools/cancelOrder", "{}", `shop has no tool "cancelOrder"; run shop to list its tools`, http.StatusNotFound},
+		{"POST", "/v1/sources/shop/tools/getOrder", strings.Repeat(" ", maxInput+1), "too large", http.StatusBadRequest},
+		{"POST", "/v1/sources/shop/tools/getOrder", `{"id": 7}`, "id", http.StatusBadRequest},
+	} {
+		if status, body := do(c.method, c.path, c.body); status != c.status || !strings.Contains(body, c.want) {
+			t.Errorf("%s %s: %d %q, want %d %q", c.method, c.path, status, body, c.status, c.want)
+		}
+	}
+	if asked != 0 {
+		t.Errorf("the caller was asked %d times", asked)
 	}
 }

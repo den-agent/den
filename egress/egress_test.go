@@ -18,6 +18,7 @@ import (
 	"time"
 )
 
+// F-EGR-01 E3.
 func TestCheckPattern(t *testing.T) {
 	for _, p := range []string{"api.example.com", "API.Example.com.", "*.supabase.co", "host.example.com:8443", "1.2.3.4", "[2001:db8::1]:8443", "2001:db8::1", "*.com", "*", "*:8443"} {
 		if err := CheckPattern(p); err != nil {
@@ -31,6 +32,7 @@ func TestCheckPattern(t *testing.T) {
 	}
 }
 
+// F-EGR-02 4. R-EGR-03.
 func TestMatch(t *testing.T) {
 	for _, c := range []struct {
 		pattern, host string
@@ -62,6 +64,7 @@ func TestMatch(t *testing.T) {
 	}
 }
 
+// R-EGR-02.
 func TestPrivate(t *testing.T) {
 	for _, s := range []string{"127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1", "64:ff9b::a9fe:a9fe", "224.0.0.1", "255.255.255.255", "198.18.0.1"} {
 		if !Private(netip.MustParseAddr(s)) {
@@ -84,6 +87,7 @@ func (f fakeResolver) LookupNetIP(_ context.Context, _, host string) ([]netip.Ad
 	return nil, errors.New("no such host")
 }
 
+// F-EGR-02 E9.
 func TestDialRefusesPrivate(t *testing.T) {
 	d := &Dialer{Resolver: fakeResolver{
 		"meta.example.com":  {netip.MustParseAddr("169.254.169.254")},
@@ -158,6 +162,7 @@ func (h *harness) ended() []Conn {
 
 func allow(string, int) Decision { return Decision{Verdict: Listed} }
 
+// F-EGR-02 6.
 func TestProxyConnect(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "hello over tls")
@@ -179,6 +184,7 @@ func TestProxyConnect(t *testing.T) {
 	}
 }
 
+// F-EGR-02 A4, 7.
 func TestProxyPlainHTTP(t *testing.T) {
 	var got *http.Request
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -208,6 +214,7 @@ func TestProxyPlainHTTP(t *testing.T) {
 	}
 }
 
+// F-EGR-02 E5.
 func TestProxyDeclined(t *testing.T) {
 	h := newHarness(t, "127.0.0.1:1", func(string, int) Decision {
 		return Decision{Verdict: Declined, Reason: "not for this task"}
@@ -221,6 +228,7 @@ func TestProxyDeclined(t *testing.T) {
 	}
 }
 
+// F-EGR-02 E9.
 func TestProxyPrivate(t *testing.T) {
 	h := newHarness(t, "127.0.0.1:1", allow)
 	resp := raw(t, h.addr, "GET http://private.example.com/ HTTP/1.1\r\nHost: private.example.com\r\n\r\n")
@@ -232,6 +240,7 @@ func TestProxyPrivate(t *testing.T) {
 	}
 }
 
+// F-EGR-02 E2.
 func TestProxyNotAProxyRequest(t *testing.T) {
 	h := newHarness(t, "127.0.0.1:1", allow)
 	resp := raw(t, h.addr, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
@@ -243,6 +252,7 @@ func TestProxyNotAProxyRequest(t *testing.T) {
 	}
 }
 
+// F-EGR-02 E11. F-EGR-01 5.
 func TestProxyStopClosesTunnels(t *testing.T) {
 	up, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -315,11 +325,44 @@ func waitConns(t *testing.T, h *harness, n int) []Conn {
 	return nil
 }
 
+// F-EGR-02 E3.
 func TestProxyPrivateAddressNotAsked(t *testing.T) {
 	h := newHarness(t, "127.0.0.1:1", allow)
 	resp := raw(t, h.addr, "CONNECT 169.254.169.254:80 HTTP/1.1\r\nHost: 169.254.169.254:80\r\n\r\n")
 	if resp.StatusCode != http.StatusForbidden || !strings.Contains(resp.body, "169.254.169.254 was refused: a private address") {
 		t.Fatalf("%d %q", resp.StatusCode, resp.body)
+	}
+	if a := h.hosts(); len(a) != 0 {
+		t.Fatalf("asked %v", a)
+	}
+}
+
+// F-EGR-02 E10.
+func TestProxyUnreachable(t *testing.T) {
+	h := newHarness(t, "127.0.0.1:1", allow)
+	resp := raw(t, h.addr, "CONNECT api.example.com:443 HTTP/1.1\r\nHost: api.example.com:443\r\n\r\n")
+	if resp.StatusCode != http.StatusBadGateway || !strings.Contains(resp.body, "could not reach api.example.com") {
+		t.Fatalf("%d %q", resp.StatusCode, resp.body)
+	}
+	if c := waitConns(t, h, 1)[0]; c.Err == nil || c.Verdict != Listed {
+		t.Fatalf("conn %+v", c)
+	}
+}
+
+// A connection that sends no HTTP is closed with no answer, and nobody is
+// asked.
+// F-EGR-02 E1.
+func TestProxyNotHTTP(t *testing.T) {
+	h := newHarness(t, "127.0.0.1:1", allow)
+	c, err := net.Dial("tcp", h.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_, _ = io.WriteString(c, "\x16\x03\x01 not http\r\n\r\n")
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if n, rerr := c.Read(make([]byte, 64)); n != 0 || !errors.Is(rerr, io.EOF) {
+		t.Fatalf("read %d bytes, %v", n, rerr)
 	}
 	if a := h.hosts(); len(a) != 0 {
 		t.Fatalf("asked %v", a)
