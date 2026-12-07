@@ -199,8 +199,13 @@ var fitShares = []int{60, 35, 20}
 // the provider has just refused msgs as too long, so the summary is asked
 // of a cut copy from the start. cleared is how many results and inputs
 // the request the summary came from left out.
-func (a *Agent) compactSummary(ctx context.Context, msgs []Message, saved, asked, images, refused bool, focus string) (summary string, cleared int, used Usage, err error) {
+// keep is how many of the last messages the marker keeps: they are not
+// sent, so the summary covers only what came before them (R-CTX-09).
+func (a *Agent) compactSummary(ctx context.Context, msgs []Message, keep int, saved, asked, images, refused bool, focus string) (summary string, cleared int, used Usage, err error) {
 	// 3.
+	// A8 · R-CTX-09: the steps the marker keeps are not sent, so the
+	// summary does not count them.
+	msgs = msgs[:len(msgs)-keep]
 	sent, cut := msgs, 0
 	size := RequestTokens(a.request(msgs))
 	if refused {
@@ -211,7 +216,7 @@ func (a *Agent) compactSummary(ctx context.Context, msgs []Message, saved, asked
 	var again []Message // A4: the first summary and the ask to write it again
 	quiet := func(Delta) {}
 	for try := 0; ; {
-		ask := slices.Concat(sent, []Message{{Role: RoleUser, Notice: true, Content: msgCompactAsk(saved, asked, images, focus)}}, again)
+		ask := slices.Concat(sent, []Message{{Role: RoleUser, Notice: true, Content: msgCompactAsk(saved, asked, images, keep > 0, focus)}}, again)
 		resp, err := a.cfg.Model.Stream(ctx, a.request(ask), quiet)
 		used.Add(resp.Usage)
 		if errors.Is(err, ErrContextFull) && cut < len(fitShares) {
@@ -318,7 +323,7 @@ func (a *Agent) compact(ctx context.Context, t Turn, msgs []Message, size int, a
 	}
 	// 3.
 	// A3: len(c.Viewed) · R-CTX-11
-	summary, cleared, used, err := a.compactSummary(ctx, msgs, t.Transcript != nil, asked, len(c.Viewed) > 0, refused, focus)
+	summary, cleared, used, err := a.compactSummary(ctx, msgs, c.Keep, t.Transcript != nil, asked, len(c.Viewed) > 0, refused, focus)
 	span.SetAttributes(telemetry.CompactCleared.Int(cleared))
 	if err != nil {
 		return Message{}, used, err // E1, E2

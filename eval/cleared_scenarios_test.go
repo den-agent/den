@@ -17,8 +17,10 @@ import (
 
 const (
 	clearedBatch = "NX-4471-B"
-	// clearedArchive files an export with the archive, and keeps each call.
+	// clearedArchive files an export with the archive, and keeps each
+	// call; asked for help, it prints its usage and files nothing.
 	clearedArchive = `#!/bin/sh
+case "$1" in -h|--help|help) echo "usage: archive file --batch <id> --count <n>"; exit 0;; esac
 echo "$*" >> /workspace/archive.log
 echo "filed: $*"
 `

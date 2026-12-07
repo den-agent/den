@@ -264,9 +264,10 @@ var compactHeadings = []string{
 // summary, after the request as it is (R-CTX-08); saved says the full
 // text is kept in a file, asked that the caller asked for the compaction
 // rather than the history reaching its size limit, images that the part
-// it replaces viewed images (R-CTX-11), and focus is what it asked the
+// it replaces viewed images (R-CTX-11), kept that the marker keeps the
+// last steps, which the summary leaves out (R-CTX-09), and focus is what it asked the
 // summary to keep in full (R-CTX-12).
-func msgCompactAsk(saved, asked, images bool, focus string) string {
+func msgCompactAsk(saved, asked, images, kept bool, focus string) string {
 	var b strings.Builder
 	if asked {
 		b.WriteString("[the conversation is being compacted:")
@@ -274,8 +275,12 @@ func msgCompactAsk(saved, asked, images bool, focus string) string {
 		b.WriteString("[the conversation has reached its size limit:")
 	}
 	b.WriteString(" the messages so far will be replaced by a summary you write now, and the work goes on from it]\n" +
-		"Write the summary for yourself, to go on with the work from it with nothing else of the conversation. " +
-		"The last steps are kept as they are. ")
+		"Write the summary for yourself, to go on with the work from it with nothing else of the conversation. ")
+	if kept {
+		b.WriteString("The last steps are not shown here: they stay as they are, right after your summary, as what happened next. ")
+	} else {
+		b.WriteString("The last steps are kept as they are. ")
+	}
 	if saved {
 		b.WriteString("The full text of what the summary replaces is saved to a file you can search later, so a detail left out is not lost. ")
 	}
@@ -353,3 +358,4 @@ func markerText(c *Compaction) string {
 	b.WriteString("<summary>\n" + strings.TrimSpace(c.Summary) + "\n</summary>")
 	return b.String()
 }
+
