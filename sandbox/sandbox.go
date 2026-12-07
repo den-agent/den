@@ -119,6 +119,21 @@ var defaultEnv = map[string]string{
 	"GOTOOLCHAIN":               "local",
 }
 
+// EnvNames returns the names of the variables every sandbox sets, sorted.
+func EnvNames() []string {
+	names := make([]string, 0, len(defaultEnv)+len(readOnlyEnv))
+	for k := range defaultEnv {
+		names = append(names, k)
+	}
+	for k := range readOnlyEnv {
+		if _, ok := defaultEnv[k]; !ok {
+			names = append(names, k)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
 // readOnlyEnv moves what defaultEnv keeps in the workspace to /tmp, for a
 // sandbox whose workspace is read-only. The Go module cache stays: it is
 // only read.

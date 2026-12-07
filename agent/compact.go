@@ -252,7 +252,7 @@ func (a *Agent) compact(ctx context.Context, t Turn, msgs []Message, size int, a
 // compactNow runs a turn that only compacts (Turn.Compact).
 func (a *Agent) compactNow(ctx context.Context, t Turn, emit func(Event)) (Result, error) {
 	var res Result
-	msgs := slices.Clip(t.History)
+	msgs := a.maskHistory(t.History, &res)
 	marker, used, err := a.compact(ctx, t, msgs, a.estimate(msgs), true, emit)
 	res.Usage = used
 	if stop := ctxStop(ctx); stop != "" {
@@ -262,6 +262,7 @@ func (a *Agent) compactNow(ctx context.Context, t Turn, emit func(Event)) (Resul
 	if err != nil {
 		return res, err
 	}
+	res.Hidden += a.masker.maskMessage(&marker)
 	res.Messages = []Message{marker}
 	emit(Event{Type: EventStep, Messages: res.Messages})
 	res.Stop = StopDone

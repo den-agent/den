@@ -51,6 +51,12 @@ func msgNotRun(stopped bool) string {
 
 func msgPanic(v any) string { return fmt.Sprintf("panic: %v", v) }
 
+// msgHidden stands where a secret's value, or part of it, was in text the
+// model reads: the variable that holds it, which the model uses by name.
+// It does not look like $NAME, which would read as a variable bash did not
+// expand.
+func msgHidden(name string) string { return "[hidden: " + name + "]" }
+
 // memoryLead is what the model reads in front of a user message's notes
 // (experiment 0017). It says nothing of whose notes they are: that is the
 // caller's.

@@ -81,19 +81,32 @@ type subagents struct {
 	skillList    []api.Skill
 	plugins      []api.Plugin // the turn's, for its skills' lines and its context
 	loader       *skillLoader
-	base         sandbox.Config // the turn's sandbox, before its sockets and commands
+	base         sandbox.Config    // the turn's sandbox, before its sockets and commands
+	secrets      map[string]string // the turn's, in base's environment, masked in what a subagent reads
 	emit         func(event string, v any)
 	log          *slog.Logger
 	span         trace.Span // the turn's
 
-	mu    sync.Mutex
-	next  int
-	usage agent.Usage
-	live  map[string]*liveSubagent // the subagents running, by id
-	steps []agent.Message          // what the turn's finished steps added, for a fork
+	mu     sync.Mutex
+	next   int
+	usage  agent.Usage
+	masked int                      // how many times a secret was masked in what the subagents read
+	live   map[string]*liveSubagent // the subagents running, by id
+	steps  []agent.Message          // what the turn's finished steps added, for a fork
 	// ended are the notices of the subagents that ended, with their
 	// answers, which the turn reads between steps (experiment 0072).
 	ended []agent.Message
+}
+
+// hidden is how many times a secret was masked in what the turn's
+// subagents read; 0 for a nil h.
+func (h *subagents) hidden() int {
+	if h == nil {
+		return 0
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.masked
 }
 
 // stepped keeps what a step of the turn added, which a fork reads.
@@ -387,13 +400,14 @@ func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task s
 	}
 	a, err := agent.New(agent.Config{
 		Model:        h.model,
-		Instructions: strings.TrimSpace(h.instructions) + "\n\n" + system + section(toolsSection(h.sources)) + section(skillsSection(h.skillList, hasPluginSkill(h.skillList, h.plugins))) + section(contextSection(h.plugins)),
+		Instructions: strings.TrimSpace(h.instructions) + "\n\n" + system + section(toolsSection(h.sources)) + section(skillsSection(h.skillList, hasPluginSkill(h.skillList, h.plugins))) + section(contextSection(h.plugins)) + section(secretsSection(h.secrets)),
 		Tools:        turnTools(tools, h.loader),
 		Vision:       h.vision,
 		CompactAt:    h.s.cfg.CompactAt,
 		Window:       h.window,
 		Effort:       h.effort,
 		Harness:      harness.Version,
+		Secrets:      h.secrets,
 	})
 	if err != nil {
 		return subagentAnswer{Error: err.Error()}
@@ -417,6 +431,7 @@ func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task s
 	})
 	h.mu.Lock()
 	h.usage.Add(out.Usage)
+	h.masked += out.Hidden
 	h.mu.Unlock()
 	span.SetAttributes(semconv.GenAIUsageInputTokens(out.Usage.InputTokens), semconv.GenAIUsageOutputTokens(out.Usage.OutputTokens))
 	h.saveTranscript(dir, id, slices.Concat(history[len(prior):], out.Messages)) // a fork's from its task: the turn has the rest

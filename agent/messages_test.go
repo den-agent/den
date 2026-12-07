@@ -28,6 +28,7 @@ func TestMessagesGolden(t *testing.T) {
 	s.Add("msgNotRun(true)", msgNotRun(true))
 	s.Add("msgNotRun(false)", msgNotRun(false))
 	s.Add(`msgPanic("boom")`, msgPanic("boom"))
+	s.Add(`msgHidden("STRIPE_KEY")`, msgHidden("STRIPE_KEY"))
 	s.Add("withMemory(notes, content)", withMemory(notes, "Hello"))
 	s.Add("NoteLine", NoteLine(notes[0]))
 	s.Add("withSkills(names, content)", withSkills([]string{"refunds", "team:reports"}, "Refund order 7"))
