@@ -110,12 +110,13 @@ flows:
     alt:
       A1: { at: 1, text: "The store has the digest already: nothing is fetched or kept." }
       A2: { at: 5, text: "Another fetch of the same digest finished first: its copy, which is the same, stays." }
+      A3: { at: 6, rules: [R-SKILL-06], text: "The cache cannot be read or a removal fails: it is logged, the cache stays over its cap until a later fetch, and the bundle just kept is used." }
     exc:
       E1: { at: 1, text: "The bundle is over the size limit (`skills.ErrTooLarge`)." }
       E2: { at: 2, rules: [R-SKILL-10], text: "Its sha256 is not the digest." }
       E3: { at: 3, text: "It does not unpack, or its files are over a limit." }
       E4: { at: 4, text: "What it unpacked is not a skill, or not a plugin bundle; the error says why." }
-      E5: { at: 6, text: "A removal fails: the bundle just kept stays, and the fetch that kept it fails with the error." }
+      E5: { at: 6, status: retired, text: "A removal fails: the fetch that kept the bundle failed with the error. Replaced by A3." }
 
   - id: F-SKILL-05
     status: done

@@ -165,6 +165,30 @@ func newBucket(t *testing.T) (*bucket, *httptest.Server) {
 	return b, srv
 }
 
+// A version put whose version file cannot be written is still saved; the
+// local copy has no version, so the next turn downloads it.
+// F-WS-02 A1.
+func TestSaveVersionFileFails(t *testing.T) {
+	_, srv := newBucket(t)
+	ctx := context.Background()
+	s := &Store{Cache: t.TempDir()}
+	dir, _, err := s.Open(ctx, "conv-1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files(t, dir, map[string]string{"a.txt": "one"})
+	if err := os.Mkdir(s.version("conv-1"), 0o755); err != nil { // a file cannot be written there
+		t.Fatal(err)
+	}
+	size, err := s.Save(ctx, "conv-1", Version{Name: "t1", URL: srv.URL + "/conv-1/t1?sig=x"})
+	if err != nil || size == 0 {
+		t.Fatalf("save: %d, %v", size, err)
+	}
+	if _, err := os.Stat(s.version("conv-1")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the version file is still there: %v", err)
+	}
+}
+
 // F-WS-01, F-WS-01 A1, A2, A3, E1. F-WS-02, F-WS-02 E2, E4. F-WS-03. F-WS-05 3, 4, 5.
 func TestStore(t *testing.T) {
 	b, srv := newBucket(t)

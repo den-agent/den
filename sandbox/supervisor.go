@@ -460,10 +460,14 @@ func (c *capture) describe(path string, maxInline int, rep *shown, remove bool) 
 			return err
 		}
 		rep.Output = string(data)
-		if !remove {
-			return nil
+		if remove {
+			// A5: the file is only where the output was kept; the
+			// result stands without its removal.
+			if err := os.Remove(path); err != nil {
+				fmt.Fprintln(os.Stderr, "supervisor:", err)
+			}
 		}
-		return os.Remove(path)
+		return nil
 	}
 	lines := c.lines
 	if c.last != '\n' {

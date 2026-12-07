@@ -137,6 +137,17 @@ type liveSubagent struct {
 	stopped bool          // agent-stop ended it
 }
 
+// ended is how a subagent ended once agent-stop may have stopped it:
+// F-SUB-05's step 3.
+func (lh *liveSubagent) ended(ans subagentAnswer) subagentAnswer {
+	// 3.
+	if lh.stopped && ans.Stop != agent.StopDone && ans.Error == "" {
+		ans.Error = msgSubagentStoppedByAgent
+	}
+	// A2: it had answered before agent-stop came, so its answer stands.
+	return ans
+}
+
 // readOnlySources returns the sources with only their tools that change
 // nothing and answer at once, leaving out a source with none (R-SUB-01).
 func readOnlySources(list []*opened) []*opened {
@@ -207,9 +218,7 @@ func (h *subagents) serve(w http.ResponseWriter, r *http.Request) {
 		ans := h.run(ctx, id, lh, task, prior)
 		// 4.
 		h.mu.Lock()
-		if lh.stopped {
-			ans.Error = msgSubagentStoppedByAgent // F-SUB-05 3.
-		}
+		ans = lh.ended(ans)
 		delete(h.live, id)
 		// F-SUB-03 1.
 		h.ended = append(h.ended, agent.Message{Role: agent.RoleUser, Notice: true, Content: msgSubagentEnded(id, lh.task, ans)})

@@ -175,6 +175,7 @@ flows:
       A1: { at: 4, text: "The decision is `pending`: approved, accepted, not finished yet, with its output if any." }
       A2: { at: 4, text: "The decision is an `error`: approved, but failed, with the error redacted; its attachments are not fetched." }
       A3: { at: 4, rules: [R-CALL-08], text: "The decision is `declined`: it did not run, the reason, and not to run it again or do the same another way; its attachments are not fetched." }
+      A4: { at: 3, text: "The sandbox did not start: each attachment is named in the notice as one that could not be fetched, with why." }
     exc:
       E1: { at: 1, error: bad_request, text: "A decision's call has no source or tool." }
       E2: { at: 1, error: bad_request, text: "A decision's call input is not JSON." }
@@ -235,12 +236,14 @@ flows:
       4: "The `result` event is kept. When the stream ends, the running handlers are waited for, and `Result` returns it."
     alt:
       A1: { at: 3, text: "The caller stops early (a `break`, or `Close`): the stream is closed, which cancels the turn, and the running handlers are waited for." }
+      A2: { at: 2, text: "A call event does not decode but its id does: it is logged and answered with an error that the client could not read it, so its command ends at once." }
     exc:
       E1: { at: 1, text: "The stream ends without a `result` event (the connection broke, or a line is over {client.maxEvent|bytes}): `Result` returns the error, and the turn has no result to store." }
-      E2: { at: 2, text: "A call event does not decode: it is logged and skipped, so its command waits until the turn ends." }
+      E2: { at: 2, status: retired, text: "A call event does not decode: it was logged and skipped, so its command waited until the turn ended. Replaced by A2." }
       E3: { at: 3, text: "An event does not decode: reading stops, and `Result` returns the error." }
       E4: { at: 4, text: "The result does not decode: reading stops, and `Result` returns the error." }
       E5: { at: 4, text: "`Result` is asked before `Events` has ended: an error." }
+      E6: { at: 2, text: "A call event whose id cannot be read: reading stops, and `Result` returns the error, since no call can be answered." }
 
   - id: F-CLIENT-03
     status: done

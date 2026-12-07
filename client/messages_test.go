@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"flag"
 	"testing"
 
@@ -16,5 +17,6 @@ var update = flag.Bool("update", false, "rewrite testdata/*.golden")
 func TestMessagesGolden(t *testing.T) {
 	var s harnesstest.Shown
 	s.Add("MemoryFull(4500, 4096)", MemoryFull(4500, 4096).Error())
+	s.Add("msgCallUnread", msgCallUnread(errors.New("json: cannot unmarshal number into Go struct field Call.agent of type string")))
 	s.Check(t, "testdata/messages.golden", *update)
 }

@@ -426,24 +426,28 @@ func (s *Store) keep(ctx context.Context, want string, body io.Reader, rootOf fu
 	if err = os.Rename(root, dir); err != nil && !isDir(dir) { // A2
 		return err
 	}
-	return s.fit(ctx, sum, size)
+	s.fit(ctx, sum, size)
+	return nil
 }
 
 // fit removes the bundles used longest ago until the cache is within
 // MaxTotal, sparing the one just kept, sum, of the given size: F-SKILL-04's
 // step 6. A bundle never changes, so each one's size is measured once.
-// Each removal is an event on ctx's span, and a log line.
-func (s *Store) fit(ctx context.Context, sum string, size int64) error {
+// Each removal is an event on ctx's span, and a log line. What fails is
+// logged, and never fails the fetch.
+func (s *Store) fit(ctx context.Context, sum string, size int64) {
 	// 6. · R-SKILL-06
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	log := cmp.Or(s.Log, slog.Default())
 	if s.sizes == nil {
 		s.sizes = map[string]int64{}
 	}
 	s.sizes[sum] = size
 	entries, err := os.ReadDir(s.Cache)
 	if err != nil {
-		return err
+		log.WarnContext(ctx, "skill cache: read it to fit its cap", "error", err) // A3
+		return
 	}
 	type copyInfo struct {
 		name string
@@ -464,7 +468,8 @@ func (s *Store) fit(ctx context.Context, sum string, size int64) error {
 		size, ok := s.sizes[e.Name()]
 		if !ok {
 			if size, err = dirSize(p); err != nil {
-				return err
+				log.WarnContext(ctx, "skill cache: measure a bundle", "digest", "sha256:"+e.Name(), "error", err) // A3
+				continue
 			}
 			s.sizes[e.Name()] = size
 		}
@@ -473,7 +478,6 @@ func (s *Store) fit(ctx context.Context, sum string, size int64) error {
 	}
 	limit := or(s.MaxTotal, defaultMaxTotal)
 	slices.SortFunc(copies, func(a, b copyInfo) int { return a.used.Compare(b.used) })
-	var errs []error
 	for _, c := range copies {
 		if total <= limit {
 			break
@@ -482,14 +486,13 @@ func (s *Store) fit(ctx context.Context, sum string, size int64) error {
 			continue
 		}
 		if err := s.remove(c.name); err != nil {
-			errs = append(errs, err) // E5
+			log.WarnContext(ctx, "skill cache: remove a bundle", "digest", "sha256:"+c.name, "error", err) // A3
 			continue
 		}
 		total -= c.size
 		trace.SpanFromContext(ctx).AddEvent("skill evicted", trace.WithAttributes(telemetry.SkillDigest.String("sha256:"+c.name), telemetry.UnpackedBytes.Int64(c.size)))
-		cmp.Or(s.Log, slog.Default()).InfoContext(ctx, "skill evicted", "digest", "sha256:"+c.name, "bytes", c.size, "cache_bytes", total, "max_bytes", limit, "for", "sha256:"+sum)
+		log.InfoContext(ctx, "skill evicted", "digest", "sha256:"+c.name, "bytes", c.size, "cache_bytes", total, "max_bytes", limit, "for", "sha256:"+sum)
 	}
-	return errors.Join(errs...)
 }
 
 // remove removes a cached copy, moved aside first (R-SKILL-07). The

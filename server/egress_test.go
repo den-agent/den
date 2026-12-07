@@ -291,6 +291,24 @@ func TestEgressNotices(t *testing.T) {
 	}
 }
 
+// A bash call that returns an error leaves the lines for the notice, so
+// the model still reads which host was not let through.
+// F-EGR-03 A2.
+func TestEgressLinesAfterError(t *testing.T) {
+	e := newEgressTurn(&api.Egress{Ask: true}, nil, nil, func() []string { return nil }, slog.Default())
+	tools := withEgressLines([]agent.Tool{{Name: toolBash, Run: func(context.Context, string) (string, error) {
+		e.done(egress.Conn{Host: "a.example.com", Port: 443, Verdict: egress.Refused, Reason: msgEgressNotListed})
+		return "", errors.New("the sandbox is gone")
+	}}}, e)
+	if _, err := tools[0].Run(t.Context(), "{}"); err == nil {
+		t.Fatal("no error")
+	}
+	between := withEgressNotices(func(context.Context, bool) ([]agent.Message, bool) { return nil, false }, e)
+	if add, _ := between(t.Context(), false); len(add) != 1 || !strings.Contains(add[0].Content, "a.example.com was refused") {
+		t.Errorf("the lines were dropped: %+v", add)
+	}
+}
+
 // An ask whose call fails refuses the connection without an answer, so the
 // next connection to the host asks again.
 // F-EGR-02 E7.

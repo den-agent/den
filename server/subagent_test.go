@@ -197,6 +197,19 @@ func TestSubagentSteer(t *testing.T) {
 	}
 }
 
+// A subagent that answered before agent-stop came keeps its answer; one
+// agent-stop cut short says so.
+// F-SUB-05 3, A2.
+func TestSubagentStoppedLate(t *testing.T) {
+	lh := &liveSubagent{stopped: true}
+	if got := lh.ended(subagentAnswer{Answer: "42", Stop: agent.StopDone}); got.Error != "" {
+		t.Errorf("an answer before the stop: %+v", got)
+	}
+	if got := lh.ended(subagentAnswer{Answer: "so far", Stop: agent.StopStopped}); got.Error != msgSubagentStoppedByAgent {
+		t.Errorf("a subagent the stop cut short: %+v", got)
+	}
+}
+
 // agent-stop ends a subagent and returns once it has; its notice says why
 // it stopped, and the subagent takes no more steers.
 // F-SUB-05 3, E1. F-SUB-04 E2. F-SUB-02 E5. F-SUB-03 A1.

@@ -101,6 +101,7 @@ flows:
       3: "It waits until the subagent has ended, so its notice, which says agent-stop ended it, is there for the model's next step."
     alt:
       A1: { at: 3, text: "agent-stop's request ends first (its command was killed): den answers without waiting." }
+      A2: { at: 3, text: "The subagent had already answered when agent-stop came (it was still saving its transcript): its notice is its answer, as if nothing had stopped it." }
     exc:
       E1: { at: 1, text: "No subagent runs as the id: agent-stop fails, and the model reads that it has ended or agent-run never printed that id." }
 

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os/exec"
 	"strings"
@@ -199,5 +200,22 @@ func TestCheckDecisions(t *testing.T) {
 		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
+	}
+}
+
+// An approved decision's files, when the sandbox did not start, are named
+// in the notice as not fetched rather than dropped.
+// F-CALL-07 A4.
+func TestDecisionFilesNoSandbox(t *testing.T) {
+	env := &turnSandbox{done: make(chan struct{}), err: errors.New("the sandbox did not start")}
+	close(env.done)
+	d := api.Decision{
+		Call:        api.Call{ID: "c-9", Source: "shop", Tool: "refundOrder", Input: json.RawMessage(`{"id":"SN-7"}`)},
+		Output:      json.RawMessage(`{"refund_id":"R-552"}`),
+		Attachments: []api.Attachment{{Name: "receipt.pdf", URL: "http://files.example/receipt.pdf?sig=x"}},
+	}
+	add := decider(env, []string{"http://files.example"}, 1<<20)(t.Context(), []api.Decision{d})
+	if len(add) != 1 || !strings.Contains(add[0].Content, "receipt.pdf, which could not be fetched") || strings.Contains(add[0].Content, "sig=x") {
+		t.Fatalf("notice: %+v", add)
 	}
 }
