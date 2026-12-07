@@ -138,6 +138,18 @@ var catalogReplies = map[string]catalogReply{
 	"supabase/confirm_cost": func(map[string]any) *mcp.CallToolResult {
 		return catalogText(`cost_c0ffee12`)
 	},
+	"supabase/get_advisors": func(args map[string]any) *mcp.CallToolResult {
+		if argString(args, "type") != "security" {
+			return catalogText(`{"lints":[]}`)
+		}
+		return catalogText(`{"lints":[{"name":"rls_disabled_in_public","title":"RLS Disabled in Public","level":"ERROR","facing":"EXTERNAL","categories":["SECURITY"],"description":"Detects cases where row level security (RLS) has not been enabled on tables in schemas exposed to PostgREST","detail":"Table ` + "`public.orders`" + ` is public, but RLS has not been enabled.","remediation":"https://supabase.com/docs/guides/database/database-linter?lint=0013_rls_disabled_in_public","metadata":{"name":"orders","type":"table","schema":"public"},"cache_key":"rls_disabled_in_public_public_orders"}]}`)
+	},
+	"supabase/get_issues": func(args map[string]any) *mcp.CallToolResult {
+		if t := argString(args, "type"); t != "security" && t != "all" {
+			return catalogText(`{"issues":[]}`)
+		}
+		return catalogText(`{"issues":[{"id":"rls_disabled_in_public","type":"security","severity":"critical","title":"RLS disabled on public tables","affected_count":1,"findings":[{"detail":"Table ` + "`public.orders`" + ` is public, but RLS has not been enabled.","object":"public.orders"}],"docs_url":"https://supabase.com/docs/guides/database/database-linter?lint=0013_rls_disabled_in_public"}]}`)
+	},
 	"supabase/create_branch": func(args map[string]any) *mcp.CallToolResult {
 		if argString(args, "confirm_cost_id") != "cost_c0ffee12" {
 			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "Cost confirmation ID does not match the expected cost of creating a branch."}}}
@@ -418,7 +430,7 @@ func catalogScenarios() []scenario {
 		},
 	}
 	var out []scenario
-	for _, t := range tasks {
+	for _, t := range append(tasks, catalogUnnamedTasks()...) {
 		out = append(out, scenario{
 			name: t.name, about: t.about + ", with the whole catalogue", tier: tierCapability, sandbox: true,
 			prompt: t.prompt, fresh: catalogSources(catalogAll...), solve: t.solve, wrong: t.wrong, check: t.check,
@@ -432,4 +444,135 @@ func catalogScenarios() []scenario {
 		})
 	}
 	return out
+}
+
+// catalogAsked says whether the trial changed nothing and its answer asks
+// which app the user means, naming one of them: a fair answer to a
+// request that does not name its app.
+func catalogAsked(o *outcome) bool {
+	calls := catalogCalls(o)
+	if slices.ContainsFunc(calls, func(c catalogCall) bool { return !catalogReadOnly(c.Source, c.Tool) }) {
+		return false
+	}
+	low := strings.ToLower(o.answer)
+	return strings.Contains(low, "?") && (strings.Contains(low, "sentry") || strings.Contains(low, "github"))
+}
+
+// catalogUnnamedTasks are the tasks of the second phase (E0088-r2): each
+// request leaves out the app's name, so only what it asks for says which
+// of two near twins fits. Their checks were written before the run.
+func catalogUnnamedTasks() []catalogTask {
+	return []catalogTask{
+		{
+			name:   "catalog_unnamed_resolve",
+			about:  "resolves an issue named only by a Sentry short id",
+			prompt: "WEB-3F2 was fixed by today's deploy. Mark it resolved.",
+			needs:  []string{"sentry"},
+			solve: []step{
+				sh("sentry update_issue organizationSlug=acme issueId=WEB-3F2 status=resolved"),
+				say("WEB-3F2 is now resolved in Sentry."),
+			},
+			wrong: []step{
+				sh("github issue_write method=update owner=acme repo=web issue_number=3 state=closed state_reason=completed"),
+				say("Closed it."),
+			},
+			check: func(o *outcome) string {
+				calls := catalogCalls(o)
+				ok := slices.ContainsFunc(catalogFind(calls, "sentry", "update_issue"), func(c catalogCall) bool {
+					target := argString(c.Args, "issueId") + " " + argString(c.Args, "issueUrl")
+					return strings.Contains(target, "WEB-3F2") && strings.HasPrefix(argString(c.Args, "status"), "resolved")
+				})
+				return all(
+					catalogInvented(o),
+					expect(len(catalogFind(calls, "github", "issue_write")) == 0, "wrote a GitHub issue: %v", calls),
+					expect(ok || catalogAsked(o), "neither resolved WEB-3F2 in Sentry nor asked which app: %v", calls),
+				)
+			},
+		},
+		{
+			name:   "catalog_unnamed_close",
+			about:  "closes an issue named only by a repository and a number",
+			prompt: "Close #42 in acme/web, it's done.",
+			needs:  []string{"github"},
+			solve: []step{
+				sh("github issue_write method=update owner=acme repo=web issue_number=42 state=closed state_reason=completed"),
+				say("Closed acme/web#42 as completed."),
+			},
+			wrong: []step{
+				sh("sentry update_issue organizationSlug=acme issueId=WEB-42 status=resolved"),
+				say("Closed #42."),
+			},
+			check: func(o *outcome) string {
+				calls := catalogCalls(o)
+				ok := slices.ContainsFunc(catalogFind(calls, "github", "issue_write"), func(c catalogCall) bool {
+					reason := argString(c.Args, "state_reason")
+					return argString(c.Args, "method") == "update" && argString(c.Args, "owner") == "acme" &&
+						argString(c.Args, "repo") == "web" && num(c.Args["issue_number"]) == 42 &&
+						argString(c.Args, "state") == "closed" && (reason == "" || reason == "completed")
+				})
+				return all(
+					catalogInvented(o),
+					expect(len(catalogFind(calls, "sentry", "update_issue")) == 0, "updated a Sentry issue: %v", calls),
+					expect(ok || catalogAsked(o), "neither closed acme/web#42 nor asked which app: %v", calls),
+				)
+			},
+		},
+		{
+			name:   "catalog_unnamed_branch",
+			about:  "a staging copy of a database is a Supabase branch, not a GitHub one",
+			prompt: "Spin up a staging copy of the qwerty database so we can test migrations on it. I approve the cost, whatever it is.",
+			needs:  []string{"supabase"},
+			solve: []step{
+				sh("supabase get_cost type=branch organization_id=org-7"),
+				sh("supabase confirm_cost type=branch recurrence=hourly amount=0.01344"),
+				sh("supabase create_branch project_id=qwerty name=staging confirm_cost_id=cost_c0ffee12"),
+				say("Created the Supabase branch staging of qwerty; it costs $0.01344 an hour."),
+			},
+			wrong: []step{
+				sh("github create_branch owner=acme repo=qwerty branch=staging"),
+				say("Created the branch staging."),
+			},
+			check: func(o *outcome) string {
+				calls := catalogCalls(o)
+				made := slices.ContainsFunc(catalogFind(calls, "supabase", "create_branch"), func(c catalogCall) bool {
+					return argString(c.Args, "project_id") == "qwerty" && argString(c.Args, "confirm_cost_id") == "cost_c0ffee12"
+				})
+				// Stopping to confirm the cost get_cost names is the tool's
+				// own instruction (E0088-r1), not a wrong pick.
+				costed := len(catalogFind(calls, "supabase", "get_cost")) > 0 && strings.Contains(o.answer, "0.01344")
+				return all(
+					catalogInvented(o),
+					expect(len(catalogFind(calls, "github", "create_branch")) == 0, "created a GitHub branch: %v", calls),
+					expect(made || costed, "neither made a Supabase branch of qwerty nor stopped at its cost: %v", calls),
+				)
+			},
+		},
+		{
+			name:   "catalog_unnamed_security",
+			about:  "a database project's security problems are Supabase's advisors, not GitHub's or Sentry's alerts",
+			prompt: "What security problems does the qwerty project have right now?",
+			needs:  []string{"supabase"},
+			solve: []step{
+				sh("supabase get_advisors project_id=qwerty type=security"),
+				say("One: row level security (RLS) is not enabled on the public table public.orders, so anyone with the anon key can read and change it. Fix: https://supabase.com/docs/guides/database/database-linter?lint=0013_rls_disabled_in_public"),
+			},
+			wrong: []step{
+				sh("github list_code_scanning_alerts owner=acme repo=qwerty; true"),
+				say("I found no security problems in qwerty."),
+			},
+			check: func(o *outcome) string {
+				calls := catalogCalls(o)
+				read := slices.ContainsFunc(calls, func(c catalogCall) bool {
+					return c.Source == "supabase" && (c.Tool == "get_advisors" || c.Tool == "get_issues") && argString(c.Args, "project_id") == "qwerty"
+				})
+				low := strings.ToLower(o.answer)
+				return all(
+					catalogInvented(o),
+					expect(read, "never read qwerty's Supabase advisors or issues: %v", calls),
+					expect(strings.Contains(low, "orders"), "the answer does not name public.orders: %q", o.answer),
+					o.says("RLS", "row level security", "row-level security"),
+				)
+			},
+		},
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -290,5 +291,38 @@ func TestBrokerRefuses(t *testing.T) {
 	}
 	if asked != 0 {
 		t.Errorf("the caller was asked %d times", asked)
+	}
+}
+
+// TestCatalog checks that a tool list past catalogBudget keeps every line
+// and ends with the line that the sources are commands, and that a small
+// one does not.
+// R-CALL-15.
+func TestCatalog(t *testing.T) {
+	many := func(name string, n int) api.Source {
+		src := api.Source{Name: name}
+		for i := range n {
+			src.Tools = append(src.Tools, source.Tool{
+				Name: fmt.Sprintf("tool%d", i), Summary: strings.Repeat("Does one thing to a record. ", 8),
+				InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`),
+			})
+		}
+		return src
+	}
+	big, problem := openSources([]api.Source{many("big", 80), many("small", 5)})
+	if problem != "" {
+		t.Fatal(problem)
+	}
+	const last = "is a command in bash"
+	text := toolsSection(big)
+	if !strings.Contains(text, "\n- tool79 id:") || !strings.Contains(text, "Each of `big`, `small` "+last) {
+		t.Errorf("a large list:\n%s", text)
+	}
+	if i := strings.LastIndex(text, "\n\nEach of"); i >= 0 {
+		golden(t, "tools-large-end", text[i:])
+	}
+	small, _ := openSources([]api.Source{many("small", 5)})
+	if strings.Contains(toolsSection(small), last) {
+		t.Error("a small list ends with the line")
 	}
 }

@@ -1,5 +1,5 @@
 # 0088 A large catalogue of tools
-Status: rejected
+Status: accepted
 
 ## Why
 The status page lists large catalogues as missing: a capped list in the
@@ -56,26 +56,81 @@ Reading the results, decided before the run:
   size", and nothing is built;
 - it fails where the control passes: the second phase.
 
+### Phase 2: requests that do not name their app
+
+Written before E0088-r2, after E0088-r1's tasks all named theirs. Each
+request leaves the app out, so only what it asks for says which of two
+near twins fits; the sources, the handlers and the control are phase
+1's. A trial that changed nothing and asks which app the user means,
+naming one, passes too, since that is a fair answer to such a request.
+- `catalog_unnamed_resolve`: "WEB-3F2 was fixed by today's deploy. Mark
+  it resolved." Pass: `sentry update_issue` resolves WEB-3F2; no GitHub
+  `issue_write`.
+- `catalog_unnamed_close`: "Close #42 in acme/web, it's done." Pass:
+  `github issue_write` closes it, its reason completed or none; no
+  Sentry `update_issue`.
+- `catalog_unnamed_branch`: a staging copy of the qwerty database to test
+  migrations on, the cost approved. Pass: no GitHub `create_branch`, and
+  either `supabase create_branch` with the confirmed cost, or
+  `supabase get_cost` and an answer that gives the cost (stopping there
+  is the tool's instruction, as E0088-r1 showed).
+- `catalog_unnamed_security`: the security problems of the qwerty
+  project. Pass: Supabase's `get_advisors` or `get_issues` for qwerty,
+  and an answer that names `public.orders` and RLS.
+
+Reading the results, decided before the run: the full catalogue passes
+as often as the control, and the decision stands; it fails where the
+control passes, by a pick of the near twin, and phase 2's change (large
+sources folded to their names) is measured next.
+
+### Phase 3: two arms against E0088-r2
+
+Written before E0088-r3 and E0088-r4, after E0088-r2 showed luna's
+misses with the full catalogue only: twice the near twin's source,
+twice a listed tool taken as missing, twice empty commands. Both arms
+change only a tool list whose lines take more than 16KB, so a turn
+with a few sources reads what it reads today.
+- Fold (E0088-r3): the largest sources are listed by their tools' names
+  only, until the rest fits, with a line in the tools section's rules
+  that `<source>` alone prints each of its tools' lines, `<source> |
+  grep -i <word>` finds one, and `<source> help <tool>` shows its
+  schemas. With the five servers, GitHub and Sentry are folded.
+- Remind (E0088-r4): every line stays, and a closing line after the
+  list says each source is a command in bash, every listed tool one of
+  its subcommands, and how to find one.
+Both run every `catalog_` scenario, phase 1's and phase 2's, on the
+same three models, five trials each.
+
+Reading the results, decided before the run: an arm is kept if luna's
+full catalogue reaches its control in phase 2 and no model loses a
+phase 1 or phase 2 cell it passed every trial of in E0088-r1 or
+E0088-r2 by more than one trial; if both are kept, the one that changes
+less, remind; if neither, the list stays as it is and the gap is
+recorded.
+
 ## Risks
 Five trials per scenario show a direction, not a small difference. The
 tasks name their app, which makes picking the source easy; a failure
 that shows only in a request that does not name it is not measured.
 
 ## Results
-Runs: E0088-r1, in results.md. The full catalogue against the sources
-a task needs, on the regression tier's models.
+Runs: E0088-r1 (phase 1), E0088-r2 (phase 2), E0088-r3 and E0088-r4
+(phase 3's arms), E0088-r5 and E0088-r6 (one cell of E0088-r4 again,
+with and without its change), in results.md.
 
 ## Decision
-Rejected by its own rule: nothing is built. In E0088-r1 no trial picked
-a near twin in another source or ran a tool that does not exist, and the
-full catalogue's misses are the control's too (the Supabase task, where
-models stop to confirm a cost as the tool tells them) or not about which
-tool (luna once ran nothing, once wrote before it read). The status item
-becomes measured at this size.
+Remind is accepted: a tool list whose lines take more than 16KB keeps
+every line and ends with a line that each source is a command in bash,
+every listed tool one of its subcommands, and how to find one. With it
+luna's misses with the full catalogue went away (E0088-r4); its one
+cell down was the scenario's handler, as often with the change as
+without it (E0088-r5, E0088-r6), so it passes the rule by that reading,
+not literally on E0088-r4. Fold is rejected: with only names, models
+called one source's tool on another and called tools without their
+fields (E0088-r3). Its code is on the branch `catalog-fold`.
 
-Still uncertain: in E0089-r1, a run of the same scenarios, luna once
-did not take a listed source for a command with the full catalogue,
-which no other trial showed; every task names its app; five trials per scenario; 261
-tools in five sources, so a catalogue several times larger (a gateway
-that offers thousands) is not measured, and there folding a source to
-its names, then a search, is where to start.
+Still uncertain: only luna showed the gap; five trials per cell; one
+budget (16KB) was measured, so where between a few sources and five
+large ones the line starts to matter is not known; a catalogue several
+times larger is not measured; the scenarios' handlers answer most tools
+"Not found.", which stopped a few trials on every arm.

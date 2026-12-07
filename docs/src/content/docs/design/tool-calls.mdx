@@ -232,12 +232,21 @@ a field takes, `=1..50` its range, `=path` a field that takes a file or a
 directory in `/workspace`. `shop help cancelOrder` prints the full
 description and schemas, and `shop` alone lists the tools again.
 
-A large catalogue is listed whole. A line is a small part of what a
+A large catalogue is listed whole, and past a size the list ends with a
+line that each source is a command in bash, every listed tool one of
+its subcommands, and how to find one. A line is a small part of what a
 native tool definition takes, so five MCP servers imported whole (GitHub
 with every toolset, Sentry, Supabase, Playwright, Notion) fit in a part
-of the prompt that the cache holds, and models picked the right tool
-among them as often as with one server, near twins in other sources
-included (E0088-r1). A catalogue several times larger is not measured.
+of the prompt that the cache holds. With them, a request that names its
+app got the right tool as often as with that app's server alone
+(E0088-r1). One that does not name it did too on two models; on the
+third, with the whole catalogue only, the model took a near twin's
+source or took a listed tool for missing (E0088-r2), until the closing
+line (E0088-r4). Listing a large source by its tools' names only made it
+worse: models called a tool on the wrong source and without its fields
+(E0088-r3).
+
+<Rules ids={["R-CALL-15"]} />
 
 The model gives a tool its input as one JSON object (an argument or stdin),
 or its top-level fields as `name=value`: `limit=10` is a number and
