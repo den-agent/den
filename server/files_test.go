@@ -180,14 +180,14 @@ func TestPathHint(t *testing.T) {
 	if problem != "" {
 		t.Fatal(problem)
 	}
-	text := toolsSection(src, "")
+	text := toolsSection(src)
 	for _, want := range []string{"- createSkill name=path note?: Save a skill.", "A field marked =path takes a file or a directory in /workspace"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in:\n%s", want, text)
 		}
 	}
 	plain, _ := openSources([]api.Source{{Name: "shop", Tools: []source.Tool{client.NewTool("list", "List.", func(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil }).Spec}}})
-	if strings.Contains(toolsSection(plain, ""), "=path") {
+	if strings.Contains(toolsSection(plain), "=path") {
 		t.Error("a list without a path field explains =path")
 	}
 	if !bytes.Contains(tl.Spec.InputSchema, []byte(`"format":"workspace-path"`)) {
@@ -294,10 +294,10 @@ func TestBrokerRefuses(t *testing.T) {
 	}
 }
 
-// TestCatalog checks Config.Catalog's ways of showing a tool list past
-// catalogBudget: fold lists the largest source by its tools' names, until
-// the rest fits; remind keeps every line and adds the closing line; a
-// small list is shown whole either way.
+// TestCatalog checks that a tool list past catalogBudget keeps every line
+// and ends with the line that the sources are commands, and that a small
+// one does not.
+// R-CALL-15.
 func TestCatalog(t *testing.T) {
 	many := func(name string, n int) api.Source {
 		src := api.Source{Name: name}
@@ -313,18 +313,16 @@ func TestCatalog(t *testing.T) {
 	if problem != "" {
 		t.Fatal(problem)
 	}
-	fold := toolsSection(big, CatalogFold)
-	for _, want := range []string{"big\n- 80 tools: tool0, tool1,", "`big` alone prints each of its tools' lines", "small\n- tool0 id: Does one thing"} {
-		if !strings.Contains(fold, want) {
-			t.Errorf("fold: no %q in:\n%s", want, fold)
-		}
+	const last = "is a command in bash"
+	text := toolsSection(big)
+	if !strings.Contains(text, "\n- tool79 id:") || !strings.Contains(text, "Each of `big`, `small` "+last) {
+		t.Errorf("a large list:\n%s", text)
 	}
-	remind := toolsSection(big, CatalogRemind)
-	if !strings.Contains(remind, "big\n- tool0 id:") || !strings.Contains(remind, "Each of `big`, `small` is a command in bash") {
-		t.Errorf("remind:\n%s", remind)
+	if i := strings.LastIndex(text, "\n\nEach of"); i >= 0 {
+		golden(t, "tools-large-end", text[i:])
 	}
 	small, _ := openSources([]api.Source{many("small", 5)})
-	if toolsSection(small, CatalogFold) != toolsSection(small, "") || toolsSection(small, CatalogRemind) != toolsSection(small, "") {
-		t.Error("a small list changed")
+	if strings.Contains(toolsSection(small), last) {
+		t.Error("a small list ends with the line")
 	}
 }

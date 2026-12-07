@@ -65,7 +65,6 @@ var (
 	subagentMode  = flag.String("subagent", "", "offer agent-run in every sandbox turn: task or request (server.Config.Subagent); empty offers none")
 	subagentModel = flag.String("subagent-model", "", "the model id subagents run on; empty means the trial's model")
 	subagentFork  = flag.String("subagent-fork", "", "with -subagent, offer forks: always or choose (server.Config.SubagentFork)")
-	catalogArm    = flag.String("catalog", "", "how a large tool list is shown: fold or remind (server.Config.Catalog); empty shows every line")
 )
 
 // The tiers. See docs/src/content/docs/eval/scenarios.mdx.
@@ -772,7 +771,6 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		AttachmentOrigins: []string{attachments().URL}, CompactAt: sc.compactAt,
 		WorkspaceOrigins: []string{evalWorkspaces},
 		Subagent:         sc.subagentMode, SubagentFork: *subagentFork, SubagentModel: sc.subagent,
-		Catalog: *catalogArm,
 	}
 	sources := sc.sources
 	if sc.memoryTool {

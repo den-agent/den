@@ -142,13 +142,6 @@ type Config struct {
 	SubagentFork  string
 	SubagentModel agent.Model
 
-	// Catalog changes how a turn's tool list is shown once its lines take
-	// more than catalogBudget: CatalogFold lists the largest sources by
-	// their tools' names only, until the rest fits; CatalogRemind keeps
-	// every line and adds a closing line that the sources are commands. ""
-	// shows every line, whatever its size.
-	Catalog string
-
 	MaxTurns    int           // turns running at once; 0 means 16. One more is refused with api.CodeUnavailable.
 	MaxDeadline time.Duration // the longest a turn may run; 0 means 30 minutes
 	Log         *slog.Logger
@@ -483,8 +476,6 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("server: subagent %q: want %q, %q or none", cfg.Subagent, SubagentTask, SubagentRequest) // E6
 	}
 	switch { // E6
-	case cfg.Catalog != "" && cfg.Catalog != CatalogFold && cfg.Catalog != CatalogRemind:
-		return nil, fmt.Errorf("server: catalog %q: want %q, %q or none", cfg.Catalog, CatalogFold, CatalogRemind)
 	case cfg.SubagentFork != "" && cfg.SubagentFork != SubagentForkAlways && cfg.SubagentFork != SubagentForkChoose:
 		return nil, fmt.Errorf("server: subagent fork %q: want %q, %q or none", cfg.SubagentFork, SubagentForkAlways, SubagentForkChoose)
 	case cfg.SubagentFork != "" && cfg.Subagent == "":
@@ -1326,7 +1317,7 @@ func (s *Server) systemPrompt(instructions string, sources []*opened, skillList 
 	// 1.
 	return strings.TrimSpace(instructions) + "\n\n" + system +
 		// 3.
-		section(toolsSection(sources, s.cfg.Catalog)) + section(skillsSection(skillList, hasPluginSkill(skillList, plugins))) + section(contextSection(plugins)) +
+		section(toolsSection(sources)) + section(skillsSection(skillList, hasPluginSkill(skillList, plugins))) + section(contextSection(plugins)) +
 		// 4.
 		section(memorySection(sources))
 }

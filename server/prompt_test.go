@@ -100,7 +100,7 @@ func TestSystemPromptGolden(t *testing.T) {
 	read := mk("listOrders", "List orders.", `{"type":"object","properties":{"status":{"type":"string","enum":["open","paid"]}}}`)
 	read.ReadOnly = true
 	mixed := shop(read, mk("cancelOrder", "Cancel a pending order.", `{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`))
-	golden(t, "prompt-subagent", "You are the shop's assistant.\n\n"+s.subagentSystem+section(toolsSection(readOnlySources([]*opened{mixed}), "")))
+	golden(t, "prompt-subagent", "You are the shop's assistant.\n\n"+s.subagentSystem+section(toolsSection(readOnlySources([]*opened{mixed}))))
 }
 
 func golden(t *testing.T, name, got string) {
