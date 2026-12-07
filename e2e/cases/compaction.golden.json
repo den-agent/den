@@ -37,11 +37,7 @@
             "role": "assistant"
           },
           {
-            "content": "<context>\nnow: 2026-12-03 10:05\n</context>\n\nHow many are there?",
-            "role": "user"
-          },
-          {
-            "content": "[the conversation has reached its size limit: the messages so far will be replaced by a summary you write now, and the work goes on from it]\nWrite the summary for yourself, to go on with the work from it with nothing else of the conversation. The last steps are kept as they are. The full text of what the summary replaces is saved to a file you can search later, so a detail left out is not lost. If an earlier summary is above, carry what it holds forward and update it. Do not call a tool. Use these headings:\n\n## Goal\n## Constraints and preferences\n## Progress\n### Done\n### In progress\n### Blocked\n## Decisions\n## Next steps\n## Critical context\n\nKeep paths, names, commands, numbers and error text exactly as they were.",
+            "content": "[the conversation has reached its size limit: the messages so far will be replaced by a summary you write now, and the work goes on from it]\nWrite the summary for yourself, to go on with the work from it with nothing else of the conversation. The last steps are not shown here: they stay as they are, right after your summary, as what happened next. The full text of what the summary replaces is saved to a file you can search later, so a detail left out is not lost. If an earlier summary is above, carry what it holds forward and update it. Do not call a tool. Use these headings:\n\n## Goal\n## Constraints and preferences\n## Progress\n### Done\n### In progress\n### Blocked\n## Decisions\n## Next steps\n## Critical context\n\nKeep paths, names, commands, numbers and error text exactly as they were.",
             "role": "user"
           }
         ],

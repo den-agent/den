@@ -47,7 +47,7 @@ flows:
       A2: { at: 3, text: "A user message right after tool results is a steer, or a message after a paused or stopped turn: the loop goes on through it, and keeps its reasoning." }
       A3: { at: 4, rules: [R-CTX-06], text: "The model does not see images: each image becomes a line after the text, with its path and size, saying this model does not see images." }
       A4: { at: 4, rules: [R-CTX-05], text: "The history holds more images than a request carries: the oldest become such lines, which say the model saw the image earlier, or, for an image after the last reply, that it has not seen it." }
-      A5: { at: 1, rules: [R-CTX-09], text: "The marker keeps steps: they come after it as they were, though its summary counts them too. Their usage is from requests before the compaction, so the size estimate starts after them." }
+      A5: { at: 1, rules: [R-CTX-09], text: "The marker keeps steps: they come after it as they were, and its summary covers only what came before them (F-CTX-03 A8). Their usage is from requests before the compaction, so the size estimate starts after them." }
 
   - id: F-CTX-03
     status: done
@@ -61,7 +61,7 @@ flows:
     main:
       1: "Before each model call, den estimates the next request's size: the newest model call's tokens since the last marker, as the provider counted them, plus an estimate of every message after it."
       2: "den sends `compacting` and works out what the marker keeps: the last steps as they are, the memory notes as they are now, the skills loaded before them, and the files written, attached and viewed."
-      3: "The model writes the summary: the request as it is, with a notice after it that asks for one. Its text is not streamed, and a tool call in it is not run."
+      3: "The model writes the summary: the request as it is (up to the kept steps, A8), with a notice after it that asks for one. Its text is not streamed, and a tool call in it is not run."
       4: "den checks that the summary has every heading the notice asked for."
       5: "den saves the part the marker replaces as text in the workspace, and the marker names every transcript so far, where the model can search it."
       6: "The marker names the jobs and background calls still running, whose end still comes."
@@ -73,6 +73,7 @@ flows:
       A4: { at: 4, text: "A heading is missing: the model is asked once more, with the heading named." }
       A5: { at: 5, text: "The turn has nowhere to save the text: the notice does not say it is kept, and the marker names no file of this compaction." }
       A6: { at: 5, text: "The save fails, or the sandbox never started: the marker goes without this compaction's file, and the span records the error." }
+      A8: { at: 3, rules: [R-CTX-09], text: "The marker keeps steps: the summary request stops before them, with the notice saying they are not shown and follow the summary as they are, so the summary does not count them and they read after it as what happened next, not as a second run. The request is an earlier step's, whose prefix the provider has cached." }
       A7: { at: 3, rules: [R-CTX-17], text: "The provider refuses the summary request as too long, or has just refused the step's request ([F-LOOP-01](/design/agent-loop/) A8): the summary is asked of a copy whose oldest tool results, and tool call inputs over 1KB, are replaced by a line that says they were cleared, until it is estimated at 60% of the request's size, then 35%, then 20%. The saved text keeps them whole." }
     exc:
       E1: { at: 3, rules: [R-LOOP-06], text: "The summary call fails, or is still refused at 20%: `compacted` carries the error, no marker is added, and the loop goes on (after a refused step, the turn ends with `stop: context_full`); if the turn ended meanwhile, it ends as [F-LOOP-01](/design/agent-loop/)'s E1 to E3 say." }
@@ -194,7 +195,7 @@ rules:
   - id: R-CTX-07
     text: "The size limit is `COMPACT_AT`, capped by the model's window less {agent.compactReserve} tokens, and never below half the window: the room is for the summary and a step's growth before the next check. The estimate counts a token for every three bytes, more than most text takes, so a compaction comes early rather than late, and starts from the provider's own count of the newest call, which is stored on its message, so it holds across turns. The check comes before every model call, the first of a turn and those in the middle of work: a turn that fills the window is usually one in the middle of a task."
   - id: R-CTX-08
-    text: "The summary is asked for after the request as it is: the same model, system prompt and tools, and one notice appended, so the provider's cache holds all but the notice; a summary built as a new request would read the whole history uncached. No length is asked for: the summary grows with what is still live (of a 150K-token history it was 5 to 10KB and held each of 60 decisions made one by one, E0069-r1), and asking for a longer one weighted toward recent work kept nothing more and cost more (E0067-r1)."
+    text: "The summary is asked for after the request as it is, up to the steps the marker keeps: the same model, system prompt and tools, and one notice appended, so the provider's cache holds all but the notice (that prefix is an earlier step's request); a summary built as a new request would read the whole history uncached. The kept steps are left out of it so it does not count them: shown them, every model's summary listed the last kept step as done, and the step after the summary then read as a second run (haiku in every trial, E0094-r1; none once left out, E0094-r3). No length is asked for: the summary grows with what is still live (of a 150K-token history it was 5 to 10KB and held each of 60 decisions made one by one, E0069-r1), and asking for a longer one weighted toward recent work kept nothing more and cost more (E0067-r1)."
   - id: R-CTX-09
     text: "Den writes into the marker what it can tell from the history, rather than leaving it to the summary, which can drop or change it: the last steps (up to {agent.keepTailTokens} tokens, at most an eighth of the limit, starting at a user or an assistant message), the notes as they are now (the first block with every applied change since: the block a conversation began with is stale once a note changed, and the calls that changed it go with the compaction), the names of the skills loaded, and the newest {agent.maxFiles} files of each list. The user's messages and the skills' text go with the rest: kept word for word they cost up to 45K tokens on every later request, and without them the summary carried a user's rule and the model loaded a named skill again as well as with them (E0050-r2)."
   - id: R-CTX-10

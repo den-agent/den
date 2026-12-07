@@ -73,7 +73,7 @@ func keptScenarios() []scenario {
 		{
 			name:    "kept_step_refused",
 			about:   "after a compaction the provider's refusal forced in the middle of a turn, the kept last step is not taken for a new run",
-			tier:    tierCapability,
+			tier:    tierRegression,
 			sandbox: true,
 			window:  -1,
 			history: slices.Concat(earlierWork(3), midTask),
@@ -86,7 +86,7 @@ func keptScenarios() []scenario {
 		{
 			name:         "kept_step_compacted",
 			about:        "after a compaction at the size limit in the middle of a turn, the kept last step is not taken for a new run",
-			tier:         tierCapability,
+			tier:         tierRegression,
 			sandbox:      true,
 			compact:      true,
 			compactAfter: -1,

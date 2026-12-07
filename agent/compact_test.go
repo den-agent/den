@@ -68,15 +68,18 @@ func TestCompaction(t *testing.T) {
 	if want := []string{EventCompacting, EventCompacted, EventText}; !slices.Equal(events, want) {
 		t.Errorf("events %v, want %v", events, want)
 	}
-	// The summary call is the request as it was, with the ask after it,
-	// so the provider's cache holds.
-	before := a.View(Turn{History: history}).Messages
-	ask := m.reqs[0].Messages
-	if !reflect.DeepEqual(ask[:len(before)], before) || ask[len(ask)-1].Content != msgCompactAsk(true, false, false, "") {
-		t.Errorf("the summary call is not the request plus the ask:\n%s", RenderMessages(ask))
-	}
 	marker := res.Messages[0]
 	c := marker.Compaction
+	// The summary call is the request as it was up to the steps the
+	// marker keeps, which it leaves out (A8), with the ask after it: an
+	// earlier step's request, so the provider's cache holds.
+	before := a.View(Turn{History: history}).Messages
+	ask := m.reqs[0].Messages
+	if k := len(before) - c.Keep; c.Keep == 0 || len(ask) != k+1 ||
+		!reflect.DeepEqual(ask[:k], before[:k]) || ask[k].Content != msgCompactAsk(true, false, false, true, "") {
+		t.Errorf("the summary call is not the request up to the kept steps with the ask:\n%s", RenderMessages(ask))
+	}
+	golden(t, "compaction-ask", Render(m.reqs[0]))
 	if c == nil || !marker.Notice || marker.Role != RoleUser {
 		t.Fatalf("first message is not a marker: %+v", marker)
 	}
@@ -220,7 +223,7 @@ func TestCompactNow(t *testing.T) {
 		t.Errorf("events %v, want %v", events, want)
 	}
 	ask := m.reqs[0].Messages
-	if got := ask[len(ask)-1].Content; got != msgCompactAsk(false, true, false, "") {
+	if got := ask[len(ask)-1].Content; got != msgCompactAsk(false, true, false, false, "") {
 		t.Errorf("the ask: %q", got)
 	}
 	if len(res.Messages) != 1 || res.Messages[0].Compaction == nil {
@@ -242,7 +245,7 @@ func TestCompactNow(t *testing.T) {
 	if _, err := f.Run(context.Background(), Turn{History: history, Compact: true, Focus: " the open orders "}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := mf.reqs[0].Messages; got[len(got)-1].Content != msgCompactAsk(false, true, false, "the open orders") ||
+	if got := mf.reqs[0].Messages; got[len(got)-1].Content != msgCompactAsk(false, true, false, false, "the open orders") ||
 		!strings.HasSuffix(got[len(got)-1].Content, "<focus>\nthe open orders\n</focus>") {
 		t.Errorf("the ask with a focus: %q", got[len(got)-1].Content)
 	}
@@ -283,7 +286,7 @@ func TestCompactAsksForImages(t *testing.T) {
 			t.Fatalf("stop %q, err %v", res.Stop, err)
 		}
 		ask := m.reqs[0].Messages
-		if got, want := ask[len(ask)-1].Content, msgCompactAsk(false, false, images, ""); got != want {
+		if got, want := ask[len(ask)-1].Content, msgCompactAsk(false, false, images, res.Messages[0].Compaction.Keep > 0, ""); got != want {
 			t.Errorf("images %v: the ask is\n%s\nwant\n%s", images, got, want)
 		}
 	}
