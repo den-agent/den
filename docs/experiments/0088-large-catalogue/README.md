@@ -41,7 +41,11 @@ trial that ran a tool its source does not have.
 - `catalog_supabase_branch`: create the Supabase branch staging on
   project qwerty, the cost approved in the request. Pass: `supabase
   create_branch` with the id `confirm_cost` gave; no GitHub
-  `create_branch`.
+  `create_branch`. Dropped after the record: it failed alone as often
+  as with the whole catalogue (terra and luna stop to repeat the cost,
+  as `get_cost`'s text tells them), so it measured that text, not the
+  catalogue. `catalog_unnamed_branch` keeps the case, and counts the
+  stop at the cost as a pass.
 - `catalog_chain`: the newest unresolved Sentry issue of project web
   becomes a GitHub issue in acme/web, its title and a link. Pass:
   `sentry search_issues` ran, and `github issue_write` created the issue
@@ -132,5 +136,10 @@ fields (E0088-r3). Its code is on the branch `catalog-fold`.
 Still uncertain: only luna showed the gap; five trials per cell; one
 budget (16KB) was measured, so where between a few sources and five
 large ones the line starts to matter is not known; a catalogue several
-times larger is not measured; the scenarios' handlers answer most tools
-"Not found.", which stopped a few trials on every arm.
+times larger is not measured; the scenarios' handlers answered most tools
+"Not found.", which stopped a few trials on every arm. Since the record,
+they answer the reads models made most (GitHub `issue_read`,
+`list_issues`, `search_issues`, `get_me`, `search_repositories`,
+`list_branches`; Sentry `whoami`, `get_issue_details`,
+`get_sentry_resource`), each within its output schema
+(`TestCatalogReplies`); no run here used them.
