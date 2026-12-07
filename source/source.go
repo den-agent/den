@@ -96,6 +96,10 @@ func Line(t Tool) string {
 // maxValues is the most values of an enum a tool's line lists (R-CALL-14).
 const maxValues = 8
 
+// maxSafeInt is 2^53-1, JavaScript's Number.MAX_SAFE_INTEGER, which zod
+// writes as an integer's bounds when none is given.
+const maxSafeInt = 1<<53 - 1
+
 // hint is what a tool's line shows of a field's schema beyond its name
 // (R-CALL-14): [] for a list and {} for an object, then =a|b for the
 // values it takes or =1..50 for its range. A field that takes a file or a
@@ -153,6 +157,14 @@ func hint(schema json.RawMessage) string {
 			n := *v.ExMax - 1
 			hi = &n
 		}
+	}
+	// A bound at or past the largest integer a float64 holds exactly is a
+	// schema library's default for an integer, not a limit (R-CALL-14).
+	if lo != nil && *lo <= -maxSafeInt {
+		lo = nil
+	}
+	if hi != nil && *hi >= maxSafeInt {
+		hi = nil
 	}
 	if lo == nil && hi == nil {
 		return ""

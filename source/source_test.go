@@ -30,8 +30,11 @@ func TestHint(t *testing.T) {
 		`{"type":"array","items":{"type":"string","enum":["new","sale"]}}`: "[]=new|sale",
 		`{"type":"object","properties":{"a":{}}}`:                          "{}",
 		`{"const":"x"}`: "=x",
-		`{"type":"string","enum":["a","b","c","d","e","f","g","h","i"]}`: "",
-		`{"type":"string","minLength":1}`:                                "",
+		`{"type":"string","enum":["a","b","c","d","e","f","g","h","i"]}`:            "",
+		`{"type":"string","minLength":1}`:                                           "",
+		`{"type":"integer","minimum":1,"maximum":9007199254740991}`:                 "=1..",
+		`{"type":"integer","minimum":-9007199254740991,"maximum":9007199254740991}`: "",
+		`{"type":"integer","exclusiveMinimum":0,"maximum":9007199254740991}`:        "=1..",
 	} {
 		if got := hint(json.RawMessage(schema)); got != want {
 			t.Errorf("%s: got %q, want %q", schema, got, want)
