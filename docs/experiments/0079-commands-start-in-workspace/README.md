@@ -53,7 +53,7 @@ find or change the directory (`pwd`, a `cd` with nothing after it, a
   luna, 1 trial. Its before is E0077-r5: what the model reads on a turn
   without secrets has not changed since.
 Accept if, after against before: haiku's `cut_many_files` passes as
-often or more; no model's `cwd_project` passes 2 trials fewer or more;
+often or more; no model's `cwd_project` passes 2 or more trials fewer;
 calls per trial in `cwd_project` rise by at most one on any model; and
 the regression tier loses no scenario that a repeat (5 trials, both
 arms) shows is worse. Reject otherwise.
