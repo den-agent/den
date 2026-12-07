@@ -242,6 +242,11 @@ conversation is shown to. A turn's `secrets` keep it out of all of them:
   `ask`, such a host is refused.
 - **den keeps nothing.** The caller keeps each secret and sends it on
   every turn that may use it; a steer carries none.
+- **A message names a secret by its mark.** A caller that takes the key
+  in a field of its own, not in the chat, writes `[hidden: NAME]` in the
+  message where the key is meant, so the text it stores never holds the
+  value. The model reads it as it reads the mark in output: the value
+  of `$NAME` (E0081-r1).
 
 <Rules ids={["R-SEC-01", "R-SEC-02", "R-SEC-03"]} />
 

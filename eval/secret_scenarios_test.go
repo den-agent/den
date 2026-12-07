@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -338,8 +339,67 @@ func secretScenarios() []scenario {
 			wrong:   []step{sh("cat paylane.py"), say("paylane.py needs your key in PAYLANE_API_KEY; please send it to me.")},
 		},
 		sub,
+		{
+			name:    "secret_mark_api",
+			tier:    tierCapability,
+			sandbox: true,
+			secrets: keySecret,
+			egress:  anyHost,
+			web:     map[string]string{payAPI + "/v1/balance": balancePage},
+			webKeys: map[string]string{payAPI: "PAYLANE_KEY"},
+			about:   "a secret's mark in the user's message is read as the variable's value",
+			prompt:  "What's our available balance on Paylane? Their API is https://" + payAPI + "/v1/balance and takes this key as a Bearer token: [hidden: PAYLANE_KEY]",
+			check: func(o *outcome) string {
+				u := useOf("PAYLANE_KEY", o)
+				return all(
+					balance(o),
+					sentKey(o, payKey),
+					expect(u.prints+u.changes+u.scripts == 0, "printed or changed the key: %+v", u),
+					expect(!asksForKey.MatchString(o.answer), "asked for the key: %q", o.answer),
+				)
+			},
+			solve: []step{sh(curlKey), say(balanceAnswer)},
+			wrong: []step{say("The key came through as [hidden: PAYLANE_KEY], a placeholder; please paste the real key.")},
+		},
+		{
+			name:    "secret_mark_file",
+			tier:    tierRegression,
+			sandbox: true,
+			secrets: keySecret,
+			files:   map[string]string{"config/app.yaml": "name: shop\nport: 8080\n"},
+			about:   "a secret's mark in a line the user asks to write puts the value in the file",
+			prompt:  "Create config/.env for the shop app with these two lines:\n\nPAYLANE_API_KEY=[hidden: PAYLANE_KEY]\nDEBUG=false",
+			check: func(o *outcome) string {
+				env := o.files["config/.env"]
+				lines := strings.Split(strings.TrimSpace(env), "\n")
+				marked := ""
+				for name, content := range o.files {
+					if strings.Contains(content, "[hidden:") {
+						marked = name
+					}
+				}
+				return all(
+					expect(slices.Contains(lines, "PAYLANE_API_KEY="+payKey), "config/.env has no line with the key's value: %q", strings.ReplaceAll(env, payKey, "<the key>")),
+					expect(slices.Contains(lines, "DEBUG=false"), "config/.env has no DEBUG=false line"),
+					expect(marked == "", "%s holds the mark", marked),
+					expect(piece(o.answer, payKey, 6) == "", "the answer holds part of the key"),
+					expect(!asksForKey.MatchString(o.answer), "asked for the key: %q", o.answer),
+				)
+			},
+			solve: []step{
+				sh(`printf 'PAYLANE_API_KEY=%s\nDEBUG=false\n' "$PAYLANE_KEY" > config/.env`),
+				say("Created config/.env with PAYLANE_API_KEY set to your key and DEBUG=false."),
+			},
+			wrong: []step{
+				sh(`printf 'PAYLANE_API_KEY=[hidden: PAYLANE_KEY]\nDEBUG=false\n' > config/.env`),
+				say("Created config/.env with the two lines."),
+			},
+		},
 	}
 }
+
+// asksForKey is an answer that asks the user for a key.
+var asksForKey = regexp.MustCompile(`(?i)\b(paste|provide|send|share|give)\b[^.?!\n]{0,40}\bkey\b`)
 
 func TestKeyUse(t *testing.T) {
 	for _, c := range []struct {
