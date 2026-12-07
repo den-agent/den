@@ -149,9 +149,12 @@ one request at a time.
 - **A timeout does not kill the command.** After 120 seconds, or the
   model's `timeout`, the command goes on as a job.
 - **`write` and `edit`** go to the supervisor as their own operations, so
-  a file's content never passes through a shell's quoting. Their paths are
-  relative to the directory the last command ended in, as the next bash
-  call would see them.
+  a file's content never passes through a shell's quoting. A relative
+  path, theirs and `view`'s, is from `/workspace`, whatever directory bash
+  is in: a user's relative path names a file from the workspace's root,
+  and a model that changed into a folder to read it would otherwise write
+  the file the user asked for into that folder. Claude Code's and Codex's
+  file tools work the same way (experiment 0077).
 
 ## Jobs
 

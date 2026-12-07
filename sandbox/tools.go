@@ -24,12 +24,12 @@ type bashInput struct {
 }
 
 type writeInput struct {
-	Path    string `json:"path"    jsonschema:"File path, absolute or relative to bash's current directory"`
+	Path    string `json:"path"    jsonschema:"File path, absolute or relative to /workspace"`
 	Content string `json:"content" jsonschema:"The whole content of the file"`
 }
 
 type viewInput struct {
-	Path string `json:"path" jsonschema:"Image file path, absolute or relative to bash's current directory"`
+	Path string `json:"path" jsonschema:"Image file path, absolute or relative to /workspace"`
 }
 
 // maxViews is the most images view shows in a turn: each one stays in
@@ -37,7 +37,7 @@ type viewInput struct {
 const maxViews = 20
 
 type editInput struct {
-	Path    string    `json:"path"               jsonschema:"File path, absolute or relative to bash's current directory"`
+	Path    string    `json:"path"               jsonschema:"File path, absolute or relative to /workspace"`
 	OldText string    `json:"old_text,omitempty" jsonschema:"For one replacement: the text to replace, exactly as it is in the file, including whitespace; it must occur once"`
 	NewText string    `json:"new_text,omitempty" jsonschema:"For one replacement: the text to put in its place"`
 	Edits   []Replace `json:"edits,omitempty"    jsonschema:"For several replacements in this file, instead of old_text and new_text; each is matched against the file as it is before this call"`

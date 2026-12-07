@@ -1162,7 +1162,7 @@
                     "type": "string"
                   },
                   "path": {
-                    "description": "File path, absolute or relative to bash's current directory",
+                    "description": "File path, absolute or relative to /workspace",
                     "type": "string"
                   }
                 },
@@ -1214,7 +1214,7 @@
                     "type": "string"
                   },
                   "path": {
-                    "description": "File path, absolute or relative to bash's current directory",
+                    "description": "File path, absolute or relative to /workspace",
                     "type": "string"
                   }
                 },
@@ -1234,7 +1234,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "path": {
-                    "description": "Image file path, absolute or relative to bash's current directory",
+                    "description": "Image file path, absolute or relative to /workspace",
                     "type": "string"
                   }
                 },

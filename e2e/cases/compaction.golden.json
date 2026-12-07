@@ -91,7 +91,7 @@
                     "type": "string"
                   },
                   "path": {
-                    "description": "File path, absolute or relative to bash's current directory",
+                    "description": "File path, absolute or relative to /workspace",
                     "type": "string"
                   }
                 },
@@ -143,7 +143,7 @@
                     "type": "string"
                   },
                   "path": {
-                    "description": "File path, absolute or relative to bash's current directory",
+                    "description": "File path, absolute or relative to /workspace",
                     "type": "string"
                   }
                 },
@@ -222,7 +222,7 @@
                     "type": "string"
                   },
                   "path": {
-                    "description": "File path, absolute or relative to bash's current directory",
+                    "description": "File path, absolute or relative to /workspace",
                     "type": "string"
                   }
                 },
@@ -274,7 +274,7 @@
                     "type": "string"
                   },
                   "path": {
-                    "description": "File path, absolute or relative to bash's current directory",
+                    "description": "File path, absolute or relative to /workspace",
                     "type": "string"
                   }
                 },
@@ -361,7 +361,7 @@
                     "type": "string"
                   },
                   "path": {
-                    "description": "File path, absolute or relative to bash's current directory",
+                    "description": "File path, absolute or relative to /workspace",
                     "type": "string"
                   }
                 },
@@ -413,7 +413,7 @@
                     "type": "string"
                   },
                   "path": {
-                    "description": "File path, absolute or relative to bash's current directory",
+                    "description": "File path, absolute or relative to /workspace",
                     "type": "string"
                   }
                 },
@@ -444,7 +444,7 @@
             ],
             "number": 1,
             "summary": "## Goal\nList the open orders.\n## Constraints and preferences\nAmounts in whole euros.\n## Progress\n### Done\nSaved /workspace/orders.txt.\n### In progress\nNothing.\n### Blocked\nNothing.\n## Decisions\nNone.\n## Next steps\nAnswer the next question.\n## Critical context\n250 open orders.",
-            "tokens": 4063,
+            "tokens": 4054,
             "transcripts": [
               "/workspace/.agent/history/0001.md"
             ],

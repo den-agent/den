@@ -500,17 +500,14 @@ func outPath(dir, name string) string {
 	}
 }
 
-// resolve makes path absolute, relative to the directory the last command
-// ended in. That is how the model's next command would see it.
+// resolve makes path absolute, relative to the workspace, whatever
+// directory bash is in: a relative path names a file from the
+// workspace's root, as the user's do (experiment 0077).
 func resolve(path string) string {
 	if filepath.IsAbs(path) {
 		return filepath.Clean(path)
 	}
-	cwd := Workspace
-	if b, err := os.ReadFile(stateDir + "/cwd"); err == nil && len(bytes.TrimSpace(b)) > 0 {
-		cwd = string(bytes.TrimSpace(b))
-	}
-	return filepath.Join(cwd, path)
+	return filepath.Join(Workspace, path)
 }
 
 func write(path, content string) (string, error) {
