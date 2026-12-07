@@ -190,6 +190,43 @@ are the caller's: the caller gives search as a source, and den adds
 nothing for it. Both were measured against a model with curl alone
 (experiment 0061).
 
+## Guardrails are the caller's
+
+A guardrail screens what goes into the model and what comes out of it:
+personal data to mask, topics to block, prompt attacks. den has no hook
+for one. Every place where text enters or leaves a turn already passes
+through the caller, so the caller screens it there, with its own rules
+and its own audit:
+
+| Where | What the caller does |
+|---|---|
+| A user message, a steer | screens it before sending it |
+| A tool's result | screens it in its handler, before answering the call |
+| A file attached, a skill, the workspace a turn starts from | screens it before signing its URL |
+| The answer, as it streams | holds back a window of text before showing it, and stops the turn to block it |
+| A tool's input, what memory keeps, the saved workspace | screens it as it receives it |
+
+A hook in den would add a round trip to every command for text that came
+from the caller in the first place. A value masked as a token stays a
+token in the sandbox; the caller puts the real value back in its handler,
+when a call's input carries the token, so the sandbox never holds it.
+Code in the sandbox cannot compute on a masked value, which is the point
+of masking it.
+
+Two things follow:
+
+- **A turn with internet access bypasses the guardrail.** A page fetched
+  through the proxy reaches the sandbox, and the model, without passing
+  through the caller, which sees only its host. A caller that screens
+  tool results gives the web as a source instead, and sends no `egress`.
+- **Masking what the model already read costs one cache write.** The
+  provider's cache matches the request from its start, and a stored
+  message that changes ends the match there. A turn's last answer is
+  never read as input before the next turn, so masking it costs nothing.
+  Text the model wrote before a tool call, or a call's input, was read by
+  the model's next call: if the caller stores it masked, the next turn's
+  request differs from that message on, and pays for the rest once.
+
 ## Errors and logs
 
 Errors reach the model word for word, but with passwords, tokens and URL
