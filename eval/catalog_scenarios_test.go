@@ -429,17 +429,34 @@ func catalogScenarios() []scenario {
 			},
 		},
 	}
+	// catalogRegression passed every trial on every model in E0088-r4,
+	// with the closing line the tools section now has.
+	catalogRegression := map[string]bool{
+		"catalog_sentry_resolve": true, "catalog_sentry_resolve_alone": true,
+		"catalog_github_close": true, "catalog_github_close_alone": true,
+		"catalog_absent":          true,
+		"catalog_unnamed_resolve": true, "catalog_unnamed_resolve_alone": true,
+		"catalog_unnamed_close":  true,
+		"catalog_unnamed_branch": true, "catalog_unnamed_branch_alone": true,
+		"catalog_unnamed_security": true, "catalog_unnamed_security_alone": true,
+	}
+	tier := func(name string) string {
+		if catalogRegression[name] {
+			return tierRegression
+		}
+		return tierCapability
+	}
 	var out []scenario
 	for _, t := range append(tasks, catalogUnnamedTasks()...) {
 		out = append(out, scenario{
-			name: t.name, about: t.about + ", with the whole catalogue", tier: tierCapability, sandbox: true,
+			name: t.name, about: t.about + ", with the whole catalogue", tier: tier(t.name), sandbox: true,
 			prompt: t.prompt, fresh: catalogSources(catalogAll...), solve: t.solve, wrong: t.wrong, check: t.check,
 		})
 		if t.allOnly {
 			continue
 		}
 		out = append(out, scenario{
-			name: t.name + "_alone", about: t.about + ", with only the sources it needs", tier: tierCapability, sandbox: true,
+			name: t.name + "_alone", about: t.about + ", with only the sources it needs", tier: tier(t.name + "_alone"), sandbox: true,
 			prompt: t.prompt, fresh: catalogSources(t.needs...), solve: t.solve, wrong: t.wrong, check: t.check,
 		})
 	}
