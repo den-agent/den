@@ -108,6 +108,12 @@ and is to be read with it."
 == msgNotShown(kept less, no tail)
 [lines 2 to 30000 of the output (921600KB) are not shown here; /workspace/.agent/out/1.txt holds the output's first 65536KB]
 
+== UnsavedOutput
+[output is 88KB, 3000 lines; it could not be saved: open /workspace/.agent/out/1.txt: permission denied]
+first
+[lines 2 to 2999 of the output (88KB) are not shown here; the output was not saved]
+last
+
 == SavedOutput(one line left out)
 [output is 6KB, 3 lines: saved to /workspace/.agent/out/1.txt]
 first

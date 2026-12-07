@@ -113,15 +113,51 @@ func TestLongOutputIsSaved(t *testing.T) {
 	}
 }
 
-// A short command whose output file cannot be removed afterwards, since it
-// made the directory read-only, still gets its output and exit code.
-// F-BOX-02 A5.
-func TestShortOutputLeftBehind(t *testing.T) {
+// Short output never touches the output's directory, and a directory the
+// model removed is made again when a long output needs it.
+// F-BOX-02 6, A7.
+func TestOutputDirGone(t *testing.T) {
 	ws := t.TempDir()
 	_, tools := startSandbox(t, Config{Workspace: ws})
+	if got := bash(t, tools, "ls -A /workspace; echo done"); got != "done\n[exit code 0]" {
+		t.Fatalf("short output made a file: %q", got)
+	}
+	bash(t, tools, "seq 1 5000")
+	bash(t, tools, "rm -rf /workspace/.agent")
+	if got := bash(t, tools, "echo short"); got != "short\n[exit code 0]" {
+		t.Fatalf("after rm: %q", got)
+	}
+	if got := bash(t, tools, "seq 1 5000"); !strings.HasPrefix(got, "[output is 24KB, 5000 lines: saved to /workspace/.agent/out/output.txt]\n1\n") {
+		t.Fatalf("long output after rm: %q", got)
+	}
+}
+
+// When the output's directory cannot be written, commands still run: a
+// short output comes back whole, a long one with its start and end and
+// why it was not saved, and a job says it has no file.
+// F-BOX-02 A6.
+func TestOutputUnsaved(t *testing.T) {
+	ws := t.TempDir()
+	s, tools := startSandbox(t, Config{Workspace: ws})
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(ws, ".agent", "out"), 0o755) })
-	if got := bash(t, tools, "chmod a-w /workspace/.agent/out; echo done"); got != "done\n[exit code 0]" {
+	if got := bash(t, tools, "mkdir -p .agent/out && chmod a-w .agent/out; echo done"); got != "done\n[exit code 0]" {
 		t.Fatalf("got %q", got)
+	}
+	if got := bash(t, tools, "echo short"); got != "short\n[exit code 0]" {
+		t.Fatalf("short: %q", got)
+	}
+	out := bash(t, tools, "seq 1 5000")
+	if !strings.HasPrefix(out, "[output is 24KB, 5000 lines; it could not be saved: open /workspace/.agent/out/output.txt: permission denied]\n1\n2\n") ||
+		!strings.Contains(out, "\n[lines 21 to 4980 of the output (24KB) are not shown here; the output was not saved]\n4981\n") ||
+		!strings.HasSuffix(out, "\n5000\n[exit code 0]") {
+		t.Fatalf("long:\n%s", out)
+	}
+	out, _ = call(t, tools["bash"], map[string]any{"command": "seq 1 3", "run_in_background": true})
+	if !strings.HasPrefix(out, "[started in the background as job 1. Its output could not be saved: open /workspace/.agent/out/output.txt: permission denied. ") {
+		t.Fatalf("job: %q", out)
+	}
+	if got := waitEnded(t, s, 1); len(got) != 1 || got[0] != "[background job 1 ended: seq 1 3]\n1\n2\n3\n[exit code 0]" {
+		t.Fatalf("ended: %q", got)
 	}
 }
 
@@ -527,19 +563,13 @@ func TestToolErrors(t *testing.T) {
 // sandbox goes on serving.
 // F-BOX-02 E5.
 func TestCommandSetupFails(t *testing.T) {
-	ws := t.TempDir()
-	_, tools := startSandbox(t, Config{Workspace: ws})
-	out := filepath.Join(ws, ".agent", "out")
-	if err := os.Chmod(out, 0o555); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(out, 0o755) })
+	_, tools := startSandbox(t, Config{})
+	bash(t, tools, "chmod a-w "+stateDir)
 	if _, err := call(t, tools["bash"], map[string]any{"command": "echo hi"}); err == nil || !strings.Contains(err.Error(), "permission denied") {
-		t.Fatalf("no output file: %v", err)
+		t.Fatalf("no state file: %v", err)
 	}
-	os.Chmod(out, 0o755)
-	if got := bash(t, tools, "echo hi"); got != "hi\n[exit code 0]" {
-		t.Fatalf("after: %q", got)
+	if _, err := call(t, tools["write"], map[string]any{"path": "a.txt", "content": "a"}); err != nil {
+		t.Fatalf("after: %v", err)
 	}
 }
 

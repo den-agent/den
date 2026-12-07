@@ -328,7 +328,7 @@
             ]
           },
           {
-            "content": "1\n[exit code 0]",
+            "content": "0\n[exit code 0]",
             "role": "tool",
             "tool_call_id": "call_2"
           }
@@ -494,7 +494,7 @@
           }
         },
         {
-          "content": "1\n[exit code 0]",
+          "content": "0\n[exit code 0]",
           "role": "tool",
           "tool_call_id": "call_2"
         },
@@ -549,7 +549,7 @@
         "type": "tool_result",
         "tool_call_id": "call_2",
         "tool": "bash",
-        "output": "1\n[exit code 0]"
+        "output": "0\n[exit code 0]"
       },
       {
         "type": "step",

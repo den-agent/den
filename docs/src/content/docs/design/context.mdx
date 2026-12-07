@@ -252,6 +252,13 @@ The saved file lives in the workspace, so it survives into later turns.
 The harness tells the model to search it rather than run the command
 again.
 
+Saving the output never decides the command's result. Short output stays
+in the supervisor's memory and leaves no file. The file is made only once
+the output is too long to show, and its directory is made again if a
+command removed it. When it still cannot be made or written (a read-only
+directory, a full disk), the command's result stands: the model reads the
+same head and tail, and that the output was not saved, with the reason.
+
 ### Errors are not rewritten
 
 <Rules ids={["R-CTX-14", "R-CTX-15"]} />

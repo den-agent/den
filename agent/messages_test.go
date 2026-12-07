@@ -42,6 +42,7 @@ func TestMessagesGolden(t *testing.T) {
 	s.Add("SavedOutput(small)", SavedOutput("/workspace/.agent/out/1.txt", 900, 900, 3, "", "", false))
 	s.Add("SavedOutput(one line)", SavedOutput("/workspace/.agent/out/1.txt", 11000, 11000, 1, "\"SUPPLY AGREEMENT C-101\\nAldine", "and is to be read with it.\"", true))
 	s.Add("msgNotShown(kept less, no tail)", msgNotShown("/workspace/.agent/out/1.txt", 900<<20, 64<<20, 30000, "first\n", "", false))
+	s.Add("UnsavedOutput", UnsavedOutput("open /workspace/.agent/out/1.txt: permission denied", 90000, 3000, "first\n", "last\n", false))
 	s.Add("SavedOutput(one line left out)", SavedOutput("/workspace/.agent/out/1.txt", 6000, 6000, 3, "first\n", "last", false))
 	s.Add("msgCompactAsk(true, false)", msgCompactAsk(true, false, false, ""))
 	s.Add("msgCompactAsk(false, false)", msgCompactAsk(false, false, false, ""))

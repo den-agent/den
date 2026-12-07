@@ -23,6 +23,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -93,7 +94,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios(), awaitingScenarios(), researchScenarios(), goalScenarios(), goalLargeScenarios(), doneScenarios(), secretScenarios(), genericScenarios(), cwdScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios(), awaitingScenarios(), researchScenarios(), goalScenarios(), goalLargeScenarios(), doneScenarios(), secretScenarios(), genericScenarios(), cwdScenarios(), unsavedScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -712,6 +713,18 @@ func answers(msgs []agent.Message) bool {
 	return n > 0 && msgs[n-1].Role == agent.RoleAssistant && msgs[n-1].Content != "" && len(msgs[n-1].ToolCalls) == 0
 }
 
+// removeAll removes dir, making each directory in it writable first: a
+// turn may have made some read-only.
+func removeAll(dir string) {
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(path, 0o755)
+		}
+		return nil
+	})
+	_ = os.RemoveAll(dir)
+}
+
 // runSandbox runs the turn through the runtime's HTTP API with the client,
 // the same way a caller would, which runs the calls to the turn's tools.
 // It also returns the workspace's files as the turn left them.
@@ -720,7 +733,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	if err != nil {
 		return agent.Result{}, nil, nil, err
 	}
-	defer os.RemoveAll(root)
+	defer removeAll(root)
 	defer func() { files = readFiles(filepath.Join(root, "conv")) }()
 	for name, content := range sc.files {
 		p := filepath.Join(root, "conv", name)
