@@ -45,6 +45,10 @@ const (
 	CompactRefused    = attribute.Key("den.compact.refused")     // the provider refused the request as too long for the model's window, so the loop compacted
 	CompactCleared    = attribute.Key("den.compact.cleared")     // how many tool results and inputs were cleared so the summary request fit
 
+	AsideQuestionBytes = attribute.Key("den.aside.question_bytes") // how long a question asked aside is
+	AsideRunning       = attribute.Key("den.aside.running")        // how many jobs, background calls and subagents still ran when it was asked
+	AsideMidStep       = attribute.Key("den.aside.mid_step")       // it was asked while a step's calls ran
+
 	JobNumber = attribute.Key("den.job.number") // a bash job's number in its turn
 	JobMoved  = attribute.Key("den.job.moved")  // the command outlasted its timeout, rather than being started in the background
 	JobKilled = attribute.Key("den.job.killed") // the turn ended before the job did

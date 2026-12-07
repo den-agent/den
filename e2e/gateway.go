@@ -41,8 +41,8 @@ type Reply struct {
 // Control is a control the runner sends a running turn, or, with action
 // "turn", another turn it sends the conversation while the turn runs.
 type Control struct {
-	Action  string   `json:"action"`            // pause, stop, steer or turn
-	Content string   `json:"content,omitempty"` // steer: what the user wrote
+	Action  string   `json:"action"`            // pause, stop, steer, aside or turn
+	Content string   `json:"content,omitempty"` // steer: what the user wrote; aside: the question
 	Context string   `json:"context,omitempty"` // steer: the user message's Context
 	Skills  []string `json:"skills,omitempty"`  // steer: the skills the user chose
 	// Attachments, for a steer, are the files the user attached, served

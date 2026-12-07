@@ -31,10 +31,11 @@ flows:
       A4: { at: 7, text: "The turn has skills: the skills earlier turns loaded are loaded again while the sandbox starts, and a command waits for them." }
       A5: { at: 8, text: "The turn names its model or a model key: den builds that model, with the turn's `vision` and `context_window`; a turn with `subagents.model` gives its subagents that one." }
       A6: { at: 10, text: "The turn has no `workspace.to`: the workspace is not saved, and the result says only how it was restored." }
+      A7: { at: 2, text: "The turn has `aside`: its history may end with any message but an assistant's tool calls. den starts no sandbox and opens no workspace, builds the turn's agent as for any turn, asks the question in one model call ([F-CTL-03](/api/controls/) steps 4 and 5), and sends the result with the answer in `aside`, no message and `stop: done`." }
     exc:
       E1: { at: 1, error: bad_request, text: "The body is not JSON, is over {server.maxBody|bytes}, sets none or several of the four, or the session header names another conversation." }
-      E2: { at: 2, error: bad_request, text: "A field is wrong; the error says which and why." }
-      E3: { at: 2, error: bad_request, text: "The history does not end as the turn needs: a user message or tool results, the model's answer with `decisions`, anything but a marker with `compact`." }
+      E2: { at: 2, error: bad_request, text: "A field is wrong; the error says which and why. A turn with `aside` has an empty question, or also `compact`, attachments or decisions." }
+      E3: { at: 2, error: bad_request, text: "The history does not end as the turn needs: a user message or tool results, the model's answer with `decisions`, anything but a marker with `compact`, anything but an assistant's tool calls with `aside`." }
       E4: { at: 2, error: bad_request, text: "The turn needs what the runtime lacks: no model named and no default, a model or key from a runtime that takes none, `subagents` on a runtime without them." }
       E5: { at: 3, error: unavailable, text: "Every slot is taken." }
       E6: { at: 3, error: unavailable, text: "The runtime is shutting down ([Drain](/operations/containers/))." }

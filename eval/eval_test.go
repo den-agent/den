@@ -94,7 +94,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios(), awaitingScenarios(), researchScenarios(), goalScenarios(), goalLargeScenarios(), doneScenarios(), secretScenarios(), genericScenarios(), cwdScenarios(), unsavedScenarios(), fullScenarios(), catalogScenarios(), clearedScenarios(), keptScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios(), awaitingScenarios(), researchScenarios(), goalScenarios(), goalLargeScenarios(), doneScenarios(), secretScenarios(), genericScenarios(), cwdScenarios(), unsavedScenarios(), fullScenarios(), catalogScenarios(), clearedScenarios(), keptScenarios(), asideScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -166,6 +166,12 @@ type scenario struct {
 	steer string
 	// tier is tierRegression or tierCapability.
 	tier string
+	// aside, for sandbox scenarios, is a question the caller asks aside
+	// (experiment 0090): of the running turn, once the model calls bash
+	// with a command that holds aside.at, or, with no at, of the history
+	// once the turn ended, as a turn with aside. The answer is
+	// outcome.aside.
+	aside *asideAsk
 	// steerAttach are the files the user attaches to the steer, by name.
 	steerAttach map[string]string
 	// attach are the files the user attaches to the prompt, by name. One
@@ -317,6 +323,10 @@ type outcome struct {
 	reached []api.EgressUse
 	// requests are what the web got, in order (experiment 0078).
 	requests []webRequest
+	// aside is the answer to the scenario's aside, and asideUsage what
+	// its model call used (experiment 0090).
+	aside      string
+	asideUsage agent.Usage
 }
 
 // commands returns the bash commands the model ran, including the forced
@@ -556,7 +566,9 @@ type recorder struct {
 
 func (r *recorder) Stream(ctx context.Context, req agent.Request, delta func(agent.Delta)) (agent.Response, error) {
 	r.mu.Lock()
-	r.last = req
+	if !asideRequest(req) { // the turn's own, which the transcript shows
+		r.last = req
+	}
 	r.mu.Unlock()
 	return r.next.Stream(ctx, req, delta)
 }
@@ -640,6 +652,9 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 	web := &webLog{}
 	if sc.sandbox {
 		res, events, files, err = runSandbox(ctx, rec, sc, history, mem, portal, web)
+		if err == nil && sc.aside != nil && web.aside.err != nil {
+			err = fmt.Errorf("aside: %w", web.aside.err)
+		}
 	} else {
 		var a *agent.Agent
 		a, err = agent.New(agent.Config{Model: rec, Instructions: sc.turnInstructions(), Tools: sc.tools, CompactAt: sc.compactAt})
@@ -659,6 +674,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files, memory: mem.updates, notes: mem.notes, applied: mem.applied, first: mem.first, portal: portal, messages: res.Messages, compactOn: sc.compact, state: state}
 	o.skills = sc.allSkills()
 	o.asked, o.reached, o.requests = web.asked, web.reached, web.requests
+	o.aside, o.asideUsage = web.aside.answer, web.aside.used
 	for i := range events {
 		e := &events[i]
 		switch e.Type {
@@ -687,6 +703,9 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		}
 	}
 	transcript = agent.Render(rec.last) + "=== (the turn added)\n" + agent.RenderMessages(res.Messages)
+	if sc.aside != nil {
+		transcript += asideTranscript(sc.aside, web.aside)
+	}
 	// What each subagent did, after the turn: its task is in the agent-run
 	// call above.
 	for _, e := range events {
@@ -882,7 +901,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	for _, name := range slices.Sorted(maps.Keys(sc.attach)) {
 		req.Attachments = append(req.Attachments, attachment(name, sc.attach[name]))
 	}
-	if sc.steer != "" {
+	if sc.steer != "" || sc.aside != nil {
 		req.TurnID = "turn"
 	}
 	if sc.compactNow {
@@ -910,11 +929,16 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	}
 	steered := sc.steer == ""
 	var steerErr error
+	asked := sc.aside == nil || sc.aside.at == nil
 	for e := range stream.Events() {
 		events = append(events, e)
 		if !steered && e.Type == agent.EventStep && answers(e.Messages) {
 			steered = true
 			steerErr = c.Steer(ctx, "conv", req.TurnID, steerMessage(sc))
+		}
+		if !asked && e.Type == agent.EventToolCall && e.Tool == "bash" && sc.aside.at.MatchString(bashCommand(e.Input)) {
+			asked = true
+			web.aside.ask(ctx, c, req.TurnID, sc.aside.question)
 		}
 	}
 	if steerErr != nil {
@@ -925,6 +949,14 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		return agent.Result{}, events, nil, err
 	}
 	res = agent.Result{Messages: result.Messages, Usage: result.Usage, Stop: result.Stop}
+	if sc.aside != nil && sc.aside.at == nil && result.Error == "" {
+		after := req
+		after.TurnID, after.History, after.Aside, after.Attachments, after.Decisions = "aside", slices.Concat(req.History, result.Messages), &api.Aside{Question: sc.aside.question}, nil, nil
+		after.Workspace = sc.workspace("v2", "v3")
+		web.aside.turn(ctx, c, after, sources)
+	} else if sc.aside != nil && !asked {
+		web.aside.err = errors.New("the model never ran the command the aside waits for")
+	}
 	web.mu.Lock()
 	web.reached = result.Egress
 	web.mu.Unlock()

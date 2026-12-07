@@ -11,6 +11,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"time"
 
 	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
 
@@ -133,6 +134,10 @@ type Turn struct {
 	// "the stock count".
 	Compact bool
 	Focus   string
+	// Live, if set, is kept up to date with what the turn has sent the
+	// model and what its step is doing, so a question can be asked aside
+	// while the turn goes on (Agent.Aside).
+	Live *Live
 }
 
 // View returns the request that the turn's first model call would send.
@@ -242,11 +247,13 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 	}
 
 	msgs := a.maskHistory(t.History, &res)
+	t.Live.setHistory(msgs)
 	add := func(added []Message) {
 		for i := range added {
 			res.Hidden += a.masker.maskMessage(&added[i]) // F-SEC-02 2. · R-SEC-01
 		}
 		msgs = append(msgs, added...)
+		t.Live.setHistory(msgs)
 		res.Messages = append(res.Messages, added...)
 		emit(Event{Type: EventStep, Messages: added})
 	}
@@ -346,9 +353,15 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 
 		// 4.
 		added := []Message{msg}
+		if len(msg.ToolCalls) > 0 && t.Live != nil {
+			shown := msg
+			a.masker.maskMessage(&shown) // counted when the step is added
+			t.Live.startStep(shown)
+		}
 		var step strings.Builder
 		for i, call := range msg.ToolCalls {
 			shownInput, _ := a.masker.Mask(call.Input) // F-SEC-02 3.
+			t.Live.startCall(time.Now())               // before the event, which a caller may ask aside on
 			emit(Event{Type: EventToolCall, ToolCallID: call.ID, Tool: call.Name, Input: shownInput})
 			var out, detail string
 			var isErr bool
@@ -366,6 +379,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			}
 			emit(Event{Type: EventToolResult, ToolCallID: call.ID, Tool: call.Name, Output: out, IsError: isErr, Err: detail})
 			added = append(added, Message{Role: RoleTool, ToolCallID: call.ID, Content: out, IsError: isErr, Images: images})
+			t.Live.endCall(added[len(added)-1])
 			fmt.Fprintf(&step, "%s\x00%s\x00%s\x00", call.Name, call.Input, out)
 		}
 		// A4 · R-LOOP-04
@@ -453,6 +467,11 @@ var ErrBudgetSpent = errors.New("the model budget is spent")
 // interrupts the turn. Run then ends with StopStopped, and a command that is
 // still running reports that it was stopped.
 var ErrStopped = errors.New("the user stopped the turn")
+
+// StopOf returns the stop reason a turn whose context is ctx ends with
+// once ctx is done (StopDeadline, StopStopped or StopCancelled), and ""
+// while it is not.
+func StopOf(ctx context.Context) string { return ctxStop(ctx) }
 
 func ctxStop(ctx context.Context) string {
 	switch err := ctx.Err(); {

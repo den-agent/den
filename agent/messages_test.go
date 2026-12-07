@@ -2,6 +2,7 @@ package agent
 
 import (
 	"testing"
+	"time"
 
 	"github.com/den-agent/harness/harnesstest"
 )
@@ -60,5 +61,9 @@ func TestMessagesGolden(t *testing.T) {
 		Running:     []string{"[background job 1 is still running: npm run build]"},
 		Transcripts: []string{"/workspace/.agent/history/0001.md", "/workspace/.agent/history/0002.md"},
 	}))
+	s.Add("msgAside(question)", msgAside("What have you checked so far?", nil))
+	s.Add("msgAside(question, running)", msgAside("Why did you change the price?", []string{"[background job 1 is still running: npm run build]"}))
+	s.Add("msgCallRunning(42s)", msgCallRunning(42*time.Second+300*time.Millisecond))
+	s.Add("msgCallNotStarted", msgCallNotStarted)
 	s.Check(t, "testdata/messages.golden", *update)
 }

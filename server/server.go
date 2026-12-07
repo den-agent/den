@@ -186,6 +186,7 @@ type running struct {
 	stop    context.CancelCauseFunc
 	wake    chan struct{} // receives when a control comes, for a turn that waits for a job
 	compact bool          // the turn only compacts: it takes no steer or pause
+	aside   bool          // the turn only asks aside: it takes no steer or pause
 
 	// skills are the turn's, which a steer's chosen skills must be among;
 	// leftOut are those left out, by name, once known.
@@ -210,6 +211,8 @@ type running struct {
 	// said are the steers the turn took, for a subagent that reads what the
 	// user wrote.
 	said []string
+	// ask answers a question asked aside, once the turn's agent is built.
+	ask func(ctx context.Context, question string) api.AsideAnswer
 }
 
 // steered returns the text of the steers the turn took.
@@ -579,13 +582,17 @@ func (s *Server) ping(w http.ResponseWriter, _ *http.Request) {
 	answer(w, api.Ping{Status: status})
 }
 
-// control pauses, stops or steers the turn running in a conversation:
-// F-CTL-01.
+// control pauses, stops, steers or asks aside of the turn running in a
+// conversation: F-CTL-01. An aside takes its first two steps too.
 func (s *Server) control(ctx context.Context, w http.ResponseWriter, req api.ControlRequest) {
 	// 1.
 	switch {
-	case req.Action != api.ActionPause && req.Action != api.ActionStop && req.Action != api.ActionSteer: // E1
-		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("action %q: want pause, stop or steer", req.Action))
+	case !slices.Contains([]string{api.ActionPause, api.ActionStop, api.ActionSteer, api.ActionAside}, req.Action): // E1
+		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("action %q: want pause, stop, steer or aside", req.Action))
+		return
+	// F-CTL-03 1.
+	case req.Action == api.ActionAside && strings.TrimSpace(req.Content) == "": // F-CTL-03 E1
+		refuse(ctx, w, api.CodeBadRequest, "the question is empty")
 		return
 	case req.Action == api.ActionSteer && strings.TrimSpace(req.Content) == "" && len(req.Decisions) == 0: // E2
 		refuse(ctx, w, api.CodeBadRequest, "content is empty")
@@ -602,21 +609,26 @@ func (s *Server) control(ctx context.Context, w http.ResponseWriter, req api.Con
 	default:
 	}
 	// 2. · R-CTL-01
+	// F-CTL-03 2.
 	s.mu.Lock()
 	t := s.busy[req.ConversationID]
 	s.mu.Unlock()
 	if t == nil || t.turnID != req.TurnID {
+		// F-CTL-03 E2
 		refuse(ctx, w, api.CodeNoTurn, "no such turn is running") // E4
 		return
 	}
 	// 3.
 	t.mu.Lock()
-	closed := t.closed
+	closed, ask := t.closed, t.ask
 	var problem string
 	switch {
 	case closed:
 	case t.compact && req.Action != api.ActionStop: // E6
 		problem = "a turn that compacts takes no " + req.Action
+	case t.aside && req.Action != api.ActionStop: // E6
+		problem = "a turn that asks aside takes no " + req.Action
+	case req.Action == api.ActionAside:
 	case req.Action == api.ActionPause: // A1
 		t.setPause()
 	case req.Action == api.ActionSteer:
@@ -637,6 +649,14 @@ func (s *Server) control(ctx context.Context, w http.ResponseWriter, req api.Con
 	}
 	if closed {
 		refuse(ctx, w, api.CodeNoTurn, "the turn is ending") // E5 · R-CTL-04
+		return
+	}
+	if req.Action == api.ActionAside {
+		if ask == nil {
+			refuse(ctx, w, api.CodeUnavailable, "the turn has not started its loop yet: ask again in a moment") // F-CTL-03 E3
+			return
+		}
+		answer(w, ask(ctx, req.Content)) // F-CTL-03 3.
 		return
 	}
 	if req.Action == api.ActionStop { // A2
@@ -740,12 +760,22 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	case req.Compact != nil && len(req.Compact.Focus) > api.MaxCompactFocus:
 		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("the compaction's focus is %d bytes, more than %d", len(req.Compact.Focus), api.MaxCompactFocus))
 		return
+	// A7
+	case req.Aside != nil && strings.TrimSpace(req.Aside.Question) == "":
+		refuse(ctx, w, api.CodeBadRequest, "the aside's question is empty")
+		return
+	case req.Aside != nil && (req.Compact != nil || len(req.Attachments) > 0 || len(req.Decisions) > 0):
+		refuse(ctx, w, api.CodeBadRequest, "a turn that asks aside takes no compact, attachments or decisions")
+		return
+	case req.Aside != nil && !endsAnswered(req.History):
+		refuse(ctx, w, api.CodeBadRequest, "history ends with an assistant's tool calls, which want their results first")
+		return
 	// A1
 	case req.Compact == nil && len(req.Decisions) > 0 && !endsAnswered(req.History):
 		refuse(ctx, w, api.CodeBadRequest, "history ends with an assistant's tool calls, which want their results first")
 		return
 	// E3
-	case req.Compact == nil && len(req.Decisions) == 0 && !endsTurn(req.History):
+	case req.Compact == nil && req.Aside == nil && len(req.Decisions) == 0 && !endsTurn(req.History):
 		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("history ends with a %s message; want user or tool", req.History[len(req.History)-1].Role))
 		return
 	// E2
@@ -799,7 +829,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	ctx, stop := context.WithCancelCause(dctx)
 	defer stop(nil)
 	t := newRunning(req.TurnID, refs, stop)
-	t.compact = req.Compact != nil
+	t.compact, t.aside = req.Compact != nil, req.Aside != nil
 	if code, msg := s.lock(req.ConversationID, t); code != "" {
 		refuse(ctx, w, code, msg)
 		return
@@ -1086,10 +1116,16 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		}
 		return writeTranscripts(dir, req.History, vision)
 	}
-	env := s.startSandbox(ctx, log, req.ConversationID, version(from), prepare, cfg, fail)
+	var env *turnSandbox
+	if req.Aside != nil {
+		env = &turnSandbox{done: make(chan struct{}), err: errNoSandbox} // A7
+		close(env.done)
+	} else {
+		env = s.startSandbox(ctx, log, req.ConversationID, version(from), prepare, cfg, fail)
+	}
 	started.Store(env)
 	get := env.get
-	if loader != nil {
+	if loader != nil && req.Aside == nil {
 		// A4
 		preloaded := make(chan struct{})
 		go func() { defer close(preloaded); loader.preload(ctx, req.History) }()
@@ -1178,13 +1214,32 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	if err != nil {
 		return api.TurnResult{Error: err.Error()}
 	}
+	if req.Aside != nil {
+		// A7 · F-CTL-03 4, 5.
+		text, used, aerr := a.Aside(ctx, req.History, req.Aside.Question, nil)
+		res = api.TurnResult{Messages: []agent.Message{}, Aside: text, Usage: used, Stop: agent.StopDone}
+		if stop := agent.StopOf(ctx); stop != "" {
+			res.Stop = stop
+		} else if aerr != nil {
+			res.Error = aerr.Error()
+		}
+		return res
+	}
 	attachments := attacher(env, s.cfg.AttachmentOrigins, s.cfg.MaxCallFileBytes)
 	decided := decider(env, s.cfg.AttachmentOrigins, s.cfg.MaxCallFileBytes)
+	live := &agent.Live{}
+	running := stillRunning(t, env, h)
+	if t != nil {
+		t.mu.Lock()
+		t.ask = asker(a, live, req.History, running)
+		t.mu.Unlock()
+	}
 	turn := agent.Turn{
+		Live:       live,
 		History:    req.History,
 		Between:    withEgressNotices(withAttachments(withDecisions(between(t, env, h, attachments, decided), decided, req.Decisions), attachments, req.Attachments), eg),
 		Transcript: transcript(env),
-		Running:    stillRunning(t, env, h),
+		Running:    running,
 	}
 	if req.Compact != nil {
 		turn.Compact, turn.Focus = true, req.Compact.Focus

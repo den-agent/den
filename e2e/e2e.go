@@ -112,6 +112,7 @@ type Next struct {
 	Replies []Reply         `json:"replies"`
 	Results []CallResult    `json:"results,omitempty"`
 	Compact *api.Compact    `json:"compact,omitempty"` // the turn's api.TurnRequest.Compact, which is not the turn before's
+	Aside   *api.Aside      `json:"aside,omitempty"`   // the turn's api.TurnRequest.Aside, which is not the turn before's
 }
 
 // Skill is a skill's files, by path in its directory.
@@ -157,10 +158,12 @@ type Event struct {
 }
 
 // ControlOutcome is how the runtime answered a control: Refused is the
-// refusal's code, "" when it took the control.
+// refusal's code, "" when it took the control, and Answer an aside's
+// answer.
 type ControlOutcome struct {
 	Action  string `json:"action"`
 	Refused string `json:"refused,omitempty"`
+	Answer  string `json:"answer,omitempty"` // an aside's
 }
 
 // Result is the turn's result. Whether it failed counts, and which
@@ -177,6 +180,7 @@ type Result struct {
 	// version restored, whether from a copy den kept or fetched)
 	// and the version it was saved as.
 	Workspace *Workspace `json:"workspace,omitempty"`
+	Aside     string     `json:"aside,omitempty"` // a turn with aside: its answer
 }
 
 // Workspace is a turn's api.WorkspaceResult, without what depends on
@@ -360,7 +364,15 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 			id = "turn-" + randomHex()
 		}
 		var cerr error
+		var answer string
 		switch ctl.Action {
+		case api.ActionAside:
+			var a api.AsideAnswer
+			a, cerr = cl.Aside(ctx, turn.ConversationID, id, ctl.Content)
+			answer = a.Answer
+			if cerr == nil && a.Error != "" {
+				cerr = errors.New(a.Error)
+			}
 		case api.ActionPause:
 			cerr = cl.Pause(ctx, turn.ConversationID, id)
 		case api.ActionStop:
@@ -380,7 +392,7 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		default:
 			cerr = errors.New("the case names no such control")
 		}
-		o := ControlOutcome{Action: ctl.Action, Refused: refusal(cerr)}
+		o := ControlOutcome{Action: ctl.Action, Refused: refusal(cerr), Answer: answer}
 		if o.Refused != "" {
 			cerr = nil
 		}
@@ -418,7 +430,7 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		out.Results = append(out.Results, Result{
 			Stop: res.Stop, Failed: res.Error != "", Messages: msgs, Usage: res.Usage,
 			SkillsLeft: slices.Sorted(maps.Keys(res.SkillErrors)), Egress: egressOf(res.Egress),
-			Workspace: workspaceOf(res.Workspace),
+			Workspace: workspaceOf(res.Workspace), Aside: res.Aside,
 		})
 		if i == len(c.Next) {
 			return out, nil
@@ -426,7 +438,7 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		next := c.Next[i]
 		turn.History = slices.Concat(turn.History, res.Messages, next.Add)
 		turn.TurnID = "turn-" + randomHex()
-		turn.Compact = next.Compact
+		turn.Compact, turn.Aside = next.Compact, next.Aside
 		turn.Workspace = g.workspaceFor(c, turn.ConversationID, i+1)
 		g.script(next.Replies, control)
 		calls.mu.Lock()

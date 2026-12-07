@@ -254,3 +254,23 @@ Still running at the compaction; the end of each still comes to you.
 Refund order 7.
 </summary>
 
+== msgAside(question)
+[the user asks you a question aside. Your answer is shown to them apart from this conversation and is not kept in it: it changes nothing in the work. Answer from what is above, in a few sentences, and do not call a tool. Say what is done, what is still running and what has not started, as it stands now. What you mean to do next is a plan, not a result: say it as one.]
+<question>
+What have you checked so far?
+</question>
+
+== msgAside(question, running)
+[the user asks you a question aside. Your answer is shown to them apart from this conversation and is not kept in it: it changes nothing in the work. Answer from what is above, in a few sentences, and do not call a tool. Say what is done, what is still running and what has not started, as it stands now. What you mean to do next is a plan, not a result: say it as one.]
+Still running now:
+[background job 1 is still running: npm run build]
+<question>
+Why did you change the price?
+</question>
+
+== msgCallRunning(42s)
+[still running: it started 42s ago and has no result yet]
+
+== msgCallNotStarted
+[not started yet: it runs once the calls before it end]
+
