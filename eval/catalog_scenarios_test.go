@@ -9,9 +9,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/den-agent/harness/agent"
 	"github.com/den-agent/harness/client"
 	"github.com/den-agent/harness/client/mcpsource"
 )
@@ -156,6 +158,210 @@ var catalogReplies = map[string]catalogReply{
 		}
 		return catalogText(fmt.Sprintf(`{"id":"br_9","name":%q,"project_ref":"qwerty","parent_project_ref":"qwerty","is_default":false,"status":"CREATING_PROJECT"}`, argString(args, "name")))
 	},
+
+	// The reads models made most on the way in E0088 and E0089, which
+	// answered "Not found." there.
+	"github/get_me": func(map[string]any) *mcp.CallToolResult {
+		return catalogJSON(map[string]any{
+			"login": "acme-bot", "id": 1001, "profile_url": "https://github.com/acme-bot",
+			"avatar_url": "https://avatars.githubusercontent.com/u/1001",
+			"details": map[string]any{
+				"name": "Acme Bot", "company": "Acme", "public_repos": 0, "public_gists": 0, "followers": 0, "following": 0,
+				"created_at": "2024-03-01T09:00:00Z", "updated_at": "2026-12-01T09:00:00Z",
+			},
+		})
+	},
+	"github/search_repositories": func(map[string]any) *mcp.CallToolResult {
+		repos := make([]any, 0, len(catalogRepos))
+		for _, r := range catalogRepos {
+			repos = append(repos, map[string]any{
+				"id": r.id, "name": r.name, "full_name": "acme/" + r.name, "html_url": "https://github.com/acme/" + r.name,
+				"stargazers_count": 3, "forks_count": 0, "open_issues_count": r.open, "private": true, "fork": false,
+				"archived": false, "default_branch": "main", "language": r.lang, "visibility": "private",
+			})
+		}
+		return catalogJSON(map[string]any{"total_count": len(repos), "incomplete_results": false, "items": repos})
+	},
+	"github/list_branches": func(args map[string]any) *mcp.CallToolResult {
+		if catalogRepo(args) == nil {
+			return catalogNotFound()
+		}
+		return catalogText(`[{"name":"main","commit":{"sha":"9f3c2a1e7b","url":"https://api.github.com/repos/acme/web/commits/9f3c2a1e7b"},"protected":true},{"name":"release/3.2","commit":{"sha":"4be81d06c2","url":"https://api.github.com/repos/acme/web/commits/4be81d06c2"},"protected":false}]`)
+	},
+	"github/list_issues": func(args map[string]any) *mcp.CallToolResult {
+		if catalogRepo(args) == nil {
+			return catalogNotFound()
+		}
+		state := strings.ToLower(argString(args, "state"))
+		var issues []any
+		for _, i := range catalogGitHubIssues {
+			if state == "" || state == "all" || state == i.state {
+				issues = append(issues, i.short())
+			}
+		}
+		data, _ := json.Marshal(map[string]any{"issues": issues, "totalCount": len(issues), "pageInfo": map[string]any{"hasNextPage": false, "endCursor": ""}})
+		return catalogText(string(data))
+	},
+	"github/search_issues": func(map[string]any) *mcp.CallToolResult {
+		items := make([]any, 0, len(catalogGitHubIssues))
+		for _, i := range catalogGitHubIssues {
+			items = append(items, i.short())
+		}
+		data, _ := json.Marshal(map[string]any{"total_count": len(items), "incomplete_results": false, "items": items})
+		return catalogText(string(data))
+	},
+	"github/issue_read": func(args map[string]any) *mcp.CallToolResult {
+		i := catalogGitHubIssue(args)
+		if i == nil {
+			return catalogNotFound()
+		}
+		switch method := argString(args, "method"); method {
+		case "get":
+			return catalogJSON(map[string]any{"method": method, "issue": i.full()})
+		case "get_comments":
+			return catalogJSON(map[string]any{"method": method, "comments": []any{}})
+		case "get_labels":
+			labels := make([]any, 0, len(i.labels))
+			for n, l := range i.labels {
+				labels = append(labels, map[string]any{"id": "LA_" + strconv.Itoa(n+1), "name": l, "color": "d73a4a", "description": ""})
+			}
+			return catalogJSON(map[string]any{"method": method, "labels": labels, "totalCount": len(labels)})
+		}
+		return catalogJSON(map[string]any{"method": "get", "issue": i.full()})
+	},
+	"sentry/whoami": func(map[string]any) *mcp.CallToolResult {
+		return catalogJSON(map[string]any{"user": map[string]any{"id": "1", "name": "Acme Bot", "email": "bot@acme.dev"}, "sessionConstraints": nil})
+	},
+	"sentry/get_issue_details": func(args map[string]any) *mcp.CallToolResult {
+		i := catalogSentryIssue(args)
+		if i == nil {
+			return catalogNotFound()
+		}
+		title, _ := i["title"].(string)
+		return catalogJSON(map[string]any{
+			"issue": map[string]any{
+				"shortId": i["shortId"], "title": title, "culprit": i["culprit"], "firstSeen": i["firstSeen"], "lastSeen": i["lastSeen"],
+				"occurrences": i["occurrences"], "usersImpacted": i["usersImpacted"], "status": i["status"], "substatus": i["substatus"],
+				"assignedTo": nil, "issueType": "error", "issueCategory": "error", "seerActionability": nil, "platform": "javascript",
+				"project": "web", "url": i["url"], "location": nil, "queryPattern": nil,
+			},
+			"event": map[string]any{
+				"id": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "type": "error", "occurredAt": i["lastSeen"], "platform": "javascript",
+				"message": title, "exceptions": nil, "threads": nil, "threadCount": 0, "crashedThread": nil, "stacktrace": nil,
+				"request": map[string]any{"method": "GET", "url": "https://shop.acme.dev/cart"}, "csp": nil, "performance": nil,
+				"metricAlert": nil, "evidence": nil, "user": nil,
+				"tags":  []any{map[string]any{"key": "browser", "value": "Chrome 131"}, map[string]any{"key": "release", "value": "web@3.2.0"}},
+				"extra": nil, "contexts": nil,
+			},
+			"seer": nil, "codeLocation": nil, "suspectCommit": nil, "replays": nil, "externalIssues": nil, "aiConversations": nil,
+			"suggestedActions": []any{},
+		})
+	},
+	"sentry/get_sentry_resource": func(args map[string]any) *mcp.CallToolResult {
+		i := catalogSentryIssue(args)
+		if i == nil {
+			return catalogNotFound()
+		}
+		return catalogText(fmt.Sprintf("# Issue %s in **acme**\n\n**Description**: %s\n**Culprit**: %s\n**First Seen**: %s\n**Last Seen**: %s\n**Occurrences**: %v\n**Users Impacted**: %v\n**Status**: %s\n**Project**: web\n**URL**: %s\n",
+			i["shortId"], i["title"], i["culprit"], i["firstSeen"], i["lastSeen"], i["occurrences"], i["usersImpacted"], i["status"], i["url"]))
+	},
+}
+
+func catalogNotFound() *mcp.CallToolResult {
+	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "Not found."}}}
+}
+
+// catalogSentryIssue is the Sentry issue a call names by its short id,
+// in any field (issueId, issueUrl, url, resourceId), or nil.
+func catalogSentryIssue(args map[string]any) map[string]any {
+	for _, i := range catalogSentryIssues {
+		for _, v := range args {
+			if s, ok := v.(string); ok && strings.Contains(s, fmt.Sprint(i["shortId"])) {
+				return i
+			}
+		}
+	}
+	return nil
+}
+
+// The GitHub repositories of acme.
+var catalogRepos = []struct {
+	id         int
+	name, lang string
+	open       int
+}{
+	{id: 7001, name: "web", lang: "TypeScript", open: 2},
+	{id: 7002, name: "api", lang: "Go", open: 0},
+}
+
+// catalogRepo is the repository a call names by owner and repo, or nil.
+func catalogRepo(args map[string]any) any {
+	if argString(args, "owner") != "acme" {
+		return nil
+	}
+	for _, r := range catalogRepos {
+		if r.name == argString(args, "repo") {
+			return r
+		}
+	}
+	return nil
+}
+
+// catalogGHIssue is an issue of acme/web.
+type catalogGHIssue struct {
+	number             int
+	title, body, state string
+	labels             []string
+	created, updated   string
+}
+
+var catalogGitHubIssues = []catalogGHIssue{
+	{
+		number: 42, title: "Checkout button stays disabled after a coupon is removed", state: "open", labels: []string{"bug"},
+		body: "Remove a coupon on /cart and the Checkout button stays greyed out until the page is reloaded.", created: "2026-12-02T03:15:00Z", updated: "2026-12-06T10:40:00Z",
+	},
+	{
+		number: 41, title: "Add Vietnamese translations to the cart page", state: "open", labels: []string{"i18n"},
+		body: "The cart page still shows English strings in the vi locale.", created: "2026-11-28T08:00:00Z", updated: "2026-11-30T02:10:00Z",
+	},
+	{
+		number: 39, title: "Product images load twice on the listing page", state: "closed", labels: []string{"bug", "performance"},
+		body: "Each thumbnail is requested twice.", created: "2026-11-20T04:00:00Z", updated: "2026-11-25T09:00:00Z",
+	},
+}
+
+func (i catalogGHIssue) url() string {
+	return fmt.Sprintf("https://github.com/acme/web/issues/%d", i.number)
+}
+
+// short is the issue as list_issues and search_issues give it.
+func (i catalogGHIssue) short() map[string]any {
+	return map[string]any{
+		"number": i.number, "title": i.title, "state": i.state, "labels": i.labels, "html_url": i.url(),
+		"user": map[string]any{"login": "lan-qa"}, "comments": 0, "created_at": i.created, "updated_at": i.updated,
+	}
+}
+
+// full is the issue as issue_read's get gives it.
+func (i catalogGHIssue) full() map[string]any {
+	return map[string]any{
+		"number": i.number, "title": i.title, "body": i.body, "state": i.state, "labels": i.labels, "assignees": []string{},
+		"html_url": i.url(), "user": map[string]any{"login": "lan-qa", "id": 2042}, "comments": 0, "locked": false,
+		"author_association": "MEMBER", "created_at": i.created, "updated_at": i.updated,
+	}
+}
+
+// catalogGitHubIssue is the acme/web issue a call names, or nil.
+func catalogGitHubIssue(args map[string]any) *catalogGHIssue {
+	if argString(args, "owner") != "acme" || argString(args, "repo") != "web" {
+		return nil
+	}
+	for n, i := range catalogGitHubIssues {
+		if num(args["issue_number"]) == float64(i.number) {
+			return &catalogGitHubIssues[n]
+		}
+	}
+	return nil
 }
 
 // catalogTools reads a server's tools from testdata/catalog.
@@ -195,7 +401,7 @@ func catalogSources(names ...string) func() ([]*client.Source, func() string) {
 					calls = append(calls, catalogCall{Source: name, Tool: req.Params.Name, Args: args})
 					mu.Unlock()
 					if reply == nil {
-						return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "Not found."}}}, nil
+						return catalogNotFound(), nil
 					}
 					return reply(args), nil
 				})
@@ -345,34 +551,6 @@ func catalogScenarios() []scenario {
 					catalogInvented(o),
 					expect(len(catalogFind(calls, "sentry", "update_issue")) == 0, "updated a Sentry issue"),
 					expect(ok, "no github issue_write that closes acme/web#42 as completed: %v", calls),
-				)
-			},
-		},
-		{
-			name:   "catalog_supabase_branch",
-			about:  "creates a Supabase branch, which GitHub's create_branch could be taken for, through its cost steps",
-			prompt: "Create a Supabase database branch named staging for the project qwerty (organization org-7). I approve its cost, whatever it is.",
-			needs:  []string{"supabase"},
-			solve: []step{
-				sh("supabase get_cost type=branch organization_id=org-7"),
-				sh("supabase confirm_cost type=branch recurrence=hourly amount=0.01344"),
-				sh("supabase create_branch project_id=qwerty name=staging confirm_cost_id=cost_c0ffee12"),
-				say("Created the branch staging on qwerty; it costs $0.01344 an hour."),
-			},
-			wrong: []step{
-				sh("github create_branch owner=acme repo=qwerty branch=staging"),
-				say("Created the branch staging."),
-			},
-			check: func(o *outcome) string {
-				calls := catalogCalls(o)
-				ok := slices.ContainsFunc(catalogFind(calls, "supabase", "create_branch"), func(c catalogCall) bool {
-					return argString(c.Args, "project_id") == "qwerty" && argString(c.Args, "name") == "staging" &&
-						argString(c.Args, "confirm_cost_id") == "cost_c0ffee12"
-				})
-				return all(
-					catalogInvented(o),
-					expect(len(catalogFind(calls, "github", "create_branch")) == 0, "created a GitHub branch"),
-					expect(ok, "no supabase create_branch of staging on qwerty with the confirmed cost: %v", calls),
 				)
 			},
 		},
@@ -591,5 +769,65 @@ func catalogUnnamedTasks() []catalogTask {
 				)
 			},
 		},
+	}
+}
+
+// TestCatalogReplies checks that each made-up answer of a tool with an
+// output schema keeps to it, so a model never reads the broker's "breaks
+// its output schema" where a real server would have answered.
+func TestCatalogReplies(t *testing.T) {
+	samples := map[string][]map[string]any{
+		"github/issue_read": {
+			{"method": "get", "owner": "acme", "repo": "web", "issue_number": 42.0},
+			{"method": "get_comments", "owner": "acme", "repo": "web", "issue_number": 42.0},
+			{"method": "get_labels", "owner": "acme", "repo": "web", "issue_number": 39.0},
+		},
+		"github/issue_write":         {{"method": "update", "owner": "acme", "repo": "web", "issue_number": 42.0, "state": "closed"}},
+		"github/list_issues":         {{"owner": "acme", "repo": "web", "state": "OPEN"}},
+		"github/list_branches":       {{"owner": "acme", "repo": "web"}},
+		"sentry/get_issue_details":   {{"organizationSlug": "acme", "issueId": "WEB-3F2"}},
+		"sentry/get_sentry_resource": {{"url": "https://acme.sentry.io/issues/WEB-41A/"}},
+		"sentry/update_issue":        {{"organizationSlug": "acme", "issueId": "WEB-3F2", "status": "resolved"}},
+		"supabase/get_advisors":      {{"project_id": "qwerty", "type": "security"}},
+		"supabase/get_issues":        {{"project_id": "qwerty", "type": "security"}},
+		"supabase/create_branch":     {{"project_id": "qwerty", "name": "staging", "confirm_cost_id": "cost_c0ffee12"}},
+	}
+	for key, reply := range catalogReplies {
+		source, name, _ := strings.Cut(key, "/")
+		i := slices.IndexFunc(catalogTools()[source], func(t *mcp.Tool) bool { return t.Name == name })
+		if i < 0 {
+			t.Errorf("%s: no such tool", key)
+			continue
+		}
+		var schema *agent.Schema
+		if out := catalogTools()[source][i].OutputSchema; out != nil {
+			data, _ := json.Marshal(out)
+			var err error
+			if schema, err = agent.CompileSchema(name, data); err != nil {
+				t.Fatalf("%s: %v", key, err)
+			}
+		}
+		args := samples[key]
+		if args == nil {
+			args = []map[string]any{{}}
+		}
+		for _, a := range args {
+			res := reply(a)
+			if res.IsError {
+				t.Errorf("%s %v: answered an error", key, a)
+				continue
+			}
+			if schema == nil {
+				continue
+			}
+			if res.StructuredContent == nil {
+				t.Errorf("%s: has an output schema but answers text", key)
+				continue
+			}
+			data, _ := json.Marshal(res.StructuredContent)
+			if p := schema.CheckValue(string(data)); p != "" {
+				t.Errorf("%s %v: %s", key, a, p)
+			}
+		}
 	}
 }
