@@ -14,7 +14,7 @@ flows:
       saves the workspace. Nothing of the turn is kept in memory after it.
     main:
       1: "den reads the invocation: exactly one of `turn`, `control`, `call_result` and `call_file`, and a session header, if any, that names the same conversation."
-      2: "den checks the turn: the conversation id, the instructions, how the history ends, the sources, skills and plugins, the memory notes, attachments and decisions, egress, the workspace versions, the effort and the model."
+      2: "den checks the turn: the conversation id, the instructions, how the history ends, the sources, skills and plugins, the memory notes, attachments and decisions, egress, secrets, the workspace versions, the effort and the model."
       3: "den takes one of the runtime's slots and locks the conversation, so it runs one turn at a time."
       4: "den leaves out the skills whose `requires` the image lacks, and checks the catalog against its budget."
       5: "den answers 200 and starts the event stream, with a comment line every {server.keepalive} so proxies keep a quiet stream open."

@@ -39,12 +39,18 @@ type Config struct {
 	// adds, as Message.Harness: the version of what the model reads and
 	// how the loop treats it.
 	Harness string
+	// Secrets are values, by name, the model must never read: wherever
+	// one, or a long enough piece of one, is in a message the loop sends
+	// or adds, a mark that names it takes its place (see Masker). The
+	// messages Run returns and emits are masked too.
+	Secrets map[string]string
 }
 
 // Agent holds only configuration, so one Agent can serve any number of
 // turns at the same time.
 type Agent struct {
 	cfg     Config
+	masker  *Masker
 	system  string
 	specs   []ToolSpec
 	tools   map[string]Tool
@@ -62,6 +68,7 @@ func New(cfg Config) (*Agent, error) {
 	}
 	a := &Agent{
 		cfg:     cfg,
+		masker:  NewMasker(cfg.Secrets),
 		system:  strings.TrimSpace(cfg.Instructions),
 		tools:   map[string]Tool{},
 		schemas: map[string]*inputSchema{},
@@ -192,6 +199,7 @@ type Result struct {
 	Messages []Message // the messages this turn added, in order
 	Usage    Usage
 	Stop     string
+	Hidden   int // how many times a secret was masked (Config.Secrets)
 }
 
 // Run runs one turn (F-LOOP-01): it calls the model, runs the tools the
@@ -233,8 +241,11 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		}
 	}
 
-	msgs := slices.Clip(t.History) // appending must not write into the caller's array
+	msgs := a.maskHistory(t.History, &res)
 	add := func(added []Message) {
+		for i := range added {
+			res.Hidden += a.masker.maskMessage(&added[i]) // F-SEC-02 2. · R-SEC-01
+		}
 		msgs = append(msgs, added...)
 		res.Messages = append(res.Messages, added...)
 		emit(Event{Type: EventStep, Messages: added})
@@ -320,7 +331,8 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		added := []Message{msg}
 		var step strings.Builder
 		for i, call := range msg.ToolCalls {
-			emit(Event{Type: EventToolCall, ToolCallID: call.ID, Tool: call.Name, Input: call.Input})
+			shownInput, _ := a.masker.Mask(call.Input) // F-SEC-02 3.
+			emit(Event{Type: EventToolCall, ToolCallID: call.ID, Tool: call.Name, Input: shownInput})
 			var out, detail string
 			var isErr bool
 			var images []Image
@@ -328,6 +340,12 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 				out, isErr = msgCutCall(resp.Usage.OutputTokens), true
 			} else {
 				out, isErr, detail, images = a.runTool(ctx, call)
+			}
+			if a.masker != nil { // F-SEC-02 4.
+				var k int
+				out, k = a.masker.Mask(out)
+				detail, _ = a.masker.Mask(detail)
+				res.Hidden += k
 			}
 			emit(Event{Type: EventToolResult, ToolCallID: call.ID, Tool: call.Name, Output: out, IsError: isErr, Err: detail})
 			added = append(added, Message{Role: RoleTool, ToolCallID: call.ID, Content: out, IsError: isErr, Images: images})
@@ -382,6 +400,28 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			return res, nil
 		}
 	}
+}
+
+// maskHistory is F-SEC-02's step 1: it returns the history with secrets
+// masked. Appending to it does not write into the caller's array.
+func (a *Agent) maskHistory(history []Message, res *Result) []Message {
+	// 1.
+	msgs := slices.Clip(history)
+	if a.masker == nil {
+		return msgs
+	}
+	copied := false
+	for i := range msgs {
+		m := msgs[i]
+		if k := a.masker.maskMessage(&m); k > 0 {
+			if !copied {
+				msgs, copied = slices.Clone(msgs), true
+			}
+			msgs[i] = m
+			res.Hidden += k
+		}
+	}
+	return slices.Clip(msgs)
 }
 
 // ErrContextFull is wrapped by a Model's error when the request does not

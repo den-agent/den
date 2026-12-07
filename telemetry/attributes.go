@@ -63,7 +63,9 @@ const (
 	EgressVerdict  = attribute.Key("den.egress.verdict") // listed, asked, declined or refused
 	EgressSent     = attribute.Key("den.egress.bytes_sent")
 	EgressReceived = attribute.Key("den.egress.bytes_received")
-	EgressHosts    = attribute.Key("den.turn.egress_hosts") // how many hosts the turn allows
+	EgressHosts    = attribute.Key("den.turn.egress_hosts")   // how many hosts the turn allows
+	Secrets        = attribute.Key("den.turn.secrets")        // how many secrets the turn's sandbox holds; never their names or values
+	SecretsHidden  = attribute.Key("den.turn.secrets_hidden") // how many times a secret was masked in what the model read
 
 	SubagentSteers  = attribute.Key("den.subagent.steers")  // how many messages agent-steer added to a subagent's task
 	SubagentStopped = attribute.Key("den.subagent.stopped") // agent-stop ended the subagent

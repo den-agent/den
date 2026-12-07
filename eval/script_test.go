@@ -67,6 +67,7 @@ func say(text string) step { return step{answer: text} }
 // tested without a real model.
 type script struct {
 	steps []step
+	sub   *script // the subagents' model, if it is not this one
 	mu    sync.Mutex
 	n     int
 }

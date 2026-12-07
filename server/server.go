@@ -693,7 +693,10 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	}
 	skillProblem := cmp.Or(s.checkPlugins(req.Plugins, req.Skills, req.Sources), s.checkSkills(refs, req.Sources), chosenProblem(chosen, refs))
 	withMemory, sourceProblem := withMemoryTool(req.Sources, req.MemoryTool)
-	egressProblem := s.checkEgress(req.Egress, req.Sources)
+	egressProblem := cmp.Or(s.checkEgress(req.Egress, req.Sources), checkSecrets(req.Secrets))
+	if len(req.Secrets) > 0 {
+		span.SetAttributes(telemetry.Secrets.Int(len(req.Secrets)))
+	}
 	workspaceProblem := checkWorkspace(s.cfg.WorkspaceOrigins, req.Workspace)
 	if req.Egress != nil {
 		span.SetAttributes(telemetry.EgressHosts.Int(len(req.Egress.Hosts)))
@@ -965,6 +968,14 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		}
 	}()
 	cfg := s.cfg.Sandbox
+	secrets := secretValues(req.Secrets)
+	if secrets != nil { // F-SEC-01 2.
+		cfg.Env = maps.Clone(cfg.Env)
+		if cfg.Env == nil {
+			cfg.Env = map[string]string{}
+		}
+		maps.Copy(cfg.Env, secrets)
+	}
 	base := cfg // a subagent's sandbox starts from it, without the turn's sockets and commands
 	var b *broker
 	var h *subagents
@@ -973,7 +984,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		defer cancel()
 		h = &subagents{
 			s: s, ctx: hctx, cancel: cancel, slots: make(chan struct{}, maxSubagents), turn: t, live: map[string]*liveSubagent{}, history: req.History,
-			instructions: req.Instructions, sources: readOnlySources(sources), skillList: skillList, plugins: req.Plugins, base: base,
+			instructions: req.Instructions, sources: readOnlySources(sources), skillList: skillList, plugins: req.Plugins, base: base, secrets: secrets,
 			emit: send, log: log, span: trace.SpanFromContext(ctx),
 		}
 	}
@@ -1022,7 +1033,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	var started atomic.Pointer[turnSandbox] // the proxy asks it what runs
 	var eg *egressTurn
 	if req.Egress != nil {
-		eg = newEgressTurn(req.Egress, b, func() []string {
+		eg = newEgressTurn(req.Egress, secretNames(secrets), b, func() []string {
 			if env := started.Load(); env != nil {
 				if sb := env.started(); sb != nil {
 					return sb.Commands()
@@ -1123,6 +1134,9 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 		defer cancel()
 		to := req.Workspace.To
+		if merr := maskSaved(env.dir, agent.NewMasker(secrets)); merr != nil { // F-SEC-01 5.
+			log.WarnContext(ctx, "workspace", "mask saved output", merr) // F-SEC-01 E2
+		}
 		if n, serr := s.cfg.Store.Save(saveCtx, req.ConversationID, *version(to)); serr != nil {
 			res.WorkspaceError = serr.Error() // E11
 		} else {
@@ -1152,13 +1166,14 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	}
 	a, err := agent.New(agent.Config{
 		Model:        model,
-		Instructions: s.systemPrompt(req.Instructions, sources, skillList, req.Plugins, vision, req.Workspace != nil && req.Workspace.To != nil, req.Egress, h != nil),
+		Instructions: s.systemPrompt(req.Instructions, sources, skillList, req.Plugins, vision, req.Workspace != nil && req.Workspace.To != nil, req.Egress, h != nil) + section(secretsSection(secrets)),
 		Tools:        turnTools(withEgressLines(tools, eg), loader),
 		Vision:       vision,
 		CompactAt:    s.cfg.CompactAt,
 		Window:       window,
 		Effort:       req.Effort,
 		Harness:      harness.Version,
+		Secrets:      secrets, // F-SEC-01 4.
 	})
 	if err != nil {
 		return api.TurnResult{Error: err.Error()}
@@ -1186,6 +1201,9 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		out.Usage.Add(h.used()) // F-SUB-06 2
 	}
 	res = api.TurnResult{Messages: out.Messages, Usage: out.Usage, Stop: out.Stop}
+	if hidden := out.Hidden + h.hidden(); hidden > 0 { // F-SEC-02 5.
+		trace.SpanFromContext(ctx).SetAttributes(telemetry.SecretsHidden.Int(hidden))
+	}
 	if errors.Is(context.Cause(ctx), errStart) {
 		<-env.done
 		res.Error = env.err.Error() // E10

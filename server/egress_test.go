@@ -244,7 +244,7 @@ func TestEgressClients(t *testing.T) {
 // A turn's proxy that cannot open its socket fails the turn.
 // F-EGR-01 E5.
 func TestEgressSocketFails(t *testing.T) {
-	e := newEgressTurn(&api.Egress{Ask: true}, nil, func() []string { return nil }, slog.Default())
+	e := newEgressTurn(&api.Egress{Ask: true}, nil, nil, func() []string { return nil }, slog.Default())
 	if _, err := e.serve(t.Context(), filepath.Join(t.TempDir(), "gone"), nil); err == nil {
 		t.Fatal("the proxy served on a directory that does not exist")
 	}
@@ -255,7 +255,7 @@ func TestEgressSocketFails(t *testing.T) {
 // refused for the turn.
 // F-EGR-02 A2, A3, E4, E8.
 func TestEgressDecide(t *testing.T) {
-	e := newEgressTurn(&api.Egress{Hosts: []string{"listed.example.com"}, Ask: true}, nil, func() []string { return nil }, slog.Default())
+	e := newEgressTurn(&api.Egress{Hosts: []string{"listed.example.com"}, Ask: true}, nil, nil, func() []string { return nil }, slog.Default())
 	if d := e.decide(t.Context(), "listed.example.com", 443); d.Verdict != egress.Listed {
 		t.Errorf("listed: %+v", d)
 	}
@@ -279,7 +279,7 @@ func TestEgressDecide(t *testing.T) {
 // and not after an answer that nothing follows.
 // F-EGR-03 A1, E1.
 func TestEgressNotices(t *testing.T) {
-	e := newEgressTurn(&api.Egress{Ask: true}, nil, func() []string { return nil }, slog.Default())
+	e := newEgressTurn(&api.Egress{Ask: true}, nil, nil, func() []string { return nil }, slog.Default())
 	e.done(egress.Conn{Host: "a.example.com", Port: 8443, Verdict: egress.Refused, Reason: msgEgressNotListed})
 	between := withEgressNotices(func(context.Context, bool) ([]agent.Message, bool) { return nil, false }, e)
 	if add, _ := between(t.Context(), true); len(add) != 0 {

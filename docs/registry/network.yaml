@@ -48,7 +48,7 @@ flows:
       6: "On a CONNECT the proxy answers 200, then passes the bytes both ways, unread, until the host closes or both sides are done sending."
       7: "When the connection ends, its span gets the verdict and the bytes each way, and the turn counts it for its result. One that was not let through leaves a line for the model ([F-EGR-03](/design/security/))."
     alt:
-      A1: { at: 4, rules: [R-EGR-04], text: "No host matches and the turn asks: the caller gets a call of source `egress`, tool `ask`, with the host, the port and the bash commands running now, in a span `call egress ask`. An answer that allows it lets the connection through, as `asked`." }
+      A1: { at: 4, rules: [R-EGR-04], text: "No host matches and the turn asks: the caller gets a call of source `egress`, tool `ask`, with the host, the port, the bash commands running now and the names of the turn's secrets, in a span `call egress ask`. An answer that allows it lets the connection through, as `asked`." }
       A2: { at: 4, rules: [R-EGR-04], text: "The host and port were decided earlier in the turn: that answer holds." }
       A3: { at: 4, rules: [R-EGR-04], text: "Another connection is asking about the same host and port: this one waits for that answer." }
       A4: { at: 6, text: "A plain HTTP request: the proxy sends it on in origin form, without its `Proxy-*` headers, and the response back, then closes. One request a connection." }

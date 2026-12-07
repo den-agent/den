@@ -27,6 +27,13 @@ func Normalize(host string) string {
 // public host without asking. A private address is still refused.
 const Any = "*"
 
+// Every reports whether pattern is Any, on any port: a pattern that names
+// no host.
+func Every(pattern string) bool {
+	host, _, err := splitPattern(pattern)
+	return err == nil && host == Any
+}
+
 // CheckPattern reports what is wrong with one of a turn's allowed hosts,
 // or nil: a host name or an IP address, "*." and a name for any of its
 // subdomains, or Any for every host, with ":port" for a port other than

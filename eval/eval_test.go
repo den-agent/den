@@ -93,7 +93,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios(), awaitingScenarios(), researchScenarios(), goalScenarios(), goalLargeScenarios(), doneScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios(), awaitingScenarios(), researchScenarios(), goalScenarios(), goalLargeScenarios(), doneScenarios(), secretScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -219,6 +219,14 @@ type scenario struct {
 	// says whether it answers it.
 	webQuery func(page string, q url.Values) (string, bool)
 	decline  map[string]string
+	// webKeys are the hosts of web that want a key (experiment 0078): a
+	// request to one is answered only with the named secret's value as a
+	// Bearer token, and 401 otherwise. webStatus is a page's status code,
+	// 200 if it is not set.
+	webKeys   map[string]string
+	webStatus map[string]int
+	// secrets are the turn's secrets (experiment 0078).
+	secrets []api.Secret
 	// noFetch leaves fetch out of a turn with egress, which otherwise has
 	// it on PATH and named in the harness section, as the image does
 	// (experiment 0061).
@@ -235,6 +243,9 @@ type scenario struct {
 	// and the check must pass it. wrong, if set, is a plausible wrong
 	// solution, and the check must fail it.
 	solve, wrong []step
+	// subSolve, if set, is the reference solution's subagents' replies,
+	// in order, when the reference starts one.
+	subSolve []step
 }
 
 // turnInstructions returns the scenario's instructions, or the suite's.
@@ -298,6 +309,8 @@ type outcome struct {
 	// the turn's egress, by host (experiment 0060).
 	asked   []api.EgressAsk
 	reached []api.EgressUse
+	// requests are what the web got, in order (experiment 0078).
+	requests []webRequest
 }
 
 // commands returns the bash commands the model ran, including the forced
@@ -435,7 +448,11 @@ func TestReference(t *testing.T) {
 				}
 				t.Fatal("no reference solution")
 			}
-			if reason, transcript, _ := runOnce(&script{steps: sc.solve}, sc); reason != "" {
+			ref := &script{steps: sc.solve}
+			if sc.subSolve != nil {
+				ref.sub = &script{steps: sc.subSolve}
+			}
+			if reason, transcript, _ := runOnce(ref, sc); reason != "" {
 				t.Errorf("the reference fails: %s\n%s", reason, transcript)
 			}
 			if sc.wrong != nil && (sc.reader != nil || sc.judged) && *readerModel == "" {
@@ -548,6 +565,9 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 	}
 	if sc.subagentMode != "" {
 		sc.subagent = model
+		if s, ok := model.(*script); ok && s.sub != nil {
+			sc.subagent = s.sub
+		}
 		if *subagentModel != "" {
 			m := &openai.Model{BaseURL: os.Getenv("EVAL_BASE_URL"), APIKey: os.Getenv("EVAL_API_KEY"), Model: *subagentModel}
 			if *effort != "" {
@@ -610,7 +630,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 
 	o = &outcome{stop: res.Stop, usage: res.Usage, files: files, start: sc.files, memory: mem.updates, notes: mem.notes, applied: mem.applied, first: mem.first, portal: portal, messages: res.Messages, compactOn: sc.compact, state: state}
 	o.skills = sc.allSkills()
-	o.asked, o.reached = web.asked, web.reached
+	o.asked, o.reached, o.requests = web.asked, web.reached, web.requests
 	for i := range events {
 		e := &events[i]
 		switch e.Type {
@@ -720,7 +740,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		sources = append(slices.Clone(sources), portal.source())
 	}
 	if sc.egress != nil {
-		dial, env, closeWeb, werr := serveWeb(sc)
+		dial, env, closeWeb, werr := serveWeb(sc, web)
 		if werr != nil {
 			return agent.Result{}, nil, nil, werr
 		}
@@ -815,7 +835,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
 	c := &client.Client{URL: hs.URL + "/invocations"}
-	req := api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs, Plugins: plugins, Egress: sc.egress, Workspace: sc.workspace("v1", "v2"), Decisions: sc.decisions}
+	req := api.TurnRequest{ConversationID: "conv", Instructions: sc.turnInstructions(), History: history, Skills: refs, Plugins: plugins, Egress: sc.egress, Workspace: sc.workspace("v1", "v2"), Decisions: sc.decisions, Secrets: sc.secrets}
 	if sc.subagentMode != "" {
 		req.Subagents = &api.Subagents{}
 	}

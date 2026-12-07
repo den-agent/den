@@ -72,6 +72,7 @@ func (s *Server) checkEgress(e *api.Egress, sources []api.Source) string {
 type egressTurn struct {
 	hosts    []string
 	ask      bool
+	secrets  []string        // the names of the turn's secrets, which an ask names
 	b        *broker         // nil: there is no caller to ask
 	commands func() []string // the bash commands running now
 	log      *slog.Logger
@@ -83,9 +84,15 @@ type egressTurn struct {
 	uses    map[string]*api.EgressUse
 }
 
-func newEgressTurn(e *api.Egress, b *broker, commands func() []string, log *slog.Logger) *egressTurn {
+// newEgressTurn returns a turn's egress, with F-SEC-01's A2 on a turn
+// with secrets.
+func newEgressTurn(e *api.Egress, secrets []string, b *broker, commands func() []string, log *slog.Logger) *egressTurn {
+	hosts := e.Hosts
+	if len(secrets) > 0 { // F-SEC-01 A2 · R-SEC-02
+		hosts = slices.DeleteFunc(slices.Clone(hosts), egress.Every)
+	}
 	return &egressTurn{
-		hosts: e.Hosts, ask: e.Ask, b: b, commands: commands, log: log,
+		hosts: hosts, ask: e.Ask, secrets: secrets, b: b, commands: commands, log: log,
 		decided: map[string]egress.Decision{}, asking: map[string]chan struct{}{}, uses: map[string]*api.EgressUse{},
 	}
 }
@@ -170,7 +177,7 @@ func (e *egressTurn) askCaller(ctx context.Context, host string, port int) (d eg
 	ctx, span := telemetry.Start(ctx, "call "+api.EgressSource+" "+api.EgressAskTool, telemetry.Source.String(api.EgressSource),
 		telemetry.EgressHost.String(host), telemetry.EgressPort.Int(port))
 	defer span.End()
-	input, _ := json.Marshal(api.EgressAsk{Host: host, Port: port, Commands: e.commands()})
+	input, _ := json.Marshal(api.EgressAsk{Host: host, Port: port, Commands: e.commands(), Secrets: e.secrets})
 	id, wait := e.b.send(ctx, api.EgressSource, api.EgressAskTool, input, nil)
 	res, err := e.b.wait(ctx, id, wait, e.b.turn.pausing)
 	switch {

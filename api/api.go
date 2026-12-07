@@ -124,7 +124,18 @@ type TurnRequest struct {
 	// Egress lets the turn's commands reach hosts on the internet, through
 	// a proxy in the runtime. nil means no internet. A runtime without
 	// egress (EGRESS) refuses a turn that sets it.
-	Egress   *Egress   `json:"egress,omitempty"`
+	Egress *Egress `json:"egress,omitempty"`
+	// Secrets are values the turn's commands may use and the model must
+	// never read, such as a key a person gave: each is an environment
+	// variable of the turn's sandbox and its subagents'. Wherever a value,
+	// or a long enough piece of one, is in what the model reads (a
+	// command's output, a tool's result, a message), a mark that names
+	// the variable takes its place, in what the turn returns and streams
+	// too. On a turn with secrets, "*" in Egress.Hosts counts for no host:
+	// a host the turn does not name is asked of the caller (Egress.Ask)
+	// or refused. den keeps no secret: the caller sends them on every
+	// turn that may use them.
+	Secrets  []Secret  `json:"secrets,omitempty"`
 	Deadline time.Time `json:"deadline,omitzero"` // capped at the runtime's longest
 	// Compact, if set, asks for a compaction now, whatever the history's
 	// size, as when a person asks to free the context: the model writes
@@ -230,6 +241,9 @@ type EgressAsk struct {
 	Host     string   `json:"host"`
 	Port     int      `json:"port"`
 	Commands []string `json:"commands,omitempty"`
+	// Secrets are the names of the turn's secrets, which its commands
+	// could send to the host: a caller may warn the person it asks.
+	Secrets []string `json:"secrets,omitempty"`
 }
 
 // EgressUse is a host a turn's commands connected to, or tried to.
@@ -252,6 +266,23 @@ type Compact struct {
 
 // MaxCompactFocus is the longest Compact.Focus, in bytes.
 const MaxCompactFocus = 2000
+
+// Secret is an environment variable of a turn's sandbox whose value the
+// model never reads (TurnRequest.Secrets). Name is a variable's name, in
+// capitals, digits and underscores, and not one den sets; Value is
+// MinSecretBytes to MaxSecretBytes long.
+type Secret struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// The limits on a turn's secrets. A shorter value would be guessed, and
+// masking it would hide common text.
+const (
+	MaxSecrets     = 20
+	MinSecretBytes = 8
+	MaxSecretBytes = 4 << 10
+)
 
 // Attachment is a file the caller gives the model: a user's attachment,
 // or a file that comes with a call's result, such as an image a tool
