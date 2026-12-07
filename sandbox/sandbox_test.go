@@ -70,10 +70,9 @@ func TestBash(t *testing.T) {
 		// pipefail is on, and stderr does not go into the pipe
 		{"ls /nope | sort", "ls: cannot access '/nope': No such file or directory\n[exit code 2]"},
 		{"nope_cmd", "bash: line 1: nope_cmd: command not found\n[exit code 127]"},
-		// the directory and exported variables carry over; plain variables do not
+		// exported variables carry over; plain variables and the directory do not
 		{"mkdir -p a/b && cd a/b && export X=1 && Y=2", "[exit code 0]"},
-		{`pwd; echo "$X-$Y"`, "/workspace/a/b\n1-\n[exit code 0]"},
-		{"cd /workspace; exit 0", "[exit code 0]"},
+		{`pwd; echo "$X-$Y"`, "/workspace\n1-\n[exit code 0]"},
 		// the sandbox has no network, no host home, and a read-only system
 		{"curl -sS -m 2 http://1.1.1.1 >/dev/null 2>&1 || echo no network", "no network\n[exit code 0]"},
 		{"ls " + os.Getenv("HOME") + " 2>&1 | head -1", "ls: cannot access '" + os.Getenv("HOME") + "': No such file or directory\n[exit code 2]"},

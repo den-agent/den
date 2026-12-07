@@ -39,13 +39,14 @@ flows:
     summary: >-
       The `bash` tool. The supervisor runs the command in bash and waits for
       it up to its timeout; the model reads its output and exit code. The
-      directory and exported variables carry over to the next command.
+      exported variables carry over to the next command; every command starts
+      in the workspace.
     main:
       1: "The tool sets the timeout, and waits for the sandbox if it is still starting."
       2: "The sandbox sends the command to the supervisor, one request at a time, and notes which tool call it serves, for the span of a job it may start."
-      3: "The supervisor writes the command to a state file, opens a file for its output named after the tool call, and starts bash in a process group of its own, with a prelude: it restores the directory and exported variables of the last command that ended in the foreground, turns on `pipefail`, and sets a trap that saves where the command ends."
+      3: "The supervisor writes the command to a state file, opens a file for its output named after the tool call, and starts bash in a process group of its own, with a prelude: it starts in the workspace, restores the exported variables of the last command that ended in the foreground, turns on `pipefail`, and sets a trap that saves them when the command ends."
       4: "stdout and stderr go to one pipe, read in order: the first {sandbox.maxSaved|bytes} to the file, all of it counted, its last {sandbox.chunk|bytes} kept."
-      5: "The command ends within its timeout: its directory and environment become the next command's."
+      5: "The command ends within its timeout: its environment becomes the next command's."
       6: "Output that fits in the runtime's `MaxInline` is shown whole, and its file removed; longer output stays in the file, and the model reads where, its size, its line count, its head and its tail."
       7: "The model reads the output, then `[exit code N]`; a command killed by a signal has 128 plus the signal's number, as in bash."
     alt:
@@ -310,7 +311,7 @@ rules:
   - id: R-BOX-04
     text: "A timeout does not kill a command: after {sandbox.DefaultTimeout}, or the model's `timeout` (at most {sandbox.MaxTimeout}), it goes on as a job. Nothing is cut off half way: a build keeps building, and a tool call that waits for a person goes on waiting."
   - id: R-BOX-05
-    text: "The directory and exported variables carry over from a command that ended in the foreground, and only from one: a job's do not, since commands have run since it started, and a command killed before its trap ran leaves the last ones. The command runs through `eval` in a prelude kept on one line, so bash's errors give the command's own line numbers."
+    text: "Every command starts in the workspace: a `cd` lasts until the end of its command, so every relative path, bash's and the file tools', names the same file. Models did not track a directory kept between commands (E0073-r2, E0077-r1 to E0077-r4; experiment 0082). Exported variables carry over from a command that ended in the foreground, and only from one: a job's do not, since commands have run since it started, and a command killed before its trap ran leaves the last ones. The command runs through `eval` in a prelude kept on one line, so bash's errors give the command's own line numbers."
   - id: R-BOX-06
     text: "The model sees a command's output whole up to the runtime's `MaxInline` ({sandbox.defaultMaxInline|bytes} unless set). Longer output is saved to a file in `/workspace/.agent/out`, named after the tool call and kept with the workspace, and the model reads where, its size, its line count and its first and last {sandbox.chunk|bytes}, so it can search the rest. The file holds at most {sandbox.maxSaved|bytes}; past that the output is counted and its end shown, but not stored."
   - id: R-BOX-07

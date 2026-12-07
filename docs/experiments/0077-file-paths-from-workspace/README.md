@@ -87,4 +87,4 @@ absolute path or a bash redirect after `cd`; no trial of E0077-r1 to
 E0077-r4 gave `write` a relative path after a `cd`. The change stays as
 decided, for the reason the decision gives, and it removes no failure
 these runs saw. What the failures share is bash's directory kept
-between calls, which experiment 0079 tests.
+between calls, which experiment 0082 tests.

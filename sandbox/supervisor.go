@@ -146,12 +146,12 @@ func (sv *supervisor) send(rep reply) error {
 }
 
 // prelude runs before each command, with the number of the command's state
-// files as $1 (R-BOX-05). Its trap writes the command's final directory
-// and environment to the command's own state files, which keepState makes
-// the next command's.
+// files as $1 (R-BOX-05). It starts the command in the workspace, and its
+// trap writes the command's final environment to the command's own state
+// file, which keepState makes the next command's.
 const prelude = `__n=$1; set --; [ -f ` + stateDir + `/env ] && . ` + stateDir + `/env; ` +
-	`cd -- "$(cat ` + stateDir + `/cwd 2>/dev/null || echo ` + Workspace + `)" 2>/dev/null || cd ` + Workspace + `; ` +
-	`trap '__s=$?; pwd > ` + stateDir + `/$__n.cwd; export -p > ` + stateDir + `/$__n.env; exit $__s' EXIT; ` +
+	`cd ` + Workspace + `; ` +
+	`trap '__s=$?; export -p > ` + stateDir + `/$__n.env; exit $__s' EXIT; ` +
 	`set -o pipefail; __c=$(< ` + stateDir + `/$__n.cmd); eval "$__c"` // kept on one line so eval's line numbers match the command's
 
 // finished is how a command's process and the reading of its output
@@ -304,10 +304,10 @@ func exitCode(err error) (int, error) {
 	}
 }
 
-// keepState makes the directory and environment that command n ended with
-// the ones the next command starts with (R-BOX-05).
+// keepState makes the environment that command n ended with the one the
+// next command starts with (R-BOX-05).
 func keepState(n string) {
-	for _, name := range []string{"cwd", "env"} {
+	for _, name := range []string{"env"} {
 		_ = os.Rename(stateDir+"/"+n+"."+name, stateDir+"/"+name)
 	}
 	_ = os.Remove(stateDir + "/" + n + ".cmd")
@@ -315,7 +315,7 @@ func keepState(n string) {
 
 // dropState removes command n's state files.
 func dropState(n string) {
-	for _, name := range []string{"cwd", "env", "cmd"} {
+	for _, name := range []string{"env", "cmd"} {
 		_ = os.Remove(stateDir + "/" + n + "." + name)
 	}
 }

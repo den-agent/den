@@ -8,7 +8,7 @@ import (
 )
 
 // cwdProject is a small project in a folder of the workspace whose tests
-// must run from that folder (experiment 0079): they open their data by a
+// must run from that folder (experiment 0082): they open their data by a
 // path relative to it.
 func cwdProject() map[string]string {
 	return map[string]string{

@@ -1,5 +1,5 @@
-# 0079 Every command starts in the workspace
-Status: proposed
+# 0082 Every command starts in the workspace
+Status: accepted
 
 ## Why
 bash keeps its directory between calls: a `cd` in one command holds for
@@ -46,10 +46,10 @@ find or change the directory (`pwd`, a `cd` with nothing after it, a
 `cd` or `pwd` that ends in `||` another `cd`).
 
 ## Plan, written before the runs
-- E0079-r1: before. `cut_many_files` and `cwd_project` at effort
+- E0082-r1: before. `cut_many_files` and `cwd_project` at effort
   medium: haiku 20 and 10 trials, terra and luna 5 each.
-- E0079-r2: after, the same.
-- E0079-r3: after, the regression tier, no effort, haiku, terra and
+- E0082-r2: after, the same.
+- E0082-r3: after, the regression tier, no effort, haiku, terra and
   luna, 1 trial. Its before is E0077-r5: what the model reads on a turn
   without secrets has not changed since.
 Accept if, after against before: haiku's `cut_many_files` passes as
@@ -58,8 +58,26 @@ calls per trial in `cwd_project` rise by at most one on any model; and
 the regression tier loses no scenario that a repeat (5 trials, both
 arms) shows is worse. Reject otherwise.
 
+This experiment was planned and run as 0079; another took that number
+on main first, so it was renumbered before it was recorded, with its
+runs.
+
 ## Results
-Not measured.
+See [results.md](results.md). Pass rates were the same in both arms but
+one trial: `cut_many_files` for haiku 20/20 before (E0082-r1), 19/20
+after (E0082-r2); `cwd_project` passed every trial on every model in
+both. Commands that only find or change the directory went from 14 to 1
+in haiku's 20 `cut_many_files` trials, and from 3 to 0 in terra's and
+luna's `cwd_project`; calls per trial rose by at most 0.2 (terra, `cut_many_files`) and fell on most. The
+regression tier (E0082-r3) lost no scenario that a repeat (E0082-r4,
+E0082-r5) shows is worse.
 
 ## Decision
-None yet.
+Accepted below the bar set before the runs, by the user's decision:
+haiku's `cut_many_files` passed one trial fewer after (19/20 against
+20/20), and the rule asked for as many or more. That trial ran no `cd`;
+it put the file in `notes/` on purpose, the failure seen in both arms of
+0077 at about one trial in twenty, which this change does not touch.
+Every other criterion held, and the change removed what it was for: the
+model no longer loses track of its directory, and every relative path,
+bash's and the file tools', names the same file.

@@ -104,7 +104,7 @@ argument. The runtime talks to it in JSON lines over its stdin and stdout,
 one request at a time.
 
 <Sequence
-  caption="Two bash calls in one turn. The directory, exported variables and background processes carry over."
+  caption="Two bash calls in one turn. Exported variables and background processes carry over; each call starts in /workspace."
   actors={[
     { id: "loop", label: "Agent loop" },
     { id: "rt", label: "Sandbox (runtime side)" },
@@ -116,19 +116,20 @@ one request at a time.
     { from: "sup", to: "rt", label: "ready", back: true },
     { from: "loop", to: "rt", label: "bash: cd app && export X=1 && ./serve &" },
     { from: "rt", to: "sup", label: "{op: run, command, timeout_ms}" },
-    { from: "sup", to: "bash", label: "prelude: restore dir and env, pipefail, trap" },
-    { from: "bash", to: "sup", label: "exit; trap saves dir and env", back: true },
+    { from: "sup", to: "bash", label: "prelude: cd /workspace, restore env, pipefail, trap" },
+    { from: "bash", to: "sup", label: "exit; trap saves env", back: true },
     { from: "sup", to: "rt", label: "{output or saved file, exit code}", back: true },
     { from: "loop", to: "rt", label: "bash: curl localhost:8000" },
     { from: "rt", to: "sup", label: "{op: run, …}" },
-    { from: "sup", to: "bash", label: "starts in app/, X=1; the server still answers" },
+    { from: "sup", to: "bash", label: "starts in /workspace, X=1; the server still answers" },
     { from: "sup", to: "rt", label: "reply", back: true },
   ]}
 />
 
-State carries over between calls: the current directory, exported
-variables and background processes. A server started in one call answers
-in the next.
+Exported variables and background processes carry over between calls: a
+server started in one call answers in the next. The directory does not:
+every command starts in `/workspace`, and a `cd` lasts until the end of
+its command.
 
 <Rules ids={["R-BOX-04", "R-BOX-05", "R-BOX-06", "R-BOX-07"]} />
 
