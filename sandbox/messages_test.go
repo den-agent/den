@@ -22,6 +22,7 @@ func TestMessagesGolden(t *testing.T) {
 	s.Add("msgExit(1)", msgExit(1))
 	s.Add("msgMoved(2m, 1, file)", msgMoved(2*time.Minute, 1, "/workspace/.agent/out/1.txt", ""))
 	s.Add("msgMoved(2m, 1, no file)", msgMoved(2*time.Minute, 1, "", "open /workspace/.agent/out/1.txt: permission denied"))
+	s.Add("msgNoFile(reason)", msgNoFile("open /workspace/.agent/out/2.txt: permission denied"))
 	s.Add("msgStarted(2, file)", msgStarted(2, "/workspace/.agent/out/2.txt", ""))
 	s.Add("msgStarted(2, no file)", msgStarted(2, "", "open /workspace/.agent/out/2.txt: permission denied"))
 	s.Add(`msgJobEnded(1, "go test", output, 0)`, msgJobEnded(1, "go test ./...", "ok  shop\n", 0))

@@ -47,6 +47,7 @@ flows:
       A2: { at: 3, text: "A user message right after tool results is a steer, or a message after a paused or stopped turn: the loop goes on through it, and keeps its reasoning." }
       A3: { at: 4, rules: [R-CTX-06], text: "The model does not see images: each image becomes a line after the text, with its path and size, saying this model does not see images." }
       A4: { at: 4, rules: [R-CTX-05], text: "The history holds more images than a request carries: the oldest become such lines, which say the model saw the image earlier, or, for an image after the last reply, that it has not seen it." }
+      A5: { at: 1, rules: [R-CTX-09], text: "The marker keeps steps: they come after it as they were, though its summary counts them too. Their usage is from requests before the compaction, so the size estimate starts after them." }
 
   - id: F-CTX-03
     status: done

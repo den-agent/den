@@ -94,7 +94,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios(), awaitingScenarios(), researchScenarios(), goalScenarios(), goalLargeScenarios(), doneScenarios(), secretScenarios(), genericScenarios(), cwdScenarios(), unsavedScenarios(), fullScenarios(), catalogScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios(), awaitingScenarios(), researchScenarios(), goalScenarios(), goalLargeScenarios(), doneScenarios(), secretScenarios(), genericScenarios(), cwdScenarios(), unsavedScenarios(), fullScenarios(), catalogScenarios(), clearedScenarios(), keptScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -606,8 +606,8 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 	ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(sc.timeout, 4*time.Minute))
 	defer cancel()
 	history := append(slices.Clone(sc.history), agent.Message{Role: agent.RoleUser, Context: sc.context, Memory: sc.memory, Skills: sc.chosen, Content: sc.prompt})
-	if len(sc.decisions) > 0 && sc.prompt == "" {
-		history = slices.Clone(sc.history)
+	if sc.prompt == "" && (len(sc.decisions) > 0 || len(sc.history) > 0 && sc.history[len(sc.history)-1].Role == agent.RoleTool) {
+		history = slices.Clone(sc.history) // a turn from decisions, or one in the middle of its work
 	}
 	if sc.compact || sc.window != 0 {
 		// The limit is set from the first request's size, which a run

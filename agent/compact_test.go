@@ -461,3 +461,25 @@ func TestContextFullCompacts(t *testing.T) {
 		})
 	}
 }
+
+// After a compaction in the middle of a turn, the kept steps' usage, from
+// requests before it, does not count toward the next request's size, so
+// the turn can compact again when it grows.
+// F-CTX-02 A5. R-LOOP-06.
+func TestKeptUsageNotCounted(t *testing.T) {
+	a, _ := newAgent(t, Config{CompactAt: 4000}, summary, "done")
+	history := compactHistory()
+	for i := range history {
+		if history[i].Role == RoleAssistant {
+			history[i].Usage = &Usage{InputTokens: 50000} // what each call counted before the compaction
+		}
+	}
+	res, err := a.Run(context.Background(), Turn{History: history}, nil)
+	if err != nil || res.Stop != StopDone {
+		t.Fatalf("stop %q, err %v", res.Stop, err)
+	}
+	after := slices.Concat(history, res.Messages[:1])
+	if got := a.estimate(after); got >= 4000 {
+		t.Errorf("estimate right after the compaction %d, want it below the limit", got)
+	}
+}
