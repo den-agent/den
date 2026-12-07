@@ -304,6 +304,7 @@ func compactScenarios() []scenario {
 	before, transcript := compactedBefore()
 	return slices.Concat(
 		focusScenarios(),
+		stateCompactScenarios(),
 		longScenarios(),
 		liveScenarios(),
 		imageCompactScenarios(),
