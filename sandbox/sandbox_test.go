@@ -305,7 +305,9 @@ func TestWriteEdit(t *testing.T) {
 	ws := t.TempDir()
 	_, tools := startSandbox(t, Config{Workspace: ws})
 	bash(t, tools, "mkdir -p src && cd src")
-	if out, err := call(t, tools["write"], map[string]any{"path": "main.go", "content": "package main\n\nfunc main() {}\n"}); err != nil || out != "wrote 29 bytes to /workspace/src/main.go" {
+	// A relative path is from /workspace, whatever directory bash is in
+	// (experiment 0077).
+	if out, err := call(t, tools["write"], map[string]any{"path": "src/main.go", "content": "package main\n\nfunc main() {}\n"}); err != nil || out != "wrote 29 bytes to /workspace/src/main.go" {
 		t.Fatalf("write: %q %v", out, err)
 	}
 	if out, err := call(t, tools["edit"], map[string]any{"path": "/workspace/src/main.go", "edits": []any{map[string]any{"old_text": "func main() {}", "new_text": "func main() { println(1) }"}}}); err != nil || out != "edited /workspace/src/main.go" {
@@ -320,7 +322,7 @@ func TestWriteEdit(t *testing.T) {
 		map[string]any{"old_text": "package main", "new_text": "package app"},
 		map[string]any{"old_text": "println(1)", "new_text": "println(\"package main\")"},
 	}
-	if out, err := call(t, tools["edit"], map[string]any{"path": "main.go", "edits": two}); err != nil || out != "made 2 edits to /workspace/src/main.go" {
+	if out, err := call(t, tools["edit"], map[string]any{"path": "src/main.go", "edits": two}); err != nil || out != "made 2 edits to /workspace/src/main.go" {
 		t.Fatalf("edits: %q %v", out, err)
 	}
 	if data, _ := os.ReadFile(filepath.Join(ws, "src", "main.go")); string(data) != "package app\n\nfunc main() { println(\"package main\") }\n" {
@@ -332,14 +334,14 @@ func TestWriteEdit(t *testing.T) {
 		input map[string]any
 		want  string
 	}{
-		{"edit", map[string]any{"path": "main.go", "edits": one("nope", "x")}, "old_text not found in /workspace/src/main.go"},
-		{"edit", map[string]any{"path": "main.go", "edits": one("main", "x")}, "old_text occurs 2 times in /workspace/src/main.go"},
-		{"edit", map[string]any{"path": "gone.go", "edits": one("a", "b")}, "open /workspace/src/gone.go: no such file or directory"},
-		{"edit", map[string]any{"path": "main.go", "edits": []any{}}, "give old_text and new_text, or edits"},
-		{"edit", map[string]any{"path": "main.go", "old_text": "app"}, "old_text and new_text go together: give both"},
-		{"edit", map[string]any{"path": "main.go", "old_text": "app", "new_text": "x", "edits": one("a", "b")}, "give either old_text and new_text, or edits, not both"},
-		{"edit", map[string]any{"path": "main.go", "edits": append(one("app", "x"), one("nope", "y")...)}, "edit 2 of 2: old_text not found in /workspace/src/main.go. No edit was made."},
-		{"edit", map[string]any{"path": "main.go", "edits": append(one("package app", "x"), one("app\n", "y")...)}, "edits 1 and 2 change overlapping text. No edit was made."},
+		{"edit", map[string]any{"path": "src/main.go", "edits": one("nope", "x")}, "old_text not found in /workspace/src/main.go"},
+		{"edit", map[string]any{"path": "src/main.go", "edits": one("main", "x")}, "old_text occurs 2 times in /workspace/src/main.go"},
+		{"edit", map[string]any{"path": "src/gone.go", "edits": one("a", "b")}, "open /workspace/src/gone.go: no such file or directory"},
+		{"edit", map[string]any{"path": "src/main.go", "edits": []any{}}, "give old_text and new_text, or edits"},
+		{"edit", map[string]any{"path": "src/main.go", "old_text": "app"}, "old_text and new_text go together: give both"},
+		{"edit", map[string]any{"path": "src/main.go", "old_text": "app", "new_text": "x", "edits": one("a", "b")}, "give either old_text and new_text, or edits, not both"},
+		{"edit", map[string]any{"path": "src/main.go", "edits": append(one("app", "x"), one("nope", "y")...)}, "edit 2 of 2: old_text not found in /workspace/src/main.go. No edit was made."},
+		{"edit", map[string]any{"path": "src/main.go", "edits": append(one("package app", "x"), one("app\n", "y")...)}, "edits 1 and 2 change overlapping text. No edit was made."},
 		{"write", map[string]any{"path": "/usr/x", "content": ""}, "open /usr/x: read-only file system"},
 	} {
 		if _, err := call(t, tools[c.tool], c.input); err == nil || err.Error() != c.want {

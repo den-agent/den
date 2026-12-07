@@ -87,7 +87,7 @@
                     "type": "string"
                   },
                   "path": {
-                    "description": "File path, absolute or relative to bash's current directory",
+                    "description": "File path, absolute or relative to /workspace",
                     "type": "string"
                   }
                 },
@@ -139,7 +139,7 @@
                     "type": "string"
                   },
                   "path": {
-                    "description": "File path, absolute or relative to bash's current directory",
+                    "description": "File path, absolute or relative to /workspace",
                     "type": "string"
                   }
                 },
@@ -169,7 +169,7 @@
             ],
             "number": 1,
             "summary": "## Goal\nKeep the open orders in a file.\n## Constraints and preferences\nAmounts in whole euros.\n## Progress\n### Done\nSaved SN-1000 and SN-1001 to /workspace/orders.txt.\n### In progress\nNothing.\n### Blocked\nNothing.\n## Decisions\nNone.\n## Next steps\nAnswer the next question.\n## Critical context\nTwo open orders.",
-            "tokens": 2134,
+            "tokens": 2125,
             "transcripts": [
               "/workspace/.agent/history/0001.md"
             ],

@@ -60,7 +60,7 @@
                     "type": "string"
                   },
                   "path": {
-                    "description": "File path, absolute or relative to bash's current directory",
+                    "description": "File path, absolute or relative to /workspace",
                     "type": "string"
                   }
                 },
@@ -112,7 +112,7 @@
                     "type": "string"
                   },
                   "path": {
-                    "description": "File path, absolute or relative to bash's current directory",
+                    "description": "File path, absolute or relative to /workspace",
                     "type": "string"
                   }
                 },
@@ -187,7 +187,7 @@
                     "type": "string"
                   },
                   "path": {
-                    "description": "File path, absolute or relative to bash's current directory",
+                    "description": "File path, absolute or relative to /workspace",
                     "type": "string"
                   }
                 },
@@ -239,7 +239,7 @@
                     "type": "string"
                   },
                   "path": {
-                    "description": "File path, absolute or relative to bash's current directory",
+                    "description": "File path, absolute or relative to /workspace",
                     "type": "string"
                   }
                 },
@@ -314,7 +314,7 @@
                     "type": "string"
                   },
                   "path": {
-                    "description": "File path, absolute or relative to bash's current directory",
+                    "description": "File path, absolute or relative to /workspace",
                     "type": "string"
                   }
                 },
@@ -366,7 +366,7 @@
                     "type": "string"
                   },
                   "path": {
-                    "description": "File path, absolute or relative to bash's current directory",
+                    "description": "File path, absolute or relative to /workspace",
                     "type": "string"
                   }
                 },
