@@ -38,7 +38,7 @@ func aside(t *testing.T, base, turn, question string) (answer api.AsideAnswer, r
 // F-CTL-03 1, 2, 3, 4, 5, E1, E2.
 // F-CLIENT-04 2.
 func TestAsideControl(t *testing.T) {
-	m := &script{steps: []string{"$ sleep 1.5; echo slept", "I am waiting for sleep.", "Done."}}
+	m := &script{steps: []string{"$ echo halfway; sleep 1.5; echo slept", "I am waiting for sleep.", "Done."}}
 	hs, _ := setup(t, m)
 	done := make(chan []event)
 	go func() {
@@ -62,14 +62,14 @@ func TestAsideControl(t *testing.T) {
 
 	reqs := m.requestsSoFar()
 	ask := reqs[1].Messages
-	if n := len(ask); n != 4 || !strings.HasPrefix(ask[2].Content, "[still running: it started") ||
+	if n := len(ask); n != 4 || !strings.HasPrefix(ask[2].Content, "[still running: it started") || !strings.HasSuffix(ask[2].Content, "; its output so far:]\nhalfway") ||
 		!ask[3].Notice || !strings.HasSuffix(ask[3].Content, "<question>\nWhat are you doing?\n</question>") {
 		t.Fatalf("the aside's request: %+v", ask)
 	}
 	if reqs[1].System != reqs[0].System {
 		t.Error("the aside's system prompt is not the turn's")
 	}
-	if res.Stop != agent.StopDone || len(res.Messages) != 3 || res.Messages[1].Content != "slept\n[exit code 0]" || res.Messages[2].Content != "Done." {
+	if res.Stop != agent.StopDone || len(res.Messages) != 3 || res.Messages[1].Content != "halfway\nslept\n[exit code 0]" || res.Messages[2].Content != "Done." {
 		t.Fatalf("result %+v", res)
 	}
 	for _, msg := range reqs[2].Messages {

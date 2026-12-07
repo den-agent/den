@@ -3,10 +3,16 @@ package sandbox
 // The runtime talks to the supervisor inside the sandbox in JSON lines over
 // the supervisor's stdin and stdout, one request and one reply at a time.
 // Between replies the supervisor also writes a line for each background
-// job that ends, with ended set; the runtime tells the two apart by it.
+// job that ends, with ended set, and the reply to each progress request,
+// with its id: progress is answered at once, even while a command runs.
+// The runtime tells them apart by those fields.
 
-// opRun is the request that runs a command.
-const opRun = "run"
+// opRun is the request that runs a command; opProgress asks how far the
+// running command and jobs have got.
+const (
+	opRun      = "run"
+	opProgress = "progress"
+)
 
 // Paths inside the sandbox.
 const (
@@ -28,7 +34,8 @@ type setup struct {
 }
 
 type request struct {
-	Op      string `json:"op"` // run, write, edit, view, jobs
+	Op      string `json:"op"`           // run, write, edit, view, progress
+	ID      int    `json:"id,omitempty"` // progress: echoed in its reply
 	Name    string `json:"name,omitempty"`
 	Command string `json:"command,omitempty"`
 	// Timeout is how long run waits for the command before it moves the
@@ -69,17 +76,20 @@ type reply struct {
 	// view: the image, downscaled
 	Image *viewed `json:"image,omitempty"`
 
-	// jobs: each job still running, by number
+	// progress: its request's id, each job still running, by number, and
+	// the command a run waits for, if one runs
+	ID      int        `json:"id,omitempty"`
 	Running []progress `json:"running,omitempty"`
+	Current *progress  `json:"current,omitempty"`
 
 	Ended *ended `json:"ended,omitempty"` // not a reply: a job ended
 }
 
-// progress is how far a running job has got: the end of its output so
-// far, from the start of a line, at most progressMax bytes. Cut means
-// earlier output is left out.
+// progress is how far a running job, or the command a run waits for, has
+// got: the end of its output so far, from the start of a line, at most
+// progressMax bytes. Cut means earlier output is left out.
 type progress struct {
-	Job  int    `json:"job"`
+	Job  int    `json:"job,omitempty"`
 	Tail string `json:"tail,omitempty"`
 	Cut  bool   `json:"cut,omitempty"`
 }

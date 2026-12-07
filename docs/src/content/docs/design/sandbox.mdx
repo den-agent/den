@@ -101,7 +101,9 @@ read-only workspace.
 A supervisor process inside the sandbox runs each command. It is the
 runtime's own binary, mounted read-only and started with a special
 argument. The runtime talks to it in JSON lines over its stdin and stdout,
-one request at a time.
+one request at a time, but for one: how far the running command and the
+jobs have got, which the supervisor answers at once, even while a
+command runs, so a question asked aside need not wait for the command.
 
 <Sequence
   caption="Two bash calls in one turn. Exported variables and background processes carry over; each call starts in /workspace."

@@ -938,6 +938,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		}
 		if !asked && e.Type == agent.EventToolCall && e.Tool == "bash" && sc.aside.at.MatchString(bashCommand(e.Input)) {
 			asked = true
+			time.Sleep(sc.aside.after)
 			web.aside.ask(ctx, c, req.TurnID, sc.aside.question)
 		}
 	}
