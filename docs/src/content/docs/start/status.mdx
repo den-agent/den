@@ -40,8 +40,8 @@ Checked means built and tested.
 - [x] The caller's tools sent with the turn and run by the caller; a Go client that registers each tool with its handler
 - [x] MCP servers as tool sources: the Go client lists a server's tools as a source and runs their calls over the caller's session
 - [ ] Untrusted sources: descriptions and results marked as data
-- [x] Large catalogues: every tool on its line in the prompt, measured with five real MCP servers' catalogues together (E0088-r1)
-- [ ] Catalogues several times larger: a source folded to its tools' names, then a search
+- [x] Large catalogues: every tool on its line in the prompt, and a closing line that the sources are commands once the list is large; measured with five real MCP servers' catalogues together (E0088-r4)
+- [ ] Catalogues several times larger than five servers'
 - [x] Skills: Agent Skills by digest, listed in the prompt by the turn's `when`, loaded on demand with the `skill` tool from a URL the caller gives, placed read-only at `/skills`
 - [x] Skills the user chooses for a message, such as a command typed in a chat: the caller parses it, den renders the choice
 - [x] A plugin read into one bundle (`plugin.Pack`): its files as published, the reader's fixes, a manifest

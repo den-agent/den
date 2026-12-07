@@ -463,6 +463,10 @@ func (s *Server) callResult(ctx context.Context, w http.ResponseWriter, req api.
 	}
 }
 
+// catalogBudget is how many bytes of tool lines a turn's tool list holds
+// before it ends with a line that the sources are commands (R-CALL-15).
+const catalogBudget = 16 << 10
+
 // toolsSection returns the system prompt's section about the turn's tools,
 // from prompts/tools.tmpl, which comes after the harness section. It
 // depends only on the turn's tools, so it is the same on every turn of a
@@ -476,12 +480,15 @@ func toolsSection(sources []*opened) string {
 		Lines []string
 	}
 	var names []string
-	var list []listed
+	list := make([]listed, 0, len(sources))
+	size := 0
 	for _, o := range sources {
 		names = append(names, "`"+o.name+"`")
 		l := listed{Name: o.name}
 		for _, t := range o.list {
-			l.Lines = append(l.Lines, source.Line(t))
+			line := source.Line(t)
+			l.Lines = append(l.Lines, line)
+			size += len(line) + 3
 		}
 		list = append(list, l)
 	}
@@ -498,6 +505,7 @@ func toolsSection(sources []*opened) string {
 	return render("tools.tmpl", map[string]any{
 		"Sources": list, "Names": strings.Join(names, ", "),
 		"Cmd": cmd, "Tool": tool, "Field": field, "Background": background, "Paths": paths,
+		"Remind": size > catalogBudget, // R-CALL-15
 	})
 }
 

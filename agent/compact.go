@@ -103,7 +103,8 @@ func capLimit(limit, w int) int {
 }
 
 // live returns the history as a request sees it, from its newest marker
-// on: F-CTX-02's step 1. at is the marker's index in out: 0, or -1
+// on: F-CTX-02's step 1. at is the index in out of the last message the
+// marker's summary covers: the marker, or the last step it keeps; -1
 // without a marker.
 func live(history []Message) (out []Message, at int) {
 	i := lastMarker(history)
@@ -115,9 +116,11 @@ func live(history []Message) (out []Message, at int) {
 	keep := min(c.Keep, i)
 	out = make([]Message, 0, 1+keep+len(history)-i-1)
 	out = append(out, Message{Role: RoleUser, Notice: true, Content: markerText(c)})
+	// A5 · R-CTX-09: the kept steps' usage counts requests from before the
+	// compaction, so a size estimate starts after them.
 	out = append(out, history[i-keep:i]...)
 	out = append(out, history[i+1:]...)
-	return out, at
+	return out, keep
 }
 
 func lastMarker(history []Message) int {

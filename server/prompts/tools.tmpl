@@ -16,4 +16,8 @@ These commands call tools that run outside the sandbox: {{.Names}}. Each tool is
 - {{.}}
 {{- end}}
 {{- end}}
+{{- if .Remind}}
+
+Each of {{.Names}} is a command in bash, and every tool listed above is one of its subcommands. To find a tool, run `<command> | grep -i <word>`; `<command> help <tool>` shows its fields.
+{{- end}}
 </tools>
