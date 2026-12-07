@@ -297,7 +297,8 @@ func (a *Agent) compact(ctx context.Context, t Turn, msgs []Message, size int, a
 		focus = t.Focus // F-CTX-04 A1 · R-CTX-12
 	}
 	ctx, span := telemetry.Start(ctx, "compact", telemetry.CompactTokens.Int(size), telemetry.CompactAsked.Bool(asked),
-		telemetry.CompactFocusBytes.Int(len(focus)), telemetry.CompactRefused.Bool(refused))
+		telemetry.CompactFocusBytes.Int(len(focus)), telemetry.CompactRefused.Bool(refused),
+		telemetry.CompactMidTurn.Bool(len(msgs) > 0 && msgs[len(msgs)-1].Role == RoleTool))
 	defer func() { telemetry.End(span, err) }()
 	emit(Event{Type: EventCompacting}) // 2.
 	defer func() {

@@ -44,6 +44,7 @@ const (
 	CompactFocusBytes = attribute.Key("den.compact.focus_bytes") // how long the focus the turn gave the summary is
 	CompactRefused    = attribute.Key("den.compact.refused")     // the provider refused the request as too long for the model's window, so the loop compacted
 	CompactCleared    = attribute.Key("den.compact.cleared")     // how many tool results and inputs were cleared so the summary request fit
+	CompactMidTurn    = attribute.Key("den.compact.mid_turn")    // the history ended with tool results: the model was in the middle of its work
 
 	AsideQuestionBytes = attribute.Key("den.aside.question_bytes") // how long a question asked aside is
 	AsideRunning       = attribute.Key("den.aside.running")        // how many jobs, background calls and subagents still ran when it was asked

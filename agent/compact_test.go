@@ -8,6 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/harness/telemetry/telemetrytest"
 )
 
 // summary is a model's reply with every heading a summary needs.
@@ -481,5 +484,37 @@ func TestKeptUsageNotCounted(t *testing.T) {
 	after := slices.Concat(history, res.Messages[:1])
 	if got := a.estimate(after); got >= 4000 {
 		t.Errorf("estimate right after the compaction %d, want it below the limit", got)
+	}
+}
+
+// A compaction's span says whether the model was in the middle of its
+// work: the history ended with tool results, not with a user's message.
+// F-CTX-03 1.
+func TestCompactMidTurnSpan(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		history []Message
+		want    bool
+	}{
+		{"mid turn", compactHistory(), true},
+		{"at a user message", compactHistory()[:8], false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := telemetrytest.Record(t)
+			a, _ := newAgent(t, Config{CompactAt: 4000}, summary, "done")
+			if _, err := a.Run(context.Background(), Turn{History: tc.history}, nil); err != nil {
+				t.Fatal(err)
+			}
+			span := telemetrytest.Find(t, rec, "compact")
+			got, found := false, false
+			for _, kv := range span.Attributes() {
+				if kv.Key == telemetry.CompactMidTurn {
+					got, found = kv.Value.AsBool(), true
+				}
+			}
+			if !found || got != tc.want {
+				t.Errorf("den.compact.mid_turn %v (set %v), want %v", got, found, tc.want)
+			}
+		})
 	}
 }
