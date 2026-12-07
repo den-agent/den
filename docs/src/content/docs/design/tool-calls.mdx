@@ -232,6 +232,13 @@ a field takes, `=1..50` its range, `=path` a field that takes a file or a
 directory in `/workspace`. `shop help cancelOrder` prints the full
 description and schemas, and `shop` alone lists the tools again.
 
+A large catalogue is listed whole. A line is a small part of what a
+native tool definition takes, so five MCP servers imported whole (GitHub
+with every toolset, Sentry, Supabase, Playwright, Notion) fit in a part
+of the prompt that the cache holds, and models picked the right tool
+among them as often as with one server, near twins in other sources
+included (E0088-r1). A catalogue several times larger is not measured.
+
 The model gives a tool its input as one JSON object (an argument or stdin),
 or its top-level fields as `name=value`: `limit=10` is a number and
 `tags='["a"]'` a list.
