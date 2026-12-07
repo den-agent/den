@@ -42,6 +42,8 @@ const (
 	CompactSkills     = attribute.Key("den.compact.skills")      // how many loaded skills it names
 	CompactAsked      = attribute.Key("den.compact.asked")       // the turn asked for the compaction, rather than the history reaching its limit
 	CompactFocusBytes = attribute.Key("den.compact.focus_bytes") // how long the focus the turn gave the summary is
+	CompactRefused    = attribute.Key("den.compact.refused")     // the provider refused the request as too long for the model's window, so the loop compacted
+	CompactCleared    = attribute.Key("den.compact.cleared")     // how many tool results and inputs were cleared so the summary request fit
 
 	JobNumber = attribute.Key("den.job.number") // a bash job's number in its turn
 	JobMoved  = attribute.Key("den.job.moved")  // the command outlasted its timeout, rather than being started in the background

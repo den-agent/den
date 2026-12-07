@@ -252,7 +252,8 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 	}
 	var lastStep string
 	same, cuts := 0, 0
-	limit, fails := a.limit(), 0
+	limit, fails := a.limit(msgs), 0
+	refused := false // the provider refused this step's request as too long, and the loop compacted
 	for {
 		// E1, E2, E3
 		if stop := ctxStop(ctx); stop != "" {
@@ -276,7 +277,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		}
 		// A2 · R-LOOP-06
 		if size := a.estimate(msgs); limit > 0 && fails < maxCompactFails && size >= limit && msgs[len(msgs)-1].Compaction == nil {
-			marker, used, cerr := a.compact(ctx, t, msgs, size, false, emit)
+			marker, used, cerr := a.compact(ctx, t, msgs, size, false, false, emit)
 			res.Usage.Add(used)
 			switch {
 			case ctxStop(ctx) != "":
@@ -301,6 +302,21 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 				// E1, E2, E3
 				res.Stop = stop
 				return res, nil
+			case errors.Is(err, ErrContextFull) && !refused && msgs[len(msgs)-1].Compaction == nil:
+				// A8 · R-CTX-17
+				refused = true
+				marker, used, cerr := a.compact(ctx, t, msgs, a.estimate(msgs), false, true, emit)
+				res.Usage.Add(used)
+				if ctxStop(ctx) != "" {
+					continue // the top of the loop says how the turn ended
+				}
+				if cerr == nil {
+					add([]Message{marker})
+					limit, fails = a.limit(msgs), 0
+					continue
+				}
+				res.Stop = StopContextFull // E5
+				return res, nil
 			case errors.Is(err, ErrContextFull):
 				res.Stop = StopContextFull // E5
 				return res, nil
@@ -310,6 +326,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			}
 			return res, err // E7 · R-LOOP-02
 		}
+		refused = false
 		msg := resp.Message
 		msg.Role = RoleAssistant
 		if resp.Usage != (Usage{}) {

@@ -72,8 +72,11 @@ look at the shape of data first (`jq 'keys'`, `head -n 20`, `wc -l`), then
 pull out only the part it needs in the same command that makes the output.
 
 Keeping it small is not enough for long agentic work, so at a size limit
-den compacts the history, below. Only the model's real window, reached
-with compaction off or after it failed, ends the turn with
+den compacts the history, below. When den does not know the model's
+window and the provider refuses a request as too long, den compacts then
+and asks the step again, and the marker keeps the refused size as the
+window from then on ([R-CTX-17](#r-ctx-17)). Only a compaction that fails
+there, or a step refused again right after it, ends the turn with
 `stop: context_full`.
 
 ### Steps and branches

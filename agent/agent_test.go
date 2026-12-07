@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -339,12 +340,24 @@ func TestStopped(t *testing.T) {
 	}
 }
 
-// F-LOOP-01 E5.
+// A request the provider refuses as too long is compacted once; when the
+// summary cannot be had either, however much it is cut, the turn ends.
+// F-LOOP-01 E5. F-CTX-03 A7.
 func TestContextFull(t *testing.T) {
-	a, _ := newAgent(t, Config{}, `tool:echo:{"text":"a"}`, "full")
+	a, m := newAgent(t, Config{}, `tool:echo:{"text":"a"}`, "full")
 	res, events, err := run(t, a, User("go"))
-	if err != nil || res.Stop != StopContextFull || roles(res.Messages) != "assistant,tool" || events[len(events)-1].Type != EventStepFailed {
+	if err != nil || res.Stop != StopContextFull || roles(res.Messages) != "assistant,tool" {
 		t.Fatalf("err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
+	}
+	var types []string
+	for _, e := range events[len(events)-3:] {
+		types = append(types, e.Type)
+	}
+	if want := []string{EventStepFailed, EventCompacting, EventCompacted}; !slices.Equal(types, want) || events[len(events)-1].Err == "" {
+		t.Errorf("events %v, want %v with an error", types, want)
+	}
+	if len(m.reqs) != 2+len(fitShares) {
+		t.Errorf("%d model calls, want the step, the refused one and a summary for each cut", len(m.reqs))
 	}
 }
 

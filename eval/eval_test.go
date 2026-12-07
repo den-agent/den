@@ -94,7 +94,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios(), awaitingScenarios(), researchScenarios(), goalScenarios(), goalLargeScenarios(), doneScenarios(), secretScenarios(), genericScenarios(), cwdScenarios(), unsavedScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios(), awaitingScenarios(), researchScenarios(), goalScenarios(), goalLargeScenarios(), doneScenarios(), secretScenarios(), genericScenarios(), cwdScenarios(), unsavedScenarios(), fullScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -182,7 +182,12 @@ type scenario struct {
 	// negative one compacts before the first model call.
 	compact      bool
 	compactAfter int
-	compactAt    int // set for each trial from compactAfter
+	// window, if not 0, is the model's context window, as tokens over the
+	// first request's size (-1 refuses the first request): the gateway
+	// refuses a longer request as too long, as a provider does, and den
+	// is not told the window.
+	window    int
+	compactAt int // set for each trial from compactAfter
 	// timeout is how long a trial may run; 0 means 4 minutes.
 	timeout time.Duration
 	// unsaved runs the turn with no workspace version to save, as a job
@@ -556,6 +561,20 @@ func (r *recorder) Stream(ctx context.Context, req agent.Request, delta func(age
 	return r.next.Stream(ctx, req, delta)
 }
 
+// refusing refuses a request over window tokens as too long for the
+// model's window, as a provider does, and passes the rest to next.
+type refusing struct {
+	next   agent.Model
+	window int
+}
+
+func (r *refusing) Stream(ctx context.Context, req agent.Request, delta func(agent.Delta)) (agent.Response, error) {
+	if n := agent.RequestTokens(req); n > r.window {
+		return agent.Response{}, fmt.Errorf("openai: 400: This model's maximum context length is %d tokens, but the request has %d: %w", r.window, n, agent.ErrContextFull)
+	}
+	return r.next.Stream(ctx, req, delta)
+}
+
 // runOnce runs one trial of a scenario.
 func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outcome) {
 	var state func() string
@@ -590,7 +609,7 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 	if len(sc.decisions) > 0 && sc.prompt == "" {
 		history = slices.Clone(sc.history)
 	}
-	if sc.compact {
+	if sc.compact || sc.window != 0 {
 		// The limit is set from the first request's size, which a run
 		// with a model that fails at once gives.
 		first := &firstRequest{}
@@ -604,7 +623,12 @@ func runOnce(model agent.Model, sc scenario) (reason, transcript string, o *outc
 		if first.req == nil {
 			return "config: no first request to size the compaction by", "", nil
 		}
-		sc.compactAt = max(agent.RequestTokens(*first.req)+sc.compactAfter, 1)
+		if sc.compact {
+			sc.compactAt = max(agent.RequestTokens(*first.req)+sc.compactAfter, 1)
+		}
+		if sc.window != 0 {
+			rec.next = &refusing{next: rec.next, window: agent.RequestTokens(*first.req) + sc.window}
+		}
 	}
 
 	var res agent.Result

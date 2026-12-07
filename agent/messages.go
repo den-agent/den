@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -288,6 +289,22 @@ func msgCompactAsk(saved, asked, images bool, focus string) string {
 		b.WriteString("\n\nThe compaction was asked for with a focus: keep what it names in full, and the rest as usual.\n<focus>\n" + focus + "\n</focus>")
 	}
 	return b.String()
+}
+
+// msgCleared stands for a tool result cleared from the request a summary
+// is asked of, to make it fit the model's window (F-CTX-03 A7). saved says
+// the transcript keeps it.
+func msgCleared(saved bool) string {
+	if saved {
+		return "[cleared from this request to fit the model's window; the saved full text has it]"
+	}
+	return "[cleared from this request to fit the model's window]"
+}
+
+// clearedInput stands for a tool call's input cleared as msgCleared says.
+func clearedInput(saved bool) string {
+	b, _ := json.Marshal(map[string]string{"cleared": msgCleared(saved)})
+	return string(b)
 }
 
 func msgCompactAgain(heading string) string {

@@ -165,17 +165,26 @@ func TestCompactionAsksAgain(t *testing.T) {
 
 // F-CTX-03 1. R-CTX-07.
 func TestCompactLimit(t *testing.T) {
-	for _, c := range []struct{ at, window, want int }{
-		{0, 0, 0},
-		{300000, 0, 300000},
-		{300000, 1000000, 300000},
-		{300000, 200000, 160000},
-		{0, 200000, 160000},
-		{300000, 60000, 30000},
+	for _, c := range []struct{ at, window, learned, want int }{
+		{0, 0, 0, 0},
+		{300000, 0, 0, 300000},
+		{300000, 1000000, 0, 300000},
+		{300000, 200000, 0, 160000},
+		{0, 200000, 0, 160000},
+		{300000, 60000, 0, 30000},
+		// R-CTX-17: a window the newest marker learned caps it too.
+		{300000, 0, 200000, 160000},
+		{0, 0, 200000, 160000},
+		{300000, 1000000, 120000, 80000},
+		{300000, 100000, 200000, 60000},
 	} {
 		a, _ := newAgent(t, Config{CompactAt: c.at, Window: c.window}, "ok")
-		if got := a.limit(); got != c.want {
-			t.Errorf("CompactAt %d, Window %d: limit %d, want %d", c.at, c.window, got, c.want)
+		h := []Message{User("hi")}
+		if c.learned > 0 {
+			h = append(h, Message{Role: RoleUser, Notice: true, Compaction: &Compaction{Number: 1, Summary: "s", Window: c.learned}})
+		}
+		if got := a.limit(h); got != c.want {
+			t.Errorf("CompactAt %d, Window %d, learned %d: limit %d, want %d", c.at, c.window, c.learned, got, c.want)
 		}
 	}
 	// Below the limit nothing changes, and the stored usage counts.
@@ -360,5 +369,95 @@ func TestCompactNowStopped(t *testing.T) {
 	res, err := a.Run(ctx, Turn{History: compactHistory(), Compact: true}, nil)
 	if err != nil || res.Stop != StopStopped || len(res.Messages) != 0 {
 		t.Errorf("stop %q, err %v, messages %s", res.Stop, err, roles(res.Messages))
+	}
+}
+
+// windowed refuses a request over window tokens, as a provider does one
+// too long for its model's context window, and passes the rest to next.
+type windowed struct {
+	next    Model
+	window  int
+	refused int
+}
+
+func (w *windowed) Stream(ctx context.Context, req Request, delta func(Delta)) (Response, error) {
+	if RequestTokens(req) > w.window {
+		w.refused++
+		return Response{}, fmt.Errorf("openai: 400: %w", ErrContextFull)
+	}
+	return w.next.Stream(ctx, req, delta)
+}
+
+// fullHistory is a conversation of large tool results, the oldest of
+// which holds a fact, and a request after them.
+func fullHistory() []Message {
+	h := []Message{User("Check the six exports.")}
+	for i := range 6 {
+		id := fmt.Sprint("e", i)
+		out := strings.Repeat(fmt.Sprintf("row %d of export %d\n", i, i), 200)
+		if i == 0 {
+			out = "the token is QX-7731\n" + out
+		}
+		h = append(h,
+			Message{Role: RoleAssistant, ToolCalls: []ToolCall{{ID: id, Name: "echo", Input: fmt.Sprintf(`{"text":"export %d"}`, i)}}},
+			Message{Role: RoleTool, ToolCallID: id, Content: out})
+	}
+	return append(h, Message{Role: RoleAssistant, Content: "All six are checked."}, User("Which token did the first export have?"))
+}
+
+// A request the provider refuses as too long is compacted, from a copy
+// with the oldest results cleared until the summary request fits, and the
+// step is asked again; the saved text keeps every result whole, and the
+// marker keeps the window it learned for the next turns.
+// F-LOOP-01 A8. F-CTX-03 A7. R-CTX-17.
+func TestContextFullCompacts(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		share   int // of the refused request's size, the window
+		refused int // requests refused: the step's, then the summary's
+	}{
+		{"first cut fits", 70, 1},
+		{"second cut fits", 45, 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := &scripted{steps: []string{summary, "QX-7731"}}
+			w := &windowed{next: m}
+			a, err := New(Config{Model: w, Instructions: "You are a test agent.", Tools: []Tool{echoTool()}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			history := fullHistory()
+			size := a.estimate(history)
+			w.window = size * c.share / 100
+			var saved string
+			res, err := a.Run(context.Background(), Turn{History: history, Transcript: func(_ context.Context, _ int, text string) (string, error) {
+				saved = text
+				return "/workspace/.agent/history/0001.md", nil
+			}}, nil)
+			if err != nil || res.Stop != StopDone || roles(res.Messages) != "user,assistant" || res.Messages[1].Content != "QX-7731" {
+				t.Fatalf("err %v stop %q messages %s", err, res.Stop, roles(res.Messages))
+			}
+			if w.refused != c.refused {
+				t.Errorf("%d requests refused, want %d", w.refused, c.refused)
+			}
+			mk := res.Messages[0].Compaction
+			if mk == nil || mk.Window != size || mk.Tokens != size {
+				t.Fatalf("marker %+v, want window and tokens %d", mk, size)
+			}
+			// The summary request had the oldest results cleared, the
+			// fact's first.
+			ask := RenderMessages(m.reqs[0].Messages)
+			if !strings.Contains(ask, msgCleared(true)) || strings.Contains(ask, "QX-7731") {
+				t.Errorf("the summary request is not cut from the oldest:\n%.2000s", ask)
+			}
+			if !strings.Contains(saved, "the token is QX-7731") || strings.Contains(saved, msgCleared(true)) {
+				t.Errorf("the saved text is not whole")
+			}
+			// The next turn compacts below the window it learned.
+			next := slices.Concat(history, res.Messages, []Message{User("thanks")})
+			if got, want := a.limit(next), capLimit(0, size); got != want || want >= size {
+				t.Errorf("next limit %d, want %d", got, want)
+			}
+		})
 	}
 }

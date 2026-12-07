@@ -28,12 +28,13 @@ flows:
       A5: { at: 6, text: "`Between` adds messages after the answer (a steer that came while the model wrote, the notice of a job it waited for): they are added and the model is called again." }
       A6: { at: 2, rules: [R-LOOP-05], text: "`Between` added a message: the loop check starts counting again." }
       A7: { at: 1, text: "The turn asks for a compaction (`Turn.Compact`): the model writes the summary, the marker is added, and the turn ends with `stop: done`, with no other model call." }
+      A8: { at: 3, rules: [R-CTX-17], text: "The provider refuses the request as too long for the model's window: the loop sends `step_failed`, compacts ([F-CTX-03](/design/context/) A7), and asks the step again; the rest of the turn compacts below the refused size." }
     exc:
       E1: { at: 2, stop: deadline, text: "The turn's deadline passed." }
       E2: { at: 2, stop: cancelled, text: "The turn's context was cancelled: the caller left." }
       E3: { at: 2, stop: stopped, text: "A person stopped the turn (`agent.ErrStopped`)." }
       E4: { at: 2, stop: paused, text: "`Between` asked to pause: its messages are added, and the history ends with the last step's results." }
-      E5: { at: 3, stop: context_full, text: "The request no longer fits the model's context window." }
+      E5: { at: 3, stop: context_full, text: "The request no longer fits the model's context window, and the compaction A8 made did not help: it failed, or the step was refused again right after it." }
       E6: { at: 3, stop: budget, text: "The model gateway refused the call because the caller's budget is spent." }
       E7: { at: 3, rules: [R-LOOP-02], result: error, text: "The model call failed for another reason: Run returns the error, with every finished step." }
       E8: { at: 6, stop: length, text: "The output token limit cut the answer: it is kept." }

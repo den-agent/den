@@ -72,8 +72,9 @@ flows:
       A4: { at: 4, text: "A heading is missing: the model is asked once more, with the heading named." }
       A5: { at: 5, text: "The turn has nowhere to save the text: the notice does not say it is kept, and the marker names no file of this compaction." }
       A6: { at: 5, text: "The save fails, or the sandbox never started: the marker goes without this compaction's file, and the span records the error." }
+      A7: { at: 3, rules: [R-CTX-17], text: "The provider refuses the summary request as too long, or has just refused the step's request ([F-LOOP-01](/design/agent-loop/) A8): the summary is asked of a copy whose oldest tool results, and tool call inputs over 1KB, are replaced by a line that says they were cleared, until it is estimated at 60% of the request's size, then 35%, then 20%. The saved text keeps them whole." }
     exc:
-      E1: { at: 3, rules: [R-LOOP-06], text: "The summary call fails: `compacted` carries the error, no marker is added, and the loop goes on; if the turn ended meanwhile, it ends as [F-LOOP-01](/design/agent-loop/)'s E1 to E3 say." }
+      E1: { at: 3, rules: [R-LOOP-06], text: "The summary call fails, or is still refused at 20%: `compacted` carries the error, no marker is added, and the loop goes on (after a refused step, the turn ends with `stop: context_full`); if the turn ended meanwhile, it ends as [F-LOOP-01](/design/agent-loop/)'s E1 to E3 say." }
       E2: { at: 4, rules: [R-LOOP-06], text: "The summary is empty, or the second one still lacks a heading: it fails as E1." }
 
   - id: F-CTX-04
@@ -209,6 +210,8 @@ rules:
     text: "A tool's input that breaks its schema gets every problem at once, in the order of the schema's fields, problems with the object as a whole last, at most {agent.maxProblems} and a count of the rest, each in the validator's words with the field it is about. A tool reached another way, such as a command in the sandbox, gets the same words."
   - id: R-CTX-16
     text: "The harness's version is a hash of the golden files: what the model reads (each package's messages, the system prompt's sections, the history's view) and the end-to-end cases. A change to either changes them in the same commit, so the version changes only when the harness does, and two builds with the same golden files have the same version whatever else differs. Each assistant message names the version that wrote it."
+  - id: R-CTX-17
+    text: "A provider's refusal of a request as too long for the model's window is not the end of a conversation: the loop compacts and asks the step again, once. The summary cannot be asked of the refused request as it is, since the ask makes it longer still, so it is asked of a copy cut from the oldest tool results on; the transcript keeps them whole, for the model to search. The refused request's estimated size is an upper bound of the window, kept in the marker and carried by later ones, and caps the size limit as a window the turn gives does: a conversation whose window was never configured compacts before it is refused again."
 
   - id: R-MODEL-01
     text: "A model call is tried again only before any of its stream has been read: after that, a retry would write a different reply on top of the text the caller already showed. A failed call after that is not retried at all ([R-LOOP-02](/design/agent-loop/))."

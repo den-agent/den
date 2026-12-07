@@ -29,7 +29,9 @@ flowchart TD
   compact --> modelcall
   size -- no --> modelcall["Stream the model's reply<br/>(text and reasoning go out as they come)"]
   modelcall --> err{Call failed?}
-  err -- "context full" --> endfull[stop: context_full]
+  err -- "context full,<br/>first time this step" --> refused["Compact from a cut copy,<br/>ask the step again"]
+  refused --> modelcall
+  err -- "context full again,<br/>or the compaction failed" --> endfull[stop: context_full]
   err -- "budget spent (402)" --> endbudget[stop: budget]
   err -- other --> enderr["turn ends with error,<br/>finished steps kept"]
   err -- no --> cut{"Output limit cut<br/>the last tool call?"}
