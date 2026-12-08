@@ -362,9 +362,9 @@ deleted conversations and of conversations that saved nothing for 30 days.
 - **A question aside.** `/btw <question>` calls `runtime.Aside` while a
   turn runs; otherwise it starts a turn with `aside: {question}` and the
   usual fields, reads the answer from the result and stores nothing.
-- **Subagents and effort** are settings per agent. ShopNexus marks none of
-  its tools `ReadOnly`, so a subagent gets no shopnexus tools: it reads its
-  task and the workspace.
+- **Subagents and effort** are settings per agent. ShopNexus marks each
+  tool that needs no approval `ReadOnly`, so a subagent gets the reads and
+  none of the changes.
 
 ## The deployment
 
