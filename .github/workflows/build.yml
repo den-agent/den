@@ -32,9 +32,10 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod }
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap ripgrep jq
+      # libreoffice-calc-nogui (soffice) recalculates the office scenarios' workbooks.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap ripgrep jq libreoffice-calc-nogui
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # uv installs the Python packages the office scenarios' references need.
+      # uv installs the Python packages of the office scenarios' references.
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with: { version: v2.15.0 }
