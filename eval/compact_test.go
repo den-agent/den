@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/den/agent"
 )
 
 // firstRequest is a model that keeps the first request and fails it.

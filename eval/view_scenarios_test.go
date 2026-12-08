@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/den/agent"
 	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/basicfont"

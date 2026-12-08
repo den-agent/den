@@ -38,16 +38,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/den-agent/harness"
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/openai"
-	"github.com/den-agent/harness/plugin"
-	"github.com/den-agent/harness/sandbox"
-	"github.com/den-agent/harness/server"
-	"github.com/den-agent/harness/skills"
-	"github.com/den-agent/harness/workspace"
+	"github.com/den-agent/den"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/openai"
+	"github.com/den-agent/den/plugin"
+	"github.com/den-agent/den/sandbox"
+	"github.com/den-agent/den/server"
+	"github.com/den-agent/den/skills"
+	"github.com/den-agent/den/workspace"
 )
 
 var (
@@ -395,7 +395,7 @@ func TestEval(t *testing.T) {
 						start := time.Now()
 						reason, transcript, o := runOnce(model, sc)
 						r := measure(o)
-						r.Harness, r.Model, r.Effort, r.Scenario, r.Tier, r.Trial = harness.Version, id, *effort, sc.name, sc.tier, i+1
+						r.Harness, r.Model, r.Effort, r.Scenario, r.Tier, r.Trial = den.Version, id, *effort, sc.name, sc.tier, i+1
 						r.Pass, r.Reason, r.Infra = reason == "", reason, isInfra(reason)
 						r.Seconds = time.Since(start).Seconds()
 						mu.Lock()

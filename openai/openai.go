@@ -19,8 +19,8 @@ import (
 
 	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/telemetry"
 )
 
 // Model calls an OpenAI-compatible Chat Completions API.

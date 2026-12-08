@@ -3,7 +3,7 @@ package docs
 import (
 	"testing"
 
-	"github.com/den-agent/harness/docs/trace"
+	"github.com/den-agent/den/docs/trace"
 )
 
 // TestTrace checks docs/registry/ against the code, the tests and

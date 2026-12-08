@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
 )
 
 // The scenarios of experiment 0083: state a feature put in the history,

@@ -17,11 +17,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/fetch"
-	"github.com/den-agent/harness/sandbox"
-	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/fetch"
+	"github.com/den-agent/den/sandbox"
+	"github.com/den-agent/den/telemetry"
 )
 
 // The attachments directory, relative to the workspace, the longest name

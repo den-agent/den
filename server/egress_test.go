@@ -15,10 +15,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/egress"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/egress"
 )
 
 // egressHosts serves every host the proxy lets through: plain HTTP on

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/den/agent"
 )
 
 // step is one reply of a scripted model: some tool calls, or the answer

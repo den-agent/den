@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/den-agent/harness/telemetry"
-	"github.com/den-agent/harness/telemetry/telemetrytest"
+	"github.com/den-agent/den/telemetry"
+	"github.com/den-agent/den/telemetry/telemetrytest"
 )
 
 // summary is a model's reply with every heading a summary needs.

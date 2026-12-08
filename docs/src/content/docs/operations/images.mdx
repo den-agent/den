@@ -12,7 +12,7 @@ the image's `/usr`, so the tools in the image are the model's tools.
 
 ```mermaid title="From den's base to a product's image"
 flowchart LR
-  base["ghcr.io/den-agent/harness:X.Y.Z<br/>runtime + base toolchain"] --> product["FROM … @sha256:…<br/>+ what the product's tasks need"]
+  base["ghcr.io/den-agent/den:X.Y.Z<br/>runtime + base toolchain"] --> product["FROM … @sha256:…<br/>+ what the product's tasks need"]
   product --> deploy["The product's deployment"]
   skills["The product's skills<br/>(metadata.requires)"] -. need .-> product
 ```
@@ -20,7 +20,7 @@ flowchart LR
 ## The base
 
 What den itself relies on: bash, coreutils, `rg`, `jq`, `fzf`, git, curl,
-python, node, npm, go, bubblewrap, and den's own binaries (`agent`, which
+python, node, npm, go, bubblewrap, and den's own binaries (`den`, which
 is the runtime and the sandbox supervisor, `agent-tool`, and `fetch`,
 which prints a web page's main text as Markdown on a turn that allows the
 internet). The harness
@@ -35,7 +35,7 @@ A product builds its own image from a den release and adds what its tasks
 and skills need:
 
 ```dockerfile
-FROM ghcr.io/den-agent/harness:0.1.0@sha256:...
+FROM ghcr.io/den-agent/den:0.1.0@sha256:...
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libreoffice-writer-nogui pandoc poppler-utils \
@@ -59,7 +59,7 @@ USER agent
 
 ## Tags
 
-CI builds `ghcr.io/den-agent/harness` on every push to main and tags it
+CI builds `ghcr.io/den-agent/den` on every push to main and tags it
 `:main` and `:sha-<commit>`. A tag `vX.Y.Z` on a commit that main built
 releases that image as `:X.Y.Z`, without a rebuild, so the release is the
 image that was tested.

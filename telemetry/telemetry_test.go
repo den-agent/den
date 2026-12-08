@@ -11,8 +11,8 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/den-agent/harness/telemetry"
-	"github.com/den-agent/harness/telemetry/telemetrytest"
+	"github.com/den-agent/den/telemetry"
+	"github.com/den-agent/den/telemetry/telemetrytest"
 )
 
 // A request through Transport reaches a server behind Handler as one

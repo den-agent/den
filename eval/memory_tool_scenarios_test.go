@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/client"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/client"
 )
 
 // The memory tool's scenarios (experiment 0018): den's `memory update`,

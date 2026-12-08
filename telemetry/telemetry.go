@@ -24,7 +24,7 @@ import (
 )
 
 // scope is the instrumentation scope of every span den starts.
-const scope = "github.com/den-agent/harness"
+const scope = "github.com/den-agent/den"
 
 // Start starts a span named name, a child of the span in ctx.
 func Start(ctx context.Context, name string, attrs ...attribute.KeyValue) (context.Context, trace.Span) {

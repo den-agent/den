@@ -7,9 +7,9 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/telemetry"
 )
 
 // errNoSandbox is the error of a turn that starts no sandbox, one that

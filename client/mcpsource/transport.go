@@ -13,8 +13,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/den-agent/harness/plugin"
-	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/den/plugin"
+	"github.com/den-agent/den/telemetry"
 )
 
 // Run is how the caller runs a stdio server: the program and its

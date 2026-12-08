@@ -1,6 +1,6 @@
-// Package harness names the version of den's harness: what the model
+// Package den names the version of den's harness: what the model
 // reads and how the loop treats it.
-package harness
+package den
 
 import (
 	"crypto/sha256"

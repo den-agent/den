@@ -32,7 +32,7 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   -e MODEL_BASE_URL=https://gateway.example.com/v1 \
   -e MODEL=claude-sonnet-5-5 -e MODEL_API_KEY=$MODEL_API_KEY \
   -e WORKSPACE_ORIGINS=https://storage.example.com \
-  ghcr.io/den-agent/harness:main
+  ghcr.io/den-agent/den:main
 ```
 
 `curl localhost:8080/ping` answers `{"status":"Healthy"}`. Every setting is in
@@ -73,9 +73,9 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/client"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/client"
 )
 
 type In struct {

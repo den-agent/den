@@ -34,7 +34,7 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/den/telemetry"
 )
 
 // Config configures a sandbox.

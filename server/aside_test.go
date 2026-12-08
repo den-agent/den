@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
 )
 
 // aside asks aside of turn t1 in conversation "c", and returns den's

@@ -1,4 +1,4 @@
-// Command agent serves den's API, POST /invocations and GET /ping. It is
+// Command den serves den's API, POST /invocations and GET /ping. It is
 // configured through environment variables; see README.md.
 package main
 
@@ -18,13 +18,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/openai"
-	"github.com/den-agent/harness/sandbox"
-	"github.com/den-agent/harness/server"
-	"github.com/den-agent/harness/skills"
-	"github.com/den-agent/harness/telemetry"
-	"github.com/den-agent/harness/workspace"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/openai"
+	"github.com/den-agent/den/sandbox"
+	"github.com/den-agent/den/server"
+	"github.com/den-agent/den/skills"
+	"github.com/den-agent/den/telemetry"
+	"github.com/den-agent/den/workspace"
 )
 
 // main starts the runtime: F-RUN-01.
@@ -32,7 +32,7 @@ func main() {
 	sandbox.MaybeSupervise() // A1
 	log := slog.New(telemetry.LogHandler(slog.NewJSONHandler(os.Stderr, nil)))
 	if err := run(log); err != nil {
-		log.Error("agent", "error", err)
+		log.Error("den", "error", err)
 		os.Exit(1)
 	}
 }
@@ -120,7 +120,7 @@ func run(log *slog.Logger) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if terr := shutdownTracing(ctx); terr != nil {
-			log.Warn("agent", "tracing", terr)
+			log.Warn("den", "tracing", terr)
 		}
 	}()
 
@@ -211,7 +211,7 @@ func run(log *slog.Logger) error {
 	go func() {
 		for range time.Tick(time.Hour) {
 			if perr := store.Prune(24 * time.Hour); perr != nil {
-				log.WarnContext(ctx, "agent", "prune", perr)
+				log.WarnContext(ctx, "den", "prune", perr)
 			}
 		}
 	}()
@@ -222,13 +222,13 @@ func run(log *slog.Logger) error {
 		defer close(stopped)
 		<-ctx.Done()
 		// F-RUN-02 1.
-		log.Info("agent", "shutdown", "draining", "wait", shutdownWait.String())
+		log.Info("den", "shutdown", "draining", "wait", shutdownWait.String())
 		drain, cancel := context.WithTimeout(context.Background(), shutdownWait)
 		defer cancel()
 		srv.Drain(drain)
 		_ = hs.Shutdown(context.Background()) // F-RUN-02 4. Drain has ended every turn
 	}()
-	log.Info("agent", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"), "egress", os.Getenv("EGRESS") == "on", "skill_origins", skillStore.Origins)
+	log.Info("den", "listen", hs.Addr, "default_model", defaultModel, "package_proxy", os.Getenv("PACKAGE_PROXY"), "egress", os.Getenv("EGRESS") == "on", "skill_origins", skillStore.Origins)
 	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err // E7
 	}

@@ -9,7 +9,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/den-agent/harness/plugin"
+	"github.com/den-agent/den/plugin"
 )
 
 // TestRead reads and packs each plugin as a caller would: every part is

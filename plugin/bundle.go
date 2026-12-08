@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/den-agent/harness/skills"
+	"github.com/den-agent/den/skills"
 )
 
 // maxManifest is the most of a bundle's manifest that is read.

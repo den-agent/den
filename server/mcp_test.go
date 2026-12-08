@@ -8,12 +8,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/client/mcpsource"
-	"github.com/den-agent/harness/telemetry"
-	"github.com/den-agent/harness/telemetry/telemetrytest"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/client/mcpsource"
+	"github.com/den-agent/den/telemetry"
+	"github.com/den-agent/den/telemetry/telemetrytest"
 )
 
 // An MCP server's tools run as a source: the model reads a text result as

@@ -32,10 +32,10 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/fetch"
-	"github.com/den-agent/harness/telemetry"
-	"github.com/den-agent/harness/workspace"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/fetch"
+	"github.com/den-agent/den/telemetry"
+	"github.com/den-agent/den/workspace"
 )
 
 // Skill is a skill that has been unpacked and checked.

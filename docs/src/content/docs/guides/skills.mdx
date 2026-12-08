@@ -91,7 +91,7 @@ directory. The same files must give the same bytes, or every build would
 store a new version. den's Go package writes them that way:
 
 ```go
-import "github.com/den-agent/harness/skills"
+import "github.com/den-agent/den/skills"
 
 var buf bytes.Buffer
 digest, err := skills.Bundle("skills/weekly-report", &buf) // "sha256:…"

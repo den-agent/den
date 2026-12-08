@@ -23,10 +23,13 @@
 !/source/
 !/telemetry/
 !/workspace/
+!/CHANGELOG.md
 !/CONTRIBUTING.md
 !/Dockerfile
 !/LICENSE
+!/NOTICE
 !/README.md
+!/SECURITY.md
 !/go.mod
 !/go.sum
 !/harness.go

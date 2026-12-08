@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/openai"
-	"github.com/den-agent/harness/source"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/openai"
+	"github.com/den-agent/den/source"
 )
 
 // The scenarios of experiment 0090: a question a person asks aside,

@@ -10,8 +10,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/plugin"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/plugin"
 )
 
 var object = json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}}}`)

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/den-agent/harness/skills"
-	"github.com/den-agent/harness/workspace"
+	"github.com/den-agent/den/skills"
+	"github.com/den-agent/den/workspace"
 )
 
 // Each plugin in testdata packs to its golden bundle: every file with its

@@ -11,8 +11,8 @@ import { remarkMermaid } from "./src/lib/markdown/remark-mermaid";
 import { remarkRecords } from "./src/lib/markdown/remark-records";
 import { codeFrameTransformer } from "./src/lib/markdown/shiki-code-frame";
 
-// GitHub Pages serves the site at https://den-agent.github.io/harness/. `DOCS_BASE=/` serves it at the root.
-const base = process.env.DOCS_BASE || "/harness";
+// GitHub Pages serves the site at https://den-agent.github.io/den/. `DOCS_BASE=/` serves it at the root.
+const base = process.env.DOCS_BASE || "/den";
 const docsDir = fileURLToPath(new URL(".", import.meta.url)).replace(/\/$/, "");
 
 export default defineConfig({

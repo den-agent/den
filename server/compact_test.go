@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/telemetry/telemetrytest"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/telemetry/telemetrytest"
 )
 
 // summaryReply has every heading a compaction's summary needs.

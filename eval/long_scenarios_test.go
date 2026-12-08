@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/den/agent"
 )
 
 // The scenarios of experiment 0067: a history of a real size, about 150K

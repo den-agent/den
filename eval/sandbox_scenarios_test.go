@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/den/agent"
 )
 
 // ordersJSON holds 300 orders (about 40KB), 7 of which are cancelled.

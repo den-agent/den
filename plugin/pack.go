@@ -14,8 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/den-agent/harness/telemetry"
-	"github.com/den-agent/harness/workspace"
+	"github.com/den-agent/den/telemetry"
+	"github.com/den-agent/den/workspace"
 )
 
 // A plugin bundle is the plugin's files as published, with the reader's

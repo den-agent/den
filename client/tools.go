@@ -10,8 +10,8 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/source"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/source"
 )
 
 // Source is a set of tools that the model runs as one command in the

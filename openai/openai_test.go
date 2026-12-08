@@ -14,8 +14,8 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/telemetry/telemetrytest"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/telemetry/telemetrytest"
 )
 
 func sse(chunks ...string) string {

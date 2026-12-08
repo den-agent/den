@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/den/agent"
 )
 
 // The scenarios of experiment 0086: after a compaction made because the

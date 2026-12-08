@@ -1,4 +1,4 @@
-module github.com/den-agent/harness
+module github.com/den-agent/den
 
 go 1.27.2
 

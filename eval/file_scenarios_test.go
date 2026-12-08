@@ -15,10 +15,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/skills"
-	"github.com/den-agent/harness/workspace"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/skills"
+	"github.com/den-agent/den/workspace"
 )
 
 // portalLog is a portal as a caller builds it on workspace files

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/den-agent/harness/skills"
+	"github.com/den-agent/den/skills"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/*.golden")

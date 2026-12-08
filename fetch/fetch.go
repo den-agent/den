@@ -14,7 +14,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/den/telemetry"
 )
 
 // Check checks that raw is an http or https URL at one of origins, each

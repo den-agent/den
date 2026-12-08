@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/egress"
-	"github.com/den-agent/harness/harnesstest"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/egress"
+	"github.com/den-agent/den/harnesstest"
 )
 
 // TestMessagesGolden renders every piece of text this package shows the

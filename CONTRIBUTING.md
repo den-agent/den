@@ -41,10 +41,10 @@ test fails on a `msg` name it leaves out. A change to the golden files is
 a new harness version (`harness.Version`), which every assistant message
 and eval trial names.
 
-[How den is measured](https://den-agent.github.io/harness/eval/) has the
+[How den is measured](https://den-agent.github.io/den/eval/) has the
 rule, the path from idea to merge and what does not go in den;
-[Writing a scenario](https://den-agent.github.io/harness/eval/scenarios/)
-and [Running and comparing](https://den-agent.github.io/harness/eval/running/)
+[Writing a scenario](https://den-agent.github.io/den/eval/scenarios/)
+and [Running and comparing](https://den-agent.github.io/den/eval/running/)
 the rest. [docs/experiments/README.md](docs/experiments/README.md) has the
 layout and templates.
 

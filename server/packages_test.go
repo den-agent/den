@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
 )
 
 // TestPackages installs packages through a real package proxy

@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/sandbox"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/sandbox"
 )
 
 // secretName is the form of a secret's name: an environment variable's,

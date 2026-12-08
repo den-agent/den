@@ -10,11 +10,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/plugin"
-	"github.com/den-agent/harness/skills"
-	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/plugin"
+	"github.com/den-agent/den/skills"
+	"github.com/den-agent/den/telemetry"
 	"go.opentelemetry.io/otel/trace"
 )
 

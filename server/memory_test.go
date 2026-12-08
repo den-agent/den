@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
 )
 
 // A note may have 200 characters, counted as characters, not bytes.

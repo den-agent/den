@@ -3,7 +3,7 @@ package eval
 import (
 	"strings"
 
-	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/den/agent"
 )
 
 // explanatoryStyle is the text of a published Claude Code plugin that

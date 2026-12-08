@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/den-agent/harness/api"
+	"github.com/den-agent/den/api"
 )
 
 type orderIn struct {

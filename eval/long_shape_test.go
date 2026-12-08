@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/den/agent"
 )
 
 // The long history is as experiment 0067 says: about 150K tokens as den

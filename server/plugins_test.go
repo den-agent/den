@@ -12,11 +12,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/plugin"
-	"github.com/den-agent/harness/skills"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/plugin"
+	"github.com/den-agent/den/skills"
 )
 
 // pluginBundle reads a Claude Code plugin made of files and packs it, as a

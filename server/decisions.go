@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
 )
 
 // checkDecisions checks a turn's or a steer's decisions: F-CALL-07's

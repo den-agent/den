@@ -1,6 +1,6 @@
 # den docs
 
-The documentation site, served at <https://den-agent.github.io/harness/>.
+The documentation site, served at <https://den-agent.github.io/den/>.
 It is an Astro site in this folder: MDX pages, Tailwind, search by Pagefind.
 The Go test and the eval records here (`runs_test.go`, `runs.md`,
 `experiments/`) are also pages of the site.
@@ -10,14 +10,14 @@ The Go test and the eval records here (`runs_test.go`, `runs.md`,
 ```bash
 cd docs
 bun install
-bun run dev        # http://localhost:4321/harness/ (search needs a build first)
+bun run dev        # http://localhost:4321/den/ (search needs a build first)
 bun run build      # astro build + Pagefind index → dist/
 bun run preview    # serves dist/
 bun run check      # astro check (types, MDX)
 bun run lint       # Biome
 ```
 
-`DOCS_BASE=/ bun run build` builds for the root of a domain instead of `/harness`.
+`DOCS_BASE=/ bun run build` builds for the root of a domain instead of `/den`.
 
 ## Write a page
 

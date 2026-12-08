@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/den-agent/harness/openai"
+	"github.com/den-agent/den/openai"
 )
 
 // The scenarios of experiment 0075: work of which some part is not done,

@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/source"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/source"
 )
 
 // orderSource is a source with one tool, cancelOrder, that answers in one

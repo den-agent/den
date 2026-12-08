@@ -13,10 +13,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/sandbox"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/sandbox"
 )
 
 const testSecret = "sk_live_51HxQ2eK9aBcDeFgHiJkLmNoP"

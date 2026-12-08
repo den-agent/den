@@ -29,8 +29,8 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/den-agent/harness/fetch"
-	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/den/fetch"
+	"github.com/den-agent/den/telemetry"
 )
 
 // Store keeps the local copies of workspaces in Cache, and fetches and

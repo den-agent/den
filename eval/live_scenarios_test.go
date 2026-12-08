@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/den/agent"
 )
 
 // The scenario of experiment 0069: a long history whose work in progress

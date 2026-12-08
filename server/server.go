@@ -29,14 +29,14 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/den-agent/harness"
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/fetch"
-	"github.com/den-agent/harness/sandbox"
-	"github.com/den-agent/harness/skills"
-	"github.com/den-agent/harness/telemetry"
-	"github.com/den-agent/harness/workspace"
+	"github.com/den-agent/den"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/fetch"
+	"github.com/den-agent/den/sandbox"
+	"github.com/den-agent/den/skills"
+	"github.com/den-agent/den/telemetry"
+	"github.com/den-agent/den/workspace"
 )
 
 // Workspaces keeps each conversation's workspace between turns, as the
@@ -698,7 +698,7 @@ const saveTimeout = 5 * time.Minute
 // F-TURN-01.
 func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnRequest) {
 	ctx, span := telemetry.Start(r.Context(), "invoke_agent", semconv.GenAIOperationNameInvokeAgent,
-		semconv.GenAIConversationID(req.ConversationID), telemetry.TurnID.String(req.TurnID), telemetry.Harness.String(harness.Version),
+		semconv.GenAIConversationID(req.ConversationID), telemetry.TurnID.String(req.TurnID), telemetry.Harness.String(den.Version),
 		telemetry.Skills.Int(len(req.Skills)), telemetry.Plugins.Int(len(req.Plugins)), telemetry.Sources.Int(len(req.Sources)))
 	defer span.End()
 	if n := pluginContextBytes(req.Plugins); n > 0 {
@@ -1218,7 +1218,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		Effort:          req.Effort,
 		Temperature:     req.Temperature,
 		MaxOutputTokens: req.MaxOutputTokens,
-		Harness:         harness.Version,
+		Harness:         den.Version,
 		Secrets:         secrets, // F-SEC-01 4.
 	})
 	if err != nil {

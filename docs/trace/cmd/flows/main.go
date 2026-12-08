@@ -13,7 +13,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/den-agent/harness/docs/trace"
+	"github.com/den-agent/den/docs/trace"
 )
 
 func main() {

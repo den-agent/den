@@ -18,11 +18,11 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/den-agent/harness"
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/sandbox"
-	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/den"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/sandbox"
+	"github.com/den-agent/den/telemetry"
 )
 
 // The modes of Config.Subagent: what a subagent started with agent-run reads
@@ -380,7 +380,7 @@ func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task s
 	fork := prior != nil
 	// 1.
 	ctx, span := telemetry.Start(trace.ContextWithSpan(ctx, h.span), "invoke_agent "+id, semconv.GenAIOperationNameInvokeAgent,
-		semconv.GenAIAgentID(id), telemetry.Harness.String(harness.Version), telemetry.SubagentFork.Bool(fork))
+		semconv.GenAIAgentID(id), telemetry.Harness.String(den.Version), telemetry.SubagentFork.Bool(fork))
 	defer func() {
 		h.mu.Lock()
 		span.SetAttributes(telemetry.Stop.String(ans.Stop), telemetry.SubagentSteers.Int(lh.steers), telemetry.SubagentStopped.Bool(lh.stopped))
@@ -433,7 +433,7 @@ func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task s
 		Effort:          h.effort,
 		Temperature:     h.temperature,
 		MaxOutputTokens: h.maxOutputTokens,
-		Harness:         harness.Version,
+		Harness:         den.Version,
 		Secrets:         h.secrets,
 	})
 	if err != nil {

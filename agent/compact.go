@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/den/telemetry"
 )
 
 // Compaction is what a compaction marker holds (F-CTX-03). The loop adds

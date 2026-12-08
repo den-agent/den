@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/den-agent/harness/client"
+	"github.com/den-agent/den/client"
 )
 
 // The scenarios of experiment 0062: work that reads many sources, each of

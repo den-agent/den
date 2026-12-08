@@ -10,12 +10,12 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/skills"
-	"github.com/den-agent/harness/telemetry"
-	"github.com/den-agent/harness/telemetry/telemetrytest"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/skills"
+	"github.com/den-agent/den/telemetry"
+	"github.com/den-agent/den/telemetry/telemetrytest"
 )
 
 // A turn is one trace with the caller's: the caller's span holds den's

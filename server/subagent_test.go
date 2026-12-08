@@ -16,9 +16,9 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/client"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/client"
 )
 
 // subagentSource is a source with a tool that changes nothing and one that

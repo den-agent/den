@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/workspace"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/workspace"
 )
 
 // bundleDir packs dir as it is, without checking it, and returns its

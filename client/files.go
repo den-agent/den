@@ -13,7 +13,7 @@ import (
 	"mime"
 	"reflect"
 
-	"github.com/den-agent/harness/api"
+	"github.com/den-agent/den/api"
 )
 
 // File is an input field that takes a file or a directory in the

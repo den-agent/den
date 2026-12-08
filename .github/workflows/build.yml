@@ -1,6 +1,6 @@
 name: Build image
 
-# A push to main builds ghcr.io/den-agent/harness once and tags it :main
+# A push to main builds ghcr.io/den-agent/den once and tags it :main
 # and :sha-<commit>. A tag vX.Y.Z on a commit main built releases that image
 # as :X.Y.Z, without a rebuild. A deployment follows :main or pins a release
 # (ShopNexus: dev follows :main, prod pins X.Y.Z). cleanup keeps :main,
@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  IMAGE: ghcr.io/den-agent/harness
+  IMAGE: ghcr.io/den-agent/den
 
 jobs:
   # lint, vet and the tests; build waits for it. The sandbox and runtime tests run

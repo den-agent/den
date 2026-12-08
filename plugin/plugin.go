@@ -23,8 +23,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/den-agent/harness/skills"
-	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/den/skills"
+	"github.com/den-agent/den/telemetry"
 )
 
 // Plugin is a plugin as read, in no format of its own.

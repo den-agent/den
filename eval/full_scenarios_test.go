@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/den/agent"
 )
 
 // The scenarios of experiment 0085: the gateway refuses the turn's first

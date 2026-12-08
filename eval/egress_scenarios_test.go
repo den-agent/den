@@ -21,8 +21,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/client"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/client"
 )
 
 // webLog is a trial's internet (experiment 0060): the pages of the

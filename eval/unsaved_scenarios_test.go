@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/den/agent"
 )
 
 // The scenarios of experiment 0084: an output too long to show whose file

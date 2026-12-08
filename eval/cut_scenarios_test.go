@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/client"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/client"
 )
 
 // The scenarios of experiment 0064: an output too long to show, whose

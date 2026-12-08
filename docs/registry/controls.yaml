@@ -88,7 +88,7 @@ flows:
     title: Start the runtime
     page: operations/index
     summary: >-
-      `agent` reads its settings from the environment (R-RUN-01), opens its
+      `den` reads its settings from the environment (R-RUN-01), opens its
       caches, and serves den's API on `LISTEN`. A setting it cannot use
       stops it before it listens, with every such error in one log line.
     main:

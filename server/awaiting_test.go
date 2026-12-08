@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/source"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/source"
 )
 
 // held is a tool whose handler holds the call, as one that asks a person

@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/sandbox"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/sandbox"
 )
 
 // historyDir is where a turn's compactions save the text of what they

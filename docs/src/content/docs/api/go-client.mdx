@@ -12,7 +12,7 @@ a tool's schema and its handler in one place: each tool is registered with
 the function that runs it, and the client runs every call the model makes.
 
 ```sh
-go get github.com/den-agent/harness/client
+go get github.com/den-agent/den/client
 ```
 
 ## Tools from Go types
@@ -266,7 +266,7 @@ the server's tools and returns them as a source whose handlers call the
 server:
 
 ```go
-import "github.com/den-agent/harness/client/mcpsource"
+import "github.com/den-agent/den/client/mcpsource"
 
 session, err := mcp.NewClient(&mcp.Implementation{Name: "shop"}, nil).Connect(ctx, transport, nil)
 tickets, skipped, err := mcpsource.New(ctx, "tickets", session,

@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/openai"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/openai"
 )
 
 var readerModel = flag.String("reader", "", "model id of the reader of the answer scenarios (experiment 0055); without it TestReference checks only their code parts, and TestEval refuses them")

@@ -11,8 +11,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
 )
 
 // view shows the model an image file from the sandbox, for a model that

@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/sandbox"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/sandbox"
 )
 
 // toolView is the sandbox's tool that shows the model an image.

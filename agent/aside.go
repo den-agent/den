@@ -11,7 +11,7 @@ import (
 
 	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
 
-	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/den/telemetry"
 )
 
 // Live is what a running turn has sent the model so far, and what its

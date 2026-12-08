@@ -15,7 +15,7 @@ import (
 // record is one trial of one scenario on one model, as results.jsonl keeps
 // it. The report and -compare are made from records only.
 type record struct {
-	Harness   string  `json:"harness,omitempty"` // harness.Version of the build that ran the trial
+	Harness   string  `json:"harness,omitempty"` // den.Version of the build that ran the trial
 	Model     string  `json:"model"`
 	Effort    string  `json:"effort,omitempty"` // the -effort the trial's model calls sent
 	Scenario  string  `json:"scenario"`

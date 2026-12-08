@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/source"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/source"
 )
 
 // shop is an in-memory tool source shaped like a shop's support API. It

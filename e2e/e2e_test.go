@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/openai"
-	"github.com/den-agent/harness/sandbox"
-	"github.com/den-agent/harness/server"
-	"github.com/den-agent/harness/skills"
-	"github.com/den-agent/harness/workspace"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/openai"
+	"github.com/den-agent/den/sandbox"
+	"github.com/den-agent/den/server"
+	"github.com/den-agent/den/skills"
+	"github.com/den-agent/den/workspace"
 )
 
 var update = flag.Bool("update", false, "rewrite cases/*.golden.json from den")
@@ -50,7 +50,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// TestDen runs the cases against den, configured as cmd/agent is with
+// TestDen runs the cases against den, configured as cmd/den is with
 // every setting at its default, and writes or checks their golden files.
 func TestDen(t *testing.T) {
 	cases, err := Cases()
@@ -61,7 +61,7 @@ func TestDen(t *testing.T) {
 	gw := httptest.NewServer(g.Handler())
 	defer gw.Close()
 	g.URL = gw.URL
-	target := den(t, gw.URL)
+	target := startDen(t, gw.URL)
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
@@ -88,11 +88,11 @@ func TestDen(t *testing.T) {
 }
 
 // den serves a den runtime whose model gateway is at gateway, built as
-// cmd/agent builds it from an environment with only MODEL_BASE_URL,
+// cmd/den builds it from an environment with only MODEL_BASE_URL,
 // SKILLS_ORIGINS, ATTACHMENT_ORIGINS, EGRESS and EGRESS_UPSTREAM set, and returns its invocation URL. Workspaces stay in a local directory
 // instead of the object store, and agent-tool is the one built for the
 // test, mounted read-only as the image has it.
-func den(t *testing.T, gateway string) string {
+func startDen(t *testing.T, gateway string) string {
 	t.Helper()
 	root := t.TempDir()
 	srv, err := server.New(server.Config{

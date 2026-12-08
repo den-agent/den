@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/telemetry"
 )
 
 // Reply is what the gateway answers one model call with.

@@ -13,9 +13,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/client/mcpsource"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/client/mcpsource"
 )
 
 // The large catalogue scenarios (experiment 0088): real MCP servers'

@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/server"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/server"
 )
 
 // The secrets of experiment 0078: values no model can guess, so a value

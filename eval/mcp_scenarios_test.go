@@ -7,8 +7,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/client/mcpsource"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/client/mcpsource"
 )
 
 // returnsPage is a page of the shop's wiki, as its MCP server gives it:

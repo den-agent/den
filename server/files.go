@@ -21,11 +21,11 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/sandbox"
-	"github.com/den-agent/harness/source"
-	"github.com/den-agent/harness/telemetry"
-	"github.com/den-agent/harness/workspace"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/sandbox"
+	"github.com/den-agent/den/source"
+	"github.com/den-agent/den/telemetry"
+	"github.com/den-agent/den/workspace"
 )
 
 // cwdHeader is the header in which agent-tool sends its current directory

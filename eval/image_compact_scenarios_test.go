@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/den/agent"
 )
 
 // The scenarios of experiment 0070 (regression since E0070-r2): images viewed before a compaction,

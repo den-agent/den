@@ -20,12 +20,12 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/skills"
-	"github.com/den-agent/harness/source"
-	"github.com/den-agent/harness/workspace"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/skills"
+	"github.com/den-agent/den/source"
+	"github.com/den-agent/den/workspace"
 )
 
 // got is what the send tool's handler downloaded.

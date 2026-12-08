@@ -15,11 +15,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/egress"
-	"github.com/den-agent/harness/sandbox"
-	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/egress"
+	"github.com/den-agent/den/sandbox"
+	"github.com/den-agent/den/telemetry"
 )
 
 // egressPort is the port the sandbox reaches the egress proxy on, and

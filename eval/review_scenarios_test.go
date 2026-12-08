@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/client"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/client"
 )
 
 // The scenarios of experiment 0054: the work is done in the history, in

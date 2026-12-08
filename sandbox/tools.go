@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/den/agent"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 

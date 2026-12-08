@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/den/telemetry"
 )
 
 // Verdict is how a connection was let through or not.

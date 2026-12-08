@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/den-agent/harness/harnesstest"
-	"github.com/den-agent/harness/source"
+	"github.com/den-agent/den/harnesstest"
+	"github.com/den-agent/den/source"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/*.golden")

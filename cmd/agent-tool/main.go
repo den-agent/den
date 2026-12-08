@@ -39,7 +39,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/den-agent/harness/source"
+	"github.com/den-agent/den/source"
 )
 
 func main() {

@@ -14,10 +14,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/skills"
-	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/skills"
+	"github.com/den-agent/den/telemetry"
 )
 
 // SkillDir is where the skills the model loads are, in the sandbox, one

@@ -74,19 +74,21 @@ for e := range stream.Events() {
 
 ## Docs
 
-**[den-agent.github.io/harness](https://den-agent.github.io/harness/)**:
-the [quickstart](https://den-agent.github.io/harness/start/quickstart/),
-the [design](https://den-agent.github.io/harness/design/) with every flow
-drawn, the [API](https://den-agent.github.io/harness/api/),
-[deploying](https://den-agent.github.io/harness/operations/) and
-[how den is measured](https://den-agent.github.io/harness/eval/). The
+**[den-agent.github.io/den](https://den-agent.github.io/den/)**:
+the [quickstart](https://den-agent.github.io/den/start/quickstart/),
+the [design](https://den-agent.github.io/den/design/) with every flow
+drawn, the [API](https://den-agent.github.io/den/api/),
+[deploying](https://den-agent.github.io/den/operations/) and
+[how den is measured](https://den-agent.github.io/den/eval/). The
 site's source is [docs/](docs/).
 
 ## Status
 
 Early. It runs on Linux only, since the sandbox is bubblewrap. The
-[status page](https://den-agent.github.io/harness/start/status/) has what
-is built.
+[status page](https://den-agent.github.io/den/start/status/) has what
+is built. Releases are tagged; before 1.0 a minor version may break the
+API ([CHANGELOG.md](CHANGELOG.md)). To report a security problem, see
+[SECURITY.md](SECURITY.md).
 
 To work on den: `go test -race ./...` (needs bwrap). Pull requests that
 change what the model sees need an experiment: see

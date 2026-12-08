@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/den-agent/harness/agent"
+	"github.com/den-agent/den/agent"
 )
 
 // The scenarios of experiment 0050: a turn whose history reaches a low

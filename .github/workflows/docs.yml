@@ -1,6 +1,6 @@
 name: Docs
 
-# The docs site (docs/, Astro) on GitHub Pages: https://den-agent.github.io/harness/.
+# The docs site (docs/, Astro) on GitHub Pages: https://den-agent.github.io/den/.
 # A push to main that touches docs/ or the Go code (the flows page links into it,
 # docs/trace) builds and deploys it; a pull request only builds it.
 on:

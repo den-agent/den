@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/server"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/server"
 )
 
 // The scenarios of experiment 0063: a skill's step requires a review or

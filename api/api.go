@@ -45,8 +45,8 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/source"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/source"
 )
 
 // The names of the stream's events that are not the agent's.

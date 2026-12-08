@@ -21,8 +21,8 @@ has those.
 
 | `msg` | Level | When | Fields |
 |---|---|---|---|
-| `agent` | INFO | the runtime starts | `listen`, `default_model`, `package_proxy`, `skill_origins` |
-| `agent` | INFO | the runtime starts draining | `shutdown`, `wait` |
+| `den` | INFO | the runtime starts | `listen`, `default_model`, `package_proxy`, `skill_origins` |
+| `den` | INFO | the runtime starts draining | `shutdown`, `wait` |
 | `turn` | INFO | a turn ends | `stop`, `error`, `workspace_error`, `messages`, `input_tokens`, `cached_tokens`, `cache_write_tokens`, `output_tokens`, `took` |
 | `sandbox` | INFO | the workspace is restored and the sandbox is up | `workspace_took`, `took` |
 | `tool` | INFO | a call to one of the turn's tools ends | `source`, `tool`, `pending`, `took`, or `error`, or `declined` |
@@ -35,7 +35,7 @@ has those.
 | `workspace` | WARN | releasing a turn's workspace, or removing a copy to make room, failed | `release` or `evict` |
 | `egress` | WARN | the package proxy could not be reached | `error` |
 | `tool broker` | WARN | the broker's socket failed | `error` |
-| `agent` | WARN | pruning local workspace copies failed | `prune` |
+| `den` | WARN | pruning local workspace copies failed | `prune` |
 
 ## What to watch
 

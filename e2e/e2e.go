@@ -39,14 +39,14 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/den-agent/harness"
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/plugin"
-	"github.com/den-agent/harness/skills"
-	"github.com/den-agent/harness/telemetry"
-	"github.com/den-agent/harness/workspace"
+	"github.com/den-agent/den"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/plugin"
+	"github.com/den-agent/den/skills"
+	"github.com/den-agent/den/telemetry"
+	"github.com/den-agent/den/workspace"
 )
 
 // The model and gateway key every case's turn names. The golden files
@@ -457,7 +457,7 @@ func egressOf(uses []api.EgressUse) []Egress {
 }
 
 // takeHarness checks that every assistant message of a turn's result
-// names the harness version these cases are (harness.Version), and takes
+// names the harness version these cases are (den.Version), and takes
 // the field out: the version is a hash of the golden files, so they cannot
 // hold it.
 func takeHarness(msgs any) error {
@@ -467,8 +467,8 @@ func takeHarness(msgs any) error {
 		if msg["role"] != string(agent.RoleAssistant) {
 			continue
 		}
-		if got := msg["harness"]; got != harness.Version {
-			return fmt.Errorf("message %d: harness is %v, want %s, the version of these cases", i, got, harness.Version)
+		if got := msg["harness"]; got != den.Version {
+			return fmt.Errorf("message %d: harness is %v, want %s, the version of these cases", i, got, den.Version)
 		}
 		delete(msg, "harness")
 	}

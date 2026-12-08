@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/source"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/source"
 )
 
 // answerInstructions are a caller's that say nothing of how to write: the

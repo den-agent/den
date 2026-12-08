@@ -50,7 +50,7 @@ recorded, or the index is stale.
 
 1. Run the eval with the run id as its output directory:
    `go test ./eval -run TestEval -v -models ... -scenario ... -out out/E0005-r2`
-   (see [Running and comparing](https://den-agent.github.io/harness/eval/running/)). `eval/out/` is git-ignored: the
+   (see [Running and comparing](https://den-agent.github.io/den/eval/running/)). `eval/out/` is git-ignored: the
    transcripts stay on the machine that ran them.
 2. Copy `eval/out/<id>/results.jsonl` to `runs/<id>.jsonl` in the
    experiment's folder. It is small, and it is what `-compare` reads, so a

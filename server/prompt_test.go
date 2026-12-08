@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/source"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/source"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/*.golden")

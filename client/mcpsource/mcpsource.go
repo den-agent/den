@@ -32,11 +32,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
 
-	"github.com/den-agent/harness/agent"
-	"github.com/den-agent/harness/api"
-	"github.com/den-agent/harness/client"
-	"github.com/den-agent/harness/source"
-	"github.com/den-agent/harness/telemetry"
+	"github.com/den-agent/den/agent"
+	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/source"
+	"github.com/den-agent/den/telemetry"
 )
 
 // Skipped is a server's tool that the source leaves out, and why.
