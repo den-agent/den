@@ -134,7 +134,7 @@ flows:
     alt:
       A1: { at: 1, rules: [R-MODEL-02], text: "A tool result with images: they go in a user message after the step's last result, led by a line that names the call." }
       A2: { at: 1, text: "A tool result that is an error is sent with `error: ` before its text." }
-      A3: { at: 3, rules: [R-MODEL-01], text: "A 429, a 5xx or a network error: den tries again, {openai.attempts} tries in all, waiting {openai.retryWait} longer before each." }
+      A3: { at: 3, rules: [R-MODEL-01], text: "A 429 whose `Retry-After` fits the tries left, a 5xx or a network error: den tries again, {openai.attempts} tries in all, waiting {openai.retryWait} longer before each." }
       A4: { at: 4, text: "A fragment with no index: one with an id starts a new call, one without goes on the last." }
       A5: { at: 6, text: "The finish reason is `length`: the reply is marked as cut ([F-LOOP-01](/design/agent-loop/) A3, A4, E8)." }
       A6: { at: 6, text: "A tool call came without an id: den gives it one that is unique in the history." }
@@ -144,6 +144,7 @@ flows:
       E3: { at: 3, result: error, text: "Another 4xx, or the last try failed too: the error, with the status and the start of the body ([F-LOOP-01](/design/agent-loop/) E7)." }
       E4: { at: 3, text: "The turn's context ends while den waits to try again: its error, and the loop ends as the context says." }
       E5: { at: 4, result: error, text: "A chunk is not JSON or carries an error, the stream cannot be read, or it ends before the reply did: the call fails with that error." }
+      E6: { at: 3, text: "A 429 whose `Retry-After` is longer than the tries left would wait, or the last try's 429: the error is `agent.RateLimitError`, with the wait the gateway asked for, and the loop waits it out ([F-LOOP-01](/design/agent-loop/) A9)." }
 
   - id: F-MEM-01
     status: done

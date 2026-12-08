@@ -14,6 +14,7 @@ import (
 	"time"
 
 	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/den-agent/den/telemetry"
 )
@@ -166,6 +167,7 @@ const (
 	EventStepFailed = "step_failed" // Err: the model call failed; discard the text and reasoning streamed since the last step
 	EventCompacting = "compacting"  // the history reached its size limit, or the turn asked for a compaction, and the model writes its summary
 	EventCompacted  = "compacted"   // the summary is done (its marker comes in the next step event), or Err says why not
+	EventRateLimit  = "rate_limit"  // Until, Err: the model gateway refused the call for its rate limit, and the loop waits until then to ask again
 )
 
 // Event is one thing that happened during a turn. It marshals to JSON, so a
@@ -181,6 +183,7 @@ type Event struct {
 	IsError    bool      `json:"is_error,omitempty"`
 	Err        string    `json:"err,omitempty"`
 	Messages   []Message `json:"messages,omitempty"`
+	Until      string    `json:"until,omitempty"` // a rate_limit's: when the loop asks again, RFC 3339
 	// Agent names the subagent an event is about, for the subagent events
 	// the runtime adds; "" for the turn's own.
 	Agent string `json:"agent,omitempty"`
@@ -198,6 +201,7 @@ const (
 	StopLoop        = "loop"         // the same calls returned the same results loopSteps steps in a row
 	StopContextFull = "context_full" // the history no longer fits the model's context window
 	StopBudget      = "budget"       // the model gateway refused the call because the caller's budget is spent
+	StopRateLimit   = "rate_limit"   // the model gateway refused the call for its rate limit, after the turn waited it out maxRateWaits times
 )
 
 // loopSteps is how many identical steps in a row count as a loop (R-LOOP-05).
@@ -265,6 +269,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 	same, cuts := 0, 0
 	limit, fails := a.limit(msgs), 0
 	refused := false // the provider refused this step's request as too long, and the loop compacted
+	waits := 0       // how many times the turn waited out the gateway's rate limit
 	for {
 		// E1, E2, E3
 		if stop := ctxStop(ctx); stop != "" {
@@ -307,6 +312,16 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		resp, err := a.cfg.Model.Stream(ctx, a.request(msgs), onDelta)
 		res.Usage.Add(resp.Usage)
 		if err != nil {
+			// A9, E13 · R-LOOP-07
+			if rl := (*RateLimitError)(nil); errors.As(err, &rl) && ctxStop(ctx) == "" {
+				if waits == maxRateWaits {
+					res.Stop = StopRateLimit
+					return res, nil
+				}
+				waits++
+				waitRateLimit(ctx, rl.RetryAfter, err, emit)
+				continue // the top of the loop says how the turn ended meanwhile, or asks again
+			}
 			emit(Event{Type: EventStepFailed, Err: err.Error()})
 			switch stop := ctxStop(ctx); {
 			case stop != "":
@@ -462,6 +477,44 @@ func (a *Agent) maskHistory(history []Message, res *Result) []Message {
 // ErrContextFull is wrapped by a Model's error when the request does not
 // fit the model's context window.
 var ErrContextFull = errors.New("the conversation no longer fits the model's context window")
+
+// RateLimitError is a Model's error when the model gateway refused the call
+// for its rate limit (HTTP 429), after the Model's own quick tries.
+// RetryAfter is how long the gateway said to wait; 0 if it did not say.
+type RateLimitError struct {
+	RetryAfter time.Duration
+	Err        error
+}
+
+func (e *RateLimitError) Error() string { return e.Err.Error() }
+func (e *RateLimitError) Unwrap() error { return e.Err }
+
+// A turn waits out the gateway's rate limit at most maxRateWaits times,
+// each at most maxRateWait, and rateWait when the gateway did not say how
+// long (R-LOOP-07).
+const (
+	maxRateWaits = 3
+	maxRateWait  = 90 * time.Second
+	rateWait     = 20 * time.Second
+)
+
+// waitRateLimit sends a rate_limit event and waits as long as the gateway
+// said, within maxRateWait, or until the turn ends.
+func waitRateLimit(ctx context.Context, after time.Duration, err error, emit func(Event)) {
+	if after <= 0 {
+		after = rateWait
+	}
+	after = min(after, maxRateWait)
+	until := time.Now().Add(after)
+	emit(Event{Type: EventRateLimit, Until: until.UTC().Format(time.RFC3339), Err: err.Error()})
+	trace.SpanFromContext(ctx).AddEvent("rate limit wait", trace.WithAttributes(telemetry.RateLimitWait.Float64(after.Seconds())))
+	timer := time.NewTimer(after)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+}
 
 // ErrBudgetSpent is wrapped by a Model's error when the model gateway
 // refuses the call because the caller's budget is spent (HTTP 402).

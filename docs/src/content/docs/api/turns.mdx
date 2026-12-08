@@ -179,6 +179,7 @@ data: {"messages":[…],"usage":{"input_tokens":5120,"cached_tokens":4096,"outpu
 | `step_failed` | `err`: the model call failed; drop the text and reasoning since the last step |
 | `compacting`, `compacted` | the history reached its size limit, or the turn asked for a compaction, and the model writes its summary, which is not streamed; `compacted` when it is done (its notice comes in the next `step`), with `err` if it failed: the turn goes on without, or one that asked for it ends with the error |
 | `subagent_start`, `subagent_step`, `subagent_end` | a [subagent](/design/subagents/) started (`input`: its task), finished a step (`messages`: its own, not the conversation's, so store them apart or not at all), or ended (`output`: its answer; `err`: why it stopped before it finished); `agent` is its id, such as `subagent-1` |
+| `rate_limit` | the model gateway refused a call for its rate limit (429): the turn waits, then asks again. `until` is when, `err` the gateway's answer. Show it as a wait; nothing is dropped |
 | `result` | the turn's result, always last |
 
 A line starting with `:` is a keepalive comment, sent every 15 seconds.
@@ -221,5 +222,6 @@ A line starting with `:` is a keepalive comment, sent every 15 seconds.
 | `loop` | the same calls gave the same results three steps in a row | tell the user |
 | `context_full` | the history no longer fits the model's window, even after the compaction den made when the provider refused it | send a turn with `compact`, or start a new conversation |
 | `budget` | the gateway said the budget is spent (402) | |
+| `rate_limit` | the gateway refused a call for its rate limit (429) again after the turn waited 3 times | resume later |
 
 Every stop leaves a valid history the next turn can continue from.

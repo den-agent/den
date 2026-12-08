@@ -38,6 +38,8 @@ func (m *scripted) Stream(_ context.Context, req Request, delta func(Delta)) (Re
 		return Response{}, fmt.Errorf("openai: 400: %w", ErrContextFull)
 	case step == "budget":
 		return Response{}, fmt.Errorf("openai: 402: %w", ErrBudgetSpent)
+	case step == "limited": // the gateway's rate limit, which asks for a short wait
+		return Response{}, &RateLimitError{RetryAfter: 10 * time.Millisecond, Err: errors.New("openai: 429: rate limit")}
 	case step == "error":
 		delta(Delta{Text: "partial"})
 		return Response{}, errors.New("model down")
@@ -629,6 +631,56 @@ func TestBudgetSpent(t *testing.T) {
 	if err != nil || res.Stop != StopBudget {
 		t.Fatalf("err %v stop %q", err, res.Stop)
 	}
+}
+
+// A rate limit is waited out and the step asked again, with a rate_limit
+// event and no step_failed; after maxRateWaits waits the turn ends with
+// StopRateLimit, and a stop ends a wait at once.
+// F-LOOP-01 A9, E13.
+func TestRateLimit(t *testing.T) {
+	a, m := newAgent(t, Config{}, "limited", "limited", "done")
+	var types []string
+	res, err := a.Run(context.Background(), Turn{History: []Message{User("q")}}, func(e Event) {
+		types = append(types, e.Type)
+		if e.Type == EventRateLimit {
+			if _, perr := time.Parse(time.RFC3339, e.Until); perr != nil || e.Err == "" {
+				t.Errorf("rate_limit event: %+v", e)
+			}
+		}
+	})
+	if err != nil || res.Stop != StopDone || len(m.reqs) != 3 {
+		t.Fatalf("err %v stop %q, %d calls", err, res.Stop, len(m.reqs))
+	}
+	if slices.Contains(types, EventStepFailed) || strings.Count(strings.Join(types, " "), EventRateLimit) != 2 {
+		t.Fatalf("events %v", types)
+	}
+
+	a, m = newAgent(t, Config{}, "limited")
+	res, err = a.Run(context.Background(), Turn{History: []Message{User("q")}}, nil)
+	if err != nil || res.Stop != StopRateLimit || len(m.reqs) != maxRateWaits+1 {
+		t.Fatalf("err %v stop %q, %d calls", err, res.Stop, len(m.reqs))
+	}
+
+	a, err = New(Config{Model: modelFunc(func(_ context.Context, _ Request, _ func(Delta)) (Response, error) {
+		return Response{}, &RateLimitError{RetryAfter: time.Hour, Err: errors.New("openai: 429")}
+	}), Instructions: "sys"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	time.AfterFunc(50*time.Millisecond, func() { cancel(ErrStopped) })
+	start := time.Now()
+	res, err = a.Run(ctx, Turn{History: []Message{User("q")}}, nil)
+	if err != nil || res.Stop != StopStopped || time.Since(start) > 5*time.Second {
+		t.Fatalf("err %v stop %q after %v", err, res.Stop, time.Since(start))
+	}
+}
+
+// modelFunc is a Model made of one function.
+type modelFunc func(ctx context.Context, req Request, delta func(Delta)) (Response, error)
+
+func (f modelFunc) Stream(ctx context.Context, req Request, delta func(Delta)) (Response, error) {
+	return f(ctx, req, delta)
 }
 
 // Prepare repairs the input before the schema sees it; the history keeps

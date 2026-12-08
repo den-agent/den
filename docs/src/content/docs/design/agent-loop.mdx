@@ -33,6 +33,9 @@ flowchart TD
   refused --> modelcall
   err -- "context full again,<br/>or the compaction failed" --> endfull[stop: context_full]
   err -- "budget spent (402)" --> endbudget[stop: budget]
+  err -- "rate limit (429),<br/>fewer than 3 waits" --> wait["Emit rate_limit,<br/>wait as the gateway says"]
+  wait --> top
+  err -- "rate limit after 3 waits" --> endrate[stop: rate_limit]
   err -- other --> enderr["turn ends with error,<br/>finished steps kept"]
   err -- no --> cut{"Output limit cut<br/>the last tool call?"}
   cut -- yes --> mark["Store its input as {},<br/>do not run it"]
@@ -122,6 +125,7 @@ step:
 | `tool_result` | after it ran | `output` (what the model reads), `is_error`, `err` (detail for logs) |
 | `step` | the step is finished | `messages`: store these |
 | `step_failed` | the model call failed | `err`: drop the text and reasoning streamed since the last step |
+| `rate_limit` | the gateway refused the call for its rate limit, and the loop waits | `until`: when it asks again; `err`: the gateway's answer |
 
 `text` and `reasoning` are for showing progress. The `step` event is what
 to store: its messages are exactly what the next request will carry.

@@ -23,6 +23,8 @@ const (
 
 	Effort = attribute.Key("den.model.effort") // the reasoning_effort a model call asked for
 
+	RateLimitWait = attribute.Key("den.model.rate_limit_wait") // seconds the turn waits out the gateway's rate limit
+
 	ToolFailed = attribute.Key("den.tool.failed") // the model read the call's result as an error
 	Source     = attribute.Key("den.tool.source") // a caller's tool's source
 	Pending    = attribute.Key("den.call.pending")
