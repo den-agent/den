@@ -222,7 +222,7 @@ rules:
   - id: R-MODEL-03
     text: "A full context window is read from the error's status (400 or 413) and its text, since providers word it differently; one that is not read so ends the turn with its error instead of `stop: context_full`."
   - id: R-MODEL-04
-    text: "The turn's effort is sent on every model call of the turn, its subagents' and its compaction's included, and a model's own extra fields win over it. A level the gateway refuses fails the first model call, as an unknown model does."
+    text: "The turn's effort, temperature and output limit are sent on every model call of the turn, its subagents' and its compaction's included, and a model's own extra fields win over them. A value the gateway refuses fails the first model call, as an unknown model does."
 
   - id: R-MEM-01
     text: "The newest user message's notes must fit `MEMORY_MAX_BYTES`, counted as the model reads them, or the turn is refused: cutting means choosing, and only the caller knows which notes matter. An earlier message's notes are not checked again: they were checked when their turn ran, perhaps under a larger budget, and a conversation stored then still runs. A caller keeps its notes within the budget when it saves them, counting as den does (`agent.MemoryBytes`)."

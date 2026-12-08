@@ -141,6 +141,9 @@ type Request struct {
 	Messages []Message
 	Tools    []ToolSpec
 	Effort   string // how much the model thinks, such as "low" or "high"; "" leaves it to the model
+
+	Temperature     *float64 // the sampling temperature; nil leaves it to the model
+	MaxOutputTokens int      // the most the call may write; 0 leaves it to the gateway
 }
 
 // ToolSpec describes one tool to the model.

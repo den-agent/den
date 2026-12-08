@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -800,6 +801,12 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	case req.Effort != "" && !slices.Contains(api.Efforts, req.Effort):
 		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("effort %q is none of %s", req.Effort, strings.Join(api.Efforts, ", ")))
 		return
+	case req.Temperature != nil && (*req.Temperature < 0 || *req.Temperature > api.MaxTemperature || math.IsNaN(*req.Temperature)):
+		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("temperature %v is not between 0 and %v", *req.Temperature, api.MaxTemperature))
+		return
+	case req.MaxOutputTokens < 0:
+		refuse(ctx, w, api.CodeBadRequest, fmt.Sprintf("max_output_tokens %d is negative", req.MaxOutputTokens))
+		return
 	// E4
 	case s.cfg.Model == nil && req.Model == "":
 		refuse(ctx, w, api.CodeBadRequest, "model is empty, and the runtime has no default")
@@ -1191,7 +1198,8 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	}
 	tools := slices.DeleteFunc(sandbox.ToolsOf(get), func(t agent.Tool) bool { return !s.offers(t.Name, vision) })
 	if h != nil {
-		h.env, h.loader, h.model, h.vision, h.window, h.effort = env, loader, model, vision, window, req.Effort
+		h.env, h.loader, h.model, h.vision, h.window = env, loader, model, vision, window
+		h.effort, h.temperature, h.maxOutputTokens = req.Effort, req.Temperature, req.MaxOutputTokens
 		switch {
 		case req.Subagents.Model != "":
 			h.model, h.vision, h.window = s.cfg.NewModel(req.Subagents.Model, req.ModelKey), false, 0
@@ -1201,15 +1209,17 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		}
 	}
 	a, err := agent.New(agent.Config{
-		Model:        model,
-		Instructions: s.systemPrompt(req.Instructions, sources, skillList, req.Plugins, vision, req.Workspace != nil && req.Workspace.To != nil, req.Egress, h != nil) + section(secretsSection(secrets)),
-		Tools:        turnTools(withEgressLines(tools, eg), loader),
-		Vision:       vision,
-		CompactAt:    s.cfg.CompactAt,
-		Window:       window,
-		Effort:       req.Effort,
-		Harness:      harness.Version,
-		Secrets:      secrets, // F-SEC-01 4.
+		Model:           model,
+		Instructions:    s.systemPrompt(req.Instructions, sources, skillList, req.Plugins, vision, req.Workspace != nil && req.Workspace.To != nil, req.Egress, h != nil) + section(secretsSection(secrets)),
+		Tools:           turnTools(withEgressLines(tools, eg), loader),
+		Vision:          vision,
+		CompactAt:       s.cfg.CompactAt,
+		Window:          window,
+		Effort:          req.Effort,
+		Temperature:     req.Temperature,
+		MaxOutputTokens: req.MaxOutputTokens,
+		Harness:         harness.Version,
+		Secrets:         secrets, // F-SEC-01 4.
 	})
 	if err != nil {
 		return api.TurnResult{Error: err.Error()}

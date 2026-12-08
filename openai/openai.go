@@ -77,6 +77,14 @@ func (m *Model) Stream(ctx context.Context, req agent.Request, delta func(agent.
 		body["reasoning_effort"] = req.Effort
 		span.SetAttributes(telemetry.Effort.String(req.Effort))
 	}
+	if req.Temperature != nil {
+		body["temperature"] = *req.Temperature
+		span.SetAttributes(semconv.GenAIRequestTemperature(*req.Temperature))
+	}
+	if req.MaxOutputTokens > 0 {
+		body["max_tokens"] = req.MaxOutputTokens
+		span.SetAttributes(semconv.GenAIRequestMaxTokens(req.MaxOutputTokens))
+	}
 	maps.Copy(body, m.Extra)
 	data, err := json.Marshal(body)
 	if err != nil {

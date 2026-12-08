@@ -74,7 +74,7 @@ func TestSubagent(t *testing.T) {
 	defer hs.Close()
 	var mu sync.Mutex
 	callers := map[string]string{}
-	events, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", Subagents: &api.Subagents{}, Effort: "high", History: []agent.Message{agent.User("go")}}, subagentSource(&mu, callers))
+	events, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", Instructions: "x", Subagents: &api.Subagents{}, Effort: "high", Temperature: new(0.3), MaxOutputTokens: 700, History: []agent.Message{agent.User("go")}}, subagentSource(&mu, callers))
 	if res.Stop != agent.StopDone || res.Error != "" {
 		t.Fatalf("stop %q, error %q", res.Stop, res.Error)
 	}
@@ -98,6 +98,9 @@ func TestSubagent(t *testing.T) {
 	first := reqs[0]
 	if first.Effort != "high" || parent.requestsSoFar()[0].Effort != "high" {
 		t.Fatalf("effort: the subagent's %q, the turn's %q", first.Effort, parent.requestsSoFar()[0].Effort)
+	}
+	if first.Temperature == nil || *first.Temperature != 0.3 || first.MaxOutputTokens != 700 {
+		t.Fatalf("the subagent's temperature %v and output limit %d, want the turn's 0.3 and 700", first.Temperature, first.MaxOutputTokens)
 	}
 	if len(first.Messages) != 1 || first.Messages[0].Content != "Check notes.txt" {
 		t.Fatalf("the subagent's history: %+v", first.Messages)

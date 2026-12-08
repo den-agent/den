@@ -114,6 +114,38 @@ func TestEffort(t *testing.T) {
 }
 
 // F-MODEL-01 A3, A5, E1, E2, E3, E5.
+// A request's temperature and output limit go as temperature and
+// max_tokens, which the model's Extra may still set for every request
+// instead; none sends neither.
+func TestTemperatureAndMaxTokens(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		raw, _ := io.ReadAll(r.Body)
+		json.Unmarshal(raw, &body)
+		got = append(got, fmt.Sprint(body["temperature"], " ", body["max_tokens"]))
+		io.WriteString(w, sse(`{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`, `[DONE]`))
+	}))
+	defer srv.Close()
+	zero := 0.0
+	for _, c := range []struct {
+		req agent.Request
+		m   *Model
+	}{
+		{agent.Request{Temperature: &zero, MaxOutputTokens: 900}, &Model{BaseURL: srv.URL, Model: "m"}},
+		{agent.Request{Temperature: &zero, MaxOutputTokens: 900}, &Model{BaseURL: srv.URL, Model: "m", Extra: map[string]any{"max_tokens": 50}}},
+		{agent.Request{}, &Model{BaseURL: srv.URL, Model: "m"}},
+	} {
+		c.req.System, c.req.Messages = "sys", []agent.Message{agent.User("hi")}
+		if _, err := c.m.Stream(t.Context(), c.req, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := "[0 900 0 50 <nil> <nil>]"; fmt.Sprint(got) != want {
+		t.Fatalf("temperature and max_tokens %v, want %s", got, want)
+	}
+}
+
 func TestRetryAndErrors(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

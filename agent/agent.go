@@ -36,6 +36,10 @@ type Config struct {
 	// Effort is how much the model thinks, passed on every request as
 	// Request.Effort; "" leaves it to the model.
 	Effort string
+	// Temperature and MaxOutputTokens are passed on every request as
+	// Request's; nil and 0 leave them to the model.
+	Temperature     *float64
+	MaxOutputTokens int
 	// Harness, if set, is stamped on every assistant message the loop
 	// adds, as Message.Harness: the version of what the model reads and
 	// how the loop treats it.
@@ -145,7 +149,7 @@ type Turn struct {
 func (a *Agent) View(t Turn) Request { return a.request(t.History) }
 
 func (a *Agent) request(history []Message) Request {
-	return Request{System: a.system, Messages: view(history, a.cfg.Vision), Tools: a.specs, Effort: a.cfg.Effort}
+	return Request{System: a.system, Messages: view(history, a.cfg.Vision), Tools: a.specs, Effort: a.cfg.Effort, Temperature: a.cfg.Temperature, MaxOutputTokens: a.cfg.MaxOutputTokens}
 }
 
 // maxCuts is how many steps in a row may have a cut tool call or an empty
