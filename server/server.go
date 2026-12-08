@@ -336,9 +336,10 @@ func (t *running) poke() {
 // between is a turn's agent.Turn.Between, F-CTL-02: the steers and
 // pauses of its controls (t, which is nil in tests that need none), and
 // the notices of the jobs, background calls and subagents (subs) that
-// ended. A steer's attachments are fetched with attachments, and its
+// ended, a job's marked for g, the turn's guard (nil for none), to
+// check. A steer's attachments are fetched with attachments, and its
 // decisions worded with decided.
-func between(t *running, env *turnSandbox, subs *subagents, attachments func(context.Context, []api.Attachment) []agent.Message, decided func(context.Context, []api.Decision) []agent.Message) func(ctx context.Context, answered bool) ([]agent.Message, bool) {
+func between(t *running, env *turnSandbox, subs *subagents, g *guardTurn, attachments func(context.Context, []api.Attachment) []agent.Message, decided func(context.Context, []api.Decision) []agent.Message) func(ctx context.Context, answered bool) ([]agent.Message, bool) {
 	var wake chan struct{}
 	if t != nil {
 		wake = t.wake
@@ -365,7 +366,7 @@ func between(t *running, env *turnSandbox, subs *subagents, attachments func(con
 			}
 			// 2.
 			if sb != nil {
-				note(sb.Ended()...)
+				notices = append(notices, unchecked(g, noticesOf(sb.Ended()))...) // R-GRD-01
 			}
 			if t != nil && answered { // A1 · R-CTL-06
 				notices = append(notices, t.takeEnded()...)
@@ -382,7 +383,7 @@ func between(t *running, env *turnSandbox, subs *subagents, attachments func(con
 			}
 			// A2
 			if len(steers) > 0 && !pause && sb != nil {
-				note(sb.Running(ctx)...)
+				note(sb.Running(ctx)...) // no output on a turn with a guard (R-GRD-01)
 			}
 			if len(steers) > 0 && !pause && subs != nil {
 				// F-SUB-03 A2
@@ -714,7 +715,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, req api.TurnReques
 	}
 	skillProblem := cmp.Or(s.checkPlugins(req.Plugins, req.Skills, req.Sources), s.checkSkills(refs, req.Sources), chosenProblem(chosen, refs))
 	withMemory, sourceProblem := withMemoryTool(req.Sources, req.MemoryTool)
-	egressProblem := cmp.Or(s.checkEgress(req.Egress, req.Sources), checkSecrets(req.Secrets))
+	egressProblem := cmp.Or(s.checkEgress(req.Egress, req.Sources), checkSecrets(req.Secrets), checkGuard(req.Guard, req.Sources))
 	if len(req.Secrets) > 0 {
 		span.SetAttributes(telemetry.Secrets.Int(len(req.Secrets)))
 	}
@@ -1013,7 +1014,8 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		}
 		maps.Copy(cfg.Env, secrets)
 	}
-	base := cfg // a subagent's sandbox starts from it, without the turn's sockets and commands
+	cfg.NoProgress = req.Guard != nil // R-GRD-01
+	base := cfg                       // a subagent's sandbox starts from it, without the turn's sockets and commands
 	var b *broker
 	var h *subagents
 	if t != nil && req.Subagents != nil {
@@ -1026,8 +1028,31 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		}
 	}
 	asks := req.Egress != nil && req.Egress.Ask
-	if t != nil && (len(sources) > 0 || len(skillList) > 0 || asks || h != nil) {
+	if t != nil && (len(sources) > 0 || len(skillList) > 0 || asks || h != nil || req.Guard != nil) {
 		b = &broker{sources: sources, turn: t, ctx: ctx, span: trace.SpanFromContext(ctx), emit: send, log: log, maxFileBytes: s.cfg.MaxCallFileBytes, origins: s.cfg.AttachmentOrigins, subagents: h}
+	}
+	var started atomic.Pointer[turnSandbox] // the proxy asks it what runs, and the guard adds secrets to it
+	var gd *guardTurn
+	if req.Guard != nil && b != nil {
+		gd = newGuardTurn(b, secrets, func() *sandbox.Sandbox {
+			if env := started.Load(); env != nil {
+				return env.started()
+			}
+			return nil
+		}, log)
+		defer func() {
+			checks, withheld := gd.counts()
+			trace.SpanFromContext(ctx).SetAttributes(telemetry.GuardChecks.Int(checks), telemetry.GuardWithheld.Int(withheld))
+		}()
+		if h != nil {
+			h.guard = gd
+		}
+	}
+	secretsNow := func() map[string]string { // with those the guard added
+		if gd != nil {
+			return gd.all()
+		}
+		return secrets
 	}
 	if len(sources) > 0 || h != nil {
 		// Apart from the sockets, which the sandbox sees.
@@ -1067,10 +1092,9 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	}
 
 	cfg.Sockets = sockets
-	var started atomic.Pointer[turnSandbox] // the proxy asks it what runs
 	var eg *egressTurn
 	if req.Egress != nil {
-		eg = newEgressTurn(req.Egress, secretNames(secrets), b, func() []string {
+		eg = newEgressTurn(req.Egress, func() []string { return secretNames(secretsNow()) }, b, func() []string {
 			if env := started.Load(); env != nil {
 				if sb := env.started(); sb != nil {
 					return sb.Commands()
@@ -1177,7 +1201,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 		defer cancel()
 		to := req.Workspace.To
-		if merr := maskSaved(env.dir, agent.NewMasker(secrets)); merr != nil { // F-SEC-01 5.
+		if merr := maskSaved(env.dir, agent.NewMasker(secretsNow())); merr != nil { // F-SEC-01 5.
 			log.WarnContext(ctx, "workspace", "mask saved output", merr) // F-SEC-01 E2
 		}
 		if n, serr := s.cfg.Store.Save(saveCtx, req.ConversationID, *version(to)); serr != nil {
@@ -1196,7 +1220,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	if req.Model != "" {
 		vision, window = req.Vision, req.ContextWindow
 	}
-	tools := slices.DeleteFunc(sandbox.ToolsOf(get), func(t agent.Tool) bool { return !s.offers(t.Name, vision) })
+	tools := guarded(gd, slices.DeleteFunc(sandbox.ToolsOf(get), func(t agent.Tool) bool { return !s.offers(t.Name, vision) }))
 	if h != nil {
 		h.env, h.loader, h.model, h.vision, h.window = env, loader, model, vision, window
 		h.effort, h.temperature, h.maxOutputTokens = req.Effort, req.Temperature, req.MaxOutputTokens
@@ -1220,6 +1244,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		MaxOutputTokens: req.MaxOutputTokens,
 		Harness:         den.Version,
 		Secrets:         secrets, // F-SEC-01 4.
+		Check:           gd.loopCheck("", env.started),
 	})
 	if err != nil {
 		return api.TurnResult{Error: err.Error()}
@@ -1247,7 +1272,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	turn := agent.Turn{
 		Live:       live,
 		History:    req.History,
-		Between:    withEgressNotices(withAttachments(withDecisions(between(t, env, h, attachments, decided), decided, req.Decisions), attachments, req.Attachments), eg),
+		Between:    withEgressNotices(withAttachments(withDecisions(between(t, env, h, gd, attachments, decided), decided, req.Decisions), attachments, req.Attachments), eg),
 		Transcript: transcript(env),
 		Running:    running,
 	}

@@ -30,6 +30,7 @@ func TestMessagesGolden(t *testing.T) {
 	s.Add(`msgJobRunning(1, cmd, "", false)`, msgJobRunning(1, "npm run build", "", false))
 	s.Add(`msgJobRunning(1, cmd, tail, false)`, msgJobRunning(1, "npm run build", "step 3/9\n", false))
 	s.Add(`msgJobRunning(1, cmd, tail, true)`, msgJobRunning(1, "npm run build", "step 8/9\n", true))
+	s.Add("msgJobStillRunning(1, cmd)", msgJobStillRunning(1, "npm run build"))
 	s.Add(`msgJobPaused(1, cmd)`, msgJobPaused(1, "npm run build"))
 	s.Add("msgCancelled", msgCancelled)
 	s.Add("msgStopped", msgStopped)

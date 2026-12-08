@@ -55,6 +55,34 @@ func msgPanic(v any) string { return fmt.Sprintf("panic: %v", v) }
 // expand.
 func msgHidden(name string) string { return "[hidden: " + name + "]" }
 
+// msgWithheld is what the model reads in place of a result the caller's
+// guardrails withheld (R-GRD-01); reason "" means they could not check
+// it.
+func msgWithheld(reason string) string {
+	why := "could not check this output, so it was withheld"
+	if reason = strings.TrimSpace(reason); reason != "" {
+		why = "withheld this output: " + reason
+	}
+	return "[the guardrails " + why + ". Do not run the command again or read the same data another way; tell the user it was withheld.]"
+}
+
+// msgGuardMasked comes before a result whose text the caller's
+// guardrails changed (R-GRD-01): without it, a mask such as {PHONE} reads
+// as what the file holds.
+const msgGuardMasked = "[the guardrails masked parts of the output below, so it is not exactly what the command printed: a part they masked is not in it. Do not try to see a masked part another way; tell the user when what they asked for was masked.]"
+
+// msgGuardHid follows a result in which the caller's guardrails hid values
+// that the turn's commands may still use (R-GRD-02).
+func msgGuardHid(names []string) string {
+	marks := make([]string, len(names))
+	vars := make([]string, len(names))
+	for i, n := range names {
+		marks[i], vars[i] = msgHidden(n), "`$"+n+"`"
+	}
+	return fmt.Sprintf("[the guardrails hid values in the output below: %s. Each value is in the environment variable of its name, for a command that needs it: %s. The write and edit tools expand no variable. Do not try to see a value, and send it only where the user's request needs it.]",
+		strings.Join(marks, ", "), strings.Join(vars, ", "))
+}
+
 // memoryLead is what the model reads in front of a user message's notes
 // (R-MEM-04). It says nothing of whose notes they are: that is the
 // caller's.

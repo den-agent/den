@@ -1,0 +1,15 @@
+{
+  "description": "The turn has a guard. A command's output goes to the caller's check before the model or any event has it, with a call of guard check; the caller answers with the text masked, and the model, the tool_result event and the step read only that.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [{"role": "user", "content": "Who is the customer in the note?"}],
+    "guard": {}
+  },
+  "replies": [
+    {"tool_calls": [{"id": "call_1", "name": "bash", "input": "{\"command\": \"printf 'Customer: An Nguyen, phone 0903 123 456\\\\n'\"}"}]},
+    {"content": "The customer is An Nguyen; the phone number is masked."}
+  ],
+  "results": [
+    {"output": {"text": "Customer: An Nguyen, phone [PHONE]\n[exit code 0]"}}
+  ]
+}

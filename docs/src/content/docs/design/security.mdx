@@ -278,32 +278,70 @@ chat anyway is for the caller's guardrail to catch.
 ## Guardrails are the caller's
 
 A guardrail screens what goes into the model and what comes out of it:
-personal data to mask, topics to block, prompt attacks. den has no hook
-for one. Every place where text enters or leaves a turn already passes
-through the caller, so the caller screens it there, with its own rules
-and its own audit:
+personal data to mask, topics to block, prompt attacks. The rules, their
+audit and the service that applies them are the caller's. Almost every
+place where text enters or leaves a turn already passes through the
+caller, so the caller screens it there:
 
 | Where | What the caller does |
 |---|---|
 | A user message, a steer | screens it before sending it |
 | A tool's result | screens it in its handler, before answering the call |
 | A file attached, a skill, the workspace a turn starts from | screens it before signing its URL |
+| What a command prints, a job's end | answers den's `guard check` (below), on a turn with `guard` |
 | The answer, as it streams | holds back a window of text before showing it, and stops the turn to block it |
 | A tool's input, what memory keeps, the saved workspace | screens it as it receives it |
 
-A hook in den would add a round trip to every command for text that came
-from the caller in the first place. A value masked as a token stays a
-token in the sandbox; the caller puts the real value back in its handler,
-when a call's input carries the token, so the sandbox never holds it.
-Code in the sandbox cannot compute on a masked value, which is the point
-of masking it.
+### The check of what comes out of the sandbox
+
+One place does not pass through the caller: what a command prints. A
+file the caller screened as a whole (a document a person attached) is
+read in parts with commands, a page comes in through the egress proxy,
+and a program prints what it computes; the model reads all of it as a
+bash result. So a turn may send `guard`, and den then asks the caller
+before such text joins the history: a call of `guard check` with the
+text, its secrets already masked. The caller answers with the text as it
+is, a changed text, or a decline, which withholds it. A changed text
+comes after a line that says the guardrails masked parts of it, so a
+mask such as `{PHONE}` does not read as what the file holds. A check that
+fails withholds it too: the guardrails fail closed. Nothing else is
+checked: den's own text, a source's result, which the caller's handler
+already read, and images. The caller turns it on only for the turns
+whose rules need it, so the others pay no round trip.
+
+Masking alone breaks work that needs the value: a model told to write
+to a customer cannot use `[EMAIL]`. So the caller's answer may hide a
+value as a secret of the turn instead of removing it: the text holds
+`[hidden: NAME]`, the value is the variable `$NAME` of the turn's
+commands, and from then on it is masked wherever it shows, as a secret a
+person gives is (above). The caller keeps it and sends it in `secrets`
+on later turns. A value too short to be a secret stays a mark the caller
+chose, which it reads back when the model passes the mark to a source.
+
+The text is checked before any event carries it, so what the caller
+stores and shows is what its guardrails let through. A command's output
+so far, which an aside or a steer would show while it runs, is shown to
+no one on such a turn: it is checked when the command ends.
+
+Measured in experiment 0095 on three models, through a caller that
+plays the guardrails: a withheld result was not read again another way,
+and a failed check was not retried; a value hidden as a secret was sent
+where the user asked, through its variable (E0095-r1). A masked value
+read as the file's own content ("the number was never filled in") until
+a line before the result said the guardrails masked parts of it
+(E0095-r2). No trial worked a file around a mask.
+
+<Rules ids={["R-GRD-01", "R-GRD-02"]} />
+
+<Flow id="F-GRD-01" />
 
 Two things follow:
 
-- **A turn with internet access bypasses the guardrail.** A page fetched
-  through the proxy reaches the sandbox, and the model, without passing
-  through the caller, which sees only its host. A caller that screens
-  tool results gives the web as a source instead, and sends no `egress`.
+- **On a turn without `guard`, internet access bypasses the
+  guardrail.** A page fetched through the proxy reaches the sandbox, and
+  the model, without passing through the caller, which sees only its
+  host. On a turn with `guard`, the page is checked as any command's
+  output is.
 - **Masking what the model already read costs one cache write.** The
   provider's cache matches the request from its start, and a stored
   message that changes ends the match there. A turn's last answer is

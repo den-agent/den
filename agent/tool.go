@@ -35,6 +35,9 @@ type Tool struct {
 	// as a JSON string. It returns input unchanged when there is nothing
 	// to repair.
 	Prepare func(input string) string
+	// Checked sends the tool's results through Config.Check before the
+	// model reads them, such as a command's output from the sandbox.
+	Checked bool
 }
 
 // NewTool builds a Tool whose input is decoded into T. The schema comes

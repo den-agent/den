@@ -58,6 +58,7 @@ Checked means built and tested.
 - [x] The internet for a turn that asks: through a proxy in the runtime, to the hosts the caller allows or a person approves when asked, never a private address
 - [x] A web page read as Markdown of its main text (`fetch` in the image); web search as the caller's source
 - [x] Secrets a person gives: environment variables of the turn's commands, hidden from everything the model reads, every host not named asked on such a turn
+- [x] A caller's guardrails on what comes out of the sandbox: each command's output checked by the caller before the model reads it, masked, withheld, or its values hidden as secrets
 - [x] A command's saved output capped at 64MB; what a background process prints after its command ends is dropped
 - [ ] A disk quota for the workspace and `/tmp` during a turn (the size limit is checked only when the workspace is saved)
 

@@ -33,6 +33,7 @@ const (
 	kindSkills  // the skills' bundles (SkillURLs)
 	kindPlugins // the plugins' bundles (PluginURLs)
 	kindEgress  // the hosts a turn asks for (Egress)
+	kindGuard   // the check of what the model reads from the sandbox (Guard)
 )
 
 // NewSource returns a source named name, which must be lowercase letters,
@@ -145,6 +146,33 @@ func Egress(ask func(ctx context.Context, a api.EgressAsk) error) *Source {
 		return Result{}, nil
 	}
 	return &Source{name: api.EgressSource, kind: kindEgress, tools: []Tool{{Spec: source.Tool{Name: api.EgressAskTool}, Run: run}}}
+}
+
+// Guard returns the source that checks what the model is about to read
+// from the sandbox, before it joins the history: a caller's guardrails
+// (api.TurnRequest.Guard, which Start sets when the turn has this
+// source). The runtime calls check with each text, its secrets already
+// masked, and waits. A zero answer lets the text through; one with Text
+// or Secrets changes it (api.GuardAnswer). Declined withholds the text,
+// and the model reads the reason; any other error withholds it too.
+// CallOf tells check whose turn it is.
+func Guard(check func(ctx context.Context, text string) (api.GuardAnswer, error)) *Source {
+	run := func(ctx context.Context, input json.RawMessage) (Result, error) {
+		var in api.GuardCheck
+		if err := json.Unmarshal(input, &in); err != nil {
+			return Result{}, fmt.Errorf("guard check: read the input: %w", err)
+		}
+		ans, err := check(ctx, in.Text)
+		if err != nil {
+			return Result{}, err
+		}
+		if ans.Text == nil && len(ans.Secrets) == 0 {
+			return Result{}, nil
+		}
+		out, err := json.Marshal(ans)
+		return Result{JSON: out}, err
+	}
+	return &Source{name: api.GuardSource, kind: kindGuard, tools: []Tool{{Spec: source.Tool{Name: api.GuardCheckTool}, Run: run}}}
 }
 
 // Name returns the source's name.

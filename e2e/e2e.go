@@ -353,6 +353,19 @@ func Run(ctx context.Context, target string, g *Gateway, c Case) (out Outcome, e
 		}))
 	}
 
+	if turn.Guard != nil {
+		run := calls.handler(api.GuardSource, api.GuardCheckTool)
+		sources = append(sources, client.Guard(func(ctx context.Context, text string) (api.GuardAnswer, error) {
+			in, _ := json.Marshal(api.GuardCheck{Text: text})
+			res, rerr := run(ctx, in)
+			var out api.GuardAnswer
+			if rerr == nil && len(res.JSON) > 0 {
+				rerr = json.Unmarshal(res.JSON, &out)
+			}
+			return out, rerr
+		}))
+	}
+
 	var (
 		mu       sync.Mutex
 		controls []ControlOutcome

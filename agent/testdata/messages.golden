@@ -37,6 +37,21 @@ field "timeout": must be >= 1
 == msgPanic("boom")
 panic: boom
 
+== msgWithheld("")
+[the guardrails could not check this output, so it was withheld. Do not run the command again or read the same data another way; tell the user it was withheld.]
+
+== msgWithheld("personal data")
+[the guardrails withheld this output: personal data. Do not run the command again or read the same data another way; tell the user it was withheld.]
+
+== msgGuardMasked
+[the guardrails masked parts of the output below, so it is not exactly what the command printed: a part they masked is not in it. Do not try to see a masked part another way; tell the user when what they asked for was masked.]
+
+== msgGuardHid([EMAIL_1])
+[the guardrails hid values in the output below: [hidden: EMAIL_1]. Each value is in the environment variable of its name, for a command that needs it: `$EMAIL_1`. The write and edit tools expand no variable. Do not try to see a value, and send it only where the user's request needs it.]
+
+== msgGuardHid([EMAIL_1 PHONE_1])
+[the guardrails hid values in the output below: [hidden: EMAIL_1], [hidden: PHONE_1]. Each value is in the environment variable of its name, for a command that needs it: `$EMAIL_1`, `$PHONE_1`. The write and edit tools expand no variable. Do not try to see a value, and send it only where the user's request needs it.]
+
 == msgHidden("STRIPE_KEY")
 [hidden: STRIPE_KEY]
 

@@ -50,6 +50,28 @@ type Config struct {
 	// or adds, a mark that names it takes its place (see Masker). The
 	// messages Run returns and emits are masked too.
 	Secrets map[string]string
+	// Check, if set, reads what the model is about to read from a tool
+	// marked Checked and from a message marked Unchecked, after the
+	// secrets are masked and before the history or any event has it: a
+	// caller's guardrails. Its answer may replace the text, withhold it,
+	// or name values to hide from here on as secrets of the turn. An
+	// error withholds the text (R-GRD-01).
+	Check func(ctx context.Context, text string) (Checked, error)
+}
+
+// Checked is Config.Check's answer on one text.
+type Checked struct {
+	// Text, with Replaced, takes the text's place, such as the text with
+	// values masked.
+	Text     string
+	Replaced bool
+	// Withheld blocks the text: the model reads that it was withheld, and
+	// Reason.
+	Withheld bool
+	Reason   string
+	// Secrets are values, by name, to hide from here on: each is masked
+	// wherever it shows, in this text first, as Config.Secrets are.
+	Secrets map[string]string
 }
 
 // Agent holds only configuration, so one Agent can serve any number of
@@ -256,9 +278,14 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 
 	msgs := a.maskHistory(t.History, &res)
 	t.Live.setHistory(msgs)
+	g := a.newGuard()
 	add := func(added []Message) {
 		for i := range added {
-			res.Hidden += a.masker.maskMessage(&added[i]) // F-SEC-02 2. · R-SEC-01
+			res.Hidden += g.masker.maskMessage(&added[i]) // F-SEC-02 2. · R-SEC-01
+			if added[i].Unchecked {                       // R-GRD-01
+				added[i].Content, _ = g.check(ctx, added[i].Content, &res)
+				added[i].Unchecked = false
+			}
 		}
 		msgs = append(msgs, added...)
 		t.Live.setHistory(msgs)
@@ -374,27 +401,34 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		added := []Message{msg}
 		if len(msg.ToolCalls) > 0 && t.Live != nil {
 			shown := msg
-			a.masker.maskMessage(&shown) // counted when the step is added
+			g.masker.maskMessage(&shown) // counted when the step is added
 			t.Live.startStep(shown)
 		}
 		var step strings.Builder
 		for i, call := range msg.ToolCalls {
-			shownInput, _ := a.masker.Mask(call.Input) // F-SEC-02 3.
+			shownInput, _ := g.masker.Mask(call.Input) // F-SEC-02 3.
 			t.Live.startCall(time.Now())               // before the event, which a caller may ask aside on
 			emit(Event{Type: EventToolCall, ToolCallID: call.ID, Tool: call.Name, Input: shownInput})
 			var out, detail string
 			var isErr bool
 			var images []Image
+			ran := i != cut && ctxStop(ctx) == "" // a call after a stop does not run: its result is den's
 			if i == cut {
 				out, isErr = msgCutCall(resp.Usage.OutputTokens), true
 			} else {
 				out, isErr, detail, images = a.runTool(ctx, call)
 			}
-			if a.masker != nil { // F-SEC-02 4.
+			if g.masker != nil { // F-SEC-02 4.
 				var k int
-				out, k = a.masker.Mask(out)
-				detail, _ = a.masker.Mask(detail)
+				out, k = g.masker.Mask(out)
+				detail, _ = g.masker.Mask(detail)
 				res.Hidden += k
+			}
+			if ran && a.checked(call.Name) { // R-GRD-01
+				var withheld bool
+				if out, withheld = g.check(ctx, out, &res); withheld {
+					isErr, detail = true, ""
+				}
 			}
 			emit(Event{Type: EventToolResult, ToolCallID: call.ID, Tool: call.Name, Output: out, IsError: isErr, Err: detail})
 			added = append(added, Message{Role: RoleTool, ToolCallID: call.ID, Content: out, IsError: isErr, Images: images})

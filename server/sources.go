@@ -154,6 +154,13 @@ type broker struct {
 	subagents *subagents
 }
 
+// forAgent returns a copy of b whose calls name the subagent agentID.
+func (b *broker) forAgent(agentID string) *broker {
+	c := *b
+	c.agent = agentID
+	return &c
+}
+
 // maxInput is the largest input a call takes.
 const maxInput = 8 << 20
 

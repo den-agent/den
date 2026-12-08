@@ -1,0 +1,72 @@
+package agent
+
+import (
+	"context"
+	"maps"
+	"slices"
+	"strings"
+)
+
+// guard is one turn's Config.Check: the masker, which grows as the check
+// names values to hide, and the secrets it is built from. It lives in Run,
+// so an Agent stays shared between turns.
+type guard struct {
+	a       *Agent
+	secrets map[string]string
+	masker  *Masker
+}
+
+func (a *Agent) newGuard() *guard {
+	return &guard{a: a, secrets: a.cfg.Secrets, masker: a.masker}
+}
+
+// checked says whether a tool's results go through Config.Check.
+func (a *Agent) checked(name string) bool {
+	return a.cfg.Check != nil && a.tools[name].Checked
+}
+
+// check is R-GRD-01: it gives text, already masked, to Config.Check and
+// returns what the model reads instead, and whether the text was withheld.
+func (g *guard) check(ctx context.Context, text string, res *Result) (string, bool) {
+	if g.a.cfg.Check == nil {
+		return text, false
+	}
+	c, err := g.a.cfg.Check(ctx, text)
+	switch {
+	case err != nil:
+		return msgWithheld(""), true
+	case c.Withheld:
+		return msgWithheld(c.Reason), true
+	}
+	orig := text
+	if c.Replaced {
+		text = c.Text
+	}
+	masked := c.Replaced && c.Text != orig // the caller took something out
+	if len(c.Secrets) > 0 {
+		all := maps.Clone(g.secrets)
+		if all == nil {
+			all = map[string]string{}
+		}
+		maps.Copy(all, c.Secrets)
+		g.secrets, g.masker = all, NewMasker(all)
+		var k int
+		text, k = g.masker.Mask(text)
+		res.Hidden += k
+		if masked { // hiding the values is not masking: only what else changed is
+			o, _ := g.masker.Mask(orig)
+			masked = o != text
+		}
+	}
+	var lines []string
+	if masked {
+		lines = append(lines, msgGuardMasked)
+	}
+	if len(c.Secrets) > 0 {
+		lines = append(lines, msgGuardHid(slices.Sorted(maps.Keys(c.Secrets))))
+	}
+	if len(lines) == 0 {
+		return text, false
+	}
+	return strings.Join(append(lines, text), "\n"), false // first: a result's last line stays its own
+}

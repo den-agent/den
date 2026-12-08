@@ -89,6 +89,7 @@ type subagents struct {
 	loader          *skillLoader
 	base            sandbox.Config    // the turn's sandbox, before its sockets and commands
 	secrets         map[string]string // the turn's, in base's environment, masked in what a subagent reads
+	guard           *guardTurn        // the turn's guard, which checks what a subagent reads too and may add secrets; nil for none
 	emit            func(event string, v any)
 	log             *slog.Logger
 	span            trace.Span // the turn's
@@ -408,7 +409,11 @@ func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task s
 		return subagentAnswer{Error: err.Error()} // E2
 	}
 	// 4.
-	sb, closeAll, err := h.sandbox(ctx, id, dir)
+	secrets := h.secrets
+	if h.guard != nil {
+		secrets = h.guard.all() // with those added so far
+	}
+	sb, closeAll, err := h.sandbox(ctx, id, dir, secrets)
 	if err != nil {
 		return subagentAnswer{Error: err.Error()} // E3
 	}
@@ -416,16 +421,16 @@ func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task s
 	env := &turnSandbox{done: make(chan struct{}), dir: dir, sb: sb}
 	close(env.done)
 	// 5.
-	tools := slices.DeleteFunc(sb.Tools(), func(t agent.Tool) bool {
+	tools := guarded(h.guard, slices.DeleteFunc(sb.Tools(), func(t agent.Tool) bool {
 		return t.Name != toolBash && (t.Name != toolView || !h.vision || !h.s.offers(toolView, true))
-	})
+	}))
 	system := h.s.subagentSystem
 	if h.vision && h.s.offers(toolView, true) {
 		system = h.s.subagentSystemVision // A3 · R-SUB-06
 	}
 	a, err := agent.New(agent.Config{
 		Model:           h.model,
-		Instructions:    strings.TrimSpace(h.instructions) + "\n\n" + system + section(toolsSection(h.sources)) + section(skillsSection(h.skillList, hasPluginSkill(h.skillList, h.plugins))) + section(contextSection(h.plugins)) + section(secretsSection(h.secrets)),
+		Instructions:    strings.TrimSpace(h.instructions) + "\n\n" + system + section(toolsSection(h.sources)) + section(skillsSection(h.skillList, hasPluginSkill(h.skillList, h.plugins))) + section(contextSection(h.plugins)) + section(secretsSection(secrets)),
 		Tools:           turnTools(tools, h.loader),
 		Vision:          h.vision,
 		CompactAt:       h.s.cfg.CompactAt,
@@ -434,7 +439,8 @@ func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task s
 		Temperature:     h.temperature,
 		MaxOutputTokens: h.maxOutputTokens,
 		Harness:         den.Version,
-		Secrets:         h.secrets,
+		Secrets:         secrets,
+		Check:           h.guard.loopCheck(id, func() *sandbox.Sandbox { return sb }),
 	})
 	if err != nil {
 		return subagentAnswer{Error: err.Error()} // E4
@@ -452,7 +458,7 @@ func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task s
 	out, err := a.Run(ctx, agent.Turn{
 		History: history,
 		// F-SUB-04 4.
-		Between: between(lh.turn, env, nil, func(context.Context, []api.Attachment) []agent.Message { return nil }, func(context.Context, []api.Decision) []agent.Message { return nil }),
+		Between: between(lh.turn, env, nil, h.guard, func(context.Context, []api.Attachment) []agent.Message { return nil }, func(context.Context, []api.Decision) []agent.Message { return nil }),
 	}, func(e agent.Event) {
 		if e.Type == agent.EventStep {
 			h.emit(EventSubagentStep, agent.Event{Type: EventSubagentStep, Agent: id, Messages: e.Messages})
@@ -482,7 +488,7 @@ func (h *subagents) workspace(ctx context.Context) (string, error) {
 
 // sandbox starts a subagent's sandbox and its broker, F-SUB-02's step 4
 // (R-SUB-01). closeAll closes both and removes their files.
-func (h *subagents) sandbox(ctx context.Context, id, dir string) (sb *sandbox.Sandbox, closeAll func(), err error) {
+func (h *subagents) sandbox(ctx context.Context, id, dir string, secrets map[string]string) (sb *sandbox.Sandbox, closeAll func(), err error) {
 	var closers []func()
 	closeAll = func() {
 		for _, c := range slices.Backward(closers) {
@@ -501,6 +507,10 @@ func (h *subagents) sandbox(ctx context.Context, id, dir string) (sb *sandbox.Sa
 	for k := range packageEnv {
 		delete(cfg.Env, k) // a subagent has no package proxy
 	}
+	if cfg.Env == nil && len(secrets) > 0 {
+		cfg.Env = map[string]string{}
+	}
+	maps.Copy(cfg.Env, secrets)
 	if h.loader != nil {
 		cfg.Mounts = append(slices.Clip(cfg.Mounts), sandbox.Mount{Host: h.loader.dir, Path: SkillDir})
 	}
