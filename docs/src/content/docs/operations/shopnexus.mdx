@@ -4,7 +4,7 @@ description: A real deployment, with the code on both sides, cut down to what ma
 group: Examples
 groupOrder: 4
 order: 1
-related: [/api/go-client/, /design/tool-calls/]
+related: [/api/go-client/, /design/tool-calls/, /design/workspace/, /design/security/]
 ---
 
 ShopNexus, a marketplace, runs den as the assistant of its staff console.
@@ -17,16 +17,22 @@ calls with den's Go client.
 | Where | What |
 |---|---|
 | `POST /invocations` with a turn, and its stream | the server sends a turn, with the tools it may use, and stores what comes back |
-| `call` events and `POST /invocations` with a call result | den hands each tool call to the server, which runs it and sends the result |
+| `call` events and `POST /invocations` with a call result | den hands each tool call to the server, which runs it and sends the result; an `egress ask` reaches it the same way |
+| `POST /invocations` with a control | pause, stop, a steer (a staff member's message or a decision), and a question aside |
+| URLs the server signs | den fetches and saves the conversation's workspace, and fetches the attached files, in the server's bucket |
 
 - **den** runs the loop and the sandbox, checks each call's input and
-  output, writes the `<tools>` and `<skills>` sections and keeps the
-  workspace.
+  output, writes the `<tools>` and `<skills>` sections, compacts a long
+  history, hides the conversation's secrets from the model and runs the
+  internet proxy.
 - **The server** decides which tools a turn gets (the agent's capabilities
   and the staff member's role) and runs every call. It also stores the
-  history, holds changes for approval and draws the UI.
+  history and the workspaces, holds changes for approval and sends their
+  decisions, answers egress asks by asking in the chat, keeps the
+  secrets and draws the UI.
 
-den never calls the server and has no credential for it.
+den never calls the server and has no credential for it, and it holds no
+key to the bucket.
 
 ## The whole picture
 
@@ -110,7 +116,9 @@ func (h *Handler) callTool(ctx context.Context, token string, c opCall, input js
     if rec.status < 200 || rec.status > 299 {
         return client.Result{}, fmt.Errorf("%d %s: %s", rec.status, http.StatusText(rec.status), rec.body.Bytes())
     }
-    return client.Result{JSON: rec.body.Bytes(), Pending: rec.status == http.StatusAccepted}, nil
+    // A 202 is a change held for approval: it has not run, and its
+    // decision comes later.
+    return client.Result{JSON: rec.body.Bytes(), Awaiting: rec.status == http.StatusAccepted}, nil
 }
 ```
 
@@ -128,29 +136,50 @@ flowchart TB
   validate --> gate{"Gate: capability<br/>and role allow it?"}
   gate -- no --> forbidden["Refused: the model<br/>reads the error"]
   gate -- "yes, GET" --> api["Console API handler"]
-  gate -- "yes, a change" --> hold["Store the request,<br/>202 {approval_id, pending}"]
+  gate -- "yes, a change" --> hold["Store the request and its call,<br/>202: awaiting"]
   api --> record["Call recorded"]
   hold --> record
 ```
 
 ## 3. Sending a turn
 
-The server keeps the history and sends all of it on every turn.
+The server keeps the history and sends all of it on every turn, with the
+agent's settings from its page in the console's AI settings.
 
 ```go
 req := api.TurnRequest{
-    ConversationID: conversation.ID.String(),
-    TurnID:         turn.ID.String(),
-    Instructions:   instructionsOf(agent), // the agent's instructions + the console's conventions
-    History:        history,               // every stored message
-    Model:          route.model,           // model and gateway key per turn,
-    ModelKey:       route.key,             // so each caller's budget applies
-    Deadline:       turn.DeadlineAt,
+    ConversationID:  conversation.ID.String(),
+    TurnID:          turn.ID.String(),
+    Instructions:    instructionsOf(agent), // the agent's instructions + the console's conventions
+    History:         history,               // every stored message, compaction markers included
+    Model:           route.model,           // model and gateway key per turn,
+    ModelKey:        route.key,             // so each caller's budget applies
+    Vision:          sees(agent),
+    ContextWindow:   limits.ContextWindow,  // the agent's limits
+    MaxOutputTokens: limits.MaxTokens,
+    Effort:          agent.Runtime.Effort,  // and its runtime settings
+    Temperature:     agent.Runtime.Temperature,
+    Deadline:        turn.DeadlineAt,
+    Workspace:       ws,                    // a GET and a PUT the server signed (section 7)
+    Secrets:         secrets,               // the conversation's, unsealed for the turn
+    Attachments:     files,
+    Decisions:       decided,               // approvals decided since the agent last heard (section 6)
 }
-tools := h.Tools(catalog.Granted(turn.Capabilities, turn.Role), token)
-stream, err := runtime.Start(runCtx, req, tools)
+if agent.Runtime.Subagents {
+    req.Subagents = &api.Subagents{}
+}
+sources := []*client.Source{h.Tools(catalog.Granted(turn.Capabilities, turn.Role), token)}
+if agent.Runtime.Egress {
+    req.Egress = &api.Egress{Hosts: hosts, Ask: true} // the agent's hosts and the conversation's
+    sources = append(sources, client.Egress(askInTheChat))
+}
+stream, err := runtime.Start(runCtx, req, sources...)
 // client.ErrBusy: a turn is already running in this conversation.
 ```
+
+The runtime runs with `SUBAGENT=task` and `EGRESS=on`, so a turn may ask
+for either. Each agent turns them on in its settings, so every turn of a
+conversation sends the same.
 
 What the server adds to the system prompt about its tools, beyond den's
 mechanics:
@@ -158,9 +187,9 @@ mechanics:
 ```go
 const shopnexusText = "<shopnexus>\n" +
     "The shopnexus tools call the ShopNexus API as the staff member you work for, with their rights. " +
-    "A change waits for a staff member, who approves or rejects it in the console. " +
-    "shopnexus listAgentApprovals shows what became of this conversation's requests; " +
-    "decisions made since you last worked also come in the context of the next user message.\n" +
+    "A change waits for a staff member, who approves or rejects it in the console; " +
+    "their decision comes to you as a message once it is made. " +
+    "shopnexus listAgentApprovals shows what became of this conversation's requests.\n" +
     "</shopnexus>"
 ```
 
@@ -181,13 +210,22 @@ for e := range stream.Events() {
         emit("tool.finished", ...)
     case "step":
         store.AppendMessages(turn.ID, e.Messages) // each finished step is stored at once
+    case "compacting", "compacted":
+        emit(e.Type, ...) // the marker itself comes in the next step
+    case "rate_limit":
+        emit("rate_limit", ...) // e.Until: when den asks the gateway again
+    case "subagent_start", "subagent_step", "subagent_end":
+        emit("subagent.started", ...) // a helper's own steps stay out of the history
     }
 }
-res, err := stream.Result() // the usage, the stop reason and any error
+res, err := stream.Result() // the usage, the stop reason, the saved workspace and any error
+savedWorkspace(conversation, ws, res) // keep the version den saved (section 7)
 ```
 
-A running turn is controlled with `runtime.Pause`, `Stop` or `Steer`, which
-name the conversation and the turn.
+The server ends a turn `failed` on an error and on the stops `budget`,
+`rate_limit`, `context_full` and `loop`. A running turn is controlled with
+`runtime.Pause`, `Stop`, `Steer` or `Aside`, which name the conversation
+and the turn.
 
 ## 5. What the model sees and does
 
@@ -196,7 +234,7 @@ den lists the turn's tools in the system prompt:
 ```text
 shopnexus
 - listTickets status kind? limit? → {items[], total?}: The ticket queue, newest first.
-- replyTicket [approval] id body → {approval_id, status}: Reply in a ticket's chat as ShopNexus.
+- replyTicket id body → {approval_id, status}: Reply in a ticket's chat as ShopNexus.
 ```
 
 and the model calls the tools as commands, filtering what it reads:
@@ -204,7 +242,14 @@ and the model calls the tools as commands, filtering what it reads:
 ```sh
 shopnexus listTickets status=open kind=carrier | jq '.total'
 shopnexus replyTicket id=T-104 body='We are checking with the carrier.'
-# {"approval_id":"0193e0c4-...","status":"pending"}
+```
+
+A change reads as waiting, on stderr with exit code 1, so nothing after it
+in a pipe runs on a placeholder:
+
+```text
+shopnexus replyTicket is waiting for a person to approve it, so it has not run. Do not run it again or do the same another way; their decision will come to you as a message. Tell the user it is waiting for approval.
+{"approval_id":"0193e0c4-...","status":"pending","body":{"body":"We are checking with the carrier."}}
 ```
 
 A bad call reads as a native tool call's would, on stderr with exit code 1:
@@ -221,16 +266,9 @@ A call the API refuses reads as its status line, then the body:
 
 ## 6. Holding changes for approval
 
-<Callout type="warning" title="ShopNexus is on an older den">
-ShopNexus pins den at a65c2c2, which still had the `[approval]` label and a
-two-minute call timeout, so this section shows a change stored and answered
-`pending`. On den today the label is gone and a call waits as long as its
-handler takes: the handler asks the staff member, then runs the request and
-returns its result, or returns `declined` (see
-[Changes that need a person](/design/tool-calls/#changes-that-need-a-person)).
-</Callout>
-
-den only labels a tool `[approval]`; holding the change is the API's job.
+The server answers every change `awaiting` at once and never holds the
+call: a staff member may decide in seconds or tomorrow (see
+[Decisions that come later](/design/tool-calls/#decisions-that-come-later)).
 The server's gate sits in front of the console API, so a tool's request
 meets it as any request with a turn token does:
 
@@ -247,26 +285,103 @@ if !ok || !domain.Grants(turn.Capabilities, turn.Role, op) {
 r.Header.Del("Authorization")
 if op.Approval { // POST, PUT, PATCH, DELETE
     turn.Hold = func(w http.ResponseWriter, r *http.Request) {
-        hold(w, r, turn, op, approval) // stores the request; answers 202 {approval_id, status: "pending"}
+        // stores the request with the call's id and input, and answers
+        // 202, which the tool returns as awaiting
+        hold(w, r, turn, op, approval)
     }
 }
 ```
 
 When a staff member approves it in the console, the server replays the
-stored request as that staff member, through the same handler.
+stored request as that staff member, through the same handler, and turns
+the approval into a decision on the call that asked for it:
+
+```go
+d := api.Decision{Call: api.Call{ID: a.CallID, Source: "shopnexus", Tool: a.Operation, Input: a.CallInput}, At: decidedAt}
+switch a.Status {
+case approved:
+    d.Output = a.ResultBody // the replayed request's answer
+case failed:
+    d.Error = fmt.Sprintf("%d %s: %s", status, http.StatusText(status), a.ResultBody)
+default: // rejected
+    d.Declined = &api.Declined{Reason: "a staff member rejected it in the console"}
+}
+```
+
+If a turn of the conversation is running, the server sends the decision at
+once as a steer with no text:
+`runtime.Steer(ctx, conversation, turn, client.Message{Decisions: []api.Decision{d}})`.
+Otherwise, or when den answers that the turn has just ended, it goes in
+`decisions` on the conversation's next turn or resume. A decision is marked
+told once den takes it, so it is sent once.
+
+## 7. The workspace, signed by the server
+
+The server keeps each conversation's workspace in its own bucket, one
+object per version, and signs both ends of each turn (see
+[The workspace](/design/workspace/)):
+
+```go
+ws := &api.Workspace{}
+if latest, err := store.LatestWorkspace(ctx, conversation); err == nil {
+    u, _ := objects.PresignInternalGet(ctx, latest.ObjectKey, 15*time.Minute)
+    ws.From = &api.WorkspaceVersion{Version: latest.Version.String(), URL: u}
+}
+next := uuid.NewV7()
+key := "agent/workspaces/" + conversation.String() + "/" + next.String() + ".tar.zst"
+u, _ := objects.PresignInternalPut(ctx, key, time.Until(turn.DeadlineAt)+15*time.Minute)
+ws.To = &api.WorkspaceVersion{Version: next.String(), URL: u}
+```
+
+When the result names the version it was given, the server stores it and
+deletes all but the newest two. A job every hour deletes the versions of
+deleted conversations and of conversations that saved nothing for 30 days.
+`WORKSPACE_ORIGINS` is the bucket's internal address.
+
+## 8. In the chat: egress, secrets, compaction, a question aside
+
+- **Egress asks.** An agent with the internet sends its listed hosts and
+  those staff allowed for the conversation in `egress.hosts`, with
+  `ask: true`. The `egress ask` handler stores the ask, shows a card in the
+  chat with the host, the running commands and the names of the
+  conversation's secrets, and waits, reading the ask's row so that an
+  answer on any replica counts, until a staff member answers: allow once
+  (nil), allow in this chat (nil, and the host joins later turns'
+  `hosts`), or decline with a reason (`client.Declined(reason)`). The
+  turn's end, or 10 minutes with no answer, declines it.
+- **Secrets.** A staff member gives a conversation a secret in a field of
+  the console, not in the chat; the server stores it sealed and sends it
+  in `secrets` on every turn. To mean it in a message, the staff member
+  writes its mark, `[hidden: NAME]`, which den also writes wherever a
+  value would show.
+- **Compaction.** den compacts at its size limit by itself, below the
+  `context_window` the agent's limits set. `/compact <focus>` in the
+  console opens a turn of its own with `compact: {focus}`, and the console
+  shows the marker as a line with its summary. `context_full` is rare
+  since, and the console offers to sum up the chat when it comes.
+- **A question aside.** `/btw <question>` calls `runtime.Aside` while a
+  turn runs; otherwise it starts a turn with `aside: {question}` and the
+  usual fields, reads the answer from the result and stores nothing.
+- **Subagents and effort** are settings per agent. ShopNexus marks none of
+  its tools `ReadOnly`, so a subagent gets no shopnexus tools: it reads its
+  task and the workspace.
 
 ## The deployment
 
 - **Settings shared by the local stack and the cluster** live in one env
   file both read; keys differ per stack and stay in each.
 - **compose**: the runtime with
-  `security_opt: [seccomp=…/agent.json, systempaths=unconfined]`, a package
-  proxy, and a job that creates the workspaces bucket with its 7-day
-  lifecycle rule.
+  `security_opt: [seccomp=…/agent.json, systempaths=unconfined]` and a
+  package proxy. den gets no key and no bucket of its own: the workspaces
+  are the server's.
 - **Kubernetes**: one pod (`Recreate`), the `Localhost` profile with
   `procMount: Unmasked` and `hostUsers: false`, `WORKSPACE_CACHE` an
   `emptyDir`, a DaemonSet that installs the seccomp profile on every node,
   and NetworkPolicies that let only the server reach den and only den reach
-  the package proxy. den needs no route to the server.
-- **Images**: the dev stack follows `:main`; production pins a den release
-  by hand.
+  the package proxy. den reaches DNS, the gateway, the package proxy, the
+  bucket's S3 port, the trace collector, and public addresses on 443 and 80
+  for egress, the private ranges left out. den needs no route to the
+  server.
+- **Images**: every stack runs the den release the server's `go.mod`
+  names, `ghcr.io/den-agent/den:0.1.0`, pinned in the chart by hand; a
+  check in the deployment's repo fails when they differ.
