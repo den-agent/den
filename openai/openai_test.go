@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 
@@ -143,6 +144,42 @@ func TestTemperatureAndMaxTokens(t *testing.T) {
 	}
 	if want := "[0 900 0 50 <nil> <nil>]"; fmt.Sprint(got) != want {
 		t.Fatalf("temperature and max_tokens %v, want %s", got, want)
+	}
+}
+
+// A 429 that asks for longer than the quick tries is handed to the loop
+// at once as agent.RateLimitError, with the wait; one that does not say is
+// tried again, then handed over with no wait.
+// F-MODEL-01 E6.
+func TestRateLimitError(t *testing.T) {
+	for header, want := range map[string]struct {
+		calls int32
+		after time.Duration
+	}{"30": {1, 30 * time.Second}, "": {attempts, 0}} {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			if header != "" {
+				w.Header().Set("Retry-After", header)
+			}
+			http.Error(w, `{"error":"rate limit"}`, http.StatusTooManyRequests)
+		}))
+		m := &Model{BaseURL: srv.URL, Model: "m"}
+		_, err := m.Stream(t.Context(), agent.Request{System: "sys", Messages: []agent.Message{agent.User("hi")}}, nil)
+		srv.Close()
+		var rl *agent.RateLimitError
+		if !errors.As(err, &rl) || rl.RetryAfter != want.after || calls.Load() != want.calls {
+			t.Errorf("Retry-After %q: err %v, %d calls", header, err, calls.Load())
+		}
+	}
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	for v, want := range map[string]time.Duration{
+		"12": 12 * time.Second, "0.5": 500 * time.Millisecond, "-1": 0, "soon": 0,
+		"Tue, 08 Dec 2026 10:00:45 GMT": 45 * time.Second, "Tue, 08 Dec 2026 09:00:00 GMT": 0,
+	} {
+		if got := retryAfter(v, now); got != want {
+			t.Errorf("retryAfter(%q) = %v, want %v", v, got, want)
+		}
 	}
 }
 

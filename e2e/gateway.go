@@ -30,6 +30,9 @@ type Reply struct {
 	// the error's message instead of a stream, as a gateway refuses a call.
 	Status int    `json:"status,omitempty"`
 	Error  string `json:"error,omitempty"`
+	// RetryAfter, with Status, is the answer's Retry-After header, such as
+	// a 429's wait in seconds.
+	RetryAfter string `json:"retry_after,omitempty"`
 	// Control, if set, is sent to the running turn when this call
 	// arrives, and the gateway answers once the runtime has answered the
 	// control: the control reaches the turn while the model writes. After
@@ -260,6 +263,9 @@ func (g *Gateway) complete(w http.ResponseWriter, r *http.Request) {
 	}
 	if reply.Status != 0 {
 		w.Header().Set("Content-Type", "application/json")
+		if reply.RetryAfter != "" {
+			w.Header().Set("Retry-After", reply.RetryAfter)
+		}
 		w.WriteHeader(reply.Status)
 		data, _ := json.Marshal(map[string]any{"error": map[string]any{"message": reply.Error}})
 		_, _ = w.Write(data)

@@ -14,6 +14,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -118,6 +119,8 @@ func (m *Model) post(ctx context.Context, data []byte) (*http.Response, error) {
 	}
 	endpoint := strings.TrimRight(m.BaseURL, "/") + "/chat/completions"
 	var lastErr error
+	limited := false // the last answer was a 429
+	var after time.Duration
 	for attempt := range attempts {
 		if attempt > 0 {
 			select {
@@ -155,12 +158,39 @@ func (m *Model) post(ctx context.Context, data []byte) (*http.Response, error) {
 		if resp.StatusCode == http.StatusPaymentRequired {
 			return nil, fmt.Errorf("%w: %w", agent.ErrBudgetSpent, lastErr) // E2
 		}
-		if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500 {
+		limited, after = resp.StatusCode == http.StatusTooManyRequests, retryAfter(resp.Header.Get("Retry-After"), time.Now())
+		if limited && after > time.Duration(attempts-attempt)*retryWait {
+			// E6: longer than the quick tries; the loop waits it out
+			return nil, &agent.RateLimitError{RetryAfter: after, Err: lastErr}
+		}
+		if !limited && resp.StatusCode < 500 {
 			return nil, lastErr // E3
 		}
 		// A3
 	}
+	if limited {
+		return nil, &agent.RateLimitError{RetryAfter: after, Err: lastErr} // E6
+	}
 	return nil, lastErr // E3
+}
+
+// retryAfter reads a Retry-After header: seconds, or an HTTP date. 0 if
+// there is none or it cannot be read.
+func retryAfter(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	if s, err := strconv.ParseFloat(v, 64); err == nil {
+		if s <= 0 {
+			return 0
+		}
+		return time.Duration(s * float64(time.Second))
+	}
+	if t, err := http.ParseTime(v); err == nil && t.After(now) {
+		return t.Sub(now)
+	}
+	return 0
 }
 
 // host is the host of the model's URL, for the span.

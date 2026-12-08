@@ -29,6 +29,7 @@ flows:
       A6: { at: 2, rules: [R-LOOP-05], text: "`Between` added a message: the loop check starts counting again." }
       A7: { at: 1, text: "The turn asks for a compaction (`Turn.Compact`): the model writes the summary, the marker is added, and the turn ends with `stop: done`, with no other model call." }
       A8: { at: 3, rules: [R-CTX-17], text: "The provider refuses the request as too long for the model's window: the loop sends `step_failed`, compacts ([F-CTX-03](/design/context/) A7), and asks the step again; the rest of the turn compacts below the refused size." }
+      A9: { at: 3, rules: [R-LOOP-07], text: "The model gateway refuses the call for its rate limit ([F-MODEL-01](/design/context/) E6): the loop sends `rate_limit` with when it asks again, waits as long as the gateway said (at most {agent.maxRateWait}; {agent.rateWait} if it did not say), and goes back to step 2." }
     exc:
       E1: { at: 2, stop: deadline, text: "The turn's deadline passed." }
       E2: { at: 2, stop: cancelled, text: "The turn's context was cancelled: the caller left." }
@@ -42,6 +43,7 @@ flows:
       E10: { at: 5, stop: loop, rules: [R-LOOP-05], text: "The same calls gave the same results {agent.loopSteps} steps in a row." }
       E11: { at: 1, result: error, text: "The history is empty, or ends with a message the turn cannot start from." }
       E12: { at: 2, result: error, text: "The history ends with the model's answer, and `Between` added nothing before the first call." }
+      E13: { at: 3, stop: rate_limit, rules: [R-LOOP-07], text: "The gateway refuses the call for its rate limit again after the turn waited {agent.maxRateWaits} times." }
 
   - id: F-LOOP-02
     status: done
@@ -75,5 +77,7 @@ rules:
     text: "An empty cut reply is not stored and counts as a cut: a gateway that holds a call's input dropped the call, or reasoning took the whole limit, and an empty answer tells no one anything. So a cut costs a turn the same tries whatever the gateway does with it (E0030-r1)."
   - id: R-LOOP-05
     text: "The loop check compares each step's calls and results with the step before; {agent.loopSteps} identical steps in a row end the turn. A step after which something came in, such as a job's or a subagent's notice, starts the count again: a model that checks between notices is getting somewhere (E0072-r1)."
+  - id: R-LOOP-07
+    text: "A call the gateway refuses for its rate limit is asked again after a wait, unlike other failed calls (R-LOOP-02): the refusal comes before any of the reply, so nothing shown is written over, and a per-minute limit is common mid-turn once a caller gives each user or team its own. The wait is the gateway's (`Retry-After`), capped so a turn does not sit silent; the model reads nothing of it. A stop or the deadline ends the wait at once; a steer or a pause takes effect when it ends, at step 2. After {agent.maxRateWaits} waits the turn ends with `stop: rate_limit`, a history the next turn continues from."
   - id: R-LOOP-06
     text: "A compaction comes before the call that would reach the size limit. One that fails is tried again before the next call; after {agent.maxCompactFails} failures in a row, or one that leaves the history over the limit, the turn goes on without, until the model's window ends it."

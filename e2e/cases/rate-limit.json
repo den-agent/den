@@ -1,0 +1,27 @@
+{
+  "description": "The gateway refuses a model call for its rate limit and asks for a wait longer than den's quick tries: the turn sends rate_limit, waits, and asks the same step again, with nothing dropped.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [{"role": "user", "content": "Is order SN-7 paid?"}],
+    "sources": [
+      {
+        "name": "shop",
+        "tools": [
+          {
+            "name": "getOrder",
+            "summary": "Get an order by its id.",
+            "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": false}
+          }
+        ]
+      }
+    ]
+  },
+  "replies": [
+    {"tool_calls": [{"id": "call_1", "name": "bash", "input": "{\"command\": \"shop getOrder id=SN-7\"}"}]},
+    {"status": 429, "error": "Rate limit reached for this key", "retry_after": "3.2"},
+    {"content": "Yes, order SN-7 is paid."}
+  ],
+  "results": [
+    {"output": {"id": "SN-7", "paid": true}}
+  ]
+}
