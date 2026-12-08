@@ -548,6 +548,9 @@ func TestRequests(t *testing.T) {
 		"no conversation":  {api.TurnRequest{Instructions: "x", History: good.History}, api.CodeBadRequest},
 		"bad conversation": {api.TurnRequest{ConversationID: "a/b", Instructions: "x", History: good.History}, api.CodeBadRequest},
 		"unknown effort":   {api.TurnRequest{ConversationID: "c", Instructions: "x", History: good.History, Effort: "huge"}, api.CodeBadRequest},
+		"hot temperature":  {api.TurnRequest{ConversationID: "c", Instructions: "x", History: good.History, Temperature: new(2.5)}, api.CodeBadRequest},
+		"cold temperature": {api.TurnRequest{ConversationID: "c", Instructions: "x", History: good.History, Temperature: new(-0.1)}, api.CodeBadRequest},
+		"negative limit":   {api.TurnRequest{ConversationID: "c", Instructions: "x", History: good.History, MaxOutputTokens: -1}, api.CodeBadRequest},
 		"bad version": {api.TurnRequest{
 			ConversationID: "c", Instructions: "x", History: good.History,
 			Workspace: &api.Workspace{To: &api.WorkspaceVersion{Version: "a/b", URL: wsOrigin + "/c/x"}},

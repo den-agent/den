@@ -1,0 +1,28 @@
+{
+  "description": "A turn that names a temperature and an output limit: every model call of the turn, before and after a tool call, sends them to the gateway as temperature and max_tokens.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [{"role": "user", "content": "Is order SN-7 paid?"}],
+    "temperature": 0.2,
+    "max_output_tokens": 4096,
+    "sources": [
+      {
+        "name": "shop",
+        "tools": [
+          {
+            "name": "getOrder",
+            "summary": "Get an order by its id.",
+            "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": false}
+          }
+        ]
+      }
+    ]
+  },
+  "replies": [
+    {"tool_calls": [{"id": "call_1", "name": "bash", "input": "{\"command\": \"shop getOrder id=SN-7\"}"}]},
+    {"content": "Yes, order SN-7 is paid."}
+  ],
+  "results": [
+    {"output": {"id": "SN-7", "paid": true}}
+  ]
+}

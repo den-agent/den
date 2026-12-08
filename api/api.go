@@ -113,6 +113,18 @@ type TurnRequest struct {
 	// none, so the model's default holds. Which levels a model takes is
 	// the gateway's to say: one it refuses fails the turn's model call.
 	Effort string `json:"effort,omitempty"`
+	// Temperature is the sampling temperature, sent to the gateway as
+	// temperature on every model call of the turn, as Effort is: 0 to
+	// MaxTemperature. nil sends none, so the model's default holds. A
+	// model that refuses one (some do while they think) fails the turn's
+	// first model call.
+	Temperature *float64 `json:"temperature,omitempty"`
+	// MaxOutputTokens caps what one model call writes, thinking included
+	// where the provider counts it so, sent to the gateway as max_tokens
+	// on every model call of the turn, as Effort is. 0 sends none, so the
+	// gateway's default holds. A call cut at it ends as one cut at the
+	// model's own limit does.
+	MaxOutputTokens int `json:"max_output_tokens,omitempty"`
 	// Subagents offers agent-run, which starts a subagent (experiments
 	// 0054 and 0072). nil offers none. A runtime without subagents
 	// (SUBAGENT) refuses a turn that sets it.
@@ -170,6 +182,10 @@ type TurnRequest struct {
 // OpenAI-compatible gateways take as reasoning_effort, from none (no
 // thinking) to max.
 var Efforts = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+
+// MaxTemperature is the highest Temperature a turn may send: the top of
+// OpenAI's range, which gateways map onto their providers'.
+const MaxTemperature = 2.0
 
 // Workspace is the versions a turn's workspace starts from and is saved
 // as, each a name the caller gives and a URL it signs.

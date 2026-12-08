@@ -68,28 +68,30 @@ const maxTaskLine = 120
 // subagents runs a turn's subagents, each an agent loop of its own
 // (R-SUB-01).
 type subagents struct {
-	s            *Server
-	ctx          context.Context //nolint:containedctx // the turn's, which every subagent's ends with
-	cancel       context.CancelFunc
-	wg           sync.WaitGroup
-	slots        chan struct{}
-	turn         *running
-	env          *turnSandbox
-	history      []agent.Message // the turn's, for the user's messages and a fork
-	instructions string
-	model        agent.Model
-	vision       bool
-	window       int
-	effort       string    // the turn's: a subagent thinks as its parent does
-	sources      []*opened // the tools a subagent may call: ReadOnly, not Background
-	skillList    []api.Skill
-	plugins      []api.Plugin // the turn's, for its skills' lines and its context
-	loader       *skillLoader
-	base         sandbox.Config    // the turn's sandbox, before its sockets and commands
-	secrets      map[string]string // the turn's, in base's environment, masked in what a subagent reads
-	emit         func(event string, v any)
-	log          *slog.Logger
-	span         trace.Span // the turn's
+	s               *Server
+	ctx             context.Context //nolint:containedctx // the turn's, which every subagent's ends with
+	cancel          context.CancelFunc
+	wg              sync.WaitGroup
+	slots           chan struct{}
+	turn            *running
+	env             *turnSandbox
+	history         []agent.Message // the turn's, for the user's messages and a fork
+	instructions    string
+	model           agent.Model
+	vision          bool
+	window          int
+	effort          string    // the turn's: a subagent thinks as its parent does
+	temperature     *float64  // the turn's, as effort
+	maxOutputTokens int       // the turn's, as effort
+	sources         []*opened // the tools a subagent may call: ReadOnly, not Background
+	skillList       []api.Skill
+	plugins         []api.Plugin // the turn's, for its skills' lines and its context
+	loader          *skillLoader
+	base            sandbox.Config    // the turn's sandbox, before its sockets and commands
+	secrets         map[string]string // the turn's, in base's environment, masked in what a subagent reads
+	emit            func(event string, v any)
+	log             *slog.Logger
+	span            trace.Span // the turn's
 
 	mu     sync.Mutex
 	next   int
@@ -422,15 +424,17 @@ func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task s
 		system = h.s.subagentSystemVision // A3 · R-SUB-06
 	}
 	a, err := agent.New(agent.Config{
-		Model:        h.model,
-		Instructions: strings.TrimSpace(h.instructions) + "\n\n" + system + section(toolsSection(h.sources)) + section(skillsSection(h.skillList, hasPluginSkill(h.skillList, h.plugins))) + section(contextSection(h.plugins)) + section(secretsSection(h.secrets)),
-		Tools:        turnTools(tools, h.loader),
-		Vision:       h.vision,
-		CompactAt:    h.s.cfg.CompactAt,
-		Window:       h.window,
-		Effort:       h.effort,
-		Harness:      harness.Version,
-		Secrets:      h.secrets,
+		Model:           h.model,
+		Instructions:    strings.TrimSpace(h.instructions) + "\n\n" + system + section(toolsSection(h.sources)) + section(skillsSection(h.skillList, hasPluginSkill(h.skillList, h.plugins))) + section(contextSection(h.plugins)) + section(secretsSection(h.secrets)),
+		Tools:           turnTools(tools, h.loader),
+		Vision:          h.vision,
+		CompactAt:       h.s.cfg.CompactAt,
+		Window:          h.window,
+		Effort:          h.effort,
+		Temperature:     h.temperature,
+		MaxOutputTokens: h.maxOutputTokens,
+		Harness:         harness.Version,
+		Secrets:         h.secrets,
 	})
 	if err != nil {
 		return subagentAnswer{Error: err.Error()} // E4
