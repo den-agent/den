@@ -1,0 +1,17 @@
+{
+  "description": "The turn has a guard, and a command outlasts its timeout and goes on as a job. Its first result, which tells the model it runs as a job, is checked; so is the notice of its end, before the model is called again with it. The answer the caller gives replaces the notice's text.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [{"role": "user", "content": "Export the customer list."}],
+    "guard": {}
+  },
+  "replies": [
+    {"tool_calls": [{"id": "call_1", "name": "bash", "input": "{\"command\": \"echo started; sleep 2; echo 'An Nguyen, 0903 123 456'\", \"timeout\": 1}"}]},
+    {"content": "The export is still running; I will tell you when it is done."},
+    {"content": "The export is done."}
+  ],
+  "results": [
+    {},
+    {"output": {"text": "[the job ended]\nAn Nguyen, [PHONE]"}}
+  ]
+}

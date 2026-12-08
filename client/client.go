@@ -170,7 +170,7 @@ func answer(body io.Reader, out any) error {
 func (c *Client) Start(ctx context.Context, req api.TurnRequest, sources ...*Source) (*Stream, error) {
 	// 1.
 	var used []*Source
-	urls, pluginURLs, asks := false, false, false
+	urls, pluginURLs, asks, guard := false, false, false, false
 	for _, s := range sources {
 		if len(s.tools) == 0 {
 			continue
@@ -189,6 +189,12 @@ func (c *Client) Start(ctx context.Context, req api.TurnRequest, sources ...*Sou
 		case kindEgress:
 			asks = true
 			continue
+		case kindGuard:
+			guard = true
+			if req.Guard == nil {
+				req.Guard = &api.Guard{}
+			}
+			continue
 		default:
 		}
 		spec := api.Source{Name: s.name}
@@ -206,6 +212,9 @@ func (c *Client) Start(ctx context.Context, req api.TurnRequest, sources ...*Sou
 	}
 	if req.Egress != nil && req.Egress.Ask && !asks { // E1
 		return nil, errors.New("den: the turn asks for hosts, but has no Egress source to answer")
+	}
+	if req.Guard != nil && !guard { // E1
+		return nil, errors.New("den: the turn has a guard, but no Guard source to check with")
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	body, err := c.send(ctx, req)

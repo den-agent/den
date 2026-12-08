@@ -94,7 +94,7 @@ func trials(sc scenario) int {
 // allScenarios is every scenario of the suite, the ablation arms included.
 func allScenarios() []scenario {
 	drawViewFiles()
-	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios(), awaitingScenarios(), researchScenarios(), goalScenarios(), goalLargeScenarios(), doneScenarios(), secretScenarios(), genericScenarios(), cwdScenarios(), unsavedScenarios(), fullScenarios(), catalogScenarios(), clearedScenarios(), keptScenarios(), asideScenarios(), readScenarios())
+	return slices.Concat(scenarios(), sandboxScenarios(), toolScenarios(), skillScenarios(), skillScaleScenarios(), skillChoiceScenarios(), skillChosenScenarios(), skillGroupScenarios(), pluginScenarios(), contextScenarios(), dialectScenarios(), editScenarios(), outcomeScenarios(), limitScenarios(), memoryScenarios(), memoryToolScenarios(), fileScenarios(), mcpScenarios(), viewScenarios(), attachScenarios(), compactScenarios(), reviewScenarios(), answerScenarios(), explainScenarios(), prefScenarios(), egressScenarios(), webScenarios(), breadthScenarios(), cutScenarios(), workspaceScenarios(), delegateScenarios(), awaitingScenarios(), researchScenarios(), goalScenarios(), goalLargeScenarios(), doneScenarios(), secretScenarios(), guardScenarios(), genericScenarios(), cwdScenarios(), unsavedScenarios(), fullScenarios(), catalogScenarios(), clearedScenarios(), keptScenarios(), asideScenarios(), readScenarios())
 }
 
 const instructions = "You are the console assistant of an online shop. " +
@@ -239,6 +239,9 @@ type scenario struct {
 	webStatus map[string]int
 	// secrets are the turn's secrets (experiment 0078).
 	secrets []api.Secret
+	// guard, if set, turns the turn's guard on (experiment 0095), and is
+	// the caller's guardrails that check each text.
+	guard *guardRules
 	// noFetch leaves fetch out of a turn with egress, which otherwise has
 	// it on PATH and named in the harness section, as the image does
 	// (experiment 0061).
@@ -818,6 +821,9 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		if sc.egress.Ask {
 			sources = append(slices.Clone(sources), web.ask(sc))
 		}
+	}
+	if sc.guard != nil {
+		sources = append(slices.Clone(sources), client.Guard(sc.guard.check))
 	}
 	if sc.office {
 		dir, oerr := officeLibs()

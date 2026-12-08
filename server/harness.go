@@ -14,6 +14,9 @@ const toolView = "view"
 // toolBash is the sandbox's tool that runs a command.
 const toolBash = "bash"
 
+// toolEdit is the sandbox's tool that edits a file.
+const toolEdit = "edit"
+
 // harnessSection returns the section of the system prompt that explains
 // how the harness works, from prompts/harness.tmpl: F-CTX-01's step 2
 // (R-CTX-01). It covers only the mechanics; guidance about the business

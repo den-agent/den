@@ -59,6 +59,11 @@ type Config struct {
 	Path []string
 
 	MaxInline int // the most output bytes the model sees in full; 0 means defaultMaxInline. Longer output is saved.
+	// NoProgress keeps output out of what a running command shows (Output
+	// and Running), for a turn whose output a caller checks before the
+	// model reads it: a command's result and a job's end are checked, its
+	// output so far is not.
+	NoProgress bool
 
 	// Cgroup, if set, is a cgroup v2 directory the runtime can write to.
 	// The sandbox gets its own cgroup under it, with Limits applied.
@@ -156,6 +161,8 @@ type Sandbox struct {
 	stderr  *tail
 	cgroup  string
 	child   chan int // the PID of bwrap's child, which is PID 1 in the sandbox
+
+	noProgress bool // Config.NoProgress
 
 	mu        sync.Mutex // allows one request at a time
 	wmu       sync.Mutex // one line at a time on stdin
@@ -271,7 +278,7 @@ func Start(cfg Config) (*Sandbox, error) {
 	// 4.
 	s := &Sandbox{
 		child: make(chan int, 1), replies: make(chan reply), closing: make(chan struct{}), exited: make(chan struct{}), stderr: &tail{max: 4 << 10},
-		jobs: map[int]*job{}, changed: make(chan struct{}, 1),
+		jobs: map[int]*job{}, changed: make(chan struct{}, 1), noProgress: cfg.NoProgress,
 	}
 	s.cmd = exec.Command(cfg.Bwrap, args...) //nolint:gosec,noctx // the runtime's own bwrap; Close ends it, not a context
 	s.cmd.Env = []string{}                   // none of the runtime's environment reaches bwrap
@@ -561,7 +568,7 @@ func (s *Sandbox) Output(ctx context.Context) (tail string, cut, ok bool) {
 	s.jmu.Lock()
 	busy := s.serving.busy && s.serving.req.Op == opRun && !s.serving.req.Background
 	s.jmu.Unlock()
-	if !busy {
+	if !busy || s.noProgress {
 		return "", false, false
 	}
 	ctx, span := telemetry.Start(ctx, "bash command progress")
@@ -581,6 +588,14 @@ func (s *Sandbox) Running(ctx context.Context) []string {
 	// A1
 	s.jmu.Lock()
 	n := len(s.jobs)
+	if s.noProgress {
+		defer s.jmu.Unlock()
+		out := make([]string, 0, n)
+		for _, k := range slices.Sorted(maps.Keys(s.jobs)) {
+			out = append(out, msgJobStillRunning(k, s.jobs[k].command))
+		}
+		return out
+	}
 	s.jmu.Unlock()
 	if n == 0 {
 		return nil

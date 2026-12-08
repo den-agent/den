@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net"
 	"os"
@@ -114,6 +115,8 @@ func supervise(s setup, in io.Reader, out io.Writer) error {
 			rep.Path, rep.Loose, err = edit(req.Path, req.Edits)
 		case "view":
 			rep.Path, rep.Image, err = view(req.Path)
+		case opEnv:
+			err = addEnv(req.Env)
 		default:
 			err = fmt.Errorf("unknown op %q", req.Op)
 		}
@@ -185,9 +188,27 @@ func (sv *supervisor) send(rep reply) error {
 // trap writes the command's final environment to the command's own state
 // file, which keepState makes the next command's.
 const prelude = `__n=$1; set --; [ -f ` + stateDir + `/env ] && . ` + stateDir + `/env; ` +
+	`[ -f ` + stateDir + `/added.env ] && . ` + stateDir + `/added.env; ` +
 	`cd ` + Workspace + `; ` +
 	`trap '__s=$?; export -p > ` + stateDir + `/$__n.env; exit $__s' EXIT; ` +
 	`set -o pipefail; __c=$(< ` + stateDir + `/$__n.cmd); eval "$__c"` // kept on one line so eval's line numbers match the command's
+
+// addEnv adds variables that every later command starts with, after the
+// environment the last command left, in a file of their own that no
+// command's state overwrites.
+func addEnv(vars map[string]string) error {
+	path := stateDir + "/added.env"
+	old, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	var b strings.Builder
+	b.Write(old)
+	for _, k := range slices.Sorted(maps.Keys(vars)) {
+		fmt.Fprintf(&b, "export %s='%s'\n", k, strings.ReplaceAll(vars[k], "'", `'\''`))
+	}
+	return os.WriteFile(path, []byte(b.String()), 0o600)
+}
 
 // finished is how a command's process and the reading of its output
 // ended.

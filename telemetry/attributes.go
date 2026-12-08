@@ -76,6 +76,12 @@ const (
 	Secrets        = attribute.Key("den.turn.secrets")        // how many secrets the turn's sandbox holds; never their names or values
 	SecretsHidden  = attribute.Key("den.turn.secrets_hidden") // how many times a secret was masked in what the model read
 
+	GuardChecks    = attribute.Key("den.turn.guard_checks")   // how many texts the caller's guardrails checked
+	GuardWithheld  = attribute.Key("den.turn.guard_withheld") // how many of them were withheld: declined, or the check failed
+	GuardTextBytes = attribute.Key("den.guard.text_bytes")    // how long the text a check reads is
+	GuardVerdict   = attribute.Key("den.guard.verdict")       // kept, replaced, withheld or failed
+	GuardSecrets   = attribute.Key("den.guard.secrets")       // how many values the answer named to hide
+
 	SubagentSteers  = attribute.Key("den.subagent.steers")  // how many messages agent-steer added to a subagent's task
 	SubagentStopped = attribute.Key("den.subagent.stopped") // agent-stop ended the subagent
 	SubagentFork    = attribute.Key("den.subagent.fork")    // the subagent read the turn so far before its task

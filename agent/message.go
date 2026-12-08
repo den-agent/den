@@ -40,7 +40,12 @@ type Message struct {
 	// as the end of a command that went on in the background. The model
 	// reads it as a user message; a caller shows it apart from what the
 	// user typed, or not at all.
-	Notice     bool       `json:"notice,omitempty"`
+	Notice bool `json:"notice,omitempty"`
+	// Unchecked marks a message Between adds whose text came from where
+	// the tools marked Checked read, such as the notice of a job that
+	// ended: Config.Check reads it before the history gets it. Never
+	// stored.
+	Unchecked  bool       `json:"-"`
 	Content    string     `json:"content,omitempty"`
 	Reasoning  string     `json:"reasoning,omitempty"`    // assistant: the model's thinking
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`   // assistant

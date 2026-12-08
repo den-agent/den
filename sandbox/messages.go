@@ -66,6 +66,12 @@ func msgJobRunning(job int, command, tail string, cut bool) string {
 	return out + strings.TrimSuffix(tail, "\n")
 }
 
+// msgJobStillRunning is the notice of a job still running, without its
+// output (Config.NoProgress).
+func msgJobStillRunning(job int, command string) string {
+	return fmt.Sprintf("[background job %d is still running: %s]", job, command)
+}
+
 // msgJobPaused is the notice of a job that a pause killed.
 func msgJobPaused(job int, command string) string {
 	return fmt.Sprintf("[background job %d was killed before it ended, because the turn was paused: %s]", job, command)

@@ -8,10 +8,12 @@ package sandbox
 // The runtime tells them apart by those fields.
 
 // opRun is the request that runs a command; opProgress asks how far the
-// running command and jobs have got.
+// running command and jobs have got; opEnv adds variables to every
+// command after it.
 const (
 	opRun      = "run"
 	opProgress = "progress"
+	opEnv      = "env"
 )
 
 // Paths inside the sandbox.
@@ -34,7 +36,7 @@ type setup struct {
 }
 
 type request struct {
-	Op      string `json:"op"`           // run, write, edit, view, progress
+	Op      string `json:"op"`           // run, write, edit, view, env, progress
 	ID      int    `json:"id,omitempty"` // progress: echoed in its reply
 	Name    string `json:"name,omitempty"`
 	Command string `json:"command,omitempty"`
@@ -45,6 +47,9 @@ type request struct {
 	Path       string    `json:"path,omitempty"`
 	Content    string    `json:"content,omitempty"`
 	Edits      []Replace `json:"edits,omitempty"`
+	// Env, for env, is variables every later command starts with, on top
+	// of what the last one exported.
+	Env map[string]string `json:"env,omitempty"`
 }
 
 // Replace is one of an edit's replacements.

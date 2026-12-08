@@ -147,7 +147,13 @@ type TurnRequest struct {
 	// a host the turn does not name is asked of the caller (Egress.Ask)
 	// or refused. den keeps no secret: the caller sends them on every
 	// turn that may use them.
-	Secrets  []Secret  `json:"secrets,omitempty"`
+	Secrets []Secret `json:"secrets,omitempty"`
+	// Guard asks the caller to check what the model is about to read from
+	// the sandbox (a bash command's output, a finished job's notice)
+	// before it joins the history or any event, with a Call of
+	// GuardSource and GuardCheckTool: a caller's guardrails. nil checks
+	// nothing.
+	Guard    *Guard    `json:"guard,omitempty"`
 	Deadline time.Time `json:"deadline,omitzero"` // capped at the runtime's longest
 	// Compact, if set, asks for a compaction now, whatever the history's
 	// size, as when a person asks to free the context: the model writes
@@ -278,6 +284,41 @@ type EgressUse struct {
 	Connections int    `json:"connections"` // let through or not
 	Sent        int64  `json:"sent"`        // bytes to the host
 	Received    int64  `json:"received"`    // bytes from it
+}
+
+// Guard turns on the guardrail check of a turn: TurnRequest.Guard. It
+// has no fields yet.
+type Guard struct{}
+
+// The source and tool of the Call that checks a text before the model
+// reads it (TurnRequest.Guard). Its input is a GuardCheck. The caller
+// answers with no output to let the text through as it is, with a
+// GuardAnswer to replace it or to name values to hide, or declines it
+// to withhold it, with the reason; an error, or no answer, withholds it
+// too.
+const (
+	GuardSource    = "guard"
+	GuardCheckTool = "check"
+)
+
+// GuardCheck is the input of a call to GuardCheckTool: the text, with
+// the turn's secrets already masked.
+type GuardCheck struct {
+	Text string `json:"text"`
+}
+
+// GuardAnswer is the output of a call to GuardCheckTool that changes the
+// text. Text, if set, replaces it, such as with values masked. Secrets
+// are values to hide from here on, as the turn's Secrets are: each
+// becomes an environment variable of the turn's sandboxes, and is masked
+// wherever it shows, in this text first. A text that holds a value's
+// mark, [hidden: NAME], reads as that. They follow the rules of a turn's
+// Secrets, and the turn's in all stay within MaxSecrets; a caller sends
+// them in Secrets on later turns. An answer that breaks them withholds
+// the text.
+type GuardAnswer struct {
+	Text    *string  `json:"text,omitempty"`
+	Secrets []Secret `json:"secrets,omitempty"`
 }
 
 // Compact is a compaction a turn asks for: TurnRequest.Compact.

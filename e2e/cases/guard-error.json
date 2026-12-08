@@ -1,0 +1,15 @@
+{
+  "description": "The turn has a guard, and the caller's check fails. The output is withheld, as when it is declined, with no reason: the model reads that the guardrails could not check it.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [{"role": "user", "content": "Read the note."}],
+    "guard": {}
+  },
+  "replies": [
+    {"tool_calls": [{"id": "call_1", "name": "bash", "input": "{\"command\": \"printf 'Customer: An Nguyen\\\\n'\"}"}]},
+    {"content": "I could not read the note."}
+  ],
+  "results": [
+    {"error": "the guardrail service is down"}
+  ]
+}

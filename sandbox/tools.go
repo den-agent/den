@@ -69,6 +69,16 @@ func shownText(sh shown) string {
 	return strings.TrimSuffix(sh.Output, "\n")
 }
 
+// AddEnv gives every later command these variables, such as secrets a
+// turn gains as it goes.
+func (s *Sandbox) AddEnv(ctx context.Context, vars map[string]string) error {
+	r, err := s.do(ctx, request{Op: opEnv, Env: vars})
+	if err == nil && r.Err != "" {
+		err = errors.New(r.Err)
+	}
+	return err
+}
+
 // Tools returns the bash, write, edit and view tools, which run in this
 // sandbox.
 func (s *Sandbox) Tools() []agent.Tool {

@@ -38,6 +38,9 @@ step 3/9
 …
 step 8/9
 
+== msgJobStillRunning(1, cmd)
+[background job 1 is still running: npm run build]
+
 == msgJobPaused(1, cmd)
 [background job 1 was killed before it ended, because the turn was paused: npm run build]
 
