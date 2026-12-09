@@ -545,17 +545,27 @@ func toolsSection(sources []*opened) string {
 		Lines []string
 	}
 	var names []string
-	list := make([]listed, 0, len(sources))
-	size := 0
 	for _, o := range sources {
 		names = append(names, "`"+o.name+"`")
-		l := listed{Name: o.name}
-		for _, t := range o.list {
-			line := source.Line(t)
-			l.Lines = append(l.Lines, line)
-			size += len(line) + 3
+	}
+	// Results show their nested fields while the list stays within the
+	// budget, then fewer levels, down to their top-level fields (R-CALL-14).
+	var list []listed
+	size := 0
+	for depth := source.MaxShapeDepth; depth > 0; depth-- {
+		list, size = make([]listed, 0, len(sources)), 0
+		for _, o := range sources {
+			l := listed{Name: o.name}
+			for _, t := range o.list {
+				line := source.LineTo(t, depth)
+				l.Lines = append(l.Lines, line)
+				size += len(line) + 3
+			}
+			list = append(list, l)
 		}
-		list = append(list, l)
+		if size <= catalogBudget {
+			break
+		}
 	}
 	background, paths := false, false
 	for _, o := range sources {

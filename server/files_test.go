@@ -326,3 +326,28 @@ func TestCatalog(t *testing.T) {
 		t.Error("a small list ends with the line")
 	}
 }
+
+// R-CALL-14: results show their nested fields while the tool list stays
+// within the budget, and only their top-level fields past it.
+func TestCatalogShapes(t *testing.T) {
+	var fields []string
+	for i := range 40 {
+		fields = append(fields, fmt.Sprintf(`"field%02d":{"type":"string"}`, i))
+	}
+	out := json.RawMessage(`{"type":"object","required":["rows"],"properties":{"rows":{"type":"array","items":{"type":"object","properties":{` + strings.Join(fields, ",") + `}}}}}`)
+	many := func(n int) api.Source {
+		src := api.Source{Name: "db"}
+		for i := range n {
+			src.Tools = append(src.Tools, source.Tool{Name: fmt.Sprintf("query%d", i), Summary: "Rows of a table.", OutputSchema: out})
+		}
+		return src
+	}
+	few, _ := openSources([]api.Source{many(3)})
+	if text := toolsSection(few); !strings.Contains(text, "query2 → {rows[]{field00?, ") {
+		t.Errorf("a small list:\n%s", text)
+	}
+	lots, _ := openSources([]api.Source{many(60)})
+	if text := toolsSection(lots); !strings.Contains(text, "query59 → {rows[]}: Rows of a table.") {
+		t.Errorf("a large list:\n%.2000s", text)
+	}
+}
