@@ -83,7 +83,7 @@ func run(log *slog.Logger) error {
 	errs = append(errs, err)
 	maxTurns, err := number("MAX_TURNS", 16)
 	errs = append(errs, err)
-	deadline, err := time.ParseDuration(env("TURN_MAX_DEADLINE", "30m"))
+	deadline, err := time.ParseDuration(env("TURN_MAX_DEADLINE", "60m"))
 	errs = append(errs, err)
 	shutdownWait, err := time.ParseDuration(env("SHUTDOWN_WAIT", "2m"))
 	errs = append(errs, err)

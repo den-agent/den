@@ -242,7 +242,7 @@ Nothing else leaves. See [Network and secrets](/design/security/).
 | Command timeout, before it becomes a job | [R-BOX-04](#r-box-04) | the model may set `timeout` |
 | Output kept per command | [R-BOX-06](#r-box-06) | the rest is counted, its end shown |
 | Workspace size | [R-WS-05](/design/workspace/#r-ws-05) | checked when the workspace is saved |
-| Turn | 30 minutes | the turn's deadline, capped by `TURN_MAX_DEADLINE` |
+| Turn | 60 minutes | the turn's deadline, capped by `TURN_MAX_DEADLINE` |
 
 See [Containers and Kubernetes](/operations/containers/) for how to keep
 one sandbox from taking the runtime down with it.

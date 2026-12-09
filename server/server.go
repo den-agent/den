@@ -144,7 +144,7 @@ type Config struct {
 	SubagentModel agent.Model
 
 	MaxTurns    int           // turns running at once; 0 means 16. One more is refused with api.CodeUnavailable.
-	MaxDeadline time.Duration // the longest a turn may run; 0 means 30 minutes
+	MaxDeadline time.Duration // the longest a turn may run; 0 means 60 minutes
 	Log         *slog.Logger
 }
 
@@ -452,7 +452,7 @@ func New(cfg Config) (*Server, error) {
 		cfg.MaxTurns = 16
 	}
 	if cfg.MaxDeadline <= 0 {
-		cfg.MaxDeadline = 30 * time.Minute
+		cfg.MaxDeadline = 60 * time.Minute
 	}
 	if cfg.WorkspaceLimit <= 0 {
 		cfg.WorkspaceLimit = 1 << 30
