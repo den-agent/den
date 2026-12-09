@@ -45,7 +45,7 @@ const policyFiller = " The shop's customer care team applies this rule to orders
 // and the document on its first hit only.
 func policyResults() []byte {
 	seen := map[string]bool{}
-	var hits []map[string]any
+	hits := make([]map[string]any, 0, len(policyHits))
 	for i, h := range policyHits {
 		var doc any
 		if !seen[h.doc] {

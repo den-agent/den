@@ -330,7 +330,7 @@ func TestCatalog(t *testing.T) {
 // R-CALL-14: results show their nested fields while the tool list stays
 // within the budget, and only their top-level fields past it.
 func TestCatalogShapes(t *testing.T) {
-	var fields []string
+	fields := make([]string, 0, 40)
 	for i := range 40 {
 		fields = append(fields, fmt.Sprintf(`"field%02d":{"type":"string"}`, i))
 	}
