@@ -2,8 +2,9 @@
 
 Before 1.0, a minor version (0.x.0) may break the API; a patch never does.
 
-## Unreleased
+## 0.2.3 (2026-12-09)
 
+Images: `ghcr.io/den-agent/den:0.2.3` and `ghcr.io/den-agent/den:0.2.3-office`.
 Nothing breaks: a result without `secrets` reads as before.
 
 - A call's result may name values to hide (`secrets` on `call_result`,
