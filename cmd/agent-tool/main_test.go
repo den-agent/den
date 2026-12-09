@@ -125,16 +125,23 @@ func TestListAndHelp(t *testing.T) {
 }
 
 // TestNotes checks what is written to stderr about a call's outcome when
-// the result does not say it.
-// F-CALL-02 8, A2, A3.
+// the result does not say it, and after it the values it hid and where
+// its attachments are.
+// F-CALL-02 8, A2, A3, A4, A5.
 func TestNotes(t *testing.T) {
 	for name, c := range map[string]struct {
 		body, header, out, notes string
+		hidden, attached         string
 	}{
-		"result":         {`{"orders":[]}`, "", "{\"orders\":[]}\n", ""},
-		"empty":          {"", "", "", "shopnexus listOrders: ok, no result\n"},
-		"pending":        {"", "true", "", "shopnexus listOrders: accepted, not finished yet\n"},
-		"pending result": {`{"job":"J-1"}`, "true", "{\"job\":\"J-1\"}\n", "shopnexus listOrders: accepted, not finished yet\n"},
+		"result":         {body: `{"orders":[]}`, out: "{\"orders\":[]}\n"},
+		"empty":          {notes: "shopnexus listOrders: ok, no result\n"},
+		"pending":        {header: "true", notes: "shopnexus listOrders: accepted, not finished yet\n"},
+		"pending result": {body: `{"job":"J-1"}`, header: "true", out: "{\"job\":\"J-1\"}\n", notes: "shopnexus listOrders: accepted, not finished yet\n"},
+		"hidden, attached": {
+			body: `{"email":"a@example.com"}`, out: "{\"email\":\"a@example.com\"}\n",
+			hidden: "[values hid: [hidden: EMAIL_1]]", attached: "[the result came with a file:\n/workspace/attachments/a.png, 2KB]",
+			notes: "[values hid: [hidden: EMAIL_1]]\n[the result came with a file:\n/workspace/attachments/a.png, 2KB]\n",
+		},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodGet {
@@ -143,6 +150,12 @@ func TestNotes(t *testing.T) {
 			}
 			if c.header != "" {
 				w.Header().Set("Agent-Pending", c.header)
+			}
+			if c.hidden != "" {
+				w.Header().Set("Agent-Hidden", url.PathEscape(c.hidden))
+			}
+			if c.attached != "" {
+				w.Header().Set("Agent-Attached", url.PathEscape(c.attached))
 			}
 			io.WriteString(w, c.body)
 		}))

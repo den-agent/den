@@ -2,6 +2,18 @@
 
 Before 1.0, a minor version (0.x.0) may break the API; a patch never does.
 
+## Unreleased
+
+Nothing breaks: a result without `secrets` reads as before.
+
+- A call's result may name values to hide (`secrets` on `call_result`,
+  `client.Result.Secrets`): the command gets the result as it is, the
+  model reads each value as `[hidden: NAME]`, and the turn's commands
+  have it as `$NAME` from their next command, under the rules and the
+  limit of a turn's secrets. A list den cannot use fails the call.
+- A value a subagent's guard check hides reaches the turn's own sandbox
+  before its next command, not while a command may still run there.
+
 ## 0.2.2 (2026-12-09)
 
 Images: `ghcr.io/den-agent/den:0.2.2` and `ghcr.io/den-agent/den:0.2.2-office`.

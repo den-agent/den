@@ -119,8 +119,12 @@ func compileTool(t source.Tool) (tool, error) {
 }
 
 // attachedHeader holds, path-escaped, what agent-tool prints after a
-// result to say where its attachments are.
-const attachedHeader = "Agent-Attached"
+// result to say where its attachments are, and hiddenHeader what it
+// prints to name the values the result hid.
+const (
+	attachedHeader = "Agent-Attached"
+	hiddenHeader   = "Agent-Hidden"
+)
 
 // broker serves agent-tool on a unix socket, for one turn:
 //
@@ -129,7 +133,8 @@ const attachedHeader = "Agent-Attached"
 //
 // A result is JSON, with the header Agent-Pending: true when pending,
 // Agent-Background with the call's id for a background call, and
-// Agent-Attached with where its attachments are. An error is text/plain,
+// Agent-Hidden with the values it hid, and Agent-Attached with where its
+// attachments are. An error is text/plain,
 // which agent-tool prints for the model: 400 for a bad input, 404 for an
 // unknown source or tool, 403 for a declined call, 202 for an awaiting
 // one, 409 for one a pause ended, 502 for any other. Each call is a span,
@@ -153,6 +158,8 @@ type broker struct {
 	// subagents.
 	agent     string
 	subagents *subagents
+	// secrets are the turn's, which a result's values are added to.
+	secrets *turnSecrets
 }
 
 // printed records text that agent-tool prints for a call (R-GRD-01).
@@ -304,10 +311,14 @@ func (b *broker) callTool(find func(http.ResponseWriter, *http.Request) *opened)
 			b.printed(fmt.Sprintf(source.NoteDone, o.name, name))
 		default:
 		}
+		b.printed(out.hidden)
 		b.printed(out.attached)
 		w.Header().Set("Content-Type", "application/json")
 		if out.pending {
 			w.Header().Set("Agent-Pending", "true")
+		}
+		if out.hidden != "" {
+			w.Header().Set(hiddenHeader, url.PathEscape(out.hidden))
 		}
 		if out.attached != "" {
 			w.Header().Set(attachedHeader, url.PathEscape(out.attached))
@@ -330,6 +341,7 @@ func (b *broker) background(span trace.Span, src string, t tool, in string, file
 		// 3.
 		res, werr := b.wait(b.ctx, id, wait, nil) // E1, E2: a pause does not end it; the turn's end does
 		// 4.
+		// A2 names the values a result hid after its output.
 		out := b.outcome(bctx, src, t, res, werr, time.Since(start))
 		notice := agent.Message{Role: agent.RoleUser, Notice: true, Content: msgBackgroundEnded(id, src, t.Name, out)}
 		if src == api.MemorySource && t.Name == api.MemoryTool { // A1
@@ -403,6 +415,7 @@ type outcome struct {
 	pending  bool
 	status   int    // http.StatusOK, or the status of an error
 	text     string // the error, when status is not OK
+	hidden   string // the values the result hid, for the model
 	attached string // where the result's attachments are, for the model
 }
 
@@ -445,9 +458,28 @@ func (b *broker) outcome(ctx context.Context, src string, t tool, res api.CallRe
 			return outcome{status: http.StatusBadGateway, text: msgBadOutput(src, name, problem)}
 		}
 	}
+	var hidden string
+	if len(res.Secrets) > 0 { // A5 · R-SEC-04
+		added, herr := b.hide(res.Secrets)
+		if herr != nil { // E13
+			telemetry.Fail(span, errors.New("the result's secrets cannot be hidden"))
+			b.log.WarnContext(ctx, "tool", "source", src, "tool", name, "secrets", herr.Error(), "took", dur)
+			return outcome{status: http.StatusBadGateway, text: msgBadSecrets(src, name, herr)}
+		}
+		hidden = msgResultHid(src, name, added) // "" when the turn hid each already
+	}
 	span.SetAttributes(telemetry.Pending.Bool(res.Pending))
 	b.log.InfoContext(ctx, "tool", "source", src, "tool", name, "pending", res.Pending, "took", dur)
-	return outcome{output: res.Output, pending: res.Pending, status: http.StatusOK, attached: b.attach(ctx, res.Attachments)}
+	return outcome{output: res.Output, pending: res.Pending, status: http.StatusOK, hidden: hidden, attached: b.attach(ctx, res.Attachments)}
+}
+
+// hide makes the values a result names secrets of the turn, as
+// F-CALL-02's A5 says.
+func (b *broker) hide(list []api.Secret) ([]string, error) {
+	if b.secrets == nil {
+		return nil, errNoSecretSandbox
+	}
+	return b.secrets.hide(list)
 }
 
 // attach fetches a result's attachments into the workspace, and returns
@@ -604,6 +636,9 @@ func msgBackgroundEnded(id, src, tool string, out outcome) string {
 	if out.attached != "" {
 		out.attached = "\n" + out.attached
 	}
+	if out.hidden != "" {
+		out.attached = "\n" + out.hidden + out.attached
+	}
 	switch {
 	case out.status == http.StatusAccepted:
 		return fmt.Sprintf("[background %s ended: %s %s]\n%s", id, src, tool, strings.TrimSpace(out.text))
@@ -621,6 +656,28 @@ func msgBackgroundEnded(id, src, tool string, out outcome) string {
 // without its result: the caller may still have done it.
 func msgBackgroundPaused(id string) string {
 	return fmt.Sprintf("[background %s has no result: the turn was paused before it came, so it may or may not have been done]", id)
+}
+
+// msgResultHid is what agent-tool prints after a result that hid
+// values the turn did not have (R-SEC-04): their marks, and the
+// variables that hold them; "" for none.
+func msgResultHid(src, tool string, names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	marks := make([]string, len(names))
+	vars := make([]string, len(names))
+	for i, n := range names {
+		marks[i], vars[i] = "[hidden: "+n+"]", "`$"+n+"`"
+	}
+	return fmt.Sprintf("[%s %s hid values in its result: %s. Each value is in the environment variable of its name, for a command that needs it: %s. The write and edit tools expand no variable. Do not try to see a value, and send it only where the user's request needs it.]",
+		src, tool, strings.Join(marks, ", "), strings.Join(vars, ", "))
+}
+
+// msgBadSecrets is the error of a call whose result named values den
+// cannot hide: the command gets no output.
+func msgBadSecrets(src, tool string, err error) string {
+	return fmt.Sprintf("%s %s answered with values to hide that den cannot hide, a fault in the tool rather than in your call, so its result is not shown: %s", src, tool, err)
 }
 
 func msgBadOutput(src, tool, problem string) string {

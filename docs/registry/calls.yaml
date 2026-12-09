@@ -56,6 +56,7 @@ flows:
       A2: { at: 8, rules: [R-CALL-03], text: "The result is empty: stdout stays empty, and stderr says `<source> <tool>: ok, no result`." }
       A3: { at: 7, rules: [R-CALL-03], text: "The result is `pending`: its output is not checked, and stderr says `<source> <tool>: accepted, not finished yet`." }
       A4: { at: 7, text: "The result has attachments: they are fetched ([F-ATT-02](/api/turns/)) and in `/workspace/attachments` before the command ends, and their paths follow the result on stderr. One that cannot be fetched is named there with why; the result is not refused, since the command waits for it." }
+      A5: { at: 7, rules: [R-SEC-04], text: "The result names `secrets`: each is checked as a turn's secret is ([F-SEC-01](/design/security/) step 1) and is a secret of the turn at once, so the model reads its mark from this result on. The command gets the output as it is; every sandbox of the turn has the variable from its next command. A line on stderr, before the attachments', names the marks and their variables the turn did not have yet." }
     exc:
       E1: { at: 1, text: "agent-tool runs as itself, or the turn has no sources and so no broker's socket: it says so, exit 1." }
       E2: { at: 2, rules: [R-CALL-04, R-CALL-05], text: "The input is not well formed (an option, both forms, a word that is not `name=value`, a field given twice, a list or object field that is not JSON), or stdin held nothing: the call does not go out, and the model reads why (exit 1)." }
@@ -69,6 +70,7 @@ flows:
       E10: { at: 7, rules: [R-CALL-08], text: "A person declined the call: the model reads that it did not run, the reason, and not to run it again or do the same another way (exit 1)." }
       E11: { at: 7, rules: [R-CALL-07], text: "A person must decide on the call and has not yet (`awaiting`): nothing on stdout, exit 1; the model reads that it waits for approval and has not run, then the caller's output (a request id). The turn does not wait for it." }
       E12: { at: 7, rules: [R-CALL-13], text: "The output breaks the tool's output schema: the model reads that it is a fault in the tool, not in its call (exit 1)." }
+      E13: { at: 7, rules: [R-SEC-04], text: "A value the result names breaks a turn's secrets' rules, the turn has its name with another value, or the turn would have more than {api.MaxSecrets}: the command gets no output, and the model reads that the tool named values den cannot hide, a fault in the tool (exit 1)." }
 
   - id: F-CALL-03
     status: done
@@ -79,7 +81,7 @@ flows:
       its own, which any of its replicas can send: it names the
       conversation, the turn and the call.
     main:
-      1: "The caller posts `call_result` with the call's id and one outcome: `output` (and `attachments`), `pending`, `error`, `declined` or `awaiting`."
+      1: "The caller posts `call_result` with the call's id and one outcome: `output` (and `attachments`, and `secrets` to hide), `pending`, `error`, `declined` or `awaiting`."
       2: "den finds the running turn and the call that waits for its result."
       3: "It hands the result to the waiting call and answers `{}`; the call goes on at [F-CALL-02](/design/tool-calls/) step 7."
     exc:
@@ -103,6 +105,7 @@ flows:
       5: "The broker keeps the notice for after the model's answer and wakes a turn that waits for it; `Between` adds it ([F-CTL-02](/design/agent-loop/) A1)."
     alt:
       A1: { at: 4, text: "A call to den's memory tool: the notice also carries the change to the notes (`memory_change`), for the caller to show." }
+      A2: { at: 4, rules: [R-SEC-04], text: "The result names `secrets`: they are hidden as a command's call's are ([F-CALL-02](/design/tool-calls/) A5), and a line after the output names the marks and their variables." }
     exc:
       E1: { at: 3, rules: [R-CTL-05], text: "The turn pauses first: it ends with a notice that the call has no result, so it may or may not have been done ([F-CTL-02](/design/agent-loop/) A3)." }
       E2: { at: 3, text: "The turn ends first (its deadline, a stop): the call is dropped, and a late result is refused as `no_call`." }

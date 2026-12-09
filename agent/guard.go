@@ -20,6 +20,46 @@ func (a *Agent) newGuard() *guard {
 	return &guard{a: a, secrets: a.cfg.Secrets, masker: a.masker}
 }
 
+// refresh adds the values the turn hid since g last looked
+// (Config.SecretsNow) to what g masks (R-SEC-04).
+func (g *guard) refresh() {
+	if g.a.cfg.SecretsNow == nil {
+		return
+	}
+	now := g.a.cfg.SecretsNow()
+	fresh := false
+	for k, v := range now {
+		if old, ok := g.secrets[k]; !ok || old != v {
+			fresh = true
+			break
+		}
+	}
+	if !fresh {
+		return
+	}
+	all := maps.Clone(g.secrets)
+	if all == nil {
+		all = map[string]string{}
+	}
+	maps.Copy(all, now)
+	g.secrets, g.masker = all, NewMasker(all)
+}
+
+// maskerNow is the masker of the turn's secrets as they stand
+// (Config.SecretsNow), for text read apart from the loop, such as an
+// aside's.
+func (a *Agent) maskerNow() *Masker {
+	if a.cfg.SecretsNow == nil {
+		return a.masker
+	}
+	all := maps.Clone(a.cfg.Secrets)
+	if all == nil {
+		all = map[string]string{}
+	}
+	maps.Copy(all, a.cfg.SecretsNow())
+	return NewMasker(all)
+}
+
 // checked says whether a tool's results go through Config.Check.
 func (a *Agent) checked(name string) bool {
 	return a.cfg.Check != nil && a.tools[name].Checked

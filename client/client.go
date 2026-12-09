@@ -368,7 +368,7 @@ func (s *Stream) runCall(c api.Call) {
 		telemetry.Fail(span, errToolFailed)
 		out.Error = err.Error()
 	default:
-		out.Output, out.Pending, out.Awaiting, out.Attachments = res.JSON, res.Pending, res.Awaiting, res.Attachments
+		out.Output, out.Pending, out.Awaiting, out.Attachments, out.Secrets = res.JSON, res.Pending, res.Awaiting, res.Attachments, res.Secrets
 	}
 	s.post(out, c.Source+" "+c.Tool)
 }

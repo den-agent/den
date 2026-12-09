@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -31,37 +30,17 @@ func checkGuard(g *api.Guard, sources []api.Source) string {
 // guardTurn is a turn's guardrail check (R-GRD-01): the caller's
 // broker, and the turn's secrets, which the caller's answers add to.
 type guardTurn struct {
-	b    *broker
-	log  *slog.Logger
-	main func() *sandbox.Sandbox // the turn's own sandbox, once started
+	b       *broker
+	log     *slog.Logger
+	secrets *turnSecrets
 
-	adding   sync.Mutex // held while an answer's values are added
 	mu       sync.Mutex
-	secrets  map[string]string // the request's, then those answers added
 	checks   int
 	withheld int
 }
 
-func newGuardTurn(b *broker, secrets map[string]string, main func() *sandbox.Sandbox, log *slog.Logger) *guardTurn {
-	return &guardTurn{b: b, secrets: maps.Clone(secrets), main: main, log: log}
-}
-
-// all returns the turn's secrets as they stand, with those answers
-// added; nil for a turn with none.
-func (g *guardTurn) all() map[string]string {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if len(g.secrets) == 0 {
-		return nil
-	}
-	return maps.Clone(g.secrets)
-}
-
-// names returns the names of the turn's secrets as they stand.
-func (g *guardTurn) names() []string {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return secretNames(g.secrets)
+func newGuardTurn(b *broker, secrets *turnSecrets, log *slog.Logger) *guardTurn {
+	return &guardTurn{b: b, secrets: secrets, log: log}
 }
 
 // counts returns how many texts were checked, and how many withheld.
@@ -150,34 +129,9 @@ func (g *guardTurn) check(agentID string, sb func() *sandbox.Sandbox) func(conte
 			return c, nil
 		}
 		// 4.
-		g.adding.Lock() // one answer's values at a time, from check to commit
-		defer g.adding.Unlock()
-		added, err := g.newValues(ans.Secrets)
-		if err != nil {
-			return agent.Checked{}, err // E4
-		}
-		if len(added) > 0 {
-			s := sb()
-			if s == nil {
-				return agent.Checked{}, fmt.Errorf("%w: no sandbox to add secrets to", errGuard) // E5
-			}
-			if err := s.AddEnv(ctx, added); err != nil {
-				return agent.Checked{}, fmt.Errorf("%w: add secrets: %w", errGuard, err) // E5
-			}
-			// A subagent's answer may name one, which the turn's own
-			// commands then use.
-			// A3
-			if m := g.main(); agentID != "" && m != nil {
-				if err := m.AddEnv(ctx, added); err != nil {
-					g.log.WarnContext(ctx, "guard check", "add secrets to the turn's sandbox", err)
-				}
-			}
-			g.mu.Lock()
-			if g.secrets == nil {
-				g.secrets = map[string]string{}
-			}
-			maps.Copy(g.secrets, added)
-			g.mu.Unlock()
+		// A3: a subagent's values reach the turn's own sandbox before its next command.
+		if err := g.secrets.hideIn(ctx, ans.Secrets, sb()); err != nil {
+			return agent.Checked{}, fmt.Errorf("%w: %w", errGuard, err) // E4, E5
 		}
 		// 5.
 		c.Secrets = secretValues(ans.Secrets)
@@ -188,7 +142,7 @@ func (g *guardTurn) check(agentID string, sb func() *sandbox.Sandbox) func(conte
 // masker masks the turn's secrets as they stand, nil with none: what the
 // loop masked in the text is masked in what agent-tool printed too.
 func (g *guardTurn) masker() *agent.Masker {
-	if all := g.all(); len(all) > 0 {
+	if all := g.secrets.all(); len(all) > 0 {
 		return agent.NewMasker(all)
 	}
 	return nil
@@ -312,32 +266,6 @@ func (p *printed) strip(body string, m *agent.Masker) (rest string, own []string
 		last = taken[i]
 	}
 	return strings.Join(kept, "\n"), own
-}
-
-// newValues is F-GRD-01's step 4: it checks the values an answer names,
-// as a turn's Secrets are checked, and returns those the turn has not yet,
-// which check adds once the sandbox has them.
-func (g *guardTurn) newValues(list []api.Secret) (map[string]string, error) {
-	if p := checkSecrets(list); p != "" {
-		return nil, fmt.Errorf("%w: %s", errGuard, p)
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	added := map[string]string{}
-	for _, s := range list {
-		v, ok := g.secrets[s.Name]
-		switch {
-		case !ok:
-			added[s.Name] = s.Value
-		case v != s.Value:
-			return nil, fmt.Errorf("%w: secret %q: the turn has it with another value", errGuard, s.Name)
-		default:
-		}
-	}
-	if n := len(g.secrets) + len(added); n > api.MaxSecrets {
-		return nil, fmt.Errorf("%w: secrets: %d in all, more than %d", errGuard, n, api.MaxSecrets)
-	}
-	return added, nil
 }
 
 // loopCheck returns a loop's agent.Config.Check, or nil when g is nil.

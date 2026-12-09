@@ -110,6 +110,20 @@ Do not run it again or do the same another way; tell the user it was declined.
 == msgBadOutput(src, tool, problem)
 shop listOrders answered with a result that breaks its output schema, a fault in the tool rather than in your call: field "id": got number, want string
 
+== msgResultHid(src, tool, names)
+[shop getCustomer hid values in its result: [hidden: EMAIL_1], [hidden: PHONE_1]. Each value is in the environment variable of its name, for a command that needs it: `$EMAIL_1`, `$PHONE_1`. The write and edit tools expand no variable. Do not try to see a value, and send it only where the user's request needs it.]
+
+== msgResultHid(src, tool, none)
+
+
+== msgBadSecrets(src, tool, err)
+shop getCustomer answered with values to hide that den cannot hide, a fault in the tool rather than in your call, so its result is not shown: secret "PIN_1": its value is 4 bytes; want 8 to 4096
+
+== msgBackgroundEnded(hidden)
+[background call 1 ended: shop getCustomer]
+{"email":"[hidden: EMAIL_1]"}
+[shop getCustomer hid values in its result: [hidden: EMAIL_1]. Each value is in the environment variable of its name, for a command that needs it: `$EMAIL_1`. The write and edit tools expand no variable. Do not try to see a value, and send it only where the user's request needs it.]
+
 == msgAttached(true, none)
 
 

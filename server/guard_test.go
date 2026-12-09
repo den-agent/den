@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -27,11 +26,12 @@ func TestCheckGuard(t *testing.T) {
 	}
 }
 
-// The values an answer names follow a turn's secrets' rules, may not
-// rename a value the turn has, and stay within api.MaxSecrets in all.
-// F-GRD-01 E4.
-func TestGuardAdd(t *testing.T) {
-	g := newGuardTurn(nil, map[string]string{"SHOP_KEY": "sk_test_0123456789", "EMAIL_1": "an.nguyen@example.com"}, nil, slog.Default())
+// The values an answer or a result names follow a turn's secrets' rules,
+// may not rename a value the turn has, and stay within api.MaxSecrets in
+// all.
+// F-GRD-01 E4, F-CALL-02 E13.
+func TestHiddenValues(t *testing.T) {
+	g := newTurnSecrets(map[string]string{"SHOP_KEY": "sk_test_0123456789", "EMAIL_1": "an.nguyen@example.com"}, slog.Default())
 	added, err := g.newValues([]api.Secret{{Name: "EMAIL_2", Value: "binh.tran@example.com"}, {Name: "SHOP_KEY", Value: "sk_test_0123456789"}})
 	if err != nil || len(added) != 1 || added["EMAIL_2"] == "" {
 		t.Fatalf("added %v, %v", added, err)
@@ -45,7 +45,7 @@ func TestGuardAdd(t *testing.T) {
 		{"reserved", []api.Secret{{Name: "PATH", Value: "/usr/local/bin"}}},
 		{"other value", []api.Secret{{Name: "EMAIL_1", Value: "chi.le@example.com"}}},
 	} {
-		if _, err := g.newValues(c.list); !errors.Is(err, errGuard) {
+		if _, err := g.newValues(c.list); err == nil {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
@@ -53,7 +53,7 @@ func TestGuardAdd(t *testing.T) {
 	for i := range api.MaxSecrets - 1 {
 		many = append(many, api.Secret{Name: "V_" + string(rune('A'+i)), Value: "value-" + string(rune('a'+i)) + "-0123"})
 	}
-	if _, err := g.newValues(many); !errors.Is(err, errGuard) {
+	if _, err := g.newValues(many); err == nil {
 		t.Errorf("past %d in all: %v", api.MaxSecrets, err)
 	}
 }
@@ -62,12 +62,12 @@ func TestGuardAdd(t *testing.T) {
 // answer added mid-turn.
 // F-SEC-01 A2.
 func TestEgressEveryShrinks(t *testing.T) {
-	g := newGuardTurn(nil, nil, nil, slog.Default())
+	g := newTurnSecrets(nil, slog.Default())
 	e := newEgressTurn(&api.Egress{Hosts: []string{"*"}}, g.names, nil, func() []string { return nil }, slog.Default())
 	if d := e.decide(t.Context(), "api.example.com", 443); d.Verdict != egress.Listed {
 		t.Fatalf("before a secret: %+v", d)
 	}
-	g.secrets = map[string]string{"EMAIL_1": "an.nguyen@example.com"} // as an answer adds it
+	g.values = map[string]string{"EMAIL_1": "an.nguyen@example.com"} // as an answer adds it
 	if d := e.decide(t.Context(), "api.example.com", 443); d.Verdict != egress.Refused {
 		t.Fatalf("after a secret: %+v", d)
 	}
@@ -93,7 +93,7 @@ func answering(t *testing.T, res api.CallResult) (*guardTurn, *[]api.GuardCheck)
 		r.calls[c.ID] <- res
 		r.mu.Unlock()
 	}}
-	return newGuardTurn(b, nil, func() *sandbox.Sandbox { return nil }, slog.Default()), &got
+	return newGuardTurn(b, newTurnSecrets(nil, slog.Default()), slog.Default()), &got
 }
 
 // The caller's answers, those den can use and those it cannot: what den
@@ -133,8 +133,8 @@ func TestGuardAnswers(t *testing.T) {
 			if checks, withheld := g.counts(); checks != 1 || (withheld == 1) != (c.failed || c.withheld) {
 				t.Errorf("counts %d, %d", checks, withheld)
 			}
-			if c.name == "no sandbox" && len(g.names()) != 0 {
-				t.Errorf("values the sandbox does not have were kept for the turn: %v", g.names())
+			if c.name == "no sandbox" && len(g.secrets.names()) != 0 {
+				t.Errorf("values the sandbox does not have were kept for the turn: %v", g.secrets.names())
 			}
 		})
 	}
@@ -177,7 +177,7 @@ func TestGuardLeavesOutOwnText(t *testing.T) {
 			}
 			g, got := answering(t, res)
 			g.b.turn.printed = &printed{}
-			g.secrets = c.secrets
+			g.secrets.values = c.secrets
 			g.b.printed(note)
 			g.b.printed(result + "\n")
 			g.b.printed("key sk_test_0123456789")

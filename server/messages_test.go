@@ -51,6 +51,10 @@ func TestMessagesGolden(t *testing.T) {
 	s.Add("msgDecision(declined, reason)", msgDecision(api.Decision{Call: refund, At: at, Declined: &api.Declined{Reason: "refunds over 1,000,000 VND need the owner"}}, ""))
 	s.Add("msgDecision(declined, no input)", msgDecision(api.Decision{Call: api.Call{Source: "shop", Tool: "closeDay"}, Declined: &api.Declined{}}, ""))
 	s.Add("msgBadOutput(src, tool, problem)", msgBadOutput("shop", "listOrders", `field "id": got number, want string`))
+	s.Add("msgResultHid(src, tool, names)", msgResultHid("shop", "getCustomer", []string{"EMAIL_1", "PHONE_1"}))
+	s.Add("msgResultHid(src, tool, none)", msgResultHid("shop", "getCustomer", nil))
+	s.Add("msgBadSecrets(src, tool, err)", msgBadSecrets("shop", "getCustomer", errors.New(`secret "PIN_1": its value is 4 bytes; want 8 to 4096`)))
+	s.Add("msgBackgroundEnded(hidden)", msgBackgroundEnded("call 1", "shop", "getCustomer", outcome{status: http.StatusOK, output: []byte(`{"email":"[hidden: EMAIL_1]"}`), hidden: msgResultHid("shop", "getCustomer", []string{"EMAIL_1"})}))
 	s.Add("msgAttached(true, none)", msgAttached(true, nil))
 	s.Add("msgAttached(true, one)", msgAttached(true, []attached{{name: "photo.jpg", path: "attachments/photo.jpg", size: 1 << 20}}))
 	s.Add("msgAttached(false, two, one failed)", msgAttached(false, []attached{

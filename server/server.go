@@ -1027,7 +1027,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		defer cancel()
 		h = &subagents{
 			s: s, ctx: hctx, cancel: cancel, slots: make(chan struct{}, maxSubagents), turn: t, live: map[string]*liveSubagent{}, history: req.History,
-			instructions: req.Instructions, sources: readOnlySources(sources), skillList: skillList, plugins: req.Plugins, base: base, secrets: secrets,
+			instructions: req.Instructions, sources: readOnlySources(sources), skillList: skillList, plugins: req.Plugins, base: base,
 			emit: send, log: log, span: trace.SpanFromContext(ctx),
 		}
 	}
@@ -1035,16 +1035,18 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	if t != nil && (len(sources) > 0 || len(skillList) > 0 || asks || h != nil || req.Guard != nil) {
 		b = &broker{sources: sources, turn: t, ctx: ctx, span: trace.SpanFromContext(ctx), emit: send, log: log, maxFileBytes: s.cfg.MaxCallFileBytes, origins: s.cfg.AttachmentOrigins, subagents: h}
 	}
-	var started atomic.Pointer[turnSandbox] // the proxy asks it what runs, and the guard adds secrets to it
+	var started atomic.Pointer[turnSandbox] // the proxy asks it what runs, and hidden values are added to it
+	hidden := newTurnSecrets(secrets, log)
+	if h != nil {
+		h.secrets = hidden
+	}
+	if b != nil {
+		b.secrets = hidden
+	}
 	var gd *guardTurn
 	if req.Guard != nil && b != nil {
 		t.printed = &printed{}
-		gd = newGuardTurn(b, secrets, func() *sandbox.Sandbox {
-			if env := started.Load(); env != nil {
-				return env.started()
-			}
-			return nil
-		}, log)
+		gd = newGuardTurn(b, hidden, log)
 		defer func() {
 			checks, withheld := gd.counts()
 			trace.SpanFromContext(ctx).SetAttributes(telemetry.GuardChecks.Int(checks), telemetry.GuardWithheld.Int(withheld))
@@ -1053,12 +1055,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 			h.guard = gd
 		}
 	}
-	secretsNow := func() map[string]string { // with those the guard added
-		if gd != nil {
-			return gd.all()
-		}
-		return secrets
-	}
+	secretsNow := hidden.all // with those a guard's answer or a source's result added
 	if len(sources) > 0 || h != nil {
 		// Apart from the sockets, which the sandbox sees.
 		files, ferr := os.MkdirTemp("", "agent-files-")
@@ -1067,7 +1064,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		}
 		defer func() { _ = os.RemoveAll(files) }()
 		if b == nil { // a test without a caller: serve says so
-			b = &broker{sources: sources, ctx: ctx, span: trace.SpanFromContext(ctx), emit: send, log: log, maxFileBytes: s.cfg.MaxCallFileBytes, origins: s.cfg.AttachmentOrigins}
+			b = &broker{sources: sources, ctx: ctx, span: trace.SpanFromContext(ctx), emit: send, log: log, maxFileBytes: s.cfg.MaxCallFileBytes, origins: s.cfg.AttachmentOrigins, secrets: hidden}
 		}
 		b.filesDir = files
 		c, berr := b.serve(filepath.Join(sockets, toolSocket))
@@ -1225,7 +1222,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	if req.Model != "" {
 		vision, window = req.Vision, req.ContextWindow
 	}
-	tools := guarded(gd, slices.DeleteFunc(sandbox.ToolsOf(get), func(t agent.Tool) bool { return !s.offers(t.Name, vision) }))
+	tools := guarded(gd, slices.DeleteFunc(sandbox.ToolsOf(hidden.envOf(get)), func(t agent.Tool) bool { return !s.offers(t.Name, vision) }))
 	if h != nil {
 		h.env, h.loader, h.model, h.vision, h.window = env, loader, model, vision, window
 		h.effort, h.temperature, h.maxOutputTokens = req.Effort, req.Temperature, req.MaxOutputTokens
@@ -1248,7 +1245,8 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		Temperature:     req.Temperature,
 		MaxOutputTokens: req.MaxOutputTokens,
 		Harness:         den.Version,
-		Secrets:         secrets, // F-SEC-01 4.
+		Secrets:         secrets,    // F-SEC-01 4.
+		SecretsNow:      secretsNow, // R-SEC-04
 		Check:           gd.loopCheck("", env.started),
 	})
 	if err != nil {

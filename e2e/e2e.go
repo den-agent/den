@@ -130,6 +130,7 @@ type CallResult struct {
 	Declined    *api.Declined   `json:"declined,omitempty"`
 	Awaiting    bool            `json:"awaiting,omitempty"`
 	Attachments []File          `json:"attachments,omitempty"`
+	Secrets     []api.Secret    `json:"secrets,omitempty"`
 }
 
 // Outcome is what den did with a case: what it sent the model
@@ -633,7 +634,7 @@ func (c *caller) handler(src, tool string) func(context.Context, json.RawMessage
 		if r.Error != "" {
 			return client.Result{}, errors.New(r.Error)
 		}
-		return client.Result{JSON: r.Output, Pending: r.Pending, Awaiting: r.Awaiting, Attachments: c.g.attach(r.Attachments)}, nil
+		return client.Result{JSON: r.Output, Pending: r.Pending, Awaiting: r.Awaiting, Attachments: c.g.attach(r.Attachments), Secrets: r.Secrets}, nil
 	}
 }
 

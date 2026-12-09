@@ -74,6 +74,18 @@ For a tool whose schema is not a Go type (built from an OpenAPI spec, for
 example), build a `client.Tool` yourself: `{Spec: source.Tool{...}, Run:
 func(ctx, input json.RawMessage) (client.Result, error)}`.
 
+A result that holds values the model should not read, such as a
+customer's phone number, names them in `client.Result.Secrets`. The
+command gets the JSON as it is, so `jq` and a program still work on the
+value; the model reads `[hidden: NAME]`, and later commands have it as
+`$NAME` ([Values a result hides](/design/security/#values-a-result-hides)).
+Keep the names the same for a value across a conversation, and send them
+in the turn's `secrets` on later turns.
+
+```go
+return client.Result{JSON: out, Secrets: []api.Secret{{Name: "PHONE_1", Value: "0912345678"}}}, nil
+```
+
 ## The memory tool
 
 `client.NewMemory` is den's memory tool with its handler. Give it to

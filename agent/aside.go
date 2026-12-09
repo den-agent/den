@@ -117,10 +117,11 @@ func (a *Agent) Aside(ctx context.Context, history []Message, question string, r
 	}
 	var res Result
 	msgs := a.maskHistory(history, &res)
-	question, _ = a.masker.Mask(question)
+	masker := a.maskerNow() // with the values a running turn hid
+	question, _ = masker.Mask(question)
 	running = slices.Clone(running)
 	for i := range running {
-		running[i], _ = a.masker.Mask(running[i])
+		running[i], _ = masker.Mask(running[i])
 	}
 	ask := append(slices.Clip(msgs), Message{Role: RoleUser, Notice: true, Content: msgAside(strings.TrimSpace(question), running)})
 	resp, err := a.cfg.Model.Stream(ctx, a.request(ask), func(Delta) {})
@@ -133,7 +134,7 @@ func (a *Agent) Aside(ctx context.Context, history []Message, question string, r
 	if answer == "" {
 		return "", used, errors.New("the model wrote no answer") // E5
 	}
-	answer, _ = a.masker.Mask(answer)
+	answer, _ = masker.Mask(answer)
 	return answer, used, nil
 }
 

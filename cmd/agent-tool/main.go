@@ -114,7 +114,7 @@ func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *ht
 		return err
 	}
 	// F-CALL-02 3.
-	result, pending, background, attached, err := b.call(args[0], input)
+	result, pending, background, after, err := b.call(args[0], input)
 	if err != nil {
 		return err
 	}
@@ -135,8 +135,11 @@ func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *ht
 		_, err = fmt.Fprintf(notes, msgDone+"\n", b.source, args[0])
 	default:
 	}
-	if err == nil && attached != "" { // F-CALL-02 A4
-		_, err = fmt.Fprintln(notes, attached)
+	if err == nil && after[0] != "" { // F-CALL-02 A5
+		_, err = fmt.Fprintln(notes, after[0])
+	}
+	if err == nil && after[1] != "" { // F-CALL-02 A4
+		_, err = fmt.Fprintln(notes, after[1])
 	}
 	return err
 }
@@ -443,14 +446,16 @@ func (b broker) tool(name string) (source.Tool, error) {
 	return source.Tool{}, fmt.Errorf(msgNoTool, b.source, name, b.source) // E3
 }
 
-// call makes a call. attached says where the result's attachments are.
-func (b broker) call(tool string, input []byte) (result []byte, pending bool, background, attached string, err error) {
+// call makes a call. after is what to print after the result, on
+// stderr: the values it hid, then where its attachments are.
+func (b broker) call(tool string, input []byte) (result []byte, pending bool, background string, after [2]string, err error) {
 	data, h, err := b.send(http.MethodPost, b.url(tool), input)
 	if err != nil {
-		return nil, false, "", "", err
+		return nil, false, "", after, err
 	}
-	attached, _ = url.PathUnescape(h.Get("Agent-Attached"))
-	return data, h.Get("Agent-Pending") == "true", h.Get("Agent-Background"), attached, nil
+	after[0], _ = url.PathUnescape(h.Get("Agent-Hidden"))
+	after[1], _ = url.PathUnescape(h.Get("Agent-Attached"))
+	return data, h.Get("Agent-Pending") == "true", h.Get("Agent-Background"), after, nil
 }
 
 func (b broker) send(method, u string, body []byte) ([]byte, http.Header, error) {

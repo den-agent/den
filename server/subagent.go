@@ -87,9 +87,9 @@ type subagents struct {
 	skillList       []api.Skill
 	plugins         []api.Plugin // the turn's, for its skills' lines and its context
 	loader          *skillLoader
-	base            sandbox.Config    // the turn's sandbox, before its sockets and commands
-	secrets         map[string]string // the turn's, in base's environment, masked in what a subagent reads
-	guard           *guardTurn        // the turn's guard, which checks what a subagent reads too and may add secrets; nil for none
+	base            sandbox.Config // the turn's sandbox, before its sockets and commands
+	secrets         *turnSecrets   // the turn's as they stand, which a subagent starts with and may add to
+	guard           *guardTurn     // the turn's guard, which checks what a subagent reads too and may add secrets; nil for none
 	emit            func(event string, v any)
 	log             *slog.Logger
 	span            trace.Span // the turn's
@@ -409,10 +409,7 @@ func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task s
 		return subagentAnswer{Error: err.Error()} // E2
 	}
 	// 4.
-	secrets := h.secrets
-	if h.guard != nil {
-		secrets = h.guard.all() // with those added so far
-	}
+	secrets := h.secrets.all() // with those added so far
 	sb, closeAll, err := h.sandbox(ctx, id, dir, secrets)
 	if err != nil {
 		return subagentAnswer{Error: err.Error()} // E3
@@ -421,7 +418,7 @@ func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task s
 	env := &turnSandbox{done: make(chan struct{}), dir: dir, sb: sb}
 	close(env.done)
 	// 5.
-	tools := guarded(h.guard, slices.DeleteFunc(sb.Tools(), func(t agent.Tool) bool {
+	tools := guarded(h.guard, slices.DeleteFunc(sandbox.ToolsOf(h.secrets.envOf(func(context.Context) (*sandbox.Sandbox, error) { return sb, nil })), func(t agent.Tool) bool {
 		return t.Name != toolBash && (t.Name != toolView || !h.vision || !h.s.offers(toolView, true))
 	}))
 	system := h.s.subagentSystem
@@ -440,6 +437,7 @@ func (h *subagents) run(ctx context.Context, id string, lh *liveSubagent, task s
 		MaxOutputTokens: h.maxOutputTokens,
 		Harness:         den.Version,
 		Secrets:         secrets,
+		SecretsNow:      h.secrets.all, // R-SEC-04
 		Check:           h.guard.loopCheck(id, func() *sandbox.Sandbox { return sb }),
 	})
 	if err != nil {
@@ -531,6 +529,7 @@ func (h *subagents) sandbox(ctx context.Context, id, dir string, secrets map[str
 			sources: h.sources, turn: h.turn, ctx: ctx, span: trace.SpanFromContext(ctx), emit: h.emit, log: h.log.With("agent", id),
 			agent: id, filesDir: files, maxFileBytes: h.s.cfg.MaxCallFileBytes, origins: h.s.cfg.AttachmentOrigins,
 			workspace: func(context.Context) (string, error) { return dir, nil },
+			secrets:   h.secrets,
 		}
 		c, berr := b.serve(filepath.Join(sockets, toolSocket))
 		if berr != nil {
@@ -548,6 +547,7 @@ func (h *subagents) sandbox(ctx context.Context, id, dir string, secrets map[str
 	if err != nil {
 		return nil, nil, err // E3
 	}
+	h.secrets.started(sb, secrets)
 	closers = append(closers, func() { _ = sb.Close() })
 	return sb, closeAll, nil
 }

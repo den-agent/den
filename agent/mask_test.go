@@ -98,3 +98,36 @@ func TestRunMasksSecrets(t *testing.T) {
 		t.Errorf("hidden %d, want at least the history, the tool call, its result and the steer", res.Hidden)
 	}
 }
+
+// A value the turn hides while a tool runs (Config.SecretsNow), as a
+// caller's result names one, is masked in that tool's output and in
+// what the model reads after it.
+// R-SEC-04.
+func TestRunMasksSecretsNow(t *testing.T) {
+	const email = "an.nguyen@example.com"
+	var now map[string]string
+	hide := Tool{Name: "lookup", Description: "Look up the customer.", Run: func(context.Context, string) (string, error) {
+		now = map[string]string{"EMAIL_1": email} // the result named it while the tool ran
+		return `{"email":"` + email + `"}`, nil
+	}}
+	a, m := newAgent(t, Config{Tools: []Tool{hide}, SecretsNow: func() map[string]string { return now }},
+		`tool:lookup:{}`, "The email is "+email+".")
+	res, events, err := run(t, a, User("email?"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.Messages[1].Content; got != `{"email":"[hidden: EMAIL_1]"}` {
+		t.Errorf("tool output %q", got)
+	}
+	if got := res.Messages[2].Content; got != "The email is [hidden: EMAIL_1]." {
+		t.Errorf("answer %q", got)
+	}
+	for _, e := range events {
+		if strings.Contains(e.Output, email) {
+			t.Errorf("event %s holds the value", e.Type)
+		}
+	}
+	if q := m.reqs[1].Messages; strings.Contains(q[len(q)-1].Content, email) {
+		t.Error("the model read the value")
+	}
+}

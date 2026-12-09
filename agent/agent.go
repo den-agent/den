@@ -50,6 +50,11 @@ type Config struct {
 	// or adds, a mark that names it takes its place (see Masker). The
 	// messages Run returns and emits are masked too.
 	Secrets map[string]string
+	// SecretsNow, if set, returns the turn's secrets as they stand:
+	// Secrets and the values hidden since, such as those a caller's
+	// result named while a tool ran. The loop masks every text it reads
+	// after a tool's run with them, as Secrets are (R-SEC-04).
+	SecretsNow func() map[string]string
 	// Check, if set, reads what the model is about to read from a tool
 	// marked Checked and from a message marked Unchecked, after the
 	// secrets are masked and before the history or any event has it: a
@@ -285,6 +290,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 	t.Live.setHistory(msgs)
 	g := a.newGuard()
 	add := func(added []Message) {
+		g.refresh()
 		for i := range added {
 			res.Hidden += g.masker.maskMessage(&added[i]) // F-SEC-02 2. · R-SEC-01
 			if added[i].Unchecked {                       // R-GRD-01
@@ -423,6 +429,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			} else {
 				out, isErr, detail, images = a.runTool(ctx, call)
 			}
+			g.refresh()          // R-SEC-04: values the run hid
 			if g.masker != nil { // F-SEC-02 4.
 				var k int
 				out, k = g.masker.Mask(out)

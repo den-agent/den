@@ -202,10 +202,12 @@ everything else on stderr, which a pipe never swallows.
 | A result | the JSON | | 0 |
 | An empty result | | `shop cancelOrder: ok, no result` | 0 |
 | Accepted, not finished (`pending`) | the JSON, if any | `shop cancelOrder: accepted, not finished yet` | 0 |
+| A result that names values to hide (`secrets`) | the JSON as the caller gave it, which the model reads with each value as its mark | the marks and the variables that hold them, for values the turn did not have yet | 0 |
 | A background tool | | `went on in the background as call-N, not finished yet`, not to wait, and to say it is under way | 0 |
 | Input breaks the schema | | every problem, in schema order | 1 |
 | The handler returned an error | | the error, word for word, secrets removed | 1 |
 | The result breaks the output schema | | that it is a fault in the tool, not in the call | 1 |
+| The result names values den cannot hide | | that it is a fault in the tool, not in the call | 1 |
 | A person declined it (`declined`) | | that it did not run, the reason, and not to do the same another way | 1 |
 | A person must decide, and has not yet (`awaiting`) | | that it waits for approval and has not run, not to run it again or do the same another way, that the decision will come as a message, and the JSON, if any | 1 |
 | Unknown tool | | the tool does not exist, run `shop` to list them | 1 |

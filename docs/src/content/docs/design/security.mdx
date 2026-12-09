@@ -286,7 +286,7 @@ caller, so the caller screens it there:
 | Where | What the caller does |
 |---|---|
 | A user message, a steer | screens it before sending it |
-| A tool's result | screens it in its handler, before answering the call |
+| A tool's result | screens it in its handler, before answering the call, or names values in it to hide (`secrets`, below) |
 | A file attached, a skill, the workspace a turn starts from | screens it before signing its URL |
 | What a command prints, a job's end | answers den's `guard check` (below), on a turn with `guard` |
 | The answer, as it streams | holds back a window of text before showing it, and stops the turn to block it |
@@ -345,6 +345,25 @@ flagged text was masked (E0096-r1).
 <Rules ids={["R-GRD-01", "R-GRD-02"]} />
 
 <Flow id="F-GRD-01" />
+
+### Values a result hides
+
+A tool's handler knows which fields of its own result are personal or
+secret: a customer's phone, an account number. Masking them in the
+result would break the work that needs them, and the guard check never
+sees a result, which agent-tool prints for the caller. So a call's
+result may name values to hide, `secrets`, as a guard's answer does.
+The command gets the result as it is, so `shop getCustomer | jq -r
+.phone` and a program that reads the result still work on the value;
+the model reads `[hidden: NAME]` wherever it shows, from this result
+on, and a line on stderr names the marks and their variables. Every
+sandbox of the turn, a subagent's included, has `$NAME` from its next
+command: a sandbox runs one command at a time, and the command that
+made the call is still running. The caller keeps each value and sends
+it in `secrets` on later turns; a value past the turn's 20 stays the
+caller's own mark, as with the guard.
+
+<Rules ids={["R-SEC-04"]} />
 
 Two things follow:
 

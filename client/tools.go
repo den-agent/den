@@ -228,6 +228,12 @@ type Result struct {
 	// the tool made, each at a URL the runtime fetches it from into the
 	// workspace (api.Attachment).
 	Attachments []api.Attachment
+	// Secrets are values in JSON to hide from the model from here on, as
+	// the turn's secrets are (api.CallResult.Secrets): the command gets
+	// JSON as it is, the model reads each value's mark, and later
+	// commands have it as $NAME. Send them in the turn's Secrets on
+	// later turns.
+	Secrets []api.Secret
 }
 
 // Declined returns the error for a call that a person reviewed and said

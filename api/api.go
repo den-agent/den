@@ -675,6 +675,16 @@ type CallResult struct {
 	// not allowed or cannot be fetched is not refused: the model reads
 	// why. They are ignored with an Error or Declined.
 	Attachments []Attachment `json:"attachments,omitempty"`
+	// Secrets are values in Output to hide from here on, as the turn's
+	// Secrets are: each becomes an environment variable of the turn's
+	// sandboxes and is masked wherever it shows, this result first,
+	// while the command that made the call still gets Output as it is.
+	// They follow the rules of a turn's Secrets, and the turn's in all
+	// stay within MaxSecrets; a caller sends them in Secrets on later
+	// turns. A result whose Secrets break them fails the call. Only a
+	// source's tool takes them; they are ignored with an Error, Declined
+	// or Awaiting.
+	Secrets []Secret `json:"secrets,omitempty"`
 }
 
 // Decision is a person's decision on a call that was Awaiting, sent once

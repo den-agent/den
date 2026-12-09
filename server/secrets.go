@@ -1,14 +1,18 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/den-agent/den/agent"
 	"github.com/den-agent/den/api"
@@ -142,4 +146,178 @@ func maskSaved(workspaceDir string, m *agent.Masker) error {
 		}
 		return root.WriteFile(path, []byte(masked), info.Mode().Perm())
 	})
+}
+
+// turnSecrets are a turn's secrets as they stand: the request's, then
+// the values a guard's answer or a source's result hid (R-GRD-02,
+// R-SEC-04). A subagent started later has them, an egress ask names
+// them, and the saved workspace is masked with them. A sandbox of the
+// turn gets a hidden value before its next command (envOf): a sandbox
+// runs one request at a time, so a value a call's result hides cannot
+// reach the sandbox while the command that made the call runs.
+type turnSecrets struct {
+	log    *slog.Logger
+	adding sync.Mutex // held while one list's values are added, from check to commit
+	mu     sync.Mutex
+	values map[string]string
+	first  map[string]string                    // the request's, which every sandbox starts with
+	has    map[*sandbox.Sandbox]map[string]bool // the values past first each sandbox has
+}
+
+func newTurnSecrets(values map[string]string, log *slog.Logger) *turnSecrets {
+	return &turnSecrets{values: maps.Clone(values), first: maps.Clone(values), has: map[*sandbox.Sandbox]map[string]bool{}, log: log}
+}
+
+// all returns the turn's secrets as they stand; nil for none.
+func (s *turnSecrets) all() map[string]string {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.values) == 0 {
+		return nil
+	}
+	return maps.Clone(s.values)
+}
+
+// names returns the names of the turn's secrets as they stand.
+func (s *turnSecrets) names() []string {
+	return secretNames(s.all())
+}
+
+// newValues checks list as a turn's secrets are checked, and returns
+// those the turn has not yet.
+func (s *turnSecrets) newValues(list []api.Secret) (map[string]string, error) {
+	if p := checkSecrets(list); p != "" {
+		return nil, errors.New(p)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	added := map[string]string{}
+	for _, x := range list {
+		v, ok := s.values[x.Name]
+		switch {
+		case !ok:
+			added[x.Name] = x.Value
+		case v != x.Value:
+			return nil, fmt.Errorf("secret %q: the turn has it with another value", x.Name)
+		default:
+		}
+	}
+	if n := len(s.values) + len(added); n > api.MaxSecrets {
+		return nil, fmt.Errorf("secrets: %d in all, more than %d", n, api.MaxSecrets)
+	}
+	return added, nil
+}
+
+// errNoSecretSandbox is a list of values to hide with no sandbox to add
+// them to.
+var errNoSecretSandbox = errors.New("no sandbox to add secrets to")
+
+// hide makes list's values secrets of the turn at once, and the turn's
+// sandboxes get them before their next command: a source's result,
+// whose command still runs. It returns the names the turn did not have.
+func (s *turnSecrets) hide(list []api.Secret) ([]string, error) {
+	s.adding.Lock()
+	defer s.adding.Unlock()
+	added, err := s.newValues(list)
+	if err != nil {
+		return nil, err
+	}
+	s.keep(nil, added)
+	return secretNames(added), nil
+}
+
+// hideIn is hide for a text read once its command ended, a guard's: sb
+// gets the values at once, and they are kept only once it has them.
+func (s *turnSecrets) hideIn(ctx context.Context, list []api.Secret, sb *sandbox.Sandbox) error {
+	s.adding.Lock()
+	defer s.adding.Unlock()
+	added, err := s.newValues(list)
+	if err != nil || len(added) == 0 {
+		return err
+	}
+	if sb == nil {
+		return errNoSecretSandbox
+	}
+	if err := sb.AddEnv(ctx, added); err != nil {
+		return fmt.Errorf("add secrets: %w", err)
+	}
+	s.keep(sb, added)
+	return nil
+}
+
+// keep adds values to the turn's secrets, which sb, if set, has.
+func (s *turnSecrets) keep(sb *sandbox.Sandbox, values map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.values == nil {
+		s.values = map[string]string{}
+	}
+	maps.Copy(s.values, values)
+	if sb != nil {
+		s.mark(sb, values)
+	}
+}
+
+// mark records that sb has values; s.mu is held.
+func (s *turnSecrets) mark(sb *sandbox.Sandbox, values map[string]string) {
+	if s.has[sb] == nil {
+		s.has[sb] = map[string]bool{}
+	}
+	for k := range values {
+		s.has[sb][k] = true
+	}
+}
+
+// started records the values a sandbox started with, such as a
+// subagent's, which has those hidden before it started.
+func (s *turnSecrets) started(sb *sandbox.Sandbox, values map[string]string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mark(sb, values)
+}
+
+// give adds to sb the turn's hidden values it does not have yet.
+func (s *turnSecrets) give(ctx context.Context, sb *sandbox.Sandbox) error {
+	s.mu.Lock()
+	missing := map[string]string{}
+	for k, v := range s.values {
+		if _, ok := s.first[k]; !ok && !s.has[sb][k] {
+			missing[k] = v
+		}
+	}
+	s.mu.Unlock()
+	if len(missing) == 0 {
+		return nil
+	}
+	if err := sb.AddEnv(ctx, missing); err != nil {
+		return fmt.Errorf("add hidden values: %w", err)
+	}
+	s.mu.Lock()
+	s.mark(sb, missing)
+	s.mu.Unlock()
+	return nil
+}
+
+// envOf returns get, which first gives the sandbox the turn's hidden
+// values it lacks (R-SEC-04).
+func (s *turnSecrets) envOf(get func(context.Context) (*sandbox.Sandbox, error)) func(context.Context) (*sandbox.Sandbox, error) {
+	if s == nil {
+		return get
+	}
+	return func(ctx context.Context) (*sandbox.Sandbox, error) {
+		sb, err := get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.give(ctx, sb); err != nil {
+			return nil, err
+		}
+		return sb, nil
+	}
 }
