@@ -275,6 +275,33 @@ func TestEgressDecide(t *testing.T) {
 	}
 }
 
+// An allowed host is asked about again once the turn holds a secret it
+// did not hold when it was allowed; an answer given with that secret, or
+// a decline, holds.
+// F-EGR-02 A2, A5.
+func TestEgressNewSecret(t *testing.T) {
+	names := []string{"KEY"}
+	e := newEgressTurn(&api.Egress{Ask: true}, func() []string { return names }, nil, func() []string { return nil }, slog.Default())
+	e.decided["before.example.com:443"] = decision{Verdict: egress.Asked}
+	e.decided["with.example.com:443"] = decision{Verdict: egress.Asked, held: []string{"KEY"}}
+	e.decided["declined.example.com:443"] = decision{Verdict: egress.Declined, Reason: "no"}
+	// With no caller to ask, the stale answer's ask is refused.
+	if d := e.decide(t.Context(), "before.example.com", 443); d.Verdict != egress.Refused || d.Reason != msgEgressNotListed {
+		t.Errorf("allowed before the secret: %+v", d)
+	}
+	if d := e.decide(t.Context(), "with.example.com", 443); d.Verdict != egress.Asked {
+		t.Errorf("allowed with the secret: %+v", d)
+	}
+	if d := e.decide(t.Context(), "declined.example.com", 443); d.Verdict != egress.Declined {
+		t.Errorf("declined before the secret: %+v", d)
+	}
+	names = nil
+	e.decided["fewer.example.com:443"] = decision{Verdict: egress.Asked, held: []string{"KEY"}}
+	if d := e.decide(t.Context(), "fewer.example.com", 443); d.Verdict != egress.Asked {
+		t.Errorf("allowed with a secret the turn no longer holds: %+v", d)
+	}
+}
+
 // Lines no bash result took come as a notice before the next model call,
 // and not after an answer that nothing follows.
 // F-EGR-03 A1, E1.

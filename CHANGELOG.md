@@ -2,6 +2,13 @@
 
 Before 1.0, a minor version (0.x.0) may break the API; a patch never does.
 
+## Unreleased
+
+- A host the caller allowed stops holding once the turn holds a secret it
+  did not hold then, such as a value a guard's answer hides: the next
+  connection to the host asks the caller again, with the secrets as they
+  stand. An answer given while the turn held those secrets still holds.
+
 ## 0.2.3 (2026-12-09)
 
 Images: `ghcr.io/den-agent/den:0.2.3` and `ghcr.io/den-agent/den:0.2.3-office`.

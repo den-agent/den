@@ -79,9 +79,9 @@ type egressTurn struct {
 	log      *slog.Logger
 
 	mu      sync.Mutex
-	decided map[string]egress.Decision // by host:port, once asked or refused
-	asking  map[string]chan struct{}   // closed when the ask's answer is in decided
-	notes   []string                   // lines for the model, not yet given
+	decided map[string]decision      // by host:port, once asked or refused
+	asking  map[string]chan struct{} // closed when the ask's answer is in decided
+	notes   []string                 // lines for the model, not yet given
 	uses    map[string]*api.EgressUse
 }
 
@@ -93,8 +93,22 @@ type egressTurn struct {
 func newEgressTurn(e *api.Egress, secrets func() []string, b *broker, commands func() []string, log *slog.Logger) *egressTurn {
 	return &egressTurn{
 		hosts: e.Hosts, every: slices.ContainsFunc(e.Hosts, egress.Every), ask: e.Ask, secrets: secrets, b: b, commands: commands, log: log,
-		decided: map[string]egress.Decision{}, asking: map[string]chan struct{}{}, uses: map[string]*api.EgressUse{},
+		decided: map[string]decision{}, asking: map[string]chan struct{}{}, uses: map[string]*api.EgressUse{},
 	}
+}
+
+// decision is a host and port's answer for the turn, with the names of
+// the secrets the turn held when the caller allowed it.
+type decision struct {
+	egress.Decision
+
+	held []string
+}
+
+// stale says whether an allowed decision no longer holds: the turn holds
+// a secret it did not hold then (R-EGR-04).
+func (d decision) stale(now []string) bool {
+	return d.Verdict == egress.Asked && slices.ContainsFunc(now, func(n string) bool { return !slices.Contains(d.held, n) })
 }
 
 // secretNames returns the names of the turn's secrets as they stand.
@@ -132,7 +146,8 @@ func sandboxConfig(cfg sandbox.Config) sandbox.Config {
 // decide is the proxy's Decide, F-EGR-02's step 4.
 func (e *egressTurn) decide(ctx context.Context, host string, port int) egress.Decision {
 	// 4.
-	secret := e.every && len(e.secretNames()) > 0
+	names := e.secretNames()
+	secret := e.every && len(names) > 0
 	for _, p := range e.hosts {
 		if secret && egress.Every(p) { // F-SEC-01 A2 · R-SEC-02
 			continue
@@ -145,8 +160,11 @@ func (e *egressTurn) decide(ctx context.Context, host string, port int) egress.D
 	e.mu.Lock()
 	for {
 		if d, ok := e.decided[key]; ok { // A2 · R-EGR-04
-			e.mu.Unlock()
-			return d
+			if !d.stale(names) {
+				e.mu.Unlock()
+				return d.Decision
+			}
+			delete(e.decided, key) // A5
 		}
 		ch, ok := e.asking[key]
 		if !ok {
@@ -163,7 +181,7 @@ func (e *egressTurn) decide(ctx context.Context, host string, port int) egress.D
 	}
 	if !e.ask || e.b == nil { // E4
 		d := egress.Decision{Verdict: egress.Refused, Reason: msgEgressNotListed}
-		e.decided[key] = d
+		e.decided[key] = decision{Decision: d}
 		e.mu.Unlock()
 		return d
 	}
@@ -171,11 +189,12 @@ func (e *egressTurn) decide(ctx context.Context, host string, port int) egress.D
 	ch := make(chan struct{})
 	e.asking[key] = ch
 	e.mu.Unlock()
-	d, final := e.askCaller(ctx, host, port)
+	held := e.secretNames()
+	d, final := e.askCaller(ctx, host, port, held)
 	e.mu.Lock()
 	delete(e.asking, key)
 	if final {
-		e.decided[key] = d
+		e.decided[key] = decision{Decision: d, held: held}
 	}
 	e.mu.Unlock()
 	close(ch)
@@ -185,11 +204,11 @@ func (e *egressTurn) decide(ctx context.Context, host string, port int) egress.D
 // askCaller is F-EGR-02's A1: it asks the caller whether the turn may
 // reach host with a call of api.EgressSource and api.EgressAskTool, in a
 // span of its own. final is false when no answer came (R-EGR-04).
-func (e *egressTurn) askCaller(ctx context.Context, host string, port int) (d egress.Decision, final bool) {
+func (e *egressTurn) askCaller(ctx context.Context, host string, port int, secrets []string) (d egress.Decision, final bool) {
 	ctx, span := telemetry.Start(ctx, "call "+api.EgressSource+" "+api.EgressAskTool, telemetry.Source.String(api.EgressSource),
 		telemetry.EgressHost.String(host), telemetry.EgressPort.Int(port))
 	defer span.End()
-	input, _ := json.Marshal(api.EgressAsk{Host: host, Port: port, Commands: e.commands(), Secrets: e.secretNames()})
+	input, _ := json.Marshal(api.EgressAsk{Host: host, Port: port, Commands: e.commands(), Secrets: secrets})
 	id, wait := e.b.send(ctx, api.EgressSource, api.EgressAskTool, input, nil, "")
 	res, err := e.b.wait(ctx, id, wait, e.b.turn.pausing)
 	switch {

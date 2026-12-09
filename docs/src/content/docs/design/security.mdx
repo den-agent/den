@@ -239,7 +239,9 @@ conversation is shown to. A turn's `secrets` keep it out of all of them:
   so the person asked knows what is at stake. A secret names no host:
   the person who pastes a key often does not know every host it goes
   to, and many never leave the sandbox (a file's password). Without
-  `ask`, such a host is refused.
+  `ask`, such a host is refused. A host the caller allowed before the
+  turn held a secret is asked about again once it holds one, so no
+  allow given without knowing of a secret carries it.
 - **den keeps nothing.** The caller keeps each secret and sends it on
   every turn that may use it; a steer carries none.
 - **A message names a secret by its mark.** A caller that takes the key

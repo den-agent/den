@@ -49,9 +49,10 @@ flows:
       7: "When the connection ends, its span gets the verdict and the bytes each way, and the turn counts it for its result. One that was not let through leaves a line for the model ([F-EGR-03](/design/security/))."
     alt:
       A1: { at: 4, rules: [R-EGR-04], text: "No host matches and the turn asks: the caller gets a call of source `egress`, tool `ask`, with the host, the port, the bash commands running now and the names of the turn's secrets, in a span `call egress ask`. An answer that allows it lets the connection through, as `asked`." }
-      A2: { at: 4, rules: [R-EGR-04], text: "The host and port were decided earlier in the turn: that answer holds." }
+      A2: { at: 4, rules: [R-EGR-04], text: "The host and port were decided earlier in the turn: that answer holds, unless A5." }
       A3: { at: 4, rules: [R-EGR-04], text: "Another connection is asking about the same host and port: this one waits for that answer." }
       A4: { at: 6, text: "A plain HTTP request: the proxy sends it on in origin form, without its `Proxy-*` headers, and the response back, then closes. One request a connection." }
+      A5: { at: 4, rules: [R-EGR-04], text: "The caller allowed the host and port earlier, and the turn now holds a secret it did not hold then: that answer no longer holds, and the caller is asked again as in A1, with the secrets as they stand." }
     exc:
       E1: { at: 1, text: "No request head comes in time, or it is not HTTP: the connection is closed with no answer and no span." }
       E2: { at: 2, text: "The target has no port, a port outside 1 to 65535, or the request was sent as to a server: 400 with what is wrong, and nobody is asked." }
@@ -212,7 +213,7 @@ rules:
   - id: R-EGR-03
     text: "A host with no port allows 443 and 80 only; another port is named (`host:8443`, `*:8443`). `*.` and a name matches any subdomain, not the name itself. It is per host and port, not per request: TLS passes through unread, so the method and the path are not seen. Reading them would need a certificate authority the sandbox trusts."
   - id: R-EGR-04
-    text: "The caller's answer holds for the rest of the turn, allowed or declined, and one ask per host and port is open at a time: connections to a host being asked wait for the same answer. Only an answer counts: a call that failed, `awaiting`, or a turn that paused or ended is asked again on the next connection. Anything longer than the turn is the caller's to keep and send in `hosts` on later turns."
+    text: "The caller's answer holds for the rest of the turn, allowed or declined, and one ask per host and port is open at a time: connections to a host being asked wait for the same answer. An allow holds only while the turn holds no secret it did not hold when the caller allowed it: a secret given later, such as one a guard's answer names, makes the next connection to the host ask again, with that secret's name, since the caller allowed it without knowing what the commands could now send. Only an answer counts: a call that failed, `awaiting`, or a turn that paused or ended is asked again on the next connection. Anything longer than the turn is the caller's to keep and send in `hosts` on later turns."
   - id: R-EGR-05
     text: "The `[egress: ...]` line goes before a bash result's last line, which stays `[exit code N]`, so the model reads the host and why next to the client's own error. The person's reason for a decline reaches the model as they wrote it."
   - id: R-FETCH-01
