@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/den-agent/den/api"
 	"github.com/den-agent/den/egress"
+	"github.com/den-agent/den/source"
 )
 
 // A guard turn may not name a source as the check's.
@@ -104,10 +106,12 @@ func TestGuardAnswers(t *testing.T) {
 		text     string
 		withheld bool
 		failed   bool
+		flag     string
 	}{
 		{name: "none", res: api.CallResult{}, text: ""},
 		{name: "null", res: api.CallResult{Output: json.RawMessage("null")}},
 		{name: "text", res: api.CallResult{Output: json.RawMessage(`{"text":"phone [PHONE]"}`)}, text: "phone [PHONE]"},
+		{name: "flag", res: api.CallResult{Output: json.RawMessage(`{"flag":" prompt attack "}`)}, flag: "prompt attack"},
 		{name: "declined", res: api.CallResult{Declined: &api.Declined{Reason: " a prompt attack "}}, withheld: true},
 		{name: "error", res: api.CallResult{Error: "down"}, failed: true},
 		{name: "awaiting", res: api.CallResult{Awaiting: true}, failed: true},
@@ -116,11 +120,11 @@ func TestGuardAnswers(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g, got := answering(t, c.res)
-			out, err := g.check("", func() *sandbox.Sandbox { return nil })(t.Context(), "phone 0903 123 456")
+			out, err := g.check("", func() *sandbox.Sandbox { return nil })(t.Context(), toolEdit, "phone 0903 123 456")
 			if len(*got) != 1 || (*got)[0].Text != "phone 0903 123 456" {
 				t.Fatalf("checks %+v", *got)
 			}
-			if (err != nil) != c.failed || out.Withheld != c.withheld || out.Text != c.text {
+			if (err != nil) != c.failed || out.Withheld != c.withheld || out.Text != c.text || out.Flag != c.flag {
 				t.Fatalf("got %+v, %v", out, err)
 			}
 			if c.withheld && out.Reason != "a prompt attack" {
@@ -131,6 +135,67 @@ func TestGuardAnswers(t *testing.T) {
 			}
 			if c.name == "no sandbox" && len(g.names()) != 0 {
 				t.Errorf("values the sandbox does not have were kept for the turn: %v", g.names())
+			}
+		})
+	}
+}
+
+// Only what a command printed is checked: not den's lines around it, nor
+// what agent-tool printed for a call, whose result the caller's handler
+// saw. A text with nothing else is not sent.
+// R-GRD-01, F-GRD-01 A4.
+func TestGuardLeavesOutOwnText(t *testing.T) {
+	note := fmt.Sprintf(source.NoteBackground, "call-1")
+	result := `{"order":"SN-7",` + "\n" + `"status":"paid"}`
+	for _, c := range []struct {
+		name, from, text string
+		secrets          map[string]string
+		checked          string // "" when no call is made
+		answer           string // the caller's text, if any
+		want             string // what the model reads, with an answer
+	}{
+		{name: "exit code only", from: toolBash, text: "[exit code 0]"},
+		{name: "agent-tool only", from: toolBash, text: note + "\n[exit code 0]"},
+		{name: "result only", from: toolBash, text: result + "\n[exit code 0]"},
+		{name: "output and a note", from: toolBash, text: "hello\n" + note + "\n[exit code 0]", checked: "hello"},
+		{
+			name: "replaced", from: toolBash, text: "phone 0903\n" + result + "\n[exit code 1]", checked: "phone 0903",
+			answer: "phone [PHONE]", want: "phone [PHONE]\n" + result + "\n[exit code 1]",
+		},
+		{name: "not on a line of its own", from: toolBash, text: "say: " + note + "\n[exit code 0]", checked: "say: " + note},
+		{name: "job notice", from: "", text: "[background job 1 ended: make]\nbuilt\n[exit code 0]", checked: "built"},
+		{name: "edit keeps all", from: toolEdit, text: "[exit code 0]", checked: "[exit code 0]"},
+		{
+			name: "masked", from: toolBash, secrets: map[string]string{"SHOP_KEY": "sk_test_0123456789"},
+			text: "key [hidden: SHOP_KEY]\n[exit code 0]",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res := api.CallResult{}
+			if c.answer != "" {
+				res.Output, _ = json.Marshal(api.GuardAnswer{Text: &c.answer})
+			}
+			g, got := answering(t, res)
+			g.b.turn.printed = &printed{}
+			g.secrets = c.secrets
+			g.b.printed(note)
+			g.b.printed(result + "\n")
+			g.b.printed("key sk_test_0123456789")
+			out, err := g.check("", func() *sandbox.Sandbox { return nil })(t.Context(), c.from, c.text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case c.checked == "" && len(*got) != 0:
+				t.Fatalf("checked %+v", *got)
+			case c.checked != "" && (len(*got) != 1 || (*got)[0].Text != c.checked):
+				t.Fatalf("checked %+v, want %q", *got, c.checked)
+			case out.Text != c.want || out.Replaced != (c.answer != ""):
+				t.Fatalf("got %+v, want %q", out, c.want)
+			default:
+			}
+			if checks, _ := g.counts(); (checks == 1) != (c.checked != "") {
+				t.Errorf("counted %d checks", checks)
 			}
 		})
 	}

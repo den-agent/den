@@ -27,11 +27,12 @@ func (a *Agent) checked(name string) bool {
 
 // check is R-GRD-01: it gives text, already masked, to Config.Check and
 // returns what the model reads instead, and whether the text was withheld.
-func (g *guard) check(ctx context.Context, text string, res *Result) (string, bool) {
+// from is the tool's name, or "" for a message.
+func (g *guard) check(ctx context.Context, from, text string, res *Result) (string, bool) {
 	if g.a.cfg.Check == nil {
 		return text, false
 	}
-	c, err := g.a.cfg.Check(ctx, text)
+	c, err := g.a.cfg.Check(ctx, from, text)
 	switch {
 	case err != nil:
 		return msgWithheld(""), true
@@ -59,6 +60,9 @@ func (g *guard) check(ctx context.Context, text string, res *Result) (string, bo
 		}
 	}
 	var lines []string
+	if c.Flag != "" {
+		lines = append(lines, msgGuardFlagged(c.Flag))
+	}
 	if masked {
 		lines = append(lines, msgGuardMasked)
 	}

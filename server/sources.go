@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -154,6 +155,13 @@ type broker struct {
 	subagents *subagents
 }
 
+// printed records text that agent-tool prints for a call (R-GRD-01).
+func (b *broker) printed(text string) {
+	if b.turn != nil {
+		b.turn.printed.add(text)
+	}
+}
+
 // forAgent returns a copy of b whose calls name the subagent agentID.
 func (b *broker) forAgent(agentID string) *broker {
 	c := *b
@@ -228,9 +236,15 @@ func (b *broker) callTool(find func(http.ResponseWriter, *http.Request) *opened)
 			return // F-CALL-02 E3
 		}
 		name := r.PathValue("tool")
+		// What agent-tool prints of the call is the caller's or den's: a
+		// guard check leaves it out (R-GRD-01).
+		fail := func(text string, status int) {
+			b.printed(text)
+			http.Error(w, text, status)
+		}
 		t, ok := o.tools[name]
 		if !ok { // F-CALL-02 E3
-			http.Error(w, msgNoTool(o.name, name), http.StatusNotFound)
+			fail(msgNoTool(o.name, name), http.StatusNotFound)
 			return
 		}
 		// The span belongs to the turn: a background call's goes on after
@@ -241,7 +255,7 @@ func (b *broker) callTool(find func(http.ResponseWriter, *http.Request) *opened)
 		if err != nil { // F-CALL-02 E4
 			telemetry.Fail(span, err)
 			span.End()
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			fail(err.Error(), http.StatusBadRequest)
 			return
 		}
 		in := strings.TrimSpace(string(input))
@@ -251,7 +265,7 @@ func (b *broker) callTool(find func(http.ResponseWriter, *http.Request) *opened)
 		if problem := t.input.CheckInput(name, in); problem != "" { // F-CALL-02 E5
 			telemetry.Fail(span, errors.New("the input breaks the tool's schema"))
 			span.End()
-			http.Error(w, problem, http.StatusBadRequest)
+			fail(problem, http.StatusBadRequest)
 			return
 		}
 		// F-CALL-02 5.
@@ -259,12 +273,13 @@ func (b *broker) callTool(find func(http.ResponseWriter, *http.Request) *opened)
 		if problem != "" { // F-CALL-02 E6
 			telemetry.Fail(span, errors.New("a file the input names cannot be given"))
 			span.End()
-			http.Error(w, problem, http.StatusBadRequest)
+			fail(problem, http.StatusBadRequest)
 			return
 		}
 		if t.Background { // F-CALL-02 A1 · R-CALL-10
 			id := b.background(span, o.name, t, in, files, r.Header.Get(toolCallHeader))
 			// F-CALL-04 2.
+			b.printed(fmt.Sprintf(source.NoteBackground, id))
 			w.Header().Set("Agent-Background", id)
 			w.WriteHeader(http.StatusOK)
 			return
@@ -277,9 +292,19 @@ func (b *broker) callTool(find func(http.ResponseWriter, *http.Request) *opened)
 		// F-CALL-02 7.
 		out := b.outcome(ctx, o.name, t, res, err, time.Since(start))
 		if out.status != http.StatusOK {
-			http.Error(w, out.text, out.status)
+			fail(out.text, out.status)
 			return
 		}
+		result := bytes.TrimRight(out.output, "\n")
+		b.printed(string(result))
+		switch {
+		case out.pending:
+			b.printed(fmt.Sprintf(source.NotePending, o.name, name))
+		case len(result) == 0:
+			b.printed(fmt.Sprintf(source.NoteDone, o.name, name))
+		default:
+		}
+		b.printed(out.attached)
 		w.Header().Set("Content-Type", "application/json")
 		if out.pending {
 			w.Header().Set("Agent-Pending", "true")

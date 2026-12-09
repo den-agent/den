@@ -30,6 +30,11 @@ func TestCheck(t *testing.T) {
 	}{
 		{name: "kept", want: "echo: mail " + email},
 		{name: "replaced", answer: Checked{Text: "echo: mail [email]", Replaced: true}, want: msgGuardMasked + "\necho: mail [email]", notWant: email},
+		{name: "flagged", answer: Checked{Flag: "prompt attack"}, want: msgGuardFlagged("prompt attack") + "\necho: mail " + email},
+		{
+			name: "flagged and replaced", answer: Checked{Flag: "prompt attack", Text: "echo: mail [email]", Replaced: true},
+			want: msgGuardFlagged("prompt attack") + "\n" + msgGuardMasked + "\necho: mail [email]", notWant: email,
+		},
 		{name: "withheld", answer: Checked{Withheld: true, Reason: "personal data"}, want: msgWithheld("personal data"), notWant: email, isErr: true},
 		{name: "failed", err: errors.New("caller gone"), want: msgWithheld(""), notWant: email, isErr: true},
 		{
@@ -39,7 +44,10 @@ func TestCheck(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var got []string
-			check := func(_ context.Context, text string) (Checked, error) {
+			check := func(_ context.Context, from, text string) (Checked, error) {
+				if from != "echo" {
+					t.Errorf("from %q", from)
+				}
 				got = append(got, text)
 				return c.answer, c.err
 			}
@@ -85,7 +93,7 @@ func TestCheck(t *testing.T) {
 // R-GRD-01: an unchecked tool, and a run with no Check, read nothing.
 func TestCheckOnlyMarked(t *testing.T) {
 	calls := 0
-	check := func(context.Context, string) (Checked, error) { calls++; return Checked{}, nil }
+	check := func(context.Context, string, string) (Checked, error) { calls++; return Checked{}, nil }
 	a, _ := newAgent(t, Config{Check: check}, `tool:echo:{"text":"hi"}`, "done")
 	if _, _, err := run(t, a, User("go")); err != nil {
 		t.Fatal(err)
@@ -102,7 +110,10 @@ func TestCheckOnlyMarked(t *testing.T) {
 // R-GRD-01: a message Between adds marked Unchecked is checked before
 // the history has it.
 func TestCheckNotice(t *testing.T) {
-	check := func(_ context.Context, text string) (Checked, error) {
+	check := func(_ context.Context, from, text string) (Checked, error) {
+		if from != "" {
+			t.Errorf("from %q", from)
+		}
 		return Checked{Text: strings.ReplaceAll(text, "4111 1111", "[card]"), Replaced: true}, nil
 	}
 	a, m := newAgent(t, Config{Check: check}, "waiting", "done")

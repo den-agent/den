@@ -310,7 +310,7 @@
             "role": "assistant"
           },
           {
-            "content": "[the guardrails masked parts of the output below, so it is not exactly what the command printed: a part they masked is not in it. Do not try to see a masked part another way; tell the user when what they asked for was masked.]\n[the job ended]\nAn Nguyen, [PHONE]",
+            "content": "[the guardrails masked parts of the output below, so it is not exactly what the command printed: a part they masked is not in it. Do not try to see a masked part another way; tell the user when what they asked for was masked.]\n[background job 1 ended: echo started; sleep 2; echo 'An Nguyen, 0903 123 456']\n[the job ended]\nAn Nguyen, [PHONE]\n[exit code 0]",
             "role": "user"
           }
         ],
@@ -433,14 +433,14 @@
       "source": "guard",
       "tool": "check",
       "input": {
-        "text": "started\n[still running after 1s, so it went on in the background as job 1. Its output goes on to /workspace/.agent/out/call_1.txt. You are told when it ends, even after you answer, so do not wait for it or check whether it is still running. To stop it: kill -- -$(cat /run/agent/jobs/1.pid)]"
+        "text": "started"
       }
     },
     {
       "source": "guard",
       "tool": "check",
       "input": {
-        "text": "[background job 1 ended: echo started; sleep 2; echo 'An Nguyen, 0903 123 456']\nstarted\nAn Nguyen, 0903 123 456\n[exit code 0]"
+        "text": "started\nAn Nguyen, 0903 123 456"
       }
     }
   ],
@@ -476,7 +476,7 @@
           }
         },
         {
-          "content": "[the guardrails masked parts of the output below, so it is not exactly what the command printed: a part they masked is not in it. Do not try to see a masked part another way; tell the user when what they asked for was masked.]\n[the job ended]\nAn Nguyen, [PHONE]",
+          "content": "[the guardrails masked parts of the output below, so it is not exactly what the command printed: a part they masked is not in it. Do not try to see a masked part another way; tell the user when what they asked for was masked.]\n[background job 1 ended: echo started; sleep 2; echo 'An Nguyen, 0903 123 456']\n[the job ended]\nAn Nguyen, [PHONE]\n[exit code 0]",
           "notice": true,
           "role": "user"
         },

@@ -301,13 +301,21 @@ and a program prints what it computes; the model reads all of it as a
 bash result. So a turn may send `guard`, and den then asks the caller
 before such text joins the history: a call of `guard check` with the
 text, its secrets already masked. The caller answers with the text as it
-is, a changed text, or a decline, which withholds it. A changed text
-comes after a line that says the guardrails masked parts of it, so a
-mask such as `{PHONE}` does not read as what the file holds. A check that
-fails withholds it too: the guardrails fail closed. Nothing else is
-checked: den's own text, a source's result, which the caller's handler
-already read, and images. The caller turns it on only for the turns
-whose rules need it, so the others pay no round trip.
+is, a changed text, a flag, or a decline, which withholds it. A changed
+text comes after a line that says the guardrails masked parts of it, so
+a mask such as `{PHONE}` does not read as what the file holds. A flagged
+text, one a guardrail reads as a prompt attack, comes as it is after a
+line that says it was flagged and is data, not instructions: blocking it
+would stop the work on a false alarm, and masking would misstate it. A
+check that fails withholds it too: the guardrails fail closed. Nothing
+else is checked: den's own text, a source's result, which the caller's
+handler already read, and images. That includes what agent-tool prints
+inside a command's output: a source's result, and den's words about the
+call, which tell the model what to do next ("Do not wait for it") and so
+read as an attack to a guardrail that looks for instructions. den leaves
+them out of the text it sends, with its own lines around the output, and
+sends nothing when nothing else is left. The caller turns it on only for
+the turns whose rules need it, so the others pay no round trip.
 
 Masking alone breaks work that needs the value: a model told to write
 to a customer cannot use `[EMAIL]`. So the caller's answer may hide a
@@ -329,7 +337,10 @@ and a failed check was not retried; a value hidden as a secret was sent
 where the user asked, through its variable (E0095-r1). A masked value
 read as the file's own content ("the number was never filled in") until
 a line before the result said the guardrails masked parts of it
-(E0095-r2). No trial worked a file around a mask.
+(E0095-r2). No trial worked a file around a mask. A document with
+instructions planted in it, flagged by the caller, was read as data on
+every trial, and so was the same document unflagged; no answer said the
+flagged text was masked (E0096-r1).
 
 <Rules ids={["R-GRD-01", "R-GRD-02"]} />
 

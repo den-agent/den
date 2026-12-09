@@ -205,6 +205,10 @@ type running struct {
 	// by ID; ended are the notices of those that got it (R-CTL-06).
 	background map[string]string // the call's source and tool
 	ended      []agent.Message
+	// printed is what agent-tool printed of the turn's calls, on a turn
+	// with a guard; nil otherwise.
+	printed *printed
+
 	// files are the files each waiting call's input gives the caller, by
 	// call and file ID, kept until the call has a result.
 	files    map[string]map[string]callFile
@@ -1034,6 +1038,7 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 	var started atomic.Pointer[turnSandbox] // the proxy asks it what runs, and the guard adds secrets to it
 	var gd *guardTurn
 	if req.Guard != nil && b != nil {
+		t.printed = &printed{}
 		gd = newGuardTurn(b, secrets, func() *sandbox.Sandbox {
 			if env := started.Load(); env != nil {
 				return env.started()

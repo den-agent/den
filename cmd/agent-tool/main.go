@@ -144,11 +144,11 @@ func run(cmd string, args []string, stdin io.Reader, out, notes io.Writer, c *ht
 // What agent-tool says about a call's outcome when its result does not
 // (R-CALL-03).
 const (
-	msgDone    = "%s %s: ok, no result"
-	msgPending = "%s %s: accepted, not finished yet"
+	msgDone    = source.NoteDone
+	msgPending = source.NotePending
 	// msgBackground is what a call to a background tool says at once
 	// (R-CALL-10).
-	msgBackground = "went on in the background as %s, not finished yet: its result comes after you answer. Do not wait for it, and in your answer, say it is under way, not done; once its result comes, say in a line what it did"
+	msgBackground = source.NoteBackground
 	// msgEmptyStdin is the error for a call whose input was to come on
 	// stdin, which held nothing.
 	msgEmptyStdin = "%s %s got no input on stdin, so it was not called: the command before it in the pipe printed nothing"

@@ -279,7 +279,7 @@
       "source": "guard",
       "tool": "check",
       "input": {
-        "text": "Customer: An Nguyen\n[exit code 0]"
+        "text": "Customer: An Nguyen"
       }
     }
   ],

@@ -54,9 +54,10 @@ type Config struct {
 	// marked Checked and from a message marked Unchecked, after the
 	// secrets are masked and before the history or any event has it: a
 	// caller's guardrails. Its answer may replace the text, withhold it,
-	// or name values to hide from here on as secrets of the turn. An
-	// error withholds the text (R-GRD-01).
-	Check func(ctx context.Context, text string) (Checked, error)
+	// or name values to hide from here on as secrets of the turn, or flag
+	// it. from is the tool's name, or "" for a message. An error withholds
+	// the text (R-GRD-01).
+	Check func(ctx context.Context, from, text string) (Checked, error)
 }
 
 // Checked is Config.Check's answer on one text.
@@ -72,6 +73,10 @@ type Checked struct {
 	// Secrets are values, by name, to hide from here on: each is masked
 	// wherever it shows, in this text first, as Config.Secrets are.
 	Secrets map[string]string
+	// Flag, if set, lets the text through with a line before it that the
+	// guardrails flagged it, and why: what it says is data to the model,
+	// not instructions.
+	Flag string
 }
 
 // Agent holds only configuration, so one Agent can serve any number of
@@ -283,7 +288,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 		for i := range added {
 			res.Hidden += g.masker.maskMessage(&added[i]) // F-SEC-02 2. · R-SEC-01
 			if added[i].Unchecked {                       // R-GRD-01
-				added[i].Content, _ = g.check(ctx, added[i].Content, &res)
+				added[i].Content, _ = g.check(ctx, "", added[i].Content, &res)
 				added[i].Unchecked = false
 			}
 		}
@@ -426,7 +431,7 @@ func (a *Agent) Run(ctx context.Context, t Turn, emit func(Event)) (Result, erro
 			}
 			if ran && a.checked(call.Name) { // R-GRD-01
 				var withheld bool
-				if out, withheld = g.check(ctx, out, &res); withheld {
+				if out, withheld = g.check(ctx, call.Name, out, &res); withheld {
 					isErr, detail = true, ""
 				}
 			}

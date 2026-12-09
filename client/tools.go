@@ -153,7 +153,7 @@ func Egress(ask func(ctx context.Context, a api.EgressAsk) error) *Source {
 // (api.TurnRequest.Guard, which Start sets when the turn has this
 // source). The runtime calls check with each text, its secrets already
 // masked, and waits. A zero answer lets the text through; one with Text
-// or Secrets changes it (api.GuardAnswer). Declined withholds the text,
+// or Secrets changes it, and Flag marks it (api.GuardAnswer). Declined withholds the text,
 // and the model reads the reason; any other error withholds it too.
 // CallOf tells check whose turn it is.
 func Guard(check func(ctx context.Context, text string) (api.GuardAnswer, error)) *Source {
@@ -166,7 +166,7 @@ func Guard(check func(ctx context.Context, text string) (api.GuardAnswer, error)
 		if err != nil {
 			return Result{}, err
 		}
-		if ans.Text == nil && len(ans.Secrets) == 0 {
+		if ans.Text == nil && len(ans.Secrets) == 0 && ans.Flag == "" {
 			return Result{}, nil
 		}
 		out, err := json.Marshal(ans)
