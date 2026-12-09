@@ -61,7 +61,9 @@ shop := client.NewSource("shop",
 
 A handler can take as long as it needs, such as waiting for a person to
 approve the call: den waits for it (see [How long a call waits](/api/calls/#how-long-a-call-waits)).
-`client.Declined(reason)` is the error for a call the person said no to.
+`client.Declined(reason)` is the error for a call the person said no to,
+and `client.Awaiting(output)` the error for one they will decide on later
+(the same as a result with `Awaiting`, below).
 
 A handler's error is what the model reads, so write it for the model:
 `order o-17 is in state shipped`, not `internal error`. A handler whose
@@ -284,7 +286,7 @@ session, err := mcp.NewClient(&mcp.Implementation{Name: "shop"}, nil).Connect(ct
 tickets, skipped, err := mcpsource.New(ctx, "tickets", session,
 	mcpsource.Gate(func(ctx context.Context, t *mcp.Tool, input json.RawMessage) error {
 		if t.Annotations != nil && !t.Annotations.ReadOnlyHint {
-			return askThePerson(ctx, t.Name, input) // nil, or client.Declined(reason)
+			return askThePerson(ctx, t.Name, input) // nil, client.Declined(reason) or client.Awaiting(id)
 		}
 		return nil
 	}))
@@ -293,7 +295,11 @@ stream, err := c.Start(ctx, req, tickets, urls)
 
 - **One session per user and server**, reused from turn to turn, lists
   the tools once.
-- **`Gate` may hold the call for a person** and return `client.Declined`.
+- **`Gate` may hold the call for a person** and return `client.Declined`,
+  or return `client.Awaiting(requestID)` at once to leave the decision
+  for later. Once it is approved, carry the call out with
+  `tickets.Run(ctx, tool, input)`, which runs the gate again: let the
+  approved call through, such as by a value in `ctx`.
 - **`Upload` keeps the files den cannot show**: with it, each image,
   audio or blob of a result is saved with your function, which returns a
   URL at the runtime's `ATTACHMENT_ORIGINS`, and comes as an attachment,
@@ -418,9 +424,14 @@ skills the user chose and the files they attached. `Decisions` brings
 decisions on calls that were awaiting, with or without content.
 
 A handler answers that a person will decide later with
-`client.Result{Awaiting: true, JSON: requestID}`, and the decision goes
-on a later turn's `Decisions`, or on a steer's if the conversation has a
-turn running.
+`client.Result{Awaiting: true, JSON: requestID}`, or the error
+`client.Awaiting(requestID)`, and the decision goes on a later turn's
+`Decisions`, or on a steer's if the conversation has a turn running.
+Once a person approves, you carry the call out, not the model:
+`source.Run(ctx, tool, input)` runs the tool's handler as a call would,
+with no turn, and its result is the decision's. With no turn, `CallOf`
+gives nothing and a `client.File` cannot be opened, so the handler finds
+the user by what you put in `ctx`.
 
 `client.ErrNoTurn` means the turn is not running or is already ending. See
 [Controls](/api/controls/).

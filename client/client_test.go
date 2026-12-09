@@ -37,6 +37,9 @@ func shop(calls chan<- Call) *Source {
 			return struct{}{}, Declined("not this customer")
 		}),
 		NewTool("boom", "Panic.", func(context.Context, struct{}) (struct{}, error) { panic("oops") }),
+		NewTool("close", "Close a shop, once a person approves.", func(context.Context, orderIn) (struct{}, error) {
+			return struct{}{}, fmt.Errorf("close: %w", Awaiting(json.RawMessage(`{"request_id":"A-1"}`)))
+		}),
 	)
 }
 
@@ -94,7 +97,7 @@ func runtime(t *testing.T, calls ...api.Call) (*httptest.Server, map[string]api.
 	return hs, got, &req
 }
 
-// F-CLIENT-01. F-CLIENT-02. F-CLIENT-03 A1, A2, A3, E1.
+// F-CLIENT-01. F-CLIENT-02. F-CLIENT-03 A1, A2, A3, A4, E1.
 func TestStream(t *testing.T) {
 	calls := make(chan Call, 1)
 	hs, got, sent := runtime(t,
@@ -103,6 +106,7 @@ func TestStream(t *testing.T) {
 		api.Call{ID: "call-3", Source: "shop", Tool: "boom", Input: json.RawMessage(`{}`)},
 		api.Call{ID: "call-4", Source: "shop", Tool: "nope", Input: json.RawMessage(`{}`)},
 		api.Call{ID: "call-5", Source: "shop", Tool: "refund", Input: json.RawMessage(`{"id":"SN-3"}`)},
+		api.Call{ID: "call-6", Source: "shop", Tool: "close", Input: json.RawMessage(`{"id":"S-1"}`)},
 	)
 	c := &Client{URL: hs.URL + "/invocations"}
 	stream, err := c.Start(t.Context(), api.TurnRequest{ConversationID: "c", TurnID: "t"}, shop(calls), NewSource("empty"))
@@ -117,7 +121,7 @@ func TestStream(t *testing.T) {
 	if err != nil || res.Stop != "done" || strings.Join(texts, ",") != "text:hi" {
 		t.Fatalf("result %+v, %v; events %v", res, err, texts)
 	}
-	if len(sent.Sources) != 1 || sent.Sources[0].Name != "shop" || len(sent.Sources[0].Tools) != 4 {
+	if len(sent.Sources) != 1 || sent.Sources[0].Name != "shop" || len(sent.Sources[0].Tools) != 5 {
 		t.Fatalf("sources %+v", sent.Sources)
 	}
 	if call := <-calls; call != (Call{ConversationID: "c", TurnID: "t", ID: "call-1", Source: "shop", Tool: "getOrder"}) {
@@ -129,11 +133,32 @@ func TestStream(t *testing.T) {
 		"c/call-3": {TurnID: "t", Error: "panic: oops"},
 		"c/call-4": {TurnID: "t", Error: "shop has no tool nope"},
 		"c/call-5": {TurnID: "t", Declined: &api.Declined{Reason: "not this customer"}},
+		"c/call-6": {TurnID: "t", Awaiting: true, Output: json.RawMessage(`{"request_id":"A-1"}`)},
 	} {
 		if g := got[id]; g.TurnID != want.TurnID || g.ConversationID != "c" || "c/"+g.CallID != id || string(g.Output) != string(want.Output) || g.Error != want.Error ||
-			g.Pending != want.Pending || fmt.Sprint(g.Declined) != fmt.Sprint(want.Declined) {
+			g.Pending != want.Pending || g.Awaiting != want.Awaiting || fmt.Sprint(g.Declined) != fmt.Sprint(want.Declined) {
 			t.Errorf("%s: %+v, want %+v", id, g, want)
 		}
+	}
+}
+
+// Run carries out a call outside a turn: the handler's result, and an
+// error for a panic or a tool the source does not have.
+func TestSourceRun(t *testing.T) {
+	calls := make(chan Call, 1)
+	s := shop(calls)
+	res, err := s.Run(t.Context(), "getOrder", json.RawMessage(`{"id":"SN-1"}`))
+	if err != nil || string(res.JSON) != `{"id":"SN-1","status":"paid"}` {
+		t.Errorf("getOrder: %s, %v", res.JSON, err)
+	}
+	if call := <-calls; call != (Call{}) {
+		t.Errorf("a call outside a turn: %+v", call)
+	}
+	if _, err := s.Run(t.Context(), "boom", json.RawMessage(`{}`)); err == nil || err.Error() != "panic: oops" {
+		t.Errorf("boom: %v", err)
+	}
+	if _, err := s.Only("getOrder").Run(t.Context(), "refund", json.RawMessage(`{}`)); err == nil || err.Error() != "shop has no tool refund" {
+		t.Errorf("a tool Only left out: %v", err)
 	}
 }
 

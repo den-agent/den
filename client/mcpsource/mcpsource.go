@@ -69,7 +69,10 @@ func Upload(upload UploadFunc) Option {
 // Gate runs gate before each call, with the server's tool, whose
 // annotations say whether it only reads or may destroy, and the call's
 // input. An error stops the call and is what the model reads; gate may
-// hold the call for a person and return client.Declined.
+// hold the call for a person and return client.Declined, or
+// client.Awaiting to leave the decision for later. Source.Run, which
+// carries out an approved call, runs gate again, so gate must let that
+// call through, such as by a value in ctx.
 func Gate(gate func(ctx context.Context, t *mcp.Tool, input json.RawMessage) error) Option {
 	return func(o *options) { o.gate = gate }
 }

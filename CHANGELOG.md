@@ -2,6 +2,16 @@
 
 Before 1.0, a minor version (0.x.0) may break the API; a patch never does.
 
+## Unreleased
+
+- `client.Awaiting(output)` is the error for a call a person will decide
+  on later, as `client.Declined` is for one they said no to: the call's
+  result is `awaiting`, with the output. An `mcpsource.Gate` can now
+  leave a call for a later decision.
+- `Source.Run` runs a tool's handler outside a turn, for a call a person
+  approved later; for an MCP source, the server's call with den's result.
+  The source's gate runs again, so it must let the approved call through.
+
 ## 0.2.4 (2026-12-09)
 
 Images: `ghcr.io/den-agent/den:0.2.4` and `ghcr.io/den-agent/den:0.2.4-office`.

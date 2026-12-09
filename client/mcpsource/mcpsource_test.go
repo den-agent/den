@@ -177,6 +177,43 @@ func TestGate(t *testing.T) {
 	}
 }
 
+// A gate leaves a call that may change something for a person to decide
+// later, and the caller carries it out once approved with Source.Run,
+// which the gate lets through by a value in ctx.
+// F-CLIENT-06 E1.
+func TestGateAwaiting(t *testing.T) {
+	type approved struct{}
+	var ran []string
+	cs := Connect(t, map[*mcp.Tool]mcp.ToolHandler{
+		{Name: "list", Description: "List.", InputSchema: object, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}: text(&mcp.TextContent{Text: `[]`}),
+		{Name: "close", Description: "Close.", InputSchema: object}: func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			ran = append(ran, string(req.Params.Arguments))
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: `{"closed":"T-1"}`}}}, nil
+		},
+	})
+	src, _, err := New(t.Context(), "tickets", cs, Gate(func(ctx context.Context, tl *mcp.Tool, _ json.RawMessage) error {
+		if (tl.Annotations != nil && tl.Annotations.ReadOnlyHint) || ctx.Value(approved{}) != nil {
+			return nil
+		}
+		return client.Awaiting(json.RawMessage(`{"request_id":"A-1"}`))
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := src.Run(t.Context(), "list", json.RawMessage(`{}`))
+	if err != nil || string(res.JSON) != `[]` {
+		t.Errorf("list: %s, %v", res.JSON, err)
+	}
+	_, err = src.Run(t.Context(), "close", json.RawMessage(`{"id":"T-1"}`))
+	if a, ok := errors.AsType[*client.AwaitingError](err); !ok || string(a.Output) != `{"request_id":"A-1"}` || len(ran) != 0 {
+		t.Fatalf("awaiting: %v, ran %v", err, ran)
+	}
+	res, err = src.Run(context.WithValue(t.Context(), approved{}, true), "close", json.RawMessage(`{"id":"T-1"}`))
+	if err != nil || string(res.JSON) != `{"closed":"T-1"}` || len(ran) != 1 || ran[0] != `{"id":"T-1"}` {
+		t.Errorf("approved: %s, %v, ran %v", res.JSON, err, ran)
+	}
+}
+
 // A call the server does not answer, because its session has closed, is
 // the call's error.
 // F-CLIENT-06 E2.

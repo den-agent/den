@@ -360,15 +360,21 @@ func (s *Stream) runCall(c api.Call) {
 	// 4.
 	out := api.CallResult{ConversationID: s.req.ConversationID, TurnID: s.req.TurnID, CallID: c.ID}
 	var declined *DeclinedError
+	var awaiting *AwaitingError
 	switch {
 	case errors.As(err, &declined): // A1, not a fault
 		span.SetAttributes(telemetry.Declined.Bool(true))
 		out.Declined = &api.Declined{Reason: declined.Reason}
+	case errors.As(err, &awaiting): // A4, not a fault
+		out.Output, out.Awaiting = awaiting.Output, true
 	case err != nil: // A2 · R-CLIENT-02
 		telemetry.Fail(span, errToolFailed)
 		out.Error = err.Error()
 	default:
 		out.Output, out.Pending, out.Awaiting, out.Attachments, out.Secrets = res.JSON, res.Pending, res.Awaiting, res.Attachments, res.Secrets
+	}
+	if out.Awaiting {
+		span.SetAttributes(telemetry.Awaiting.Bool(true))
 	}
 	s.post(out, c.Source+" "+c.Tool)
 }
