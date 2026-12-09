@@ -1,6 +1,6 @@
 ---
 title: Images
-description: den's base image, a product's image built from it, and how releases are tagged.
+description: den's base image, its office variant, a product's image built from it, and how releases are tagged.
 group: Running den
 groupOrder: 2
 order: 3
@@ -28,6 +28,23 @@ section names these tools to the model, so a product image must keep them.
 The base also has what the plugins den ships need (`pdftotext`, from
 poppler-utils, for the research plugin); they name it in their skills'
 `metadata.requires`, not the harness section.
+
+## The office variant
+
+`ghcr.io/den-agent/den:X.Y.Z-office` is the base plus what makes office
+files, for a product whose agent writes reports, exports and charts:
+
+- LibreOffice without the GUI (Writer, Calc, Impress), for
+  `soffice --headless --convert-to pdf`;
+- Python's openpyxl, python-docx, python-pptx, matplotlib and pandas;
+- the Noto fonts, which have Vietnamese and most Latin, Greek and
+  Cyrillic scripts.
+
+With `pdftoppm` from the base, the model can render a page of what it
+made to PNG and `view` it before it sends it. The sandbox sees the
+settings these read from `/etc` (fonts, LibreOffice, matplotlib), which
+the base does not have. The variant is about 570MB to pull against the
+base's 240MB; a product that needs no office files keeps the base.
 
 ## A product's image
 
@@ -60,9 +77,10 @@ USER agent
 ## Tags
 
 CI builds `ghcr.io/den-agent/den` on every push to main and tags it
-`:main` and `:sha-<commit>`. A tag `vX.Y.Z` on a commit that main built
-releases that image as `:X.Y.Z`, without a rebuild, so the release is the
-image that was tested.
+`:main` and `:sha-<commit>`, and the office variant `:main-office` and
+`:sha-<commit>-office`. A tag `vX.Y.Z` on a commit that main built
+releases both as `:X.Y.Z` and `:X.Y.Z-office`, without a rebuild, so the
+release is the image that was tested.
 
 | Tag | Use |
 |---|---|
@@ -70,5 +88,5 @@ image that was tested.
 | `:X.Y.Z` | pin a release, by digest, for production |
 | `:sha-<commit>` | one build, for bisecting |
 
-Old builds are cleaned up; `:main`, every `:X.Y.Z` and the ten newest other
-builds stay.
+Each has an `-office` twin. Old builds are cleaned up; `:main`, every
+`:X.Y.Z`, their `-office` tags and the ten newest other builds stay.

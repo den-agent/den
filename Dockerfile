@@ -12,7 +12,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /den ./cmd/den \
 # a base: a product builds its own image FROM this one and adds what its
 # tasks need (docs: Operations, "Images"). Keep what is here.
 # poppler-utils (pdftotext) is for the plugins den ships (plugins/).
-FROM debian:trixie-slim
+FROM debian:trixie-slim AS base
 RUN apt-get update && apt-get install -y --no-install-recommends \
       bubblewrap bash coreutils findutils procps ripgrep jq fzf git curl ca-certificates \
       python3 python3-pip python3-venv \
@@ -46,3 +46,20 @@ USER agent
 ENV WORKSPACE_CACHE=/var/lib/agent/workspaces LISTEN=:8080
 EXPOSE 8080
 ENTRYPOINT ["den"]
+
+# The office variant (tag X.Y.Z-office): the base plus what makes office
+# files and PDFs, for a product whose agent writes reports. python-pptx is
+# not packaged in trixie, so pip adds it over the packaged dependencies.
+FROM base AS office
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui \
+      fonts-noto-core \
+      python3-openpyxl python3-docx python3-matplotlib python3-pandas \
+      python3-lxml python3-pil python3-xlsxwriter python3-typing-extensions \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --break-system-packages --no-cache-dir --no-deps python-pptx==1.0.2
+USER agent
+
+# The plain image stays the default target.
+FROM base

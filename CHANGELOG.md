@@ -2,6 +2,17 @@
 
 Before 1.0, a minor version (0.x.0) may break the API; a patch never does.
 
+## Unreleased
+
+- An office variant of the image, `ghcr.io/den-agent/den:X.Y.Z-office`
+  (and `:main-office`): the base plus LibreOffice without the GUI,
+  openpyxl, python-docx, python-pptx, matplotlib, pandas and the Noto
+  fonts, so the model makes Excel, Word, PowerPoint and PDF files and
+  charts. The default build target stays the base.
+- The sandbox sees `/etc/fonts`, `/etc/libreoffice` and
+  `/etc/matplotlibrc` when the image has them, which fontconfig,
+  LibreOffice and matplotlib need.
+
 ## 0.2.1 (2026-12-09)
 
 Image: `ghcr.io/den-agent/den:0.2.1`. 0.2.0 has the same code but no

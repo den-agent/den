@@ -1,10 +1,11 @@
 name: Build image
 
 # A push to main builds ghcr.io/den-agent/den once and tags it :main
-# and :sha-<commit>. A tag vX.Y.Z on a commit main built releases that image
-# as :X.Y.Z, without a rebuild. A deployment follows :main or pins a release
-# (ShopNexus: dev follows :main, prod pins X.Y.Z). cleanup keeps :main,
-# every X.Y.Z and the 10 newest other builds.
+# and :sha-<commit>, and its office variant :main-office and
+# :sha-<commit>-office. A tag vX.Y.Z on a commit main built releases both
+# as :X.Y.Z and :X.Y.Z-office, without a rebuild. A deployment follows :main
+# or pins a release (ShopNexus: dev follows :main, prod pins X.Y.Z). cleanup
+# keeps :main, every X.Y.Z, their -office tags and the 10 newest other builds.
 on:
   push:
     branches: [main]
@@ -67,9 +68,20 @@ jobs:
             ${{ env.IMAGE }}:sha-${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # The office variant: the same base plus LibreOffice and the office libraries.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: office
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:main-office
+            ${{ env.IMAGE }}:sha-${{ github.sha }}-office
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
-  # The image main built for the tagged commit, tagged X.Y.Z. The tag must
-  # be on a commit of main whose build finished.
+  # The images main built for the tagged commit, tagged X.Y.Z and
+  # X.Y.Z-office. The tag must be on a commit of main whose build finished.
   release:
     needs: check
     if: startsWith(github.ref, 'refs/tags/v')
@@ -84,14 +96,18 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Tag the image X.Y.Z
+      - name: Tag the images X.Y.Z and X.Y.Z-office
         env:
           TAG: ${{ github.ref_name }}
         run: |
           [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$TAG is not vX.Y.Z"; exit 1; }
-          docker buildx imagetools inspect "$IMAGE:sha-$GITHUB_SHA" >/dev/null ||
-            { echo "::error::$IMAGE:sha-$GITHUB_SHA does not exist: tag a commit main built"; exit 1; }
-          docker buildx imagetools create --tag "$IMAGE:${TAG#v}" "$IMAGE:sha-$GITHUB_SHA"
+          for suffix in "" -office; do
+            docker buildx imagetools inspect "$IMAGE:sha-$GITHUB_SHA$suffix" >/dev/null ||
+              { echo "::error::$IMAGE:sha-$GITHUB_SHA$suffix does not exist: tag a commit main built"; exit 1; }
+          done
+          for suffix in "" -office; do
+            docker buildx imagetools create --tag "$IMAGE:${TAG#v}$suffix" "$IMAGE:sha-$GITHUB_SHA$suffix"
+          done
 
   cleanup:
     needs: build
@@ -102,7 +118,7 @@ jobs:
       - uses: dataaxiom/ghcr-cleanup-action@d52806a0dc70b430571a37da1fde39733ffd640f # v1.2.2
         with:
           package: harness
-          exclude-tags: '^main$|^[0-9]+\.[0-9]+\.[0-9]+$'
+          exclude-tags: '^main(-office)?$|^[0-9]+\.[0-9]+\.[0-9]+(-office)?$'
           use-regex: true
           keep-n-tagged: 10
           delete-untagged: true

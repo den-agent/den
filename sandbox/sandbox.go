@@ -151,6 +151,9 @@ var etc = []string{
 	"/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/localtime", "/etc/nsswitch.conf",
 	"/etc/passwd", "/etc/group", "/etc/hosts", "/etc/gitconfig", "/etc/npmrc", "/etc/pip.conf",
 	"/etc/python3", "/etc/mime.types",
+	// Fonts, LibreOffice and matplotlib read their settings here; the
+	// office image has them, the base does not.
+	"/etc/fonts", "/etc/libreoffice", "/etc/matplotlibrc",
 }
 
 // Sandbox is a running sandbox. It handles one request at a time.
