@@ -294,6 +294,7 @@
           "type": "directory"
         }
       },
+      "tool_call_id": "call_1",
       "files": {
         "example": "sha256:492d5ea496056f1a6a6592241032fab764c321596317930b4fa0e1e8bc3b7470",
         "name": {

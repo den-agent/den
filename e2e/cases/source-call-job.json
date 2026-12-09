@@ -1,0 +1,107 @@
+{
+  "description": "A call names the bash call whose command made it, even when that command went on as a job and made the call after its bash call returned, and even after an earlier command set the variable that carries the id: each command starts with its own.",
+  "turn": {
+    "instructions": "You are the shop's assistant.",
+    "history": [
+      {
+        "role": "user",
+        "content": "Which of my orders are open?"
+      }
+    ],
+    "sources": [
+      {
+        "name": "shop",
+        "tools": [
+          {
+            "name": "listOrders",
+            "summary": "List the user's orders, newest first.",
+            "description": "Orders in every state unless status says which.",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "open",
+                    "paid",
+                    "shipped"
+                  ]
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 50
+                }
+              },
+              "additionalProperties": false
+            },
+            "outputSchema": {
+              "type": "object",
+              "properties": {
+                "orders": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "status"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "orders"
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "replies": [
+    {
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "bash",
+          "input": "{\"command\": \"export AGENT_TOOL_CALL=call_9; echo ready\"}"
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "id": "call_2",
+          "name": "bash",
+          "input": "{\"command\": \"sleep 2; shop listOrders status=open\", \"timeout\": 1}"
+        }
+      ]
+    },
+    {
+      "content": "I am looking up your open orders."
+    },
+    {
+      "content": "Order SN-7 is open."
+    }
+  ],
+  "results": [
+    {
+      "output": {
+        "orders": [
+          {
+            "id": "SN-7",
+            "status": "open"
+          }
+        ]
+      }
+    }
+  ]
+}

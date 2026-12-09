@@ -438,7 +438,7 @@ func TestCallerRunsCalls(t *testing.T) {
 	})
 	_, res := start(t, hs.URL, api.TurnRequest{ConversationID: "c", TurnID: "t", Instructions: "x", History: []agent.Message{agent.User("go")}},
 		shopnexus(whoami).Only("whoami", "cancelOrder", "replyTicket", "refundOrder"))
-	if got != (client.Call{ConversationID: "c", TurnID: "t", ID: "call-1", Source: "shopnexus", Tool: "whoami"}) {
+	if got != (client.Call{ConversationID: "c", TurnID: "t", ID: "call-1", Source: "shopnexus", Tool: "whoami", ToolCallID: "call_0"}) {
 		t.Fatalf("call %+v", got)
 	}
 	want := "shopnexus whoami: ok, no result\norder SN-1 is in state shipped (Authorization: Bearer REDACTED)\n" + `{"id":"T-1"}` + "\nshopnexus replyTicket: accepted, not finished yet\n" +

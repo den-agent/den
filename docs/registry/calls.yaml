@@ -366,6 +366,8 @@ rules:
     text: "A tool's line in the `<tools>` section shows what the model needs to get a call right the first time: each field, `?` if it is optional, `[]` or `{}` for a list or an object, the values it takes (an enum of at most {source.maxValues}; a longer one is left to `help`) or its range (a bound at JavaScript's largest safe integer, which schema libraries write when there is none, is left out), `=path` for a field that takes a file, and the shape of the result."
   - id: R-CALL-15
     text: "A tool list whose lines take more than {server.catalogBudget|bytes} keeps every line and ends with a line that each source is a command in bash, every listed tool one of its subcommands, and how to find one with `grep` and `help`: past a few large sources a model took a listed source or tool for one it did not have, and listing only the tools' names made it call them on the wrong source and without their fields (experiment 0088)."
+  - id: R-CALL-16
+    text: "A call names the tool call whose command made it (`tool_call_id`): every command starts with that id in its environment, after the state an earlier command left, and agent-tool sends it with the call, so one from a job or a pipe is still tied to its command. It is for the caller's record and display, not a check: the model's code can change the variable."
   - id: R-CLIENT-01
     text: "A tool's schema and its handler are registered together, so the place that registers a tool is the place that runs it. A source is registered once, and each turn gets the tools it may use with `Only`; a source left with none is not sent."
   - id: R-CLIENT-02

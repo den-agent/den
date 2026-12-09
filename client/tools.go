@@ -331,6 +331,7 @@ type Call struct {
 	Source         string
 	Tool           string
 	Agent          string // the subagent that made the call; "" means the turn's own model
+	ToolCallID     string // the tool call whose command made the call (R-CALL-16); "" for none
 }
 
 type (

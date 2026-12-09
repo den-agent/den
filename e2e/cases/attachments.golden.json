@@ -457,7 +457,8 @@
       "tool": "exportOrder",
       "input": {
         "id": "SN-4821"
-      }
+      },
+      "tool_call_id": "call_1"
     }
   ],
   "results": [

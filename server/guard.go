@@ -111,7 +111,7 @@ func (g *guardTurn) check(agentID string, sb func() *sandbox.Sandbox) func(conte
 		if agentID != "" {
 			b = g.b.forAgent(agentID)
 		}
-		id, wait := b.send(ctx, api.GuardSource, api.GuardCheckTool, input, nil)
+		id, wait := b.send(ctx, api.GuardSource, api.GuardCheckTool, input, nil, "")
 		res, err := b.wait(ctx, id, wait, nil)
 		// 3.
 		switch {

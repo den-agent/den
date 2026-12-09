@@ -445,7 +445,8 @@
       "tool": "listOrders",
       "input": {
         "status": "open"
-      }
+      },
+      "tool_call_id": "call_1"
     },
     {
       "source": "shop",
@@ -453,7 +454,8 @@
       "input": {
         "id": "SN-7",
         "reason": "wrong size"
-      }
+      },
+      "tool_call_id": "call_2"
     }
   ],
   "results": [

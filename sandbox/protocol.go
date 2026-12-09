@@ -29,6 +29,12 @@ const (
 	superviseArg   = "__supervise"
 )
 
+// ToolCallEnv is the variable a command starts with that holds the id of
+// the tool call that runs it (a run request's Name), so what the command
+// starts, a job's processes included, can say which call it came from:
+// agent-tool sends it with each source call (R-CALL-16).
+const ToolCallEnv = "AGENT_TOOL_CALL"
+
 type setup struct {
 	MaxInline int       `json:"max_inline"`
 	Forwards  []Forward `json:"forwards,omitempty"`

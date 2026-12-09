@@ -592,6 +592,12 @@ type Call struct {
 	// Agent is the subagent that made the call, such as subagent-1; ""
 	// means the turn's own model.
 	Agent string `json:"agent,omitempty"`
+	// ToolCallID is the tool call whose bash command made the call, the
+	// id of its tool_call event and of the stored message's call, also for
+	// a call from a job that command started (R-CALL-16). It is the model's
+	// code that sends it, so it ties a call to a command for display, not
+	// for a check. "" when the call came from no command den ran.
+	ToolCallID string `json:"tool_call_id,omitempty"`
 	// TraceContext is the W3C trace context (traceparent, tracestate) of
 	// the runtime's span for the call, so the caller's span for running it
 	// can be that span's child. Empty when the runtime traces nothing.

@@ -239,6 +239,8 @@ type Call struct {
 	Source string `json:"source"`
 	Tool   string `json:"tool"`
 	Input  any    `json:"input"`
+	// ToolCallID is the tool call whose command made the call (R-CALL-16).
+	ToolCallID string `json:"tool_call_id,omitempty"`
 	// Files are what the caller downloaded for the input's workspace
 	// files, by field: a file's sha256, or a directory's files and the
 	// sha256 of each. A directory's own size and digest are left out of
@@ -618,7 +620,7 @@ func (c *caller) handler(src, tool string) func(context.Context, json.RawMessage
 		}
 		c.mu.Lock()
 		n := len(c.received) - c.offset
-		c.received = append(c.received, Call{Source: src, Tool: tool, Input: in, Files: got})
+		c.received = append(c.received, Call{Source: src, Tool: tool, Input: in, ToolCallID: client.CallOf(ctx).ToolCallID, Files: got})
 		results := c.results
 		c.mu.Unlock()
 		if n >= len(results) {

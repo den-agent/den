@@ -184,11 +184,14 @@ func (sv *supervisor) send(rep reply) error {
 }
 
 // prelude runs before each command, with the number of the command's state
-// files as $1 (R-BOX-05). It starts the command in the workspace, and its
-// trap writes the command's final environment to the command's own state
-// file, which keepState makes the next command's.
-const prelude = `__n=$1; set --; [ -f ` + stateDir + `/env ] && . ` + stateDir + `/env; ` +
+// files as $1 (R-BOX-05) and the id of the tool call that runs it as $2. It
+// starts the command in the workspace with that id in ToolCallEnv, after
+// the state, so a command never inherits an earlier one's. Its trap writes
+// the command's final environment to the command's own state file, which
+// keepState makes the next command's.
+const prelude = `__n=$1; __t=$2; set --; [ -f ` + stateDir + `/env ] && . ` + stateDir + `/env; ` +
 	`[ -f ` + stateDir + `/added.env ] && . ` + stateDir + `/added.env; ` +
+	`export ` + ToolCallEnv + `="$__t"; unset __t; ` +
 	`cd ` + Workspace + `; ` +
 	`trap '__s=$?; export -p > ` + stateDir + `/$__n.env; exit $__s' EXIT; ` +
 	`set -o pipefail; __c=$(< ` + stateDir + `/$__n.cmd); eval "$__c"` // kept on one line so eval's line numbers match the command's
@@ -231,7 +234,7 @@ func (sv *supervisor) run(req request) (reply, func(), error) {
 		dropState(n)
 		return reply{}, nil, err // F-BOX-02 E5
 	}
-	cmd := exec.CommandContext(context.Background(), "bash", "--noprofile", "--norc", "-c", prelude, "bash", n)
+	cmd := exec.CommandContext(context.Background(), "bash", "--noprofile", "--norc", "-c", prelude, "bash", n, req.Name)
 	cmd.Dir = Workspace
 	cmd.Stdout, cmd.Stderr = pw, pw
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // F-BOX-03 A2 · R-BOX-11

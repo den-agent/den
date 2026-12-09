@@ -282,7 +282,8 @@
       "tool": "getOrder",
       "input": {
         "id": "SN-7"
-      }
+      },
+      "tool_call_id": "call_1"
     }
   ],
   "results": [

@@ -466,6 +466,10 @@ func (b broker) send(method, u string, body []byte) ([]byte, http.Header, error)
 	if wd, werr := os.Getwd(); werr == nil {
 		req.Header.Set("Agent-Cwd", wd)
 	}
+	// The tool call whose command this is (R-CALL-16).
+	if id := os.Getenv("AGENT_TOOL_CALL"); id != "" {
+		req.Header.Set("Agent-Tool-Call", id)
+	}
 	resp, err := b.c.Do(req) //nolint:gosec // as above
 	if err != nil {
 		if ue, ok := errors.AsType[*url.Error](err); ok {

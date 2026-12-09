@@ -32,6 +32,10 @@ import (
 // in the sandbox, which a relative path in a WorkspacePath field is from.
 const cwdHeader = "Agent-Cwd"
 
+// toolCallHeader is the header in which agent-tool sends the id of the tool
+// call whose command it runs in (R-CALL-16).
+const toolCallHeader = "Agent-Tool-Call"
+
 // callFile is a file a call's input gives the caller: a copy of a file in
 // the workspace, or a directory packed as a tar.zst, taken when the model
 // called (R-CALL-09).

@@ -263,7 +263,7 @@ func (b *broker) callTool(find func(http.ResponseWriter, *http.Request) *opened)
 			return
 		}
 		if t.Background { // F-CALL-02 A1 · R-CALL-10
-			id := b.background(span, o.name, t, in, files)
+			id := b.background(span, o.name, t, in, files, r.Header.Get(toolCallHeader))
 			// F-CALL-04 2.
 			w.Header().Set("Agent-Background", id)
 			w.WriteHeader(http.StatusOK)
@@ -272,7 +272,7 @@ func (b *broker) callTool(find func(http.ResponseWriter, *http.Request) *opened)
 		defer span.End()
 		start := time.Now()
 		// F-CALL-02 6.
-		id, wait := b.send(ctx, o.name, name, json.RawMessage(in), files)
+		id, wait := b.send(ctx, o.name, name, json.RawMessage(in), files, r.Header.Get(toolCallHeader))
 		res, err := b.wait(ctx, id, wait, b.turn.pausing)
 		// F-CALL-02 7.
 		out := b.outcome(ctx, o.name, t, res, err, time.Since(start))
@@ -294,10 +294,10 @@ func (b *broker) callTool(find func(http.ResponseWriter, *http.Request) *opened)
 // background sends a background call, and waits for its result apart from
 // the command that made it: F-CALL-04. It returns the call's id; span ends
 // with the call.
-func (b *broker) background(span trace.Span, src string, t tool, in string, files []callFile) string {
+func (b *broker) background(span trace.Span, src string, t tool, in string, files []callFile, toolCall string) string {
 	// 1.
 	bctx := trace.ContextWithSpan(context.WithoutCancel(b.ctx), span)
-	id, wait := b.send(bctx, src, t.Name, json.RawMessage(in), files)
+	id, wait := b.send(bctx, src, t.Name, json.RawMessage(in), files, toolCall)
 	b.turn.startBackground(id, src+" "+t.Name)
 	go func() {
 		defer span.End()
@@ -321,7 +321,8 @@ var errToolFailed = errors.New("the tool returned an error")
 // send hands a call to the caller, with ctx's trace context, and returns
 // its ID and where its result comes: F-CALL-02's step 6. The files its
 // input gives can be downloaded from the moment the caller sees the call.
-func (b *broker) send(ctx context.Context, src, tool string, input json.RawMessage, files []callFile) (id string, wait chan api.CallResult) {
+// toolCall is the tool call whose command made it (R-CALL-16).
+func (b *broker) send(ctx context.Context, src, tool string, input json.RawMessage, files []callFile, toolCall string) (id string, wait chan api.CallResult) {
 	t := b.turn
 	t.mu.Lock()
 	t.nextID++
@@ -338,7 +339,7 @@ func (b *broker) send(ctx context.Context, src, tool string, input json.RawMessa
 	t.mu.Unlock()
 	trace.SpanFromContext(ctx).SetAttributes(semconv.GenAIToolCallID(id))
 	// 6.
-	b.emit(api.EventCall, api.Call{ID: id, Source: src, Tool: tool, Input: input, Agent: b.agent, TraceContext: telemetry.Inject(ctx)})
+	b.emit(api.EventCall, api.Call{ID: id, Source: src, Tool: tool, Input: input, Agent: b.agent, ToolCallID: toolCall, TraceContext: telemetry.Inject(ctx)})
 	return id, wait
 }
 

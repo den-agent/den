@@ -601,7 +601,8 @@
         "delete": [
           "m1"
         ]
-      }
+      },
+      "tool_call_id": "call_a"
     }
   ],
   "results": [

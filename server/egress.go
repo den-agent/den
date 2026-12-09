@@ -190,7 +190,7 @@ func (e *egressTurn) askCaller(ctx context.Context, host string, port int) (d eg
 		telemetry.EgressHost.String(host), telemetry.EgressPort.Int(port))
 	defer span.End()
 	input, _ := json.Marshal(api.EgressAsk{Host: host, Port: port, Commands: e.commands(), Secrets: e.secretNames()})
-	id, wait := e.b.send(ctx, api.EgressSource, api.EgressAskTool, input, nil)
+	id, wait := e.b.send(ctx, api.EgressSource, api.EgressAskTool, input, nil, "")
 	res, err := e.b.wait(ctx, id, wait, e.b.turn.pausing)
 	switch {
 	case errors.Is(err, errPaused): // E8
