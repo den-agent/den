@@ -186,7 +186,7 @@ type Sandbox struct {
 }
 
 const (
-	defaultMaxInline = 4 << 10          // Config.MaxInline when it is 0
+	defaultMaxInline = 16 << 10         // Config.MaxInline when it is 0
 	startTimeout     = 10 * time.Second // how long Start waits for the supervisor
 	childWait        = 100 * time.Millisecond
 	killWait         = 5 * time.Second // how long Close waits for PID 1's namespace to empty

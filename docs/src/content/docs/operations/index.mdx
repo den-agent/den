@@ -68,6 +68,7 @@ caller's to decide; den never deletes one.
 | `SANDBOX_CGROUP` | a writable cgroup v2 directory for per-sandbox limits | |
 | `SANDBOX_MEMORY_BYTES`, `SANDBOX_PIDS`, `SANDBOX_CPUS` | per-sandbox limits, with a cgroup | 2GB, 512, 2 |
 | `SANDBOX_READ_ONLY` | more host paths for the sandbox, `:`-separated | |
+| `OUTPUT_INLINE_BYTES` | the most of a command's output the model sees whole; longer output is saved to a file and the model sees its start and end | 16KB |
 | `MAX_TURNS` | turns running at once; one more is refused as `unavailable` | 16 |
 | `TURN_MAX_DEADLINE` | the longest a turn may run | `60m` |
 | `SHUTDOWN_WAIT` | how long a stopping runtime waits before pausing turns | `2m` |

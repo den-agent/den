@@ -83,6 +83,8 @@ func run(log *slog.Logger) error {
 	errs = append(errs, err)
 	maxTurns, err := number("MAX_TURNS", 16)
 	errs = append(errs, err)
+	inline, err := number("OUTPUT_INLINE_BYTES", 0)
+	errs = append(errs, err)
 	deadline, err := time.ParseDuration(env("TURN_MAX_DEADLINE", "60m"))
 	errs = append(errs, err)
 	shutdownWait, err := time.ParseDuration(env("SHUTDOWN_WAIT", "2m"))
@@ -136,7 +138,7 @@ func run(log *slog.Logger) error {
 	defer stop()
 
 	// 4.
-	sb := sandbox.Config{Log: os.Stderr}
+	sb := sandbox.Config{Log: os.Stderr, MaxInline: inline}
 	if cg := os.Getenv("SANDBOX_CGROUP"); cg != "" {
 		if err = sandbox.PrepareCgroup(cg); err != nil {
 			return fmt.Errorf("SANDBOX_CGROUP: %w", err) // E4
