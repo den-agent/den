@@ -9,9 +9,11 @@ Before 1.0, a minor version (0.x.0) may break the API; a patch never does.
   openpyxl, python-docx, python-pptx, matplotlib, pandas and the Noto
   fonts, so the model makes Excel, Word, PowerPoint and PDF files and
   charts. The default build target stays the base.
-- The sandbox sees `/etc/fonts`, `/etc/libreoffice` and
-  `/etc/matplotlibrc` when the image has them, which fontconfig,
-  LibreOffice and matplotlib need.
+- The sandbox sees `/etc/fonts`, `/etc/libreoffice`, `/etc/matplotlibrc`,
+  `/var/cache/fontconfig` and `/var/lib/libreoffice` when the image has
+  them, which fontconfig, LibreOffice and matplotlib need. The office
+  image builds the font cache and keeps LibreOffice's profile in `/tmp`,
+  out of the saved workspace.
 
 ## 0.2.1 (2026-12-09)
 

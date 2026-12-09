@@ -145,15 +145,16 @@ var readOnlyEnv = map[string]string{
 	"PIP_CACHE_DIR":    "/tmp/.cache/pip",
 }
 
-// etc lists the parts of the host's /etc that the sandbox can see.
-var etc = []string{
+// system lists the parts of the host's /etc and /var that the sandbox
+// can see.
+var system = []string{
 	"/etc/alternatives", "/etc/ssl", "/etc/ca-certificates", "/etc/ld.so.cache",
 	"/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/localtime", "/etc/nsswitch.conf",
 	"/etc/passwd", "/etc/group", "/etc/hosts", "/etc/gitconfig", "/etc/npmrc", "/etc/pip.conf",
 	"/etc/python3", "/etc/mime.types",
-	// Fonts, LibreOffice and matplotlib read their settings here; the
-	// office image has them, the base does not.
-	"/etc/fonts", "/etc/libreoffice", "/etc/matplotlibrc",
+	// Fonts, LibreOffice and matplotlib read their settings and caches
+	// here; the office image has them, the base does not.
+	"/etc/fonts", "/etc/libreoffice", "/etc/matplotlibrc", "/var/cache/fontconfig", "/var/lib/libreoffice",
 }
 
 // Sandbox is a running sandbox. It handles one request at a time.
@@ -231,7 +232,7 @@ func Start(cfg Config) (*Sandbox, error) {
 	for _, dir := range []string{"bin", "sbin", "lib", "lib64"} {
 		args = append(args, "--symlink", "usr/"+dir, "/"+dir)
 	}
-	for _, p := range append(etc, cfg.ReadOnly...) {
+	for _, p := range append(system, cfg.ReadOnly...) {
 		args = append(args, "--ro-bind-try", p, p)
 	}
 	for _, m := range cfg.Mounts {

@@ -42,8 +42,11 @@ files, for a product whose agent writes reports, exports and charts:
 
 With `pdftoppm` from the base, the model can render a page of what it
 made to PNG and `view` it before it sends it. The sandbox sees the
-settings these read from `/etc` (fonts, LibreOffice, matplotlib), which
-the base does not have. The variant is about 570MB to pull against the
+settings these read from `/etc` (fonts, LibreOffice, matplotlib) and the
+font cache the image builds in `/var`, which the base does not have.
+LibreOffice keeps its user profile in the sandbox's `/tmp`, set in its
+`bootstraprc`, so a plain `soffice` run adds nothing to the saved
+workspace. The variant is about 570MB to pull against the
 base's 240MB; a product that needs no office files keeps the base.
 
 ## A product's image
@@ -89,4 +92,5 @@ release is the image that was tested.
 | `:sha-<commit>` | one build, for bisecting |
 
 Each has an `-office` twin. Old builds are cleaned up; `:main`, every
-`:X.Y.Z`, their `-office` tags and the ten newest other builds stay.
+`:X.Y.Z`, their `-office` tags and the 20 newest other tags stay, the
+builds of about the last ten commits.

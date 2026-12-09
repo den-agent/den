@@ -308,7 +308,7 @@ flows:
 
 rules:
   - id: R-BOX-01
-    text: "Only the image's `/usr` and a fixed list from its `/etc` reach the sandbox, read-only, so the image is the sandbox's system and the tools in it are the model's tools. Every namespace is unshared (no network, its own PIDs and `/proc`), the sandbox dies with the runtime, and none of the runtime's environment reaches bwrap, so the sandbox holds no secret."
+    text: "Only the image's `/usr` and a fixed list from its `/etc` and `/var` reach the sandbox, read-only, so the image is the sandbox's system and the tools in it are the model's tools. Every namespace is unshared (no network, its own PIDs and `/proc`), the sandbox dies with the runtime, and none of the runtime's environment reaches bwrap, so the sandbox holds no secret."
   - id: R-BOX-02
     text: "The environment is cleared and set from den's list: `HOME` and the caches in the workspace (the caches under `/workspace/.cache`, which a save leaves out), no pager and no colour, Python's output unbuffered, and installs that never run a package's code (no install scripts, wheels only, no Go proxy unless a mirror sets one, the local Go toolchain). Output goes to a pipe, not a terminal, so a program that buffers it would show nothing while it runs, lose it when killed, and put its stderr before stdout it printed earlier; Python is the one most commands run, so a job's output file shows how far it got."
   - id: R-BOX-03

@@ -58,7 +58,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       python3-openpyxl python3-docx python3-matplotlib python3-pandas \
       python3-lxml python3-pil python3-xlsxwriter python3-typing-extensions \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --break-system-packages --no-cache-dir --no-deps python-pptx==1.0.2
+    && pip install --break-system-packages --no-cache-dir --no-deps python-pptx==1.0.2 \
+    && lo=/usr/lib/libreoffice \
+    && find /usr/share/fonts /usr/local/share/fonts $lo/share/fonts $lo/program/resource/common/fonts -type d \
+         -exec sh -c 'for d; do touch -d "@$(stat -c %Y "$d")" "$d"; done' sh {} + \
+    && fc-cache -f && fc-cache -f $lo/share/fonts/truetype $lo/program/resource/common/fonts \
+    && sed -i 's|^UserInstallation=.*|UserInstallation=file:///tmp/libreoffice|' /usr/lib/libreoffice/program/bootstraprc
+# Layers keep whole-second mtimes, so the font dirs (LibreOffice's too) drop
+# their nanoseconds before fc-cache, or fontconfig finds the cache stale.
+# LibreOffice's profile goes to /tmp, out of the saved workspace.
 USER agent
 
 # The plain image stays the default target.

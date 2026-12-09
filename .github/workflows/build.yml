@@ -5,7 +5,8 @@ name: Build image
 # :sha-<commit>-office. A tag vX.Y.Z on a commit main built releases both
 # as :X.Y.Z and :X.Y.Z-office, without a rebuild. A deployment follows :main
 # or pins a release (ShopNexus: dev follows :main, prod pins X.Y.Z). cleanup
-# keeps :main, every X.Y.Z, their -office tags and the 10 newest other builds.
+# keeps :main, every X.Y.Z, their -office tags and the 20 newest other tags
+# (about ten commits, as each has a sha tag of both).
 on:
   push:
     branches: [main]
@@ -120,6 +121,6 @@ jobs:
           package: den
           exclude-tags: '^main(-office)?$|^[0-9]+\.[0-9]+\.[0-9]+(-office)?$'
           use-regex: true
-          keep-n-tagged: 10
+          keep-n-tagged: 20
           delete-untagged: true
           delete-partial-images: true
