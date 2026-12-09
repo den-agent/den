@@ -302,7 +302,8 @@ const (
 )
 
 // GuardCheck is the input of a call to GuardCheckTool: the text, with
-// the turn's secrets already masked.
+// the turn's secrets already masked, and without den's own lines around
+// it or what agent-tool printed of a call's result (R-GRD-01).
 type GuardCheck struct {
 	Text string `json:"text"`
 }
@@ -315,10 +316,13 @@ type GuardCheck struct {
 // mark, [hidden: NAME], reads as that. They follow the rules of a turn's
 // Secrets, and the turn's in all stay within MaxSecrets; a caller sends
 // them in Secrets on later turns. An answer that breaks them withholds
-// the text.
+// the text. Flag, if set, lets the text through (as Text has it, if set)
+// with a line before it that the guardrails flagged it, Flag being why,
+// such as a prompt attack: the model reads it as data, not instructions.
 type GuardAnswer struct {
 	Text    *string  `json:"text,omitempty"`
 	Secrets []Secret `json:"secrets,omitempty"`
+	Flag    string   `json:"flag,omitempty"`
 }
 
 // Compact is a compaction a turn asks for: TurnRequest.Compact.

@@ -279,7 +279,7 @@
       "source": "guard",
       "tool": "check",
       "input": {
-        "text": "Customer: An Nguyen, phone 0903 123 456\n[exit code 0]"
+        "text": "Customer: An Nguyen, phone 0903 123 456"
       }
     }
   ],

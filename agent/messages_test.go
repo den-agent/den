@@ -32,6 +32,7 @@ func TestMessagesGolden(t *testing.T) {
 	s.Add(`msgWithheld("")`, msgWithheld(""))
 	s.Add(`msgWithheld("personal data")`, msgWithheld("personal data"))
 	s.Add("msgGuardMasked", msgGuardMasked)
+	s.Add(`msgGuardFlagged("prompt attack")`, msgGuardFlagged("prompt attack"))
 	s.Add("msgGuardHid([EMAIL_1])", msgGuardHid([]string{"EMAIL_1"}))
 	s.Add("msgGuardHid([EMAIL_1 PHONE_1])", msgGuardHid([]string{"EMAIL_1", "PHONE_1"}))
 	s.Add(`msgHidden("STRIPE_KEY")`, msgHidden("STRIPE_KEY"))

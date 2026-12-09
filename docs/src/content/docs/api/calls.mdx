@@ -102,10 +102,16 @@ asks again. The connection waits for the answer, and so does the
 command, as for any call; one answer holds for the rest of the turn.
 
 `guard check`, on a turn with `guard`, before a bash result or the
-notice of a job that ended joins the history. Its input is `{text}`,
-with the turn's secrets already masked; the step waits for the answer.
-No output lets the text through as it is. An output
-`{text?, secrets?}` changes it: `text` replaces it, and each of
+notice of a job that ended joins the history. Its input is `{text}`:
+what the command printed, with the turn's secrets already masked, and
+without den's lines around it (the exit code, a job's name) or what
+agent-tool printed for a call (the caller's result, den's words about
+the call). A text with nothing else is not sent. The step waits for the
+answer. No output lets the text through as it is. An output
+`{text?, secrets?, flag?}` changes it: `flag`, a reason such as `prompt
+attack`, lets it through with a line before it that the guardrails
+flagged it and that it is data, not instructions; `text` replaces it
+(den's lines stay around it); and each of
 `secrets`, `[{name, value}]` under a turn's secrets' rules, becomes a
 secret of the turn from then on (a variable of its commands, masked
 wherever it shows, this text first); write `[hidden: NAME]` in `text`

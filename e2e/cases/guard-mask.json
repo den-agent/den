@@ -10,6 +10,6 @@
     {"content": "The customer is An Nguyen; the phone number is masked."}
   ],
   "results": [
-    {"output": {"text": "Customer: An Nguyen, phone [PHONE]\n[exit code 0]"}}
+    {"output": {"text": "Customer: An Nguyen, phone [PHONE]"}}
   ]
 }
