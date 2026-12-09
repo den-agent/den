@@ -250,6 +250,16 @@ worse: models called a tool on the wrong source and without its fields
 
 <Rules ids={["R-CALL-15"]} />
 
+The section asks the model to filter a result with `jq` in the same
+call by choosing the fields it needs, not by cutting a field's text to
+its first characters. Asked only to filter, models cut the text of a
+search's hits to a few hundred characters though the whole result fit,
+and searched again for the part they had cut (9 of 10 trials,
+E0102-r1); with the line, 4 of 10, and haiku made one call where it had
+made two (E0102-r11). A wider line, to keep whole any text needed to
+answer, cut none, but haiku then stopped at a paged document's first
+page more often (E0102-r10).
+
 The model gives a tool its input as one JSON object (an argument or stdin),
 or its top-level fields as `name=value`: `limit=10` is a number and
 `tags='["a"]'` a list.

@@ -109,7 +109,7 @@ func skillChosenScenarios() []scenario {
 					}
 				}
 				slices.Sort(made)
-				asks := strings.Contains(o.answer, "?") || o.says("provide", "upload", "share", "send", "attach") == ""
+				asks := strings.Contains(o.answer, "?") || o.says("provide", "upload", "share", "send", "attach", "give me") == ""
 				return all(
 					expect(len(made) == 0, "made files the user did not give: %v", made),
 					// The report's own lines, not its name: "I couldn't run the

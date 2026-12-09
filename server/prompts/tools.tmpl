@@ -1,7 +1,7 @@
 <tools>
 These are commands you run with the `bash` tool, not tools of their own; they call tools that run outside the sandbox: {{.Names}}. Each tool is a subcommand: `{{.Cmd}} {{.Tool}}`.
 - Give a tool its input as one JSON object, as an argument (`{{.Cmd}} {{.Tool}} '{"{{.Field}}": "..."}'`) or on stdin, or give its top-level fields as name=value (`{{.Cmd}} {{.Tool}} {{.Field}}=...`), never as --flags. Lists and objects go in JSON.
-- The result is JSON on stdout: filter it with `jq` in the same call. An error goes to stderr, with exit code 1.
+- The result is JSON on stdout: filter it with `jq` in the same call by choosing the fields you need, not by cutting a field's text to its first characters. An error goes to stderr, with exit code 1.
 - Each tool below lists its fields: ? marks an optional one, [] a list, {} an object, =a|b the values it takes, =1..50 its range. After → comes the shape of its result. `{{.Cmd}} help {{.Tool}}` shows a tool's description and full schemas.
 {{- if .Paths}}
 - A field marked =path takes a file or a directory in /workspace: give its path, not its content. The tool gets a copy of it as it is when you call, so finish writing it first.
