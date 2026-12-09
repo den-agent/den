@@ -2,7 +2,15 @@
 
 Before 1.0, a minor version (0.x.0) may break the API; a patch never does.
 
-## Unreleased
+## 0.2.2 (2026-12-09)
+
+Images: `ghcr.io/den-agent/den:0.2.2` and `ghcr.io/den-agent/den:0.2.2-office`.
+Nothing breaks.
+
+- A turn's deadline defaults to at most 60 minutes (`TURN_MAX_DEADLINE`),
+  up from 30.
+- The system prompt says a caller's sources are bash commands, not tools
+  of their own (experiment 0097).
 
 - An office variant of the image, `ghcr.io/den-agent/den:X.Y.Z-office`
   (and `:main-office`): the base plus LibreOffice without the GUI,

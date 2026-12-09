@@ -33,7 +33,7 @@ flowchart TD
 ```yaml
 services:
   den:
-    image: ghcr.io/den-agent/den:0.2.1
+    image: ghcr.io/den-agent/den:0.2.2
     security_opt:
       - seccomp=./seccomp/den.json   # Docker's default profile + the seven calls
       - systempaths=unconfined       # an unmasked /proc
@@ -72,7 +72,7 @@ spec:
       localhostProfile: den/den.json
   containers:
     - name: den
-      image: ghcr.io/den-agent/den:0.2.1
+      image: ghcr.io/den-agent/den:0.2.2
       securityContext:
         procMount: Unmasked
         readOnlyRootFilesystem: true
