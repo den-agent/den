@@ -304,6 +304,9 @@ stream, err := c.Start(ctx, req, tickets, urls)
   audio or blob of a result is saved with your function, which returns a
   URL at the runtime's `ATTACHMENT_ORIGINS`, and comes as an attachment,
   a file in the workspace named for the tool (`screenshot.png`).
+- **`Background` marks slow tools** whose result the work does not need,
+  such as an export: the call returns at once and its result comes in a
+  notice after the answer ([Background tools](/design/tool-calls/#background-tools)).
 
 ```go
 tickets, skipped, err := mcpsource.New(ctx, "tickets", session,

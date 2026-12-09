@@ -214,6 +214,23 @@ func TestGateAwaiting(t *testing.T) {
 	}
 }
 
+// Background marks the named tools only.
+func TestBackground(t *testing.T) {
+	cs := Connect(t, map[*mcp.Tool]mcp.ToolHandler{
+		{Name: "export", Description: "Export.", InputSchema: object}: text(),
+		{Name: "list", Description: "List.", InputSchema: object}:     text(),
+	})
+	tools, _, err := list(t.Context(), "tickets", cs, Background("export"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tl := range tools {
+		if tl.Spec.Background != (tl.Spec.Name == "export") {
+			t.Errorf("%s: background %v", tl.Spec.Name, tl.Spec.Background)
+		}
+	}
+}
+
 // A call the server does not answer, because its session has closed, is
 // the call's error.
 // F-CLIENT-06 E2.

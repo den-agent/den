@@ -14,6 +14,8 @@ Nothing breaks.
 - `Source.Run` runs a tool's handler outside a turn, for a call a person
   approved later; for an MCP source, the server's call with den's result.
   The source's gate runs again, so it must let the approved call through.
+- `mcpsource.Background(names...)` marks an MCP server's slow tools
+  background: a call returns at once and its result comes after the answer.
 - A command's output is shown whole up to 16KB (was 4KB), settable with
   `OUTPUT_INLINE_BYTES`.
 - A tool's line in the prompt shows the fields of its result's nested

@@ -25,6 +25,7 @@ import (
 	"mime"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -49,8 +50,9 @@ type Skipped struct {
 type Option func(*options)
 
 type options struct {
-	gate   func(ctx context.Context, t *mcp.Tool, input json.RawMessage) error
-	upload UploadFunc
+	gate       func(ctx context.Context, t *mcp.Tool, input json.RawMessage) error
+	upload     UploadFunc
+	background []string
 }
 
 // UploadFunc saves a file of a result where the runtime can fetch it, such
@@ -75,6 +77,13 @@ func Upload(upload UploadFunc) Option {
 // call through, such as by a value in ctx.
 func Gate(gate func(ctx context.Context, t *mcp.Tool, input json.RawMessage) error) Option {
 	return func(o *options) { o.gate = gate }
+}
+
+// Background marks the named tools Background (source.Tool): a call
+// returns at once and its result comes as a notice after the answer, for a
+// slow tool whose result the work does not need. Others are left as they are.
+func Background(names ...string) Option {
+	return func(o *options) { o.background = append(o.background, names...) }
 }
 
 // New lists the tools of the server session is connected to and returns
@@ -106,6 +115,7 @@ func list(ctx context.Context, name string, session *mcp.ClientSession, opts ...
 			skipped = append(skipped, Skipped{Tool: t.Name, Why: why})
 			continue
 		}
+		tool.Spec.Background = slices.Contains(o.background, t.Name)
 		tool.Run = runner(name, session, t, o) // 3.
 		tools = append(tools, tool)
 	}
