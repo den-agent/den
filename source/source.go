@@ -66,7 +66,11 @@ type Tool struct {
 // summary.
 //
 //	listOrders status? limit? → {orders[], next_cursor?}: List orders.
-func Line(t Tool) string {
+func Line(t Tool) string { return LineTo(t, MaxShapeDepth) }
+
+// LineTo is Line with the result's shape to depth levels of braces, 1 for
+// its top-level fields alone.
+func LineTo(t Tool, depth int) string {
 	var b strings.Builder
 	b.WriteString(t.Name)
 	o := parse(t.InputSchema)
@@ -78,7 +82,7 @@ func Line(t Tool) string {
 		}
 		b.WriteString(hint(p.schema))
 	}
-	if s := Shape(t.OutputSchema); s != "" {
+	if s := ShapeTo(t.OutputSchema, depth); s != "" {
 		b.WriteString(" → ")
 		b.WriteString(s)
 	}
@@ -202,43 +206,82 @@ func FieldsOf(schema json.RawMessage) []Field {
 	return out
 }
 
+// MaxShapeDepth is how many levels of braces a result's shape shows at
+// most, and maxShape the most bytes it may take: past them it shows one
+// level fewer, down to the top level alone (R-CALL-14).
+const (
+	MaxShapeDepth = 3
+	maxShape      = 600
+)
+
 // Shape returns a short outline of a result schema. It lists an object's
 // fields, with [] after an array field, {} after an object field, and ?
-// after an optional field. It returns "" if there is no schema.
+// after an optional field. The fields of an object, or of a list's
+// objects, follow in braces, to maxShapeDepth levels. It returns "" if
+// there is no schema.
 //
-//	{orders[], next_cursor?}
+//	{orders[]{id, total, lines[]{sku, qty}}, next_cursor?}
 //
 // A result that may take one of several shapes (anyOf) shows each, with |
-// between them.
-func Shape(schema json.RawMessage) string {
+// between them. Where a field's own fields are shown, the shapes it may
+// take are merged: null is left out, and objects show every field any of
+// them has, ? on a field that one of them lacks.
+func Shape(schema json.RawMessage) string { return ShapeTo(schema, MaxShapeDepth) }
+
+// ShapeTo is Shape to at most depth levels of braces.
+func ShapeTo(schema json.RawMessage, depth int) string {
 	if len(bytes.TrimSpace(schema)) == 0 {
 		return ""
 	}
+	for ; depth > 1; depth-- {
+		if s := shapeTo(schema, depth); len(s) <= maxShape {
+			return s
+		}
+	}
+	return shapeTo(schema, 1)
+}
+
+// shapeTo is Shape with depth levels of fields.
+func shapeTo(schema json.RawMessage, depth int) string {
 	var alt struct {
 		AnyOf []json.RawMessage `json:"anyOf"`
 	}
 	if json.Unmarshal(schema, &alt) == nil && len(alt.AnyOf) > 0 {
 		var shapes []string
 		for _, s := range alt.AnyOf {
-			shapes = append(shapes, Shape(s))
+			shapes = append(shapes, shapeTo(s, depth))
 		}
 		return strings.Join(shapes, " | ")
 	}
 	o := parse(schema)
 	switch {
 	case o.typ == typeArray:
-		return "[]"
+		return "[]" + items(o.items, depth-1)
 	case len(o.props) == 0:
 		return cmp.Or(o.typ, "any")
 	}
+	return fields(o, depth-1)
+}
+
+// fields is an object's fields in braces; depth is how many levels of
+// their own fields they show.
+func fields(o object, depth int) string {
 	var parts []string
 	for _, p := range o.props {
 		part := p.name
-		switch parse(p.schema).typ {
+		f := parse(p.schema)
+		if depth > 0 {
+			f = merged(p.schema)
+		}
+		switch f.typ {
 		case typeArray:
-			part += "[]"
+			part += "[]" + items(f.items, depth)
 		case typeObject:
-			part += "{}"
+			if depth > 0 && len(f.props) > 0 {
+				part += fields(f, depth-1)
+			} else {
+				part += "{}"
+			}
 		default:
 		}
 		if !slices.Contains(o.required, p.name) {
@@ -247,6 +290,93 @@ func Shape(schema json.RawMessage) string {
 		parts = append(parts, part)
 	}
 	return "{" + strings.Join(parts, ", ") + "}"
+}
+
+// items is what follows a list's [] for the schema of its items: their
+// fields while depth is above 0, [] for a list of lists.
+func items(schema json.RawMessage, depth int) string {
+	if depth <= 0 {
+		return ""
+	}
+	f := merged(schema)
+	switch {
+	case f.typ == typeArray:
+		return "[]" + items(f.items, depth)
+	case f.typ == typeObject && len(f.props) > 0:
+		return fields(f, depth-1)
+	}
+	return ""
+}
+
+// merged reads a schema that may take one of several shapes (anyOf or
+// oneOf) as one: null is left out, one shape left is that shape, objects
+// become one object with every field of any of them (required only where
+// all require it), and lists one list of their items' merged shapes.
+// Shapes of different types merge to a field with no type.
+func merged(schema json.RawMessage) object {
+	var alt struct {
+		AnyOf []json.RawMessage `json:"anyOf"`
+		OneOf []json.RawMessage `json:"oneOf"`
+	}
+	if json.Unmarshal(schema, &alt) != nil {
+		return object{}
+	}
+	var shapes []object
+	for _, s := range append(alt.AnyOf, alt.OneOf...) {
+		if o := merged(s); o.typ != "null" {
+			shapes = append(shapes, o)
+		}
+	}
+	if len(shapes) == 0 {
+		return parse(schema)
+	}
+	if len(shapes) == 1 {
+		return shapes[0]
+	}
+	out := object{typ: shapes[0].typ}
+	for _, o := range shapes[1:] {
+		if o.typ != out.typ {
+			return object{}
+		}
+	}
+	switch out.typ {
+	case typeArray:
+		var each []json.RawMessage
+		for _, o := range shapes {
+			if len(o.items) > 0 {
+				each = append(each, o.items)
+			}
+		}
+		out.items = anyOf(each)
+	case typeObject:
+		var names []string
+		byName := map[string][]json.RawMessage{}
+		for _, o := range shapes {
+			for _, p := range o.props {
+				if _, ok := byName[p.name]; !ok {
+					names = append(names, p.name)
+				}
+				byName[p.name] = append(byName[p.name], p.schema)
+			}
+		}
+		for _, name := range names {
+			out.props = append(out.props, prop{name, anyOf(byName[name])})
+			if !slices.ContainsFunc(shapes, func(o object) bool { return !slices.Contains(o.required, name) }) {
+				out.required = append(out.required, name)
+			}
+		}
+	}
+	return out
+}
+
+// anyOf is a schema that takes any of schemas: the one schema when there
+// is one.
+func anyOf(schemas []json.RawMessage) json.RawMessage {
+	if len(schemas) == 1 {
+		return schemas[0]
+	}
+	data, _ := json.Marshal(map[string][]json.RawMessage{"anyOf": schemas})
+	return data
 }
 
 type prop struct {
@@ -258,6 +388,7 @@ type object struct {
 	typ      string
 	props    []prop // in schema order
 	required []string
+	items    json.RawMessage // a list's items
 }
 
 // parse reads the parts of a schema that Line needs. A type list such as
@@ -267,11 +398,12 @@ func parse(schema json.RawMessage) object {
 		Type       json.RawMessage `json:"type"`
 		Properties json.RawMessage `json:"properties"`
 		Required   []string        `json:"required"`
+		Items      json.RawMessage `json:"items"`
 	}
 	if json.Unmarshal(schema, &raw) != nil {
 		return object{}
 	}
-	o := object{required: raw.Required}
+	o := object{required: raw.Required, items: raw.Items}
 	var one string
 	var many []string
 	if json.Unmarshal(raw.Type, &one) == nil {

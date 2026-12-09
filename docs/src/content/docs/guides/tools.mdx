@@ -27,7 +27,7 @@ Each part of that line comes from your spec:
 | `listOrders` | the tool's name | a verb and a noun, the way you would name a function |
 | `status?=open\|paid\|shipped` | the input schema: optional, with an `enum` | every field that takes few values has an `enum` |
 | `limit?=1..50` | `minimum` and `maximum` | every number has its range |
-| `→ {items[], next?}` | the output schema | the result's shape is declared, so the model can `jq` it without looking first |
+| `→ {items[], next?}` | the output schema | the result's shape is declared, so the model can `jq` it without looking first; nested objects and lists of objects show their fields too, such as `items[]{id, total}`, while the tool list is small enough |
 | `List orders, newest first.` | `summary` | one line: what it returns, and its order |
 
 A longer `description` is shown only by `shop help listOrders`. Put there

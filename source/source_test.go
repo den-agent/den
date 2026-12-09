@@ -2,6 +2,8 @@ package source
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -12,10 +14,28 @@ func TestShape(t *testing.T) {
 		`{"type": "array"}`:  "[]",
 		`{"type": "string"}`: "string",
 		`{"type": "object", "required": ["a"], "properties": {"a": {"type": "object"}, "b": {"type": "integer"}}}`: "{a{}, b?}",
+		// Nested fields, a list of objects, a nullable object, a list of lists.
+		`{"type":"object","required":["items"],"properties":{"items":{"type":"array","items":{"type":"object","required":["id","doc"],"properties":{"id":{"type":"string"},"doc":{"anyOf":[{"type":"object","required":["code"],"properties":{"code":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}}}},{"type":"null"}]},"rows":{"type":"array","items":{"type":"array","items":{"type":"object","properties":{"v":{}}}}}}}}}}`: "{items[]{id, doc{code, tags[]?}, rows[][]{v?}?}}",
+		// Objects a field may be are merged: ? where one lacks the field.
+		`{"type":"object","properties":{"status":{"oneOf":[{"type":"object","required":["kind","pages"],"properties":{"kind":{"const":"ready"},"pages":{"type":"integer"}}},{"type":"object","required":["kind","reason"],"properties":{"kind":{"const":"failed"},"reason":{"type":"string"}}}]}}}`: "{status{kind, pages?, reason?}?}",
+		// A top-level list shows its items' fields, to three levels of braces.
+		`{"type":"array","items":{"type":"object","properties":{"a":{"type":"object","properties":{"b":{"type":"object","properties":{"c":{"type":"object","properties":{"d":{}}}}}}}}}}`: "[]{a{b{}?}?}",
 	} {
 		if got := Shape(json.RawMessage(schema)); got != want {
 			t.Errorf("Shape(%s) = %q, want %q", schema, got, want)
 		}
+	}
+}
+
+// R-CALL-14: a shape past maxShape shows one level fewer.
+func TestShapeLong(t *testing.T) {
+	var props []string
+	for i := range 60 {
+		props = append(props, fmt.Sprintf(`"field%02d":{"type":"string"}`, i))
+	}
+	schema := `{"type":"object","properties":{"rows":{"type":"array","items":{"type":"object","properties":{` + strings.Join(props, ",") + `}}},"next":{"type":"string"}}}`
+	if got, want := Shape(json.RawMessage(schema)), "{rows[]?, next?}"; got != want {
+		t.Errorf("Shape = %q, want %q", got, want)
 	}
 }
 
