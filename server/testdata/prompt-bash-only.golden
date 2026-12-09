@@ -35,7 +35,7 @@ When you answer after doing work, say which parts of the request you did not do 
 </harness>
 
 <tools>
-These commands call tools that run outside the sandbox: `shop`. Each tool is a subcommand: `shop listOrders`.
+These are commands you run with the `bash` tool, not tools of their own; they call tools that run outside the sandbox: `shop`. Each tool is a subcommand: `shop listOrders`.
 - Give a tool its input as one JSON object, as an argument (`shop listOrders '{"field": "..."}'`) or on stdin, or give its top-level fields as name=value (`shop listOrders field=...`), never as --flags. Lists and objects go in JSON.
 - The result is JSON on stdout: filter it with `jq` in the same call. An error goes to stderr, with exit code 1.
 - Each tool below lists its fields: ? marks an optional one, [] a list, {} an object, =a|b the values it takes, =1..50 its range. After → comes the shape of its result. `shop help listOrders` shows a tool's description and full schemas.

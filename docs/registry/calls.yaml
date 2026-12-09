@@ -347,7 +347,7 @@ rules:
   - id: R-CALL-05
     text: "A `name=value` field is read as the type its schema gives; a value that does not fit goes as a string, so the broker reports the problem in the same words as any bad input."
   - id: R-CALL-06
-    text: "A source's name is a command in the sandbox, so it is a plain lowercase name, and not one the sandbox already has: the system's command would come first on `PATH` and the source would never run. A tool's name is that command's subcommand, and `help` is the command's own."
+    text: "A source's name is a command in the sandbox, so it is a plain lowercase name, and not one the sandbox already has: the system's command would come first on `PATH` and the source would never run. A tool's name is that command's subcommand, and `help` is the command's own. The `<tools>` section says so in its first line, that these are commands run with the `bash` tool and not tools of their own: from the earlier line, which said only that they call tools, a model on one provider called a source as a tool of its own on nearly every turn (experiment 0097)."
   - id: R-CALL-07
     text: "`awaiting` stops a pipe: nothing on stdout and exit 1, so a command after it in a pipe gets nothing, and one after `&&` does not run. A request id read as the call's result is how `cancelOrder | jq .refund_id` printed `null` (E0016-r1). A command after `&&` that did not depend on the call does not run either, and a model does not always run it again: in one of 15 trials it told the user it could not (E0073-r1). The turn does not wait for it: the decision comes on a later turn or a steer ([F-CALL-07](/design/tool-calls/))."
   - id: R-CALL-08
