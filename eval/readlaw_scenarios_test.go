@@ -85,8 +85,14 @@ func lawSources() ([]*client.Source, func() string) {
 				if in.DocumentID != lawID {
 					return client.Result{JSON: json.RawMessage(`{"documentId":"` + in.DocumentID + `","title":"Quy chế quản lý năng lượng của Công ty","text":"Quy chế này chưa được ban hành.","contentStart":0,"nextStartChar":null,"truncated":false}`)}, nil
 				}
+				// A page counts as read when the read covers any of it: a
+				// read may start anywhere, not only where a page starts.
 				mu.Lock()
-				read[in.StartChar/lawPage+1] = true
+				for p := 1; p <= 2; p++ {
+					if in.StartChar < p*lawPage && in.StartChar+lawPage > (p-1)*lawPage {
+						read[p] = true
+					}
+				}
 				mu.Unlock()
 				data, err := json.Marshal(lawRead(in.StartChar))
 				return client.Result{JSON: data}, err
