@@ -232,7 +232,10 @@ func Start(cfg Config) (*Sandbox, error) {
 
 	// 2. · R-BOX-01
 	args := []string{
-		"--unshare-all", "--die-with-parent", "--new-session", "--info-fd", "3",
+		// --unshare-all only tries a user namespace; --disable-userns needs
+		// one, and keeps a process in it from making another. R-BOX-01.
+		"--unshare-all", "--unshare-user", "--disable-userns",
+		"--die-with-parent", "--new-session", "--info-fd", "3",
 		"--ro-bind", "/usr", "/usr",
 		"--proc", "/proc", "--dev", "/dev",
 		"--size", strconv.Itoa(tmpSize), "--tmpfs", "/tmp",

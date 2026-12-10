@@ -497,6 +497,15 @@ func TestTmpfsSizes(t *testing.T) {
 	}
 }
 
+// No process in the sandbox can make a user namespace of its own. R-BOX-01.
+func TestNoUserNamespace(t *testing.T) {
+	_, tools := startSandbox(t, Config{})
+	got := bash(t, tools, `unshare -Ur true 2>&1; echo $?`)
+	if got != "unshare: unshare failed: No space left on device\n1\n[exit code 0]" {
+		t.Errorf("got %q, want unshare refused", got)
+	}
+}
+
 // A command comes after the system's on PATH, and its program receives the
 // command name as argv[0].
 // F-BOX-01 2, 3.

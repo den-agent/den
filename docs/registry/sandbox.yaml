@@ -17,7 +17,7 @@ flows:
       supervisor inside it, ready to run commands.
     main:
       1: "den fills in what the turn's configuration leaves out (bwrap from `PATH`, the runtime's own binary as the supervisor, output shown in full up to {sandbox.defaultMaxInline|bytes}) and makes the workspace's directory."
-      2: "It lays out the filesystem: every namespace unshared, the image's `/usr` and parts of `/etc` read-only, the operator's extra paths and the turn's mounts (its skills) read-only, `/workspace` read-write, an empty `/tmp`, the supervisor's binary, the turn's sockets at `/run/agent/sock`, and the caller's commands as links in `/run/agent/bin`."
+      2: "It lays out the filesystem: every namespace unshared and no further user namespace allowed, the image's `/usr` and parts of `/etc` read-only, the operator's extra paths and the turn's mounts (its skills) read-only, `/workspace` read-write, an empty `/tmp`, the supervisor's binary, the turn's sockets at `/run/agent/sock`, and the caller's commands as links in `/run/agent/bin`."
       3: "It clears the environment and sets den's own list, the configuration's additions (a package mirror's settings) and `PATH`: the system's, then the commands', then the configuration's directories, in order."
       4: "It starts bwrap, with none of the runtime's environment and killed if the runtime dies, and learns the PID of bwrap's child, PID 1 of the sandbox."
       5: "Inside, the supervisor makes its directories (the shell's state, saved output, the jobs' PID files), listens on each loopback forward ([F-BOX-08](/design/sandbox/)), and says it is ready."
@@ -308,7 +308,7 @@ flows:
 
 rules:
   - id: R-BOX-01
-    text: "Only the image's `/usr` and a fixed list from its `/etc` and `/var` reach the sandbox, read-only, so the image is the sandbox's system and the tools in it are the model's tools. Every namespace is unshared (no network, its own PIDs and `/proc`), the sandbox dies with the runtime, and none of the runtime's environment reaches bwrap, so the sandbox holds no secret."
+    text: "Only the image's `/usr` and a fixed list from its `/etc` and `/var` reach the sandbox, read-only, so the image is the sandbox's system and the tools in it are the model's tools. Every namespace is unshared (no network, its own PIDs and `/proc`), and no process in it can make a user namespace of its own, which would make it root of that namespace; the sandbox dies with the runtime, and none of the runtime's environment reaches bwrap, so the sandbox holds no secret."
   - id: R-BOX-02
     text: "The environment is cleared and set from den's list: `HOME` and the caches in the workspace (the caches under `/workspace/.cache`, which a save leaves out), no pager and no colour, Python's output unbuffered, and installs that never run a package's code (no install scripts, wheels only, no Go proxy unless a mirror sets one, the local Go toolchain). Output goes to a pipe, not a terminal, so a program that buffers it would show nothing while it runs, lose it when killed, and put its stderr before stdout it printed earlier; Python is the one most commands run, so a job's output file shows how far it got."
   - id: R-BOX-03

@@ -75,8 +75,28 @@ the caller signs its requests and no key reaches the runtime.
   why the container needs an unmasked `/proc` rather than a shared one (see
   [Containers and Kubernetes](/operations/containers/)).
 
+- **It cannot make a user namespace of its own.** One would make its
+  process root of a new namespace: free to rearrange its mounts, and able
+  to reach kernel code that only such a root may use, where most kernel
+  escapes from a container have been found. Nothing the model runs needs
+  one; a browser's own sandbox does, so a browser run in it needs its
+  sandbox turned off.
+
 This does not rely on a network policy. A policy works per pod and cannot
 tell the sandbox's processes from the runtime's.
+
+### What the sandbox shares: the kernel
+
+The sandbox is namespaces on the runtime's kernel, with no filter of
+system calls of its own. A kernel bug that a process in it can reach is
+a way into the runtime, whose environment holds the gateway and storage
+keys, and into every other turn on it. Where turns of people who must
+not reach each other run on one runtime, the boundary between them is
+that kernel. A runtime per conversation in a microVM, as AgentCore runs
+one, puts a hypervisor there instead; a shared runtime is the cheaper
+choice, made knowing this. A system call filter inside, or gVisor, would
+narrow it further, at a cost to what runs: not done until a deployment
+needs it.
 
 ## Tool calls carry no credential
 
