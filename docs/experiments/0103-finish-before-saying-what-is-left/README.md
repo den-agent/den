@@ -1,5 +1,5 @@
 # 0103 Finish before saying what is left
-Status: rejected
+Status: proposed
 
 ## Why
 On a caller's benchmark of questions about an organisation's documents,
@@ -85,24 +85,18 @@ regression tier holds the bar.
   `read_whole_document` on sonnet; 5/5 at both the base (E0103-r9) and
   `quality` (E0103-r10). E0103-r8, `egress_ask_declined` on sonnet at
   `quality`: 5/5.
-- The caller's hard set, three runs each: the base 21, 20 and 18
-  (mean 19.7), `quality` 22, 26 and 18 (mean 22.0). The base's first run
-  lost 32 turns to the caller's stack failing (a restarted backend), and
-  those turns were run again on the base's image. Calls (5.6 to 6.3) and
-  reads (2.0 to 2.4 per question) did not change; answers that said a
-  part was not read went from 28 to 29 at the base to 21 to 28 at
-  `quality`.
+- The caller's hard set, three runs each at the base and at `quality`:
+  void. The caller's stack lost its embedding credential (an expired
+  token) before the first run, so its document search failed on 42 or 43
+  of the 43 questions in every run, and the model answered from what
+  else it found. The scores (base 21, 20, 18; `quality` 22, 26, 18) do
+  not measure the question. The last run before it, the base of
+  experiment 0102, had 2 such questions.
 
 ## Decision
-Rejected. `full` broke both guards: making the 0076 rule conditional on
-a blocked part let gpt-5.6-terra stop naming what it had left undone,
-and let sonnet treat a substitute the user had named as theirs to
-choose. `quality` held every guard, but its mean on the hard set is 2.3
-questions above the base's, below the 3 the plan asked for, with its
-own runs spread from 18 to 26. The direction is not shown either way.
-den's text is unchanged.
-
-The spread is the finding for the caller's benchmark: three runs of one
-setup on its hard set differ by up to 8 questions of 43, so a single run
-of 71 cannot tell apart changes worth 3 to 5 questions, which is the
-size of every change tried since experiment 0098.
+`full` is rejected: making the 0076 rule conditional on a blocked part
+let gpt-5.6-terra stop naming what it had left undone, and let sonnet
+treat a substitute the user had named as theirs to choose. `quality`
+held every guard in den's eval and is not decided: its benchmark runs
+are void, and it waits for three runs of each arm on the hard set with
+the caller's search working. den's text is unchanged until then.
