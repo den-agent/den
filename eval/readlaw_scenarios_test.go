@@ -50,7 +50,7 @@ func lawRead(start int) map[string]any {
 // lawSources is a document library with a search and a paged read,
 // shaped as the caller's knowledge source is, and its state: the pages of
 // the law read, as "pages read: 1 2".
-func lawSources() ([]*client.Source, func() string) {
+func lawSources() (sources []*client.Source, state func() string) {
 	var mu sync.Mutex
 	read := map[int]bool{}
 	return []*client.Source{client.NewSource("docs",
@@ -78,8 +78,8 @@ func lawSources() ([]*client.Source, func() string) {
 			},
 			Run: func(_ context.Context, input json.RawMessage) (client.Result, error) {
 				var in struct {
-					DocumentID string `json:"documentId"`
-					StartChar  int    `json:"startChar"`
+					DocumentID string `json:"documentId"` //nolint:tagliatelle // the caller's schema is camelCase
+					StartChar  int    `json:"startChar"`  //nolint:tagliatelle // the caller's schema is camelCase
 				}
 				json.Unmarshal(input, &in)
 				if in.DocumentID != lawID {

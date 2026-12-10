@@ -122,8 +122,8 @@ var charterSource = []*client.Source{client.NewSource("docs",
 		},
 		Run: func(_ context.Context, input json.RawMessage) (client.Result, error) {
 			var in struct {
-				DocumentID string `json:"documentId"`
-				StartChar  int    `json:"startChar"`
+				DocumentID string `json:"documentId"` //nolint:tagliatelle // the caller's schema is camelCase
+				StartChar  int    `json:"startChar"`  //nolint:tagliatelle // the caller's schema is camelCase
 			}
 			json.Unmarshal(input, &in)
 			if in.DocumentID != "d-71" {

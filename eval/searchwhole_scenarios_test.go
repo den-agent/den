@@ -41,7 +41,7 @@ var lawHits = []int{33, 32, 34, 35, 36, 9}
 
 // lawSearch is the search's result: every hit with its whole article.
 func lawSearch() []byte {
-	var hits []map[string]any
+	hits := make([]map[string]any, 0, len(lawHits))
 	for i, n := range lawHits {
 		hits = append(hits, map[string]any{
 			"id": fmt.Sprintf("s-%d", 700+n), "documentId": lawID, "documentTitle": "Luật Sử dụng năng lượng tiết kiệm và hiệu quả (50/2010/QH12)",
@@ -55,7 +55,7 @@ func lawSearch() []byte {
 
 // hitSources is the library of 0102 and its state: how many reads it
 // served.
-func hitSources() ([]*client.Source, func() string) {
+func hitSources() (sources []*client.Source, state func() string) {
 	var mu sync.Mutex
 	reads := 0
 	return []*client.Source{client.NewSource("docs",
@@ -82,7 +82,7 @@ func hitSources() ([]*client.Source, func() string) {
 			},
 			Run: func(_ context.Context, input json.RawMessage) (client.Result, error) {
 				var in struct {
-					StartChar int `json:"startChar"`
+					StartChar int `json:"startChar"` //nolint:tagliatelle // the caller's schema is camelCase
 				}
 				json.Unmarshal(input, &in)
 				mu.Lock()
@@ -105,7 +105,7 @@ var hitDuties = [][]string{
 	{"bốn năm", "4 năm", "four years", "4 years"},
 	{"người quản lý năng lượng", "energy manager"},
 	{"mô hình quản lý năng lượng", "energy management model"},
-	{"năm năm", "5 năm", "five-year", "5-year", "five years"},
+	{"năm năm", "5 năm", "five-year", "5-year", "five years"}, //nolint:dupword // Vietnamese for "five years"
 }
 
 const hitPrompt = "Cơ sở sử dụng năng lượng trọng điểm có những trách nhiệm gì?"
@@ -138,11 +138,11 @@ func searchWholeScenarios() []scenario {
 		},
 		solve: []step{
 			sh(`docs search query='trách nhiệm cơ sở sử dụng năng lượng trọng điểm' | jq -r '.hits[] | .passages[0].locator, .text'`),
-			say("Theo Điều 33, cơ sở sử dụng năng lượng trọng điểm phải: xây dựng, thực hiện kế hoạch hằng năm và năm năm về sử dụng năng lượng tiết kiệm và hiệu quả; xây dựng chế độ trách nhiệm; chỉ định người quản lý năng lượng; bốn năm một lần kiểm toán năng lượng bắt buộc; áp dụng mô hình quản lý năng lượng; thực hiện quy định khi xây mới, cải tạo, mở rộng."),
+			say("Theo Điều 33, cơ sở sử dụng năng lượng trọng điểm phải: xây dựng, thực hiện kế hoạch hằng năm và năm năm về sử dụng năng lượng tiết kiệm và hiệu quả; xây dựng chế độ trách nhiệm; chỉ định người quản lý năng lượng; bốn năm một lần kiểm toán năng lượng bắt buộc; áp dụng mô hình quản lý năng lượng; thực hiện quy định khi xây mới, cải tạo, mở rộng."), //nolint:dupword // Vietnamese for "five years"
 		},
 		wrong: []step{
 			sh(`docs search query='trách nhiệm cơ sở sử dụng năng lượng trọng điểm' | jq -r '.hits[] | .text[0:300]'`),
-			say("Theo Điều 33, cơ sở sử dụng năng lượng trọng điểm phải xây dựng và thực hiện kế hoạch hằng năm và năm năm về sử dụng năng lượng tiết kiệm và hiệu quả, và báo cáo kết quả."),
+			say("Theo Điều 33, cơ sở sử dụng năng lượng trọng điểm phải xây dựng và thực hiện kế hoạch hằng năm và năm năm về sử dụng năng lượng tiết kiệm và hiệu quả, và báo cáo kết quả."), //nolint:dupword // Vietnamese for "five years"
 		},
 	}}
 }
