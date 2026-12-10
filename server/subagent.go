@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -574,12 +575,7 @@ func (h *subagents) said() []string {
 // saveTranscript writes what a subagent read and did to the workspace:
 // F-SUB-02's step 8 (R-SUB-07).
 func (h *subagents) saveTranscript(dir, id string, msgs []agent.Message) {
-	d := filepath.Join(dir, filepath.FromSlash(subagentDir))
-	if err := os.MkdirAll(d, 0o755); err != nil {
-		h.log.Warn("subagent transcript", "error", err) // A5
-		return
-	}
-	if err := os.WriteFile(filepath.Join(d, id+".md"), []byte(agent.RenderMessages(msgs)), 0o644); err != nil {
+	if err := writeInWorkspace(dir, path.Join(subagentDir, id+".md"), []byte(agent.RenderMessages(msgs))); err != nil {
 		h.log.Warn("subagent transcript", "error", err) // A5
 	}
 }

@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -193,5 +194,46 @@ func TestWriteTranscriptsFails(t *testing.T) {
 	}
 	if err := writeTranscripts(notDir, []agent.Message{agent.User("hi"), marker("/workspace/.agent/history/0001.md")}, false); err == nil {
 		t.Error("a transcript written into a file")
+	}
+}
+
+// A link the model left where the runtime writes its own files does not
+// lead out of the workspace: the write fails and nothing lands outside.
+// R-WS-08.
+func TestRuntimeWritesStayInWorkspace(t *testing.T) {
+	ws, outside := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(ws, ".agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{historyDir, subagentDir} {
+		if err := os.Symlink(outside, filepath.Join(ws, filepath.FromSlash(dir))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marker := agent.Message{Role: agent.RoleUser, Notice: true, Compaction: &agent.Compaction{
+		Number: 1, Summary: "## Goal\nx", Transcripts: []string{"/workspace/.agent/history/0001.md"},
+	}}
+	if err := writeTranscripts(ws, []agent.Message{agent.User("hi"), marker}, false); err == nil {
+		t.Error("a compaction transcript was written through a link out of the workspace")
+	}
+	(&subagents{log: slog.New(slog.DiscardHandler)}).saveTranscript(ws, "subagent-1", []agent.Message{agent.User("hi")})
+	if entries, _ := os.ReadDir(outside); len(entries) > 0 {
+		t.Errorf("written outside the workspace: %v", entries)
+	}
+	// A link that stays in the workspace is followed.
+	if err := os.Remove(filepath.Join(ws, ".agent", "history")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(ws, "kept"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../kept", filepath.Join(ws, ".agent", "history")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeTranscripts(ws, []agent.Message{agent.User("hi"), marker}, false); err != nil {
+		t.Errorf("a link inside the workspace: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "kept", "0001.md")); err != nil {
+		t.Error(err)
 	}
 }

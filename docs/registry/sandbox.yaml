@@ -361,3 +361,5 @@ rules:
     text: "The local copies together have a cap ({workspace.defaultMaxTotal|bytes} unless set), since the size limit bounds one workspace, and only when it is saved. Over the cap, the copies used longest ago are removed, never one a turn has open: a removed copy costs only a download, since the caller holds every saved version. The cap does not bound what a running turn writes: the disk needs room beyond it for the workspaces in use, one download as it is unpacked and one save as it is packed. One workspace must fit in the cap, or the runtime does not start."
   - id: R-WS-07
     text: "Keeping the copies within the cap fails nothing: a copy it cannot remove is logged, and tried again on the next open or release, or by the prune."
+  - id: R-WS-08
+    text: "The runtime writes its own files into the workspace (compaction transcripts, a subagent's transcript, attachments) through the workspace's root, so a link the model left on the way does not lead out of it. The runtime runs outside the sandbox, where such a link would reach the runtime's own files; a write that would follow one fails as a disk error does."
