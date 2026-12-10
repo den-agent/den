@@ -265,6 +265,7 @@ flows:
       A1: { at: 4, rules: [R-CALL-08], text: "The handler returned `client.Declined`: the result is `declined`, with the reason, and the span is not failed." }
       A2: { at: 4, rules: [R-CLIENT-02], text: "The handler returned another error: the result is `error`, its text what the model reads; the span fails without it." }
       A3: { at: 3, rules: [R-CLIENT-02], text: "The handler panicked: its value is the call's error." }
+      A4: { at: 4, text: "The handler returned `client.Awaiting`, as an MCP source's gate can: the result is `awaiting`, with its output, and the span is not failed." }
     exc:
       E1: { at: 2, text: "No tool of the turn's sources has the name: the call's error says so." }
       E2: { at: 5, text: "The post fails: the client logs it, unless the turn has already ended." }
@@ -315,7 +316,7 @@ flows:
       A1: { at: 3, text: "An upload fails: that part stays in the result, as a line." }
       A2: { at: 4, text: "The content is empty: the result is empty, which the model reads as `ok`." }
     exc:
-      E1: { at: 1, text: "The gate refuses: the call does not reach the server, and the gate's error (such as `client.Declined`) is the call's." }
+      E1: { at: 1, text: "The gate refuses: the call does not reach the server, and the gate's error is the call's, or its `client.Declined` or `client.Awaiting`." }
       E2: { at: 2, text: "The server does not answer: the call's error, and the span fails." }
       E3: { at: 4, text: "The server marks the result an error: its text is the call's error, or that the tool failed and said nothing." }
 

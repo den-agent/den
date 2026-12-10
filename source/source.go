@@ -234,22 +234,22 @@ func ShapeTo(schema json.RawMessage, depth int) string {
 		return ""
 	}
 	for ; depth > 1; depth-- {
-		if s := shapeTo(schema, depth); len(s) <= maxShape {
+		if s := shapeAt(schema, depth); len(s) <= maxShape {
 			return s
 		}
 	}
-	return shapeTo(schema, 1)
+	return shapeAt(schema, 1)
 }
 
-// shapeTo is Shape with depth levels of fields.
-func shapeTo(schema json.RawMessage, depth int) string {
+// shapeAt is Shape with depth levels of fields.
+func shapeAt(schema json.RawMessage, depth int) string {
 	var alt struct {
 		AnyOf []json.RawMessage `json:"anyOf"`
 	}
 	if json.Unmarshal(schema, &alt) == nil && len(alt.AnyOf) > 0 {
-		var shapes []string
+		shapes := make([]string, 0, len(alt.AnyOf))
 		for _, s := range alt.AnyOf {
-			shapes = append(shapes, shapeTo(s, depth))
+			shapes = append(shapes, shapeAt(s, depth))
 		}
 		return strings.Join(shapes, " | ")
 	}
@@ -266,7 +266,7 @@ func shapeTo(schema json.RawMessage, depth int) string {
 // fields is an object's fields in braces; depth is how many levels of
 // their own fields they show.
 func fields(o object, depth int) string {
-	var parts []string
+	parts := make([]string, 0, len(o.props))
 	for _, p := range o.props {
 		part := p.name
 		f := parse(p.schema)
@@ -365,6 +365,7 @@ func merged(schema json.RawMessage) object {
 				out.required = append(out.required, name)
 			}
 		}
+	default: // a scalar: its type is the shape
 	}
 	return out
 }

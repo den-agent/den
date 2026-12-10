@@ -190,6 +190,18 @@ func (s *Source) Only(names ...string) *Source {
 	return out
 }
 
+// Run runs the named tool's handler outside a turn, as a call would, for
+// a caller that carries out a call a person approved later. The input is
+// not checked against the tool's schema: it was when the call was made. A
+// panic in the handler is the error, and so is a tool the source does not
+// have. With no turn, CallOf gives the zero Call and a File in the input
+// cannot be opened, so the handler finds the user by ctx. An mcpsource
+// gate runs again, so it must let the approved call through, such as by a
+// value in ctx.
+func (s *Source) Run(ctx context.Context, tool string, input json.RawMessage) (Result, error) {
+	return run(ctx, []*Source{s}, api.Call{Source: s.name, Tool: tool, Input: input})
+}
+
 func (s *Source) find(name string) (Tool, bool) {
 	for _, t := range s.tools {
 		if t.Spec.Name == name {
@@ -222,7 +234,8 @@ type Result struct {
 	// the person or a later decision can name). Send the decision once
 	// it is made and acted on, as an api.Decision on a later turn or a
 	// steer (Message.Decisions). A tool that holds the call while a person
-	// may answer at once returns this past its wait.
+	// may answer at once returns this past its wait. Source.Run carries
+	// out the call once it is approved.
 	Awaiting bool
 	// Attachments are files that come with the result, such as an image
 	// the tool made, each at a URL the runtime fetches it from into the
@@ -252,6 +265,17 @@ func (e *DeclinedError) Error() string {
 	}
 	return "declined: " + e.Reason
 }
+
+// Awaiting returns the error for a call a person must decide on and has
+// not yet, the counterpart of Declined for a handler or an mcpsource gate
+// that cannot return a Result: the call's result is Result.Awaiting, with
+// output, if any, as its JSON (a request id).
+func Awaiting(output json.RawMessage) error { return &AwaitingError{Output: output} }
+
+// AwaitingError is the error Awaiting returns.
+type AwaitingError struct{ Output json.RawMessage }
+
+func (*AwaitingError) Error() string { return "awaiting a person's decision" }
 
 // Option sets something about a tool built with NewTool.
 type Option func(*options)

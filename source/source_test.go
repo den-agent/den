@@ -29,7 +29,7 @@ func TestShape(t *testing.T) {
 
 // R-CALL-14: a shape past maxShape shows one level fewer.
 func TestShapeLong(t *testing.T) {
-	var props []string
+	props := make([]string, 0, 60)
 	for i := range 60 {
 		props = append(props, fmt.Sprintf(`"field%02d":{"type":"string"}`, i))
 	}

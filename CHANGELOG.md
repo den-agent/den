@@ -2,6 +2,25 @@
 
 Before 1.0, a minor version (0.x.0) may break the API; a patch never does.
 
+## 0.2.5 (2026-12-10)
+
+Images: `ghcr.io/den-agent/den:0.2.5` and `ghcr.io/den-agent/den:0.2.5-office`.
+Nothing breaks.
+
+- `client.Awaiting(output)` is the error for a call a person will decide
+  on later, as `client.Declined` is for one they said no to: the call's
+  result is `awaiting`, with the output. An `mcpsource.Gate` can now
+  leave a call for a later decision.
+- `Source.Run` runs a tool's handler outside a turn, for a call a person
+  approved later; for an MCP source, the server's call with den's result.
+  The source's gate runs again, so it must let the approved call through.
+- `mcpsource.Background(names...)` marks an MCP server's slow tools
+  background: a call returns at once and its result comes after the answer.
+- A command's output is shown whole up to 16KB (was 4KB), settable with
+  `OUTPUT_INLINE_BYTES`.
+- A tool's line in the prompt shows the fields of its result's nested
+  objects, while the list stays within 16KB.
+
 ## 0.2.4 (2026-12-09)
 
 Images: `ghcr.io/den-agent/den:0.2.4` and `ghcr.io/den-agent/den:0.2.4-office`.
