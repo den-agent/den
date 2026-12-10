@@ -488,6 +488,15 @@ func TestCgroup(t *testing.T) {
 	}
 }
 
+// /tmp and /run are memory, so each has a size. R-BOX-20.
+func TestTmpfsSizes(t *testing.T) {
+	_, tools := startSandbox(t, Config{})
+	want := fmt.Sprintf("%d %d\n[exit code 0]", tmpSize, runSize)
+	if got := bash(t, tools, `echo $(df -B1 --output=size /tmp | tail -1) $(df -B1 --output=size /run | tail -1)`); got != want {
+		t.Errorf("sizes %q, want %q", got, want)
+	}
+}
+
 // A command comes after the system's on PATH, and its program receives the
 // command name as argv[0].
 // F-BOX-01 2, 3.

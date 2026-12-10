@@ -75,6 +75,13 @@ type Config struct {
 	Log        io.Writer // receives the supervisor's stderr; nil discards it
 }
 
+// tmpSize and runSize cap the sandbox's /tmp and /run, which are memory
+// (tmpfs): R-BOX-20.
+const (
+	tmpSize = 1 << 30
+	runSize = 64 << 20
+)
+
 // Limits caps the resources a sandbox can use.
 type Limits struct {
 	Memory int64   // bytes; 0 means no limit
@@ -227,7 +234,9 @@ func Start(cfg Config) (*Sandbox, error) {
 	args := []string{
 		"--unshare-all", "--die-with-parent", "--new-session", "--info-fd", "3",
 		"--ro-bind", "/usr", "/usr",
-		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run",
+		"--proc", "/proc", "--dev", "/dev",
+		"--size", strconv.Itoa(tmpSize), "--tmpfs", "/tmp",
+		"--size", strconv.Itoa(runSize), "--tmpfs", "/run",
 	}
 	for _, dir := range []string{"bin", "sbin", "lib", "lib64"} {
 		args = append(args, "--symlink", "usr/"+dir, "/"+dir)

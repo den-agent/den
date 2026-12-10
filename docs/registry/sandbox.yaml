@@ -346,7 +346,7 @@ rules:
   - id: R-BOX-19
     text: "Closing kills PID 1 of the sandbox's PID namespace; the kernel kills every other process in it before PID 1 is gone, and bwrap exits only after that. So processes live exactly as long as the turn: a background server never outlives it, and nothing writes to a workspace that is being packed."
   - id: R-BOX-20
-    text: "With a writable cgroup, each sandbox has one of its own, with its memory (and no swap), process and CPU limits. Without one, the usual case in Kubernetes, there is no limit per sandbox, only the pod's."
+    text: "With a writable cgroup, each sandbox has one of its own, with its memory (and no swap), process and CPU limits. Without one, the usual case in Kubernetes, there is no limit per sandbox, only the pod's. Either way `/tmp` and `/run` are memory, so each has a size: at most {sandbox.tmpSize|bytes} and {sandbox.runSize|bytes}, and a write past it fails as on a full disk."
   - id: R-WS-01
     text: "A local copy has a version file, naming its version, only while it is exactly that version: from a save or a download until the next open, which removes it. So the next turn on the same runtime fetches nothing, a turn on another runtime or from an older version fetches, and a copy changed by a turn that was not saved, or whose save failed, is never taken for a saved version."
   - id: R-WS-02
