@@ -21,6 +21,9 @@ go test -race ./...
 says why the linters it leaves out are left out. A `//nolint` names its
 linter and gives the reason.
 
+`git config core.hooksPath .githooks` runs the first two, and gitleaks,
+on the pushed commit before each push.
+
 This is what CI runs. It includes `go test ./eval` without `-models`,
 which plays every eval scenario's reference solution and wrong solution
 through the real harness and sandbox, with no model and no key.

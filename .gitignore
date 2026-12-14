@@ -2,6 +2,7 @@
 # (notes, AGENTS.md, scratch output) never reach the repository.
 /*
 !/.github/
+!/.githooks/
 !/.gitignore
 !/.dockerignore
 !/.golangci.yml
