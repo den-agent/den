@@ -548,16 +548,26 @@ func toolsSection(sources []*opened) string {
 	for _, o := range sources {
 		names = append(names, "`"+o.name+"`")
 	}
-	// Results show their nested fields while the list stays within the
-	// budget, then fewer levels, down to their top-level fields (R-CALL-14).
+	// Types show their nested fields while the list stays within the
+	// budget, then fewer levels (R-CALL-14). Results go first, down to
+	// none: a call written from an input with hidden fields fails, and a
+	// result is seen when the tool runs. Then inputs, down to their
+	// top-level fields.
+	var depths [][2]int
+	for r := source.MaxTypeDepth; r >= 0; r-- {
+		depths = append(depths, [2]int{source.MaxTypeDepth, r})
+	}
+	for i := source.MaxTypeDepth - 1; i > 0; i-- {
+		depths = append(depths, [2]int{i, 0})
+	}
 	var list []listed
 	size := 0
-	for depth := source.MaxShapeDepth; depth > 0; depth-- {
+	for _, d := range depths {
 		list, size = make([]listed, 0, len(sources)), 0
 		for _, o := range sources {
 			l := listed{Name: o.name}
 			for _, t := range o.list {
-				line := source.LineTo(t, depth)
+				line := source.LineTo(t, d[0], d[1])
 				l.Lines = append(l.Lines, line)
 				size += len(line) + 3
 			}

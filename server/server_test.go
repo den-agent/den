@@ -334,7 +334,7 @@ func TestTurn(t *testing.T) {
 		t.Fatalf("result's workspace %+v", w)
 	}
 	sys := m.reqs[0].System
-	if !strings.HasPrefix(sys, "You are the console assistant.\n\n<harness>") || !strings.Contains(sys, "\n\n<tools>\n") || !strings.Contains(sys, "\nshopnexus\n- closeTicket: Close a ticket.\n- getBroken → {id}: Answer wrongly.\n- listOrders limit? → {uri}: List orders.\n</tools>") || strings.Contains(sys, "[approval]") || !strings.Contains(sys, "from a package proxy") {
+	if !strings.HasPrefix(sys, "You are the console assistant.\n\n<harness>") || !strings.Contains(sys, "\n\n<tools>\n") || !strings.Contains(sys, "\nshopnexus\n- closeTicket: Close a ticket.\n- getBroken → {id: string}: Answer wrongly.\n- listOrders {limit?: number} → {uri: string}: List orders.\n</tools>") || strings.Contains(sys, "[approval]") || !strings.Contains(sys, "from a package proxy") {
 		t.Fatalf("system prompt:\n%s", sys)
 	}
 	if first := m.reqs[0].Messages[0].Content; first != "<context>\nstaff: Lan\n</context>\n\ngo" {

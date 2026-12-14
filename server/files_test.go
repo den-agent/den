@@ -181,14 +181,14 @@ func TestPathHint(t *testing.T) {
 		t.Fatal(problem)
 	}
 	text := toolsSection(src)
-	for _, want := range []string{"- createSkill name=path note?: Save a skill.", "A field marked =path takes a file or a directory in /workspace"} {
+	for _, want := range []string{"- createSkill {name: path, note?: string}: Save a skill.", "A field of type `path` takes a file or a directory in /workspace"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in:\n%s", want, text)
 		}
 	}
 	plain, _ := openSources([]api.Source{{Name: "shop", Tools: []source.Tool{client.NewTool("list", "List.", func(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil }).Spec}}})
-	if strings.Contains(toolsSection(plain), "=path") {
-		t.Error("a list without a path field explains =path")
+	if strings.Contains(toolsSection(plain), "type `path`") {
+		t.Error("a list without a path field explains path")
 	}
 	if !bytes.Contains(tl.Spec.InputSchema, []byte(`"format":"workspace-path"`)) {
 		t.Errorf("schema: %s", tl.Spec.InputSchema)
@@ -315,7 +315,7 @@ func TestCatalog(t *testing.T) {
 	}
 	const last = "is a command in bash"
 	text := toolsSection(big)
-	if !strings.Contains(text, "\n- tool79 id:") || !strings.Contains(text, "Each of `big`, `small` "+last) {
+	if !strings.Contains(text, "\n- tool79 {id: string}:") || !strings.Contains(text, "Each of `big`, `small` "+last) {
 		t.Errorf("a large list:\n%s", text)
 	}
 	if i := strings.LastIndex(text, "\n\nEach of"); i >= 0 {
@@ -327,27 +327,33 @@ func TestCatalog(t *testing.T) {
 	}
 }
 
-// R-CALL-14: results show their nested fields while the tool list stays
-// within the budget, and only their top-level fields past it.
+// R-CALL-14: types show their nested fields while the tool list stays
+// within the budget, and past it results show their top-level fields
+// before inputs lose any.
 func TestCatalogShapes(t *testing.T) {
 	fields := make([]string, 0, 40)
 	for i := range 40 {
 		fields = append(fields, fmt.Sprintf(`"field%02d":{"type":"string"}`, i))
 	}
 	out := json.RawMessage(`{"type":"object","required":["rows"],"properties":{"rows":{"type":"array","items":{"type":"object","properties":{` + strings.Join(fields, ",") + `}}}}}`)
+	in := json.RawMessage(`{"type":"object","properties":{"where":{"type":"object","properties":{"col":{"type":"string"}}}}}`)
 	many := func(n int) api.Source {
 		src := api.Source{Name: "db"}
 		for i := range n {
-			src.Tools = append(src.Tools, source.Tool{Name: fmt.Sprintf("query%d", i), Summary: "Rows of a table.", OutputSchema: out})
+			src.Tools = append(src.Tools, source.Tool{Name: fmt.Sprintf("query%d", i), Summary: "Rows of a table.", InputSchema: in, OutputSchema: out})
 		}
 		return src
 	}
 	few, _ := openSources([]api.Source{many(3)})
-	if text := toolsSection(few); !strings.Contains(text, "query2 → {rows[]{field00?, ") {
+	if text := toolsSection(few); !strings.Contains(text, "query2 {where?: {col?: string}} → {rows: {field00?: string, ") {
 		t.Errorf("a small list:\n%s", text)
 	}
 	lots, _ := openSources([]api.Source{many(60)})
-	if text := toolsSection(lots); !strings.Contains(text, "query59 → {rows[]}: Rows of a table.") {
+	if text := toolsSection(lots); !strings.Contains(text, "query59 {where?: {col?: string}} → {rows: object[]}: Rows of a table.") {
 		t.Errorf("a large list:\n%.2000s", text)
+	}
+	more, _ := openSources([]api.Source{many(280)})
+	if text := toolsSection(more); !strings.Contains(text, "- query279 {where?: {col?: string}}: Rows of a table.\n") {
+		t.Errorf("a list past the budget with results:\n%.2000s", text)
 	}
 }

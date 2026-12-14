@@ -284,7 +284,7 @@ func msgFieldAsJSON(name, typ string) string {
 // for each tool.
 func msgToolList(cmd string, list []source.Tool) string {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "Tools of %s (%s help <tool> shows one). ? marks an optional field, [] a list, {} an object, =a|b its values, =1..50 its range; → the shape of the result.\n", cmd, cmd)
+	fmt.Fprintf(&sb, "Tools of %s (%s help <tool> shows one), each as name {input} → result in TypeScript types; a comment after a number gives its range, and path is a file or a directory in /workspace.\n", cmd, cmd)
 	for _, t := range list {
 		fmt.Fprintln(&sb, source.Line(t))
 	}

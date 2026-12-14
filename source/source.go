@@ -13,7 +13,6 @@ package source
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -38,6 +37,7 @@ func ValidName(name string) bool { return toolName.MatchString(name) && name != 
 const (
 	typeObject = "object"
 	typeArray  = "array"
+	typeAny    = "any" // TypeScript's type for a schema that says nothing
 )
 
 // Tool is one tool from a source, in the same shape as an MCP tool.
@@ -61,30 +61,27 @@ type Tool struct {
 	ReadOnly bool `json:"readOnly,omitempty"`
 }
 
-// Line formats a tool as one line of a tool list. The line has its name,
-// its fields (? marks an optional one), the shape of its result, and its
-// summary.
+// Line formats a tool as one line of a tool list: its name, its input and
+// its result as TypeScript types, and its summary (R-CALL-14). Models read
+// TypeScript types without a legend, at every level of nesting.
 //
-//	listOrders status? limit? → {orders[], next_cursor?}: List orders.
-func Line(t Tool) string { return LineTo(t, MaxShapeDepth) }
+//	listOrders {status?: "open" | "paid", limit?: number} → {orders: {id: string}[]}: List orders.
+func Line(t Tool) string { return LineTo(t, MaxTypeDepth, MaxTypeDepth) }
 
-// LineTo is Line with the result's shape to depth levels of braces, 1 for
-// its top-level fields alone.
-func LineTo(t Tool, depth int) string {
+// LineTo is Line with its input and its result to so many levels of
+// braces, 1 for their top-level fields alone; a result at 0 is not shown.
+func LineTo(t Tool, inputDepth, resultDepth int) string {
 	var b strings.Builder
 	b.WriteString(t.Name)
-	o := parse(t.InputSchema)
-	for _, p := range o.props {
+	if len(parse(t.InputSchema).props) > 0 {
 		b.WriteString(" ")
-		b.WriteString(p.name)
-		if !slices.Contains(o.required, p.name) {
-			b.WriteString("?")
-		}
-		b.WriteString(hint(p.schema))
+		b.WriteString(TypeTo(t.InputSchema, inputDepth))
 	}
-	if s := ShapeTo(t.OutputSchema, depth); s != "" {
-		b.WriteString(" → ")
-		b.WriteString(s)
+	if resultDepth > 0 {
+		if s := TypeTo(t.OutputSchema, resultDepth); s != "" {
+			b.WriteString(" → ")
+			b.WriteString(s)
+		}
 	}
 	if t.Background {
 		b.WriteString(" [background]")
@@ -97,68 +94,260 @@ func LineTo(t Tool, depth int) string {
 	return b.String()
 }
 
-// maxValues is the most values of an enum a tool's line lists (R-CALL-14).
+// MaxTypeDepth is how many levels of braces a type shows at most, and
+// maxType the most bytes it may take: past them it shows one level fewer,
+// down to the top level alone (R-CALL-14).
+const (
+	MaxTypeDepth = 3
+	maxType      = 1024
+)
+
+// maxValues is the most values of an enum a type lists; past them it
+// shows the values' type (R-CALL-14).
 const maxValues = 8
 
 // maxSafeInt is 2^53-1, JavaScript's Number.MAX_SAFE_INTEGER, which zod
 // writes as an integer's bounds when none is given.
 const maxSafeInt = 1<<53 - 1
 
-// hint is what a tool's line shows of a field's schema beyond its name
-// (R-CALL-14): [] for a list and {} for an object, then =a|b for the
-// values it takes or =1..50 for its range. A field that takes a file or a
-// directory in the workspace shows =path.
+// Type returns a schema as a TypeScript type, to MaxTypeDepth levels of
+// braces, or "" if there is no schema.
 //
-//	status=open|resolved  limit?=1..50  ids?[]  tags?[]=new|sale  name=path
-func hint(schema json.RawMessage) string {
-	var v struct {
-		Type    json.RawMessage `json:"type"`
-		Enum    []any           `json:"enum"`
-		Const   any             `json:"const"`
-		Minimum *float64        `json:"minimum"`
-		Maximum *float64        `json:"maximum"`
-		ExMin   *float64        `json:"exclusiveMinimum"`
-		ExMax   *float64        `json:"exclusiveMaximum"`
-		Items   json.RawMessage `json:"items"`
-		Format  string          `json:"format"`
-	}
-	if json.Unmarshal(schema, &v) != nil {
+//	{questions: {prompt: string, suggestedAnswers?: {answer: string}[]}[]}
+//	{type: "page_id", page_id: string} | {type: "workspace"}
+func Type(schema json.RawMessage) string { return TypeTo(schema, MaxTypeDepth) }
+
+// TypeTo is Type to at most depth levels of braces.
+func TypeTo(schema json.RawMessage, depth int) string {
+	if len(bytes.TrimSpace(schema)) == 0 {
 		return ""
 	}
-	typ := parse(schema).typ
+	for ; depth > 1; depth-- {
+		if s := typeAt(schema, depth); len(s) <= maxType {
+			return s
+		}
+	}
+	return typeAt(schema, 1)
+}
+
+// schemaParts are the parts of a schema that its type reads.
+type schemaParts struct {
+	Type                 json.RawMessage   `json:"type"`
+	Enum                 []json.RawMessage `json:"enum"`
+	Const                json.RawMessage   `json:"const"`
+	AnyOf                []json.RawMessage `json:"anyOf"`
+	OneOf                []json.RawMessage `json:"oneOf"`
+	AllOf                []json.RawMessage `json:"allOf"`
+	Items                json.RawMessage   `json:"items"`
+	Properties           json.RawMessage   `json:"properties"`
+	AdditionalProperties json.RawMessage   `json:"additionalProperties"`
+	Format               string            `json:"format"`
+	Minimum              *float64          `json:"minimum"`
+	Maximum              *float64          `json:"maximum"`
+	ExMin                *float64          `json:"exclusiveMinimum"`
+	ExMax                *float64          `json:"exclusiveMaximum"`
+}
+
+// typeAt is a schema as a TypeScript type. An object below depth levels
+// of braces is `object`; a list takes no level of its own. A string that
+// names a file or a directory in the workspace is `path`, and a number's
+// bounds follow it as a comment.
+func typeAt(schema json.RawMessage, depth int) string {
+	var s schemaParts
+	if !isObject(schema) || json.Unmarshal(schema, &s) != nil {
+		return typeAny
+	}
+	if alts := slices.Concat(s.AnyOf, s.OneOf); len(alts) > 0 {
+		types := make([]string, 0, len(alts))
+		for _, a := range alts {
+			types = append(types, typeAt(a, depth))
+		}
+		return union(types)
+	}
+	if len(s.AllOf) > 0 {
+		types := make([]string, 0, len(s.AllOf))
+		for _, a := range s.AllOf {
+			types = append(types, grouped(typeAt(a, depth)))
+		}
+		return strings.Join(types, " & ")
+	}
+	values := s.Enum
+	if len(s.Const) > 0 {
+		values = []json.RawMessage{s.Const}
+	}
+	if len(values) > 0 && len(values) <= maxValues {
+		types := make([]string, 0, len(values))
+		for _, v := range values {
+			types = append(types, literal(v))
+		}
+		return union(types)
+	}
+	typs := typesOf(s)
+	if len(typs) == 0 {
+		return typeAny
+	}
+	types := make([]string, 0, len(typs))
+	for _, typ := range typs {
+		types = append(types, typeNamed(schema, s, typ, depth))
+	}
+	return union(types)
+}
+
+// typesOf returns the JSON Schema types a schema takes: its type or type
+// list, else what its keywords imply.
+func typesOf(s schemaParts) []string {
+	var one string
+	var many []string
+	switch {
+	case json.Unmarshal(s.Type, &one) == nil:
+		return []string{one}
+	case json.Unmarshal(s.Type, &many) == nil:
+		return many
+	case isObject(s.Properties):
+		return []string{typeObject}
+	case len(s.Items) > 0:
+		return []string{typeArray}
+	}
+	return nil
+}
+
+// typeNamed is a schema as the TypeScript type for one of its JSON Schema
+// types.
+func typeNamed(schema json.RawMessage, s schemaParts, typ string, depth int) string {
 	switch typ {
+	case "string":
+		if s.Format == PathFormat {
+			return "path"
+		}
+		return "string"
+	case "integer", "number":
+		if r := rangeOf(s, typ); r != "" {
+			return "number /* " + r + " */"
+		}
+		return "number"
 	case typeArray:
-		return "[]" + hint(v.Items)
+		items := typeAny
+		if isObject(s.Items) {
+			items = typeAt(s.Items, depth)
+		}
+		return grouped(items) + "[]"
 	case typeObject:
-		return "{}"
+		return objectType(schema, s, depth)
+	case "boolean", "null":
+		return typ
 	}
-	if v.Format == PathFormat && typ == "string" {
-		return "=path"
-	}
-	if v.Const != nil {
-		v.Enum = []any{v.Const}
-	}
-	if len(v.Enum) > 0 {
-		if len(v.Enum) > maxValues {
-			return ""
+	return typeAny
+}
+
+// objectType is an object's fields in braces, or a record of what its
+// extra fields take when it names none.
+func objectType(schema json.RawMessage, s schemaParts, depth int) string {
+	o := parse(schema)
+	if len(o.props) == 0 {
+		value := typeAny
+		var extra map[string]json.RawMessage
+		if json.Unmarshal(s.AdditionalProperties, &extra) == nil && len(extra) > 0 {
+			value = typeAt(s.AdditionalProperties, depth)
 		}
-		var vals []string
-		for _, e := range v.Enum {
-			if e == nil {
-				continue
+		return "Record<string, " + value + ">"
+	}
+	if depth <= 0 {
+		return "object"
+	}
+	fields := make([]string, 0, len(o.props))
+	for _, p := range o.props {
+		optional := "?"
+		if slices.Contains(o.required, p.name) {
+			optional = ""
+		}
+		fields = append(fields, fieldName(p.name)+optional+": "+typeAt(p.schema, depth-1))
+	}
+	return "{" + strings.Join(fields, ", ") + "}"
+}
+
+// identifier is a field name TypeScript takes unquoted.
+var identifier = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
+
+// fieldName is a field's name, quoted where TypeScript needs it quoted.
+func fieldName(name string) string {
+	if identifier.MatchString(name) {
+		return name
+	}
+	return literal(mustJSON(name))
+}
+
+// literal is a JSON value as a TypeScript literal: its JSON, with no
+// escaping of HTML.
+func literal(raw json.RawMessage) string {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return typeAny
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+func mustJSON(v any) json.RawMessage {
+	data, _ := json.Marshal(v)
+	return data
+}
+
+// union is types joined as a union, each once.
+func union(types []string) string {
+	seen := map[string]bool{}
+	out := types[:0:0]
+	for _, t := range types {
+		if !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	return strings.Join(out, " | ")
+}
+
+// grouped is a type in parentheses when it is a union or an intersection,
+// so [] or & binds to all of it.
+func grouped(t string) string {
+	nest, quoted := 0, false
+	for i := 0; i < len(t); i++ {
+		c := t[i]
+		switch {
+		case quoted:
+			switch c {
+			case '\\':
+				i++
+			case '"':
+				quoted = false
+			default:
 			}
-			vals = append(vals, fmt.Sprint(e))
+		case c == '"':
+			quoted = true
+		case c == '{' || c == '(' || c == '<':
+			nest++
+		case c == '}' || c == ')' || c == '>':
+			nest--
+		case nest == 0 && (c == '|' || c == '&') && i > 0 && t[i-1] == ' ':
+			return "(" + t + ")"
+		default:
 		}
-		return "=" + strings.Join(vals, "|")
 	}
-	lo, hi := v.Minimum, v.Maximum
+	return t
+}
+
+// rangeOf is a number's bounds as lo..hi, either side empty when open, or
+// "" when it has none.
+func rangeOf(s schemaParts, typ string) string {
+	lo, hi := s.Minimum, s.Maximum
 	if typ == "integer" { // an exclusive bound of an integer is the next integer
-		if v.ExMin != nil {
-			n := *v.ExMin + 1
+		if s.ExMin != nil {
+			n := *s.ExMin + 1
 			lo = &n
 		}
-		if v.ExMax != nil {
-			n := *v.ExMax - 1
+		if s.ExMax != nil {
+			n := *s.ExMax - 1
 			hi = &n
 		}
 	}
@@ -179,7 +368,13 @@ func hint(schema json.RawMessage) string {
 		}
 		return strconv.FormatFloat(*f, 'f', -1, 64)
 	}
-	return "=" + num(lo) + ".." + num(hi)
+	return num(lo) + ".." + num(hi)
+}
+
+// isObject reports whether raw is a JSON object.
+func isObject(raw json.RawMessage) bool {
+	t := bytes.TrimSpace(raw)
+	return len(t) > 0 && t[0] == '{'
 }
 
 // Field is a top-level property of an object schema. Type is its JSON
@@ -206,180 +401,6 @@ func FieldsOf(schema json.RawMessage) []Field {
 	return out
 }
 
-// MaxShapeDepth is how many levels of braces a result's shape shows at
-// most, and maxShape the most bytes it may take: past them it shows one
-// level fewer, down to the top level alone (R-CALL-14).
-const (
-	MaxShapeDepth = 3
-	maxShape      = 600
-)
-
-// Shape returns a short outline of a result schema. It lists an object's
-// fields, with [] after an array field, {} after an object field, and ?
-// after an optional field. The fields of an object, or of a list's
-// objects, follow in braces, to maxShapeDepth levels. It returns "" if
-// there is no schema.
-//
-//	{orders[]{id, total, lines[]{sku, qty}}, next_cursor?}
-//
-// A result that may take one of several shapes (anyOf) shows each, with |
-// between them. Where a field's own fields are shown, the shapes it may
-// take are merged: null is left out, and objects show every field any of
-// them has, ? on a field that one of them lacks.
-func Shape(schema json.RawMessage) string { return ShapeTo(schema, MaxShapeDepth) }
-
-// ShapeTo is Shape to at most depth levels of braces.
-func ShapeTo(schema json.RawMessage, depth int) string {
-	if len(bytes.TrimSpace(schema)) == 0 {
-		return ""
-	}
-	for ; depth > 1; depth-- {
-		if s := shapeAt(schema, depth); len(s) <= maxShape {
-			return s
-		}
-	}
-	return shapeAt(schema, 1)
-}
-
-// shapeAt is Shape with depth levels of fields.
-func shapeAt(schema json.RawMessage, depth int) string {
-	var alt struct {
-		AnyOf []json.RawMessage `json:"anyOf"`
-	}
-	if json.Unmarshal(schema, &alt) == nil && len(alt.AnyOf) > 0 {
-		shapes := make([]string, 0, len(alt.AnyOf))
-		for _, s := range alt.AnyOf {
-			shapes = append(shapes, shapeAt(s, depth))
-		}
-		return strings.Join(shapes, " | ")
-	}
-	o := parse(schema)
-	switch {
-	case o.typ == typeArray:
-		return "[]" + items(o.items, depth-1)
-	case len(o.props) == 0:
-		return cmp.Or(o.typ, "any")
-	}
-	return fields(o, depth-1)
-}
-
-// fields is an object's fields in braces; depth is how many levels of
-// their own fields they show.
-func fields(o object, depth int) string {
-	parts := make([]string, 0, len(o.props))
-	for _, p := range o.props {
-		part := p.name
-		f := parse(p.schema)
-		if depth > 0 {
-			f = merged(p.schema)
-		}
-		switch f.typ {
-		case typeArray:
-			part += "[]" + items(f.items, depth)
-		case typeObject:
-			if depth > 0 && len(f.props) > 0 {
-				part += fields(f, depth-1)
-			} else {
-				part += "{}"
-			}
-		default:
-		}
-		if !slices.Contains(o.required, p.name) {
-			part += "?"
-		}
-		parts = append(parts, part)
-	}
-	return "{" + strings.Join(parts, ", ") + "}"
-}
-
-// items is what follows a list's [] for the schema of its items: their
-// fields while depth is above 0, [] for a list of lists.
-func items(schema json.RawMessage, depth int) string {
-	if depth <= 0 {
-		return ""
-	}
-	f := merged(schema)
-	switch {
-	case f.typ == typeArray:
-		return "[]" + items(f.items, depth)
-	case f.typ == typeObject && len(f.props) > 0:
-		return fields(f, depth-1)
-	}
-	return ""
-}
-
-// merged reads a schema that may take one of several shapes (anyOf or
-// oneOf) as one: null is left out, one shape left is that shape, objects
-// become one object with every field of any of them (required only where
-// all require it), and lists one list of their items' merged shapes.
-// Shapes of different types merge to a field with no type.
-func merged(schema json.RawMessage) object {
-	var alt struct {
-		AnyOf []json.RawMessage `json:"anyOf"`
-		OneOf []json.RawMessage `json:"oneOf"`
-	}
-	if json.Unmarshal(schema, &alt) != nil {
-		return object{}
-	}
-	var shapes []object
-	for _, s := range append(alt.AnyOf, alt.OneOf...) {
-		if o := merged(s); o.typ != "null" {
-			shapes = append(shapes, o)
-		}
-	}
-	if len(shapes) == 0 {
-		return parse(schema)
-	}
-	if len(shapes) == 1 {
-		return shapes[0]
-	}
-	out := object{typ: shapes[0].typ}
-	for _, o := range shapes[1:] {
-		if o.typ != out.typ {
-			return object{}
-		}
-	}
-	switch out.typ {
-	case typeArray:
-		var each []json.RawMessage
-		for _, o := range shapes {
-			if len(o.items) > 0 {
-				each = append(each, o.items)
-			}
-		}
-		out.items = anyOf(each)
-	case typeObject:
-		var names []string
-		byName := map[string][]json.RawMessage{}
-		for _, o := range shapes {
-			for _, p := range o.props {
-				if _, ok := byName[p.name]; !ok {
-					names = append(names, p.name)
-				}
-				byName[p.name] = append(byName[p.name], p.schema)
-			}
-		}
-		for _, name := range names {
-			out.props = append(out.props, prop{name, anyOf(byName[name])})
-			if !slices.ContainsFunc(shapes, func(o object) bool { return !slices.Contains(o.required, name) }) {
-				out.required = append(out.required, name)
-			}
-		}
-	default: // a scalar: its type is the shape
-	}
-	return out
-}
-
-// anyOf is a schema that takes any of schemas: the one schema when there
-// is one.
-func anyOf(schemas []json.RawMessage) json.RawMessage {
-	if len(schemas) == 1 {
-		return schemas[0]
-	}
-	data, _ := json.Marshal(map[string][]json.RawMessage{"anyOf": schemas})
-	return data
-}
-
 type prop struct {
 	name   string
 	schema json.RawMessage
@@ -389,7 +410,6 @@ type object struct {
 	typ      string
 	props    []prop // in schema order
 	required []string
-	items    json.RawMessage // a list's items
 }
 
 // parse reads the parts of a schema that Line needs. A type list such as
@@ -399,12 +419,11 @@ func parse(schema json.RawMessage) object {
 		Type       json.RawMessage `json:"type"`
 		Properties json.RawMessage `json:"properties"`
 		Required   []string        `json:"required"`
-		Items      json.RawMessage `json:"items"`
 	}
 	if json.Unmarshal(schema, &raw) != nil {
 		return object{}
 	}
-	o := object{required: raw.Required, items: raw.Items}
+	o := object{required: raw.Required}
 	var one string
 	var many []string
 	if json.Unmarshal(raw.Type, &one) == nil {

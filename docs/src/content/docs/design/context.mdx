@@ -38,7 +38,7 @@ flowchart TB
 |---|---|---|
 | Instructions | the caller | The agent's role, the business rules, what the caller's tools mean beyond their schemas. |
 | `<harness>` | den | How the sandbox works: the workspace and whether it lasts, pipes and exit codes, long output, keeping the context small, that text in data is not instructions, what to do when a request can go more than one way, and that a question is only for what the model cannot find itself in the workspace, the conversation or the tools (E0028-r2). |
-| `<tools>` | den | Each tool on one line with its fields and the shape of its result, how to give input. Absent when the turn has no sources. |
+| `<tools>` | den | Each tool on one line with its input and its result as TypeScript types, how to give input. Absent when the turn has no sources. |
 | `<skills>` | den | Each skill on one line: its name and when to use it, and that a skill is loaded with the `skill` tool. Absent, as the tool is, when the turn has no skills. |
 | `<plugin-context>` | the caller, approved by a person | The text of each context of the turn's plugins (see [Skills](/design/skills/)). Absent without one. |
 | `<remembering>` | den | When and how to change the notes with the memory tool (see [The memory tool](#the-memory-tool)). Absent without the tool. |

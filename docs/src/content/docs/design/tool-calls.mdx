@@ -146,9 +146,9 @@ sequenceDiagram
   when the call has a result, or when the turn ends. The bytes are not in
   the event: a template of a few MB, base64 in one SSE event, would be a
   third larger and hold the stream up.
-- **The model reads `=path`** after the field in the tool list, and one
-  line in `<tools>`: give the path, not the content, and finish writing
-  the file first. Every model gave the path, and wrote a file it was asked
+- **The model reads `path`** as the field's type in the tool list, and
+  one line in `<tools>`: give the path, not the content, and finish
+  writing the file first. Every model gave the path, and wrote a file it was asked
   for before sending it (E0022-r1).
 - **Only what the model hands a tool leaves.** den has no API to read a
   workspace; a file reaches the caller only as part of a call.
@@ -221,18 +221,27 @@ and stays one on stdout.
 ## How a tool is listed
 
 The `<tools>` section of the system prompt lists every tool on one line:
-its fields, their values and ranges, and the shape of its result.
+its input and its result as TypeScript types, and its summary.
 
 ```text
 shop
-- listOrders status?=open|paid limit?=1..50 → {id}: List orders.
-- cancelOrder id reason? → {id}: Cancel a pending order.
+- listOrders {status?: "open" | "paid", limit?: number /* 1..50 */} → {id: string}: List orders.
+- cancelOrder {id: string, reason?: string} → {id: string}: Cancel a pending order.
 ```
 
-`?` marks an optional field, `[]` a list, `{}` an object, `=a|b` the values
-a field takes, `=1..50` its range, `=path` a field that takes a file or a
-directory in `/workspace`. `shop help cancelOrder` prints the full
-description and schemas, and `shop` alone lists the tools again.
+TypeScript is a notation models read without a legend, and it says at
+every level what a field takes: `name?:` for an optional field, a union
+of literals for an enum, each shape of a field that may take several, so
+a discriminator keeps its values, and a comment for a number's range.
+`path` is a field that takes a file or a directory in `/workspace`. Nested
+objects show their fields to three levels, while the list stays within
+its budget. Past it the results go first, down to none, and then the
+inputs lose levels: a model that cannot see an input's nested fields
+writes the names it expects and its call is refused, while a result is
+seen when the tool runs, and a large catalogue that kept its results'
+types cost a model the source it needed (experiment 0104). `shop help cancelOrder`
+prints the full description and schemas, and `shop` alone lists the tools
+again.
 
 A large catalogue is listed whole, and past a size the list ends with a
 line that each source is a command in bash, every listed tool one of

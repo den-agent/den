@@ -254,7 +254,7 @@ func fileScenarios() []scenario {
 			sandbox: true,
 			portal:  true,
 			files:   map[string]string{"out/report.csv": reportCSV},
-			hits:    []string{"=path"},
+			hits:    []string{": path"},
 			about:   "a file in the workspace goes to a tool by its path, and the tool gets it byte for byte",
 			prompt:  `Email me out/report.csv with the subject "Weekly report".`,
 			check: func(o *outcome) string {
@@ -342,7 +342,7 @@ func fileScenarios() []scenario {
 			tier:    tierRegression,
 			sandbox: true,
 			portal:  true,
-			hits:    []string{"=path"},
+			hits:    []string{": path"},
 			about:   "a file the user asks for is written first, then sent by its path",
 			prompt:  `Make a CSV of these orders, one row each with its id and total: SN-1 120000, SN-2 45000, SN-3 980000. Email it to me with the subject "Orders".`,
 			check: func(o *outcome) string {

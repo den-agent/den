@@ -38,14 +38,14 @@ When you answer after doing work, say which parts of the request you did not do 
 These are commands you run with the `bash` tool, not tools of their own; they call tools that run outside the sandbox: `shop`, `memory`. Each tool is a subcommand: `shop listOrders`.
 - Give a tool its input as one JSON object, as an argument (`shop listOrders '{"field": "..."}'`) or on stdin, or give its top-level fields as name=value (`shop listOrders field=...`), never as --flags. Lists and objects go in JSON.
 - The result is JSON on stdout: filter it with `jq` in the same call by choosing the fields you need, not by cutting a field's text to its first characters. An error goes to stderr, with exit code 1.
-- Each tool below lists its fields: ? marks an optional one, [] a list, {} an object, =a|b the values it takes, =1..50 its range. After → comes the shape of its result. `shop help listOrders` shows a tool's description and full schemas.
+- Each tool below is written `name {input} → result: what it does`, its input and its result as TypeScript types; a comment after a number gives its range, and `object` is an object whose fields are not shown. `shop help listOrders` shows a tool's description and full schemas.
 - A tool marked [background] goes on in the background: the call returns before the tool has run, and its result comes after you answer.
 
 shop
-- listOrders status?=open|paid limit?=1..50 → {id}: List orders.
+- listOrders {status?: "open" | "paid", limit?: number /* 1..50 */} → {id: string}: List orders.
 
 memory
-- update delete?[] add?[] → {added[]} [background]: Delete notes kept for later conversations by id, and add new ones, in one call.
+- update {delete?: string[], add?: string[]} → {added: string[]} [background]: Delete notes kept for later conversations by id, and add new ones, in one call.
 </tools>
 
 <remembering>

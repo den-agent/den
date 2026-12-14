@@ -15,8 +15,8 @@ returns. Everything below is about those three.
 
 ```text
 shop
-- listOrders status?=open|paid|shipped limit?=1..50 cursor? → {items[], next?}: List orders, newest first.
-- cancelOrder id reason? → {id, refund_id?}: Cancel an order that has not shipped.
+- listOrders {status?: "open" | "paid" | "shipped", limit?: number /* 1..50 */, cursor?: string} → {items: {id: string, total: number}[], next?: string}: List orders, newest first.
+- cancelOrder {id: string, reason?: string} → {id: string, refund_id?: string}: Cancel an order that has not shipped.
 ```
 
 Each part of that line comes from your spec:
@@ -25,9 +25,10 @@ Each part of that line comes from your spec:
 |---|---|---|
 | `shop` | the source's name | one source per system, a short lowercase noun |
 | `listOrders` | the tool's name | a verb and a noun, the way you would name a function |
-| `status?=open\|paid\|shipped` | the input schema: optional, with an `enum` | every field that takes few values has an `enum` |
-| `limit?=1..50` | `minimum` and `maximum` | every number has its range |
-| `→ {items[], next?}` | the output schema | the result's shape is declared, so the model can `jq` it without looking first; nested objects and lists of objects show their fields too, such as `items[]{id, total}`, while the tool list is small enough |
+| `{status?: ..., ...}` | the input schema, as a TypeScript type | every field has a type; an optional one is `name?:`, and the fields of nested objects show too, so the model writes them right the first time |
+| `"open" \| "paid" \| "shipped"` | an `enum` | every field that takes few values has an `enum` |
+| `number /* 1..50 */` | `minimum` and `maximum` | every number has its range |
+| `→ {items: {...}[], next?: string}` | the output schema | the result's type is declared, so the model can `jq` it without looking first; nested objects and lists of objects show their fields too, while the tool list is small enough |
 | `List orders, newest first.` | `summary` | one line: what it returns, and its order |
 
 A longer `description` is shown only by `shop help listOrders`. Put there

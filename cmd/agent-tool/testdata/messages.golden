@@ -47,9 +47,9 @@ field ids is a list: give it as JSON (ids='[...]'), or give the whole input as o
 field filter is a JSON object: give it as JSON (filter='[...]'), or give the whole input as one JSON object
 
 == msgToolList(shop)
-Tools of shop (shop help <tool> shows one). ? marks an optional field, [] a list, {} an object, =a|b its values, =1..50 its range; → the shape of the result.
-listOrders status?=open|paid limit?=1..50 → {orders[]?}: List orders.
-cancelOrder id: Cancel a pending order.
+Tools of shop (shop help <tool> shows one), each as name {input} → result in TypeScript types; a comment after a number gives its range, and path is a file or a directory in /workspace.
+listOrders {status?: "open" | "paid", limit?: number /* 1..50 */} → {orders?: string[]}: List orders.
+cancelOrder {id: string}: Cancel a pending order.
 
 
 == msgHelp(shop, listOrders)
