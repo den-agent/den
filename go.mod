@@ -1,6 +1,6 @@
 module github.com/den-agent/den
 
-go 1.27.2
+go 1.27.5
 
 // The docs site's npm dependencies ship .go files.
 ignore ./docs/node_modules
@@ -18,9 +18,9 @@ require (
 	go.opentelemetry.io/otel/trace v1.47.0
 	go.yaml.in/yaml/v3 v3.0.5
 	golang.org/x/image v0.48.0
-	golang.org/x/net v0.60.0
-	golang.org/x/sys v0.50.0
-	golang.org/x/text v0.44.0
+	golang.org/x/net v0.65.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/text v0.45.0
 )
 
 require (
