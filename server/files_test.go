@@ -127,7 +127,8 @@ func TestCallFile(t *testing.T) {
 // A path outside the workspace, through .. or a link, is refused, and so
 // are an empty one, one that does not exist, one that is not a file or a
 // directory and one over the cap: the model reads why, and the call does
-// not go out.
+// not go out. The cap leaves room for the empty directory each case sends
+// beside the refused field, which packs to its tar header and footer.
 // F-CALL-05 E3, E4, E5, E6, E7. F-CALL-02 E6.
 func TestCallFileRefused(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
@@ -140,11 +141,11 @@ func TestCallFileRefused(t *testing.T) {
 		{"mkdir -p d && portal send name=d doc=missing.txt", "there is no file or directory at /workspace/missing.txt"},
 		{"mkdir -p d && portal send name=d doc=", "field doc takes the path of a file or a directory in /workspace, and is empty"},
 		{"mkdir -p d && mkfifo p && portal send name=d doc=p", "/workspace/p is not a file or a directory"},
-		{"mkdir -p d && head -c 2000 /dev/urandom > big && portal send name=d doc=big", "is over 1000 bytes"},
+		{"mkdir -p d && head -c 5000 /dev/urandom > big && portal send name=d doc=big", "field doc: /workspace/big is over 4KB"},
 	}
 	for _, c := range cases {
 		m := &script{steps: []string{"$ " + c.cmd, "Done."}}
-		srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}, MaxCallFileBytes: 1000}))
+		srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}, MaxCallFileBytes: 4 << 10}))
 		if err != nil {
 			t.Fatal(err)
 		}
