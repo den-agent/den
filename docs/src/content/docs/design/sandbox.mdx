@@ -66,6 +66,7 @@ flowchart LR
     sk["skills cache/&lt;digest&gt;"]
     sock["turn's socket dir"]
     bin["runtime binary"]
+    tmp["TMPDIR/sandbox-&lt;n&gt;"]
   end
   subgraph sb["Sandbox"]
     s_usr["/usr  read-only"]
@@ -74,7 +75,7 @@ flowchart LR
     s_sk["/skills/&lt;name&gt;  read-only"]
     s_sock["/run/agent/sock  read-only"]
     s_sup["/run/agent/supervisor"]
-    s_tmp["/tmp  empty tmpfs"]
+    s_tmp["/tmp, /dev/shm  empty, on disk"]
     s_proc["/proc  its own PID namespace"]
   end
   usr --> s_usr
@@ -83,6 +84,7 @@ flowchart LR
   sk --> s_sk
   sock --> s_sock
   bin --> s_sup
+  tmp --> s_tmp
 ```
 
 `/usr` is where apt, a system pip and `npm -g` install, which is why the

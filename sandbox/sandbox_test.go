@@ -488,16 +488,38 @@ func TestCgroup(t *testing.T) {
 	}
 }
 
-// /tmp, /run and /dev/shm are memory, so each has a size, and /dev takes
-// no files. R-BOX-20.
-func TestTmpfsSizes(t *testing.T) {
-	_, tools := startSandbox(t, Config{})
-	want := fmt.Sprintf("%d %d %d\n[exit code 0]", tmpSize, runSize, shmSize)
-	if got := bash(t, tools, `echo $(df -B1 --output=size /tmp | tail -1) $(df -B1 --output=size /run | tail -1) $(df -B1 --output=size /dev/shm | tail -1)`); got != want {
-		t.Errorf("sizes %q, want %q", got, want)
+// /tmp and /dev/shm are on the runtime's disk, so a file filling them does
+// not take the runtime's memory, and go when the sandbox closes, a
+// directory a command made read-only included. /run is memory, with a
+// size, and /dev takes no files. R-BOX-20.
+func TestTmpOnDisk(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("TMPDIR", root)
+	s, tools := startSandbox(t, Config{})
+	want := fmt.Sprintf("%d\n[exit code 0]", runSize)
+	if got := bash(t, tools, `echo $(df -B1 --output=size /run | tail -1)`); got != want {
+		t.Errorf("/run size %q, want %q", got, want)
+	}
+	if got := bash(t, tools, `echo a > /tmp/a && echo b > /dev/shm/b && mkdir /tmp/ro && touch /tmp/ro/f && chmod 500 /tmp/ro && echo ok`); got != "ok\n[exit code 0]" {
+		t.Fatalf("write: %q", got)
+	}
+	scratch, _ := filepath.Glob(filepath.Join(root, "sandbox-*"))
+	if len(scratch) != 1 {
+		t.Fatalf("scratch directories %v", scratch)
+	}
+	for _, f := range []string{"tmp/a", "shm/b"} {
+		if _, err := os.Stat(filepath.Join(scratch[0], f)); err != nil {
+			t.Error(err)
+		}
 	}
 	if got := bash(t, tools, `touch /dev/x 2>/dev/null || echo refused; echo y > /dev/null && echo null`); got != "refused\nnull\n[exit code 0]" {
 		t.Errorf("/dev: %q", got)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(root); len(entries) > 0 {
+		t.Errorf("left on the disk: %v", entries)
 	}
 }
 

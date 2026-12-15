@@ -549,7 +549,11 @@ func (h *subagents) sandbox(ctx context.Context, id, dir string, secrets map[str
 		return nil, nil, err // E3
 	}
 	h.secrets.started(sb, secrets)
-	closers = append(closers, func() { _ = sb.Close() })
+	closers = append(closers, func() {
+		if cerr := sb.Close(); cerr != nil {
+			h.log.WarnContext(ctx, "close subagent sandbox", "error", cerr)
+		}
+	})
 	return sb, closeAll, nil
 }
 

@@ -1183,7 +1183,9 @@ func (s *Server) run(ctx context.Context, log *slog.Logger, req api.TurnRequest,
 		// 10.
 		<-env.done
 		if env.sb != nil {
-			_ = env.sb.Close()
+			if cerr := env.sb.Close(); cerr != nil {
+				log.WarnContext(ctx, "close sandbox", "error", cerr)
+			}
 		}
 		if h != nil {
 			h.stop() // F-SUB-06 1: no subagent writes to the workspace while it is saved

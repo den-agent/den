@@ -16,8 +16,8 @@ flows:
       own: bubblewrap with the sandbox's filesystem and environment, and the
       supervisor inside it, ready to run commands.
     main:
-      1: "den fills in what the turn's configuration leaves out (bwrap from `PATH`, the runtime's own binary as the supervisor, output shown in full up to {sandbox.defaultMaxInline|bytes}) and makes the workspace's directory."
-      2: "It lays out the filesystem: every namespace unshared and no further user namespace allowed, the image's `/usr` and parts of `/etc` read-only, the operator's extra paths and the turn's mounts (its skills) read-only, `/workspace` read-write, an empty `/tmp`, the supervisor's binary, the turn's sockets at `/run/agent/sock`, and the caller's commands as links in `/run/agent/bin`."
+      1: "den fills in what the turn's configuration leaves out (bwrap from `PATH`, the runtime's own binary as the supervisor, output shown in full up to {sandbox.defaultMaxInline|bytes}), makes the workspace's directory, and makes the sandbox's own directory for `/tmp` and `/dev/shm` under `TMPDIR`."
+      2: "It lays out the filesystem: every namespace unshared and no further user namespace allowed, the image's `/usr` and parts of `/etc` read-only, the operator's extra paths and the turn's mounts (its skills) read-only, `/workspace` read-write, an empty `/tmp` and `/dev/shm` on the runtime's disk ([R-BOX-20](/design/sandbox/)), the supervisor's binary, the turn's sockets at `/run/agent/sock`, and the caller's commands as links in `/run/agent/bin`."
       3: "It clears the environment and sets den's own list, the configuration's additions (a package mirror's settings) and `PATH`: the system's, then the commands', then the configuration's directories, in order."
       4: "It starts bwrap, with none of the runtime's environment and killed if the runtime dies, and learns the PID of bwrap's child, PID 1 of the sandbox."
       5: "Inside, the supervisor makes its directories (the shell's state, saved output, the jobs' PID files), listens on each loopback forward ([F-BOX-08](/design/sandbox/)), and says it is ready."
@@ -26,7 +26,7 @@ flows:
       A1: { at: 2, text: "A subagent's sandbox: `/workspace` is read-only, and the home directory, the caches and saved output go under `/tmp`." }
       A2: { at: 4, rules: [R-BOX-20], text: "The runtime has a writable cgroup: the sandbox gets its own under it, with its limits." }
     exc:
-      E1: { at: 1, result: error, text: "The runtime's own binary or the workspace's directory cannot be found or made: the turn ends with the error ([F-TURN-01](/design/turn/) E10)." }
+      E1: { at: 1, result: error, text: "The runtime's own binary, the workspace's directory or the sandbox's `/tmp` cannot be found or made: the turn ends with the error ([F-TURN-01](/design/turn/) E10)." }
       E2: { at: 2, result: error, text: "A mount's path is not absolute and clean, or is `/`; or a command's name is empty, `.`, `..` or has a `/`." }
       E3: { at: 3, result: error, text: "A directory for `PATH` is not absolute and clean, or has a `:`." }
       E4: { at: 4, result: error, text: "The sandbox's cgroup cannot be made or limited, or bwrap does not start." }
@@ -166,7 +166,8 @@ flows:
       2: "den kills PID 1 of the sandbox, bwrap's child, and waits up to {sandbox.killWait} for bwrap to exit."
       3: "It kills bwrap itself if it is still there, and waits for it to exit."
       4: "It removes the sandbox's cgroup, if it has one, killing what is left in it."
-      5: "It ends the spans of the jobs still running, marked killed."
+      5: "It removes the sandbox's `/tmp` and `/dev/shm` from the disk, a directory a command made read-only included; one it cannot remove is logged."
+      6: "It ends the spans of the jobs still running, marked killed."
     alt:
       A1: { at: 1, text: "The sandbox is already closed: nothing happens." }
       A2: { at: 2, text: "bwrap's child is not known within {sandbox.childWait} (the sandbox never started), or the sandbox has already exited, so the PID may be another process's now: only bwrap is killed." }
@@ -346,7 +347,7 @@ rules:
   - id: R-BOX-19
     text: "Closing kills PID 1 of the sandbox's PID namespace; the kernel kills every other process in it before PID 1 is gone, and bwrap exits only after that. So processes live exactly as long as the turn: a background server never outlives it, and nothing writes to a workspace that is being packed."
   - id: R-BOX-20
-    text: "With a writable cgroup, each sandbox has one of its own, with its memory (and no swap), process and CPU limits. Without one, the usual case in Kubernetes, there is no limit per sandbox, only the pod's. Either way `/tmp`, `/run` and `/dev/shm` are memory, so each has a size: at most {sandbox.tmpSize|bytes}, {sandbox.runSize|bytes} and {sandbox.shmSize|bytes}, and a write past it fails as on a full disk. `/dev` itself is read-only, since bubblewrap gives it no size."
+    text: "With a writable cgroup, each sandbox has one of its own, with its memory (and no swap), process and CPU limits. Without one, the usual case in Kubernetes, there is no limit per sandbox, only the pod's. Either way `/tmp` and `/dev/shm` are a directory of the sandbox's own on the runtime's disk (under `TMPDIR`), removed when the sandbox closes: memory a file holds belongs to no process, so a file filling them would leave the kernel nothing to kill but the runtime, and every turn in it. A full disk fails the write instead. `/run` holds only the supervisor's own files and is memory, at most {sandbox.runSize|bytes}. `/dev` itself is read-only, since bubblewrap gives it no size."
   - id: R-WS-01
     text: "A local copy has a version file, naming its version, only while it is exactly that version: from a save or a download until the next open, which removes it. So the next turn on the same runtime fetches nothing, a turn on another runtime or from an older version fetches, and a copy changed by a turn that was not saved, or whose save failed, is never taken for a saved version."
   - id: R-WS-02

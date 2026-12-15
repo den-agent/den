@@ -143,9 +143,14 @@ Run the nodes' kubelet with `singleProcessOOMKill: true` (a drop-in in
 `kubelet.conf.d`). Tested: a 7GB allocation against a 6GiB pod limit was
 killed with exit 137, and the runtime kept serving.
 
+A file holds memory no process owns, so a sandbox's `/tmp` and `/dev/shm`
+are on disk, under `TMPDIR` ([R-BOX-20](/design/sandbox/)). Keep `TMPDIR`
+off a memory-backed volume, or a file filling it is back to taking the
+runtime down.
+
 ## Disks
 
-Both caches are only caches:
+Both caches are only caches, and `TMPDIR` holds only the running sandboxes' `/tmp`:
 
 - `WORKSPACE_CACHE` holds the local copies of workspaces, and a save's
   packed file until it is put. An `emptyDir` is enough: a new pod fetches

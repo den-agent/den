@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -75,13 +76,9 @@ type Config struct {
 	Log        io.Writer // receives the supervisor's stderr; nil discards it
 }
 
-// tmpSize, runSize and shmSize cap the sandbox's /tmp, /run and
-// /dev/shm, which are memory (tmpfs): R-BOX-20.
-const (
-	tmpSize = 1 << 30
-	runSize = 64 << 20
-	shmSize = 64 << 20
-)
+// runSize caps the sandbox's /run, which is memory (tmpfs) and holds only
+// the supervisor's own files: R-BOX-20. /tmp and /dev/shm are on disk.
+const runSize = 8 << 20
 
 // Limits caps the resources a sandbox can use.
 type Limits struct {
@@ -172,6 +169,7 @@ type Sandbox struct {
 	replies chan reply
 	stderr  *tail
 	cgroup  string
+	scratch string   // the host directory of the sandbox's /tmp and /dev/shm
 	child   chan int // the PID of bwrap's child, which is PID 1 in the sandbox
 
 	noProgress bool // Config.NoProgress
@@ -224,6 +222,22 @@ func Start(cfg Config) (*Sandbox, error) {
 	if err = os.MkdirAll(ws, 0o755); err != nil {
 		return nil, err // E1
 	}
+	// R-BOX-20
+	scratch, err := os.MkdirTemp("", "sandbox-")
+	if err != nil {
+		return nil, err // E1
+	}
+	started := false
+	defer func() {
+		if !started {
+			_ = removeTree(scratch)
+		}
+	}()
+	for _, dir := range []string{"tmp", "shm"} {
+		if err = os.Mkdir(filepath.Join(scratch, dir), 0o755); err != nil {
+			return nil, err // E1
+		}
+	}
 	st := setup{MaxInline: cfg.MaxInline, Forwards: cfg.Forwards}
 	bind := "--bind"
 	if cfg.ReadOnlyWorkspace { // A1
@@ -243,12 +257,11 @@ func Start(cfg Config) (*Sandbox, error) {
 		// and /dev/shm on it gets a size of its own. R-BOX-20.
 		"--dev", "/dev", "--remount-ro", "/dev",
 	}
-	for _, t := range []struct {
-		path string
-		size int
-	}{{"/dev/shm", shmSize}, {"/tmp", tmpSize}, {"/run", runSize}} {
-		args = append(args, "--size", strconv.Itoa(t.size), "--tmpfs", t.path)
-	}
+	args = append(args,
+		"--bind", filepath.Join(scratch, "shm"), "/dev/shm",
+		"--bind", filepath.Join(scratch, "tmp"), "/tmp",
+		"--size", strconv.Itoa(runSize), "--tmpfs", "/run",
+	)
 	for _, dir := range []string{"bin", "sbin", "lib", "lib64"} {
 		args = append(args, "--symlink", "usr/"+dir, "/"+dir)
 	}
@@ -301,7 +314,7 @@ func Start(cfg Config) (*Sandbox, error) {
 
 	// 4.
 	s := &Sandbox{
-		child: make(chan int, 1), replies: make(chan reply), closing: make(chan struct{}), exited: make(chan struct{}), stderr: &tail{max: 4 << 10},
+		scratch: scratch, child: make(chan int, 1), replies: make(chan reply), closing: make(chan struct{}), exited: make(chan struct{}), stderr: &tail{max: 4 << 10},
 		jobs: map[int]*job{}, changed: make(chan struct{}, 1), noProgress: cfg.NoProgress,
 	}
 	s.cmd = exec.Command(cfg.Bwrap, args...) //nolint:gosec,noctx // the runtime's own bwrap; Close ends it, not a context
@@ -385,6 +398,7 @@ func Start(cfg Config) (*Sandbox, error) {
 	select {
 	case r := <-s.replies:
 		if r.Ready {
+			started = true
 			return s, nil
 		}
 	case <-s.exited:
@@ -434,8 +448,10 @@ func (s *Sandbox) do(ctx context.Context, req request) (reply, error) {
 
 // Close kills every process in the sandbox and waits for them to exit, so
 // when it returns nothing in the sandbox is still running: F-BOX-07
-// (R-BOX-19). It is safe to call more than once.
+// (R-BOX-19). It is safe to call more than once. Its error is only that
+// the sandbox's /tmp could not be removed from the disk.
 func (s *Sandbox) Close() error {
+	var closeErr error
 	s.closeOnce.Do(func() { // A1
 		// 1.
 		close(s.closing)
@@ -462,6 +478,10 @@ func (s *Sandbox) Close() error {
 		// 4.
 		s.removeCgroup()
 		// 5.
+		if err := removeTree(s.scratch); err != nil {
+			closeErr = fmt.Errorf("sandbox: remove /tmp: %w", err)
+		}
+		// 6.
 		// F-BOX-03 E1
 		s.jmu.Lock()
 		for _, j := range s.jobs {
@@ -471,7 +491,7 @@ func (s *Sandbox) Close() error {
 		clear(s.jobs)
 		s.jmu.Unlock()
 	})
-	return nil
+	return closeErr
 }
 
 // served is a request and the context of the tool call that made it.
@@ -773,4 +793,19 @@ func PrepareCgroup(dir string) error {
 	}
 	// 3.
 	return os.WriteFile(filepath.Join(dir, "cgroup.subtree_control"), []byte("+memory +pids +cpu"), 0) //nolint:gosec // as above
+}
+
+// removeTree removes dir and everything in it, making each directory
+// writable first, since a command may have left one read-only.
+func removeTree(dir string) error {
+	if root, err := os.OpenRoot(dir); err == nil {
+		_ = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				_ = root.Chmod(p, 0o700)
+			}
+			return nil
+		})
+		_ = root.Close()
+	}
+	return os.RemoveAll(dir)
 }
