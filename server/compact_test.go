@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -235,5 +236,41 @@ func TestRuntimeWritesStayInWorkspace(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(ws, "kept", "0001.md")); err != nil {
 		t.Error(err)
+	}
+}
+
+// A pipe the model left where the runtime writes its own files does not
+// hold the turn: the write fails, whether or not anything reads the pipe.
+// R-WS-08.
+func TestRuntimeWritesRefuseAPipe(t *testing.T) {
+	ws := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(ws, filepath.FromSlash(subagentDir)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(ws, filepath.FromSlash(subagentDir), "subagent-1.md")
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	write := func() error {
+		done := make(chan error, 1)
+		go func() { done <- writeInWorkspace(ws, subagentDir+"/subagent-1.md", []byte("hi")) }()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(5 * time.Second):
+			t.Fatal("the write blocked on a pipe")
+			return nil
+		}
+	}
+	if err := write(); err == nil {
+		t.Error("written into a pipe nothing reads")
+	}
+	r, err := os.OpenFile(fifo, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	if err := write(); err == nil {
+		t.Error("written into a pipe something reads")
 	}
 }

@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"syscall"
 
 	"github.com/den-agent/den/agent"
 	"github.com/den-agent/den/sandbox"
@@ -86,7 +88,8 @@ func msgBackgroundRunning(id, call string) string {
 // writeInWorkspace writes a file of the runtime's own at rel, a slash path
 // in the workspace at dir, making its directories. It goes through a root
 // of the workspace, so a link the model left on the way does not lead out
-// of it (R-WS-08).
+// of it, and opens without blocking, so a pipe the model left there does
+// not hold the turn: anything but a regular file is refused (R-WS-08).
 func writeInWorkspace(dir, rel string, data []byte) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -94,8 +97,22 @@ func writeInWorkspace(dir, rel string, data []byte) error {
 	}
 	defer func() { _ = root.Close() }()
 	rel = filepath.FromSlash(rel)
-	if err := root.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
+	if err = root.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
 		return err
 	}
-	return root.WriteFile(rel, data, 0o644)
+	f, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|syscall.O_NONBLOCK, 0o644)
+	if err != nil {
+		return err
+	}
+	info, err := f.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("%s: not a regular file", rel)
+	}
+	if err == nil {
+		err = f.Truncate(0)
+	}
+	if err == nil {
+		_, err = f.Write(data)
+	}
+	return errors.Join(err, f.Close())
 }
