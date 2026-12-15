@@ -521,7 +521,8 @@ func RemoveAll(dir string) error {
 
 // Pack writes dir to w as tar.zst, the format of both a saved workspace
 // and a skill bundle. It leaves out caches (see skipped) and stops with
-// ErrTooLarge once file content exceeds limit bytes. It does not follow
+// ErrTooLarge once the tar, headers included, exceeds limit bytes, so a
+// million empty files count too. It does not follow
 // symlinks: they are stored as links, and files are opened through an
 // [os.Root], so nothing outside dir is read (R-WS-04).
 func Pack(dir string, w io.Writer, limit int64) error {
@@ -557,8 +558,8 @@ func packRoot(root *os.Root, w io.Writer, limit int64, stable bool) error {
 	if err != nil {
 		return err
 	}
-	tw := tar.NewWriter(zw)
-	var total int64
+	tb := &tarBytes{w: zw, left: limit}
+	tw := tar.NewWriter(tb)
 	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -608,7 +609,7 @@ func packRoot(root *os.Root, w io.Writer, limit int64, stable bool) error {
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		if total += info.Size(); total > limit {
+		if info.Size() > tb.left { // before reading a file that cannot fit
 			return ErrTooLarge
 		}
 		f, err := root.Open(rel)
@@ -626,6 +627,23 @@ func packRoot(root *os.Root, w io.Writer, limit int64, stable bool) error {
 		return err
 	}
 	return zw.Close()
+}
+
+// tarBytes passes the tar to w until left bytes are written, then fails
+// with ErrTooLarge: headers count, so many small entries cannot get past
+// a limit that file content alone would not reach.
+type tarBytes struct {
+	w    io.Writer
+	left int64
+}
+
+func (t *tarBytes) Write(p []byte) (int, error) {
+	if int64(len(p)) > t.left {
+		return 0, ErrTooLarge
+	}
+	n, err := t.w.Write(p)
+	t.left -= int64(n)
+	return n, err
 }
 
 // Limits caps what Extract unpacks, so a small archive cannot fill the disk

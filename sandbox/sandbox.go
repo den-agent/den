@@ -75,11 +75,12 @@ type Config struct {
 	Log        io.Writer // receives the supervisor's stderr; nil discards it
 }
 
-// tmpSize and runSize cap the sandbox's /tmp and /run, which are memory
-// (tmpfs): R-BOX-20.
+// tmpSize, runSize and shmSize cap the sandbox's /tmp, /run and
+// /dev/shm, which are memory (tmpfs): R-BOX-20.
 const (
 	tmpSize = 1 << 30
 	runSize = 64 << 20
+	shmSize = 64 << 20
 )
 
 // Limits caps the resources a sandbox can use.
@@ -237,9 +238,16 @@ func Start(cfg Config) (*Sandbox, error) {
 		"--unshare-all", "--unshare-user", "--disable-userns",
 		"--die-with-parent", "--new-session", "--info-fd", "3",
 		"--ro-bind", "/usr", "/usr",
-		"--proc", "/proc", "--dev", "/dev",
-		"--size", strconv.Itoa(tmpSize), "--tmpfs", "/tmp",
-		"--size", strconv.Itoa(runSize), "--tmpfs", "/run",
+		"--proc", "/proc",
+		// bwrap's /dev is a tmpfs with no size: read-only, it takes no files,
+		// and /dev/shm on it gets a size of its own. R-BOX-20.
+		"--dev", "/dev", "--remount-ro", "/dev",
+	}
+	for _, t := range []struct {
+		path string
+		size int
+	}{{"/dev/shm", shmSize}, {"/tmp", tmpSize}, {"/run", runSize}} {
+		args = append(args, "--size", strconv.Itoa(t.size), "--tmpfs", t.path)
 	}
 	for _, dir := range []string{"bin", "sbin", "lib", "lib64"} {
 		args = append(args, "--symlink", "usr/"+dir, "/"+dir)

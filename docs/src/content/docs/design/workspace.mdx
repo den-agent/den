@@ -80,7 +80,7 @@ flowchart TB
   closed([Sandbox closed]) --> to{"A version to<br/>save as?"}
   to -- no --> none["Not saved"]
   to -- yes --> pack["Pack as tar.zst to a file,<br/>skipping caches"]
-  pack --> size{"File content<br/>over the limit?"}
+  pack --> size{"Over the limit,<br/>headers included?"}
   size -- yes --> fail["Not saved:<br/>workspace_error in the result"]
   size -- no --> put["PUT the file<br/>to the version's URL"]
   put --> ok["Write the version file;<br/>the result names the version"]

@@ -92,6 +92,17 @@ func TestPackExtract(t *testing.T) {
 	if err := Pack(src, &bytes.Buffer{}, 10); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("over the limit: %v", err)
 	}
+
+	// Empty files hold no content, but their headers count. R-WS-05.
+	empty := t.TempDir()
+	for name := range strings.FieldsSeq("a b c d e f g h i j k l m n o p q r s t u") {
+		if err := os.WriteFile(filepath.Join(empty, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := PackStable(empty, &bytes.Buffer{}, 10<<10); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("empty files over the limit: %v", err)
+	}
 }
 
 // A tampered archive cannot write outside the directory.
