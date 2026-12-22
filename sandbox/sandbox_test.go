@@ -76,6 +76,9 @@ func TestBash(t *testing.T) {
 		{"echo out; echo err >&2; exit 3", "out\nerr\n[exit code 3]"},
 		// pipefail is on, and stderr does not go into the pipe
 		{"ls /nope | sort", "ls: cannot access '/nope': No such file or directory\n[exit code 2]"},
+		// a reader that stopped early is no failure; any other stage's is
+		{"seq 1 100000 | head -1", "1\n[exit code 0]"},
+		{"seq 1 100000 | false | head -1", "[exit code 1]"},
 		{"nope_cmd", "bash: line 1: nope_cmd: command not found\n[exit code 127]"},
 		// exported variables carry over; plain variables and the directory do not
 		{"mkdir -p a/b && cd a/b && export X=1 && Y=2", "[exit code 0]"},

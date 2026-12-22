@@ -8,7 +8,7 @@ Workspace
 - Processes last until the turn ends. For a process that keeps running while you work, such as a server, set `run_in_background`: you get its job number and output file at once.
 
 Commands
-- Bash runs with `set -o pipefail`.
+- Bash runs with `set -o pipefail`, except that a pipe whose reader stopped early, as `| head` does, is not a failure.
 - Every command starts in /workspace: a `cd` lasts until the end of its command, so write `cd app && make` in one command.
 - A pipe carries stdout only, so errors (stderr) always reach you, even through `| rg ...`. Keep it that way: do not add `2>&1` before a filter or `2>/dev/null`, unless you mean to hide the errors.
 - Every result ends with `[exit code N]`.

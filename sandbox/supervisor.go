@@ -194,7 +194,19 @@ const prelude = `__n=$1; __t=$2; set --; [ -f ` + stateDir + `/env ] && . ` + st
 	`export ` + ToolCallEnv + `="$__t"; unset __t; ` +
 	`cd ` + Workspace + `; ` +
 	`trap '__s=$?; export -p > ` + stateDir + `/$__n.env; exit $__s' EXIT; ` +
-	`set -o pipefail; __c=$(< ` + stateDir + `/$__n.cmd); eval "$__c"` // kept on one line so eval's line numbers match the command's
+	`set -o pipefail; __c=$(< ` + stateDir + `/$__n.cmd); __p=(); eval "$__c"$'\n''__p=("${PIPESTATUS[@]}" $?)'; ` + closedPipe // kept on one line so eval's line numbers match the command's
+
+// closedPipe ends the command with its own status, except a pipeline that
+// failed only because a reader stopped early: `seq 9 | head -1` exits 141
+// (SIGPIPE) under pipefail although every stage did its job. So a 141 whose
+// last stage succeeded and whose other failures are all 141 ends as 0. __p
+// holds the last pipeline's statuses and then the command's; it is empty when
+// the command never reached its end. An unclosed heredoc swallows the line
+// that fills it, and shows it.
+const closedPipe = `__e=$?; [ ${#__p[@]} -eq 0 ] && exit $__e; __s=${__p[-1]}; unset '__p[-1]'; ` +
+	`if [ "$__s" = 141 ] && [ ${#__p[@]} -gt 1 ] && [ "${__p[-1]}" = 0 ]; then ` +
+	`__s=0; for __x in "${__p[@]}"; do case $__x in 0|141) ;; *) __s=141 ;; esac; done; fi; ` +
+	`exit $__s`
 
 // addEnv adds variables that every later command starts with, after the
 // environment the last command left, in a file of their own that no

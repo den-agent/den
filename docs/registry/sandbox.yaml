@@ -45,7 +45,7 @@ flows:
     main:
       1: "The tool sets the timeout, and waits for the sandbox if it is still starting."
       2: "The sandbox sends the command to the supervisor, one request at a time, and notes which tool call it serves, for the span of a job it may start."
-      3: "The supervisor writes the command to a state file and starts bash in a process group of its own, with a prelude: it starts in the workspace, restores the exported variables of the last command that ended in the foreground, turns on `pipefail`, and sets a trap that saves them when the command ends."
+      3: "The supervisor writes the command to a state file and starts bash in a process group of its own, with a prelude: it starts in the workspace, restores the exported variables of the last command that ended in the foreground, turns on `pipefail` (a pipe that failed only because its reader stopped early, exit 141, ends as 0), and sets a trap that saves them when the command ends."
       4: "stdout and stderr go to one pipe, read in order: all of it counted, its start and its last {sandbox.chunk|bytes} kept. Once it is longer than the runtime's `MaxInline`, its first {sandbox.maxSaved|bytes} go to a file in `/workspace/.agent/out`, named after the tool call."
       5: "The command ends within its timeout: its environment becomes the next command's."
       6: "Output that fits in `MaxInline` is shown whole and leaves no file; for longer output the model reads where its file is, its size, its line count, its head and its tail."

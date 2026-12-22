@@ -232,7 +232,7 @@ model it is.
 |---|---|
 | A command's output is short | the output and `[exit code N]` |
 | The output is long | its size, the file it was saved to, its first and last lines, and between them a line that says which lines are left out |
-| A command fails | its errors and exit code, even through a pipe (`set -o pipefail`, stderr is not piped) |
+| A command fails | its errors and exit code, even through a pipe (`set -o pipefail`, stderr is not piped); a pipe whose reader stopped early, as `| head` does, is not a failure |
 | A command runs past its timeout, or the turn ends | what it printed, and why it was killed |
 | A tool's input breaks its schema | every problem at once, in schema order |
 | An error from anywhere | word for word, with passwords, tokens and URL queries removed |
