@@ -11,6 +11,9 @@ Breaks: `OUTPUT_INLINE_BYTES` is required.
   `MaxInline`. It is a cap against a runaway output only, so the operator
   chooses it rather than running on a number nobody set.
 - The eval takes `-inline-bytes`, required with `-models`.
+- A pipe whose reader stopped early, as `| head` does, is no longer a
+  failure: it ended with exit code 141 under `pipefail` and sent the model
+  back to read again. A real failure in any stage still shows.
 
 ## 0.2.5 (2026-12-10)
 
