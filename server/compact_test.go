@@ -14,6 +14,7 @@ import (
 
 	"github.com/den-agent/den/agent"
 	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/sandbox"
 	"github.com/den-agent/den/telemetry/telemetrytest"
 )
 
@@ -31,7 +32,7 @@ func TestCompaction(t *testing.T) {
 		ConversationID: "compact", Instructions: "You help.", Model: "m", ContextWindow: 4000,
 		History: []agent.Message{agent.User("first request"), {Role: agent.RoleAssistant, Content: big}, agent.User("second request")},
 	}
-	srv, err := New(withTools(Config{Model: m, NewModel: func(string, string) agent.Model { return m }, Store: ws}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, NewModel: func(string, string) agent.Model { return m }, Store: ws}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +75,7 @@ func TestCompactTrace(t *testing.T) {
 	rec := telemetrytest.Record(t)
 	m := &script{steps: []string{strings.ReplaceAll(summaryReply, "\nx", "\nsecret summary"), "secret answer"}}
 	hs, ws := setup(t, m)
-	srv, err := New(withTools(Config{Model: m, Store: ws, CompactAt: 50}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: ws, CompactAt: 50}))
 	if err != nil {
 		t.Fatal(err)
 	}

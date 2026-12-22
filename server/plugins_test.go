@@ -16,6 +16,7 @@ import (
 	"github.com/den-agent/den/api"
 	"github.com/den-agent/den/client"
 	"github.com/den-agent/den/plugin"
+	"github.com/den-agent/den/sandbox"
 	"github.com/den-agent/den/skills"
 )
 
@@ -96,7 +97,7 @@ func TestPlugins(t *testing.T) {
 		"skill shop:pricing", "$ /skills/shop/scripts/price mug", "skill shop:quotes", "$ cd /skills/shop/skills/quotes && ../../scripts/price cup && ls ../pricing", "ok",
 		"$ shop-price cup", "ok again",
 	}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
+	srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +152,7 @@ func TestPluginsRefused(t *testing.T) {
 	shop, bundle := pluginBundle(t, "shop", shopPlugin)
 	b := newBucket(t, bundle)
 	m := &script{steps: []string{"skill shop:gone", "ok"}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
+	srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +184,7 @@ func TestPluginsRefused(t *testing.T) {
 	if code, _ := post(t, hs.URL, withSource); code != api.CodeBadRequest {
 		t.Errorf("a source named %s: code %q", api.PluginSource, code)
 	}
-	none, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}})
+	none, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +224,7 @@ func TestPluginLoadFails(t *testing.T) {
 	lone.Requires = nil
 	b := newBucket(t, bundle, loneBundle)
 	m := &script{steps: []string{"skill needy:needs", "ok", "skill needy:needs", "ok", "skill needy:needs", "ok", "skill needy:needs", "ok", "skill needs", "ok"}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
+	srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
 	if err != nil {
 		t.Fatal(err)
 	}

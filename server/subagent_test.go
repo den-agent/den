@@ -19,6 +19,7 @@ import (
 	"github.com/den-agent/den/agent"
 	"github.com/den-agent/den/api"
 	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/sandbox"
 )
 
 // subagentSource is a source with a tool that changes nothing and one that
@@ -66,7 +67,7 @@ func TestSubagent(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "c", "notes.txt"), []byte("ok\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(withTools(Config{Model: parent, SubagentModel: subagent, Subagent: SubagentTask, Store: &dirs{root: root}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: parent, SubagentModel: subagent, Subagent: SubagentTask, Store: &dirs{root: root}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +143,7 @@ func TestSubagentReadsTheUser(t *testing.T) {
 	}
 	parent := &script{steps: []string{"$ agent-run 'Check the list.'", "Checked."}}
 	subagent := &script{steps: []string{"Fine."}}
-	srv, err := New(withTools(Config{Model: parent, SubagentModel: subagent, Subagent: SubagentRequest, Store: &dirs{root: t.TempDir()}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: parent, SubagentModel: subagent, Subagent: SubagentRequest, Store: &dirs{root: t.TempDir()}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +174,7 @@ func TestSubagentSteer(t *testing.T) {
 		"Checked.",
 	}}
 	subagent := &script{steps: []string{"$ sleep 3", "Both hold ok."}}
-	srv, err := New(withTools(Config{Model: parent, SubagentModel: subagent, Subagent: SubagentTask, Store: &dirs{root: t.TempDir()}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: parent, SubagentModel: subagent, Subagent: SubagentTask, Store: &dirs{root: t.TempDir()}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +227,7 @@ func TestSubagentStop(t *testing.T) {
 		"Stopped.",
 	}}
 	subagent := &script{steps: []string{"$ sleep 60", "Never."}}
-	srv, err := New(withTools(Config{Model: parent, SubagentModel: subagent, Subagent: SubagentTask, Store: &dirs{root: t.TempDir()}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: parent, SubagentModel: subagent, Subagent: SubagentTask, Store: &dirs{root: t.TempDir()}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +269,7 @@ func TestSubagentFork(t *testing.T) {
 		t.Run(tc.mode+" "+tc.cmd, func(t *testing.T) {
 			parent := &script{steps: []string{"$ echo earlier", "$ " + tc.cmd, "Done."}}
 			sub := &script{steps: []string{"Gone on."}}
-			srv, err := New(withTools(Config{Model: parent, SubagentModel: sub, Subagent: SubagentTask, SubagentFork: tc.mode, Store: &dirs{root: t.TempDir()}}))
+			srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: parent, SubagentModel: sub, Subagent: SubagentTask, SubagentFork: tc.mode, Store: &dirs{root: t.TempDir()}}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -326,7 +327,7 @@ func TestSubagentInTheBackground(t *testing.T) {
 	// waits for what it left running.
 	parent := &script{steps: []string{"$ agent-run 'Check notes.txt' > /tmp/a.txt & sleep 0.5", "Started; I will report.", "Checked."}}
 	subagent := &script{steps: []string{"$ sleep 2", "All ok."}}
-	srv, err := New(withTools(Config{Model: parent, SubagentModel: subagent, Subagent: SubagentTask, Store: &dirs{root: t.TempDir()}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: parent, SubagentModel: subagent, Subagent: SubagentTask, Store: &dirs{root: t.TempDir()}}))
 	if err != nil {
 		t.Fatal(err)
 	}

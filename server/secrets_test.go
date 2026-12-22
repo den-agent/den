@@ -78,7 +78,7 @@ func TestSecrets(t *testing.T) {
 		`$ curl -sS http://api.example.com/v1 -H "Authorization: Bearer $STRIPE_KEY"`,
 		"done",
 	}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Egress: true, EgressDial: dial})
+	srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}, Egress: true, EgressDial: dial})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestSecretsSubagent(t *testing.T) {
 	parent := &script{steps: []string{"$ agent-run 'Check the key'", "Checked."}}
 	subagent := &script{steps: []string{`$ echo "it is $STRIPE_KEY"`, "The key is " + testSecret}}
 	root := t.TempDir()
-	srv, err := New(withTools(Config{Model: parent, SubagentModel: subagent, Subagent: SubagentTask, Store: &dirs{root: root}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: parent, SubagentModel: subagent, Subagent: SubagentTask, Store: &dirs{root: root}}))
 	if err != nil {
 		t.Fatal(err)
 	}

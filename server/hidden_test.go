@@ -11,6 +11,7 @@ import (
 	"github.com/den-agent/den/agent"
 	"github.com/den-agent/den/api"
 	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/sandbox"
 	"github.com/den-agent/den/source"
 )
 
@@ -36,7 +37,7 @@ func TestResultSecrets(t *testing.T) {
 		t.Skip("no bwrap")
 	}
 	m := &script{steps: []string{"$ shop customer; shop customer | wc -c", `$ printf %s "$EMAIL_1" | wc -c`, "Done."}}
-	srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +80,7 @@ func TestResultSecretsRefused(t *testing.T) {
 		t.Skip("no bwrap")
 	}
 	m := &script{steps: []string{"$ shop customer", "Done."}}
-	srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +102,7 @@ func TestBackgroundResultSecrets(t *testing.T) {
 		t.Skip("no bwrap")
 	}
 	m := &script{steps: []string{"$ shop customer", "Asked.", "Done."}}
-	srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}}))
 	if err != nil {
 		t.Fatal(err)
 	}

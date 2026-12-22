@@ -24,6 +24,10 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// testInline is the output the tests see whole: a sandbox has no default
+// for it.
+const testInline = 16 << 10
+
 func startSandbox(t *testing.T, cfg Config) (s *Sandbox, tools map[string]agent.Tool) {
 	t.Helper()
 	if _, err := exec.LookPath("bwrap"); err != nil {
@@ -31,6 +35,9 @@ func startSandbox(t *testing.T, cfg Config) (s *Sandbox, tools map[string]agent.
 	}
 	if cfg.Workspace == "" {
 		cfg.Workspace = t.TempDir()
+	}
+	if cfg.MaxInline == 0 {
+		cfg.MaxInline = testInline
 	}
 	s, err := Start(cfg)
 	if err != nil {
@@ -553,16 +560,17 @@ func TestPath(t *testing.T) {
 	if out != "/workspace\nmine\n/run/agent/bin\n/workspace/later\n/workspace/bin\n[exit code 0]" {
 		t.Fatalf("got %q", out)
 	}
-	if _, err := Start(Config{Workspace: t.TempDir(), Path: []string{"relative/bin"}}); err == nil {
+	if _, err := Start(Config{Workspace: t.TempDir(), MaxInline: testInline, Path: []string{"relative/bin"}}); err == nil {
 		t.Error("a relative path was taken")
 	}
 }
 
-// Start refuses a mount or a command it cannot lay out, and fails when
-// bwrap does not start or the supervisor never says it is ready.
-// F-BOX-01 E2, E4, E5.
+// Start refuses a mount or a command it cannot lay out, or no MaxInline,
+// and fails when bwrap does not start or the supervisor never says it is
+// ready. F-BOX-01 E2, E4, E5, E6.
 func TestStartRefuses(t *testing.T) {
 	for name, cfg := range map[string]Config{
+		"no max inline":  {MaxInline: -1},
 		"relative mount": {Mounts: []Mount{{Host: t.TempDir(), Path: "skills"}}},
 		"root mount":     {Mounts: []Mount{{Host: t.TempDir(), Path: "/"}}},
 		"command name":   {Commands: map[string]string{"a/b": "/usr/bin/true"}},
@@ -570,6 +578,9 @@ func TestStartRefuses(t *testing.T) {
 		"never ready":    {Bwrap: "/usr/bin/true"},
 	} {
 		cfg.Workspace = t.TempDir()
+		if cfg.MaxInline == 0 {
+			cfg.MaxInline = testInline
+		}
 		if s, err := Start(cfg); err == nil {
 			s.Close()
 			t.Errorf("%s: started", name)
@@ -640,7 +651,7 @@ func TestForwardFails(t *testing.T) {
 		t.Errorf("no socket: %q", got)
 	}
 	twice := []Forward{{Port: 4876, Socket: "a.sock"}, {Port: 4876, Socket: "b.sock"}}
-	if s, err := Start(Config{Workspace: t.TempDir(), Sockets: t.TempDir(), Forwards: twice}); err == nil {
+	if s, err := Start(Config{Workspace: t.TempDir(), MaxInline: testInline, Sockets: t.TempDir(), Forwards: twice}); err == nil {
 		s.Close()
 		t.Error("started with a port taken")
 	}

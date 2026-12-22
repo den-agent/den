@@ -96,6 +96,10 @@ func shopnexus(extra ...client.Tool) *client.Source {
 	)...)
 }
 
+// testInline is the output the tests' model sees whole: a sandbox has no
+// default for it.
+const testInline = 16 << 10
+
 // withTools returns cfg with agent-tool mounted.
 func withTools(cfg Config) Config {
 	cfg.ToolCommand = toolCommand
@@ -271,7 +275,8 @@ func setup(t *testing.T, m *script) (*httptest.Server, *dirs) {
 
 	ws := &dirs{root: t.TempDir()}
 	srv, err := New(withTools(Config{
-		Model: m, Store: ws, WorkspaceOrigins: []string{wsOrigin},
+		Sandbox: sandbox.Config{MaxInline: testInline},
+		Model:   m, Store: ws, WorkspaceOrigins: []string{wsOrigin},
 		PackageProxy: mirror.Addr().String(),
 	}))
 	if err != nil {
@@ -394,7 +399,7 @@ func TestSandboxStartsAlongside(t *testing.T) {
 			once.Do(func() { close(store.gate) })
 			return m.Stream(ctx, req, delta)
 		})
-		srv, err := New(Config{Model: model, Store: store, WorkspaceOrigins: []string{wsOrigin}})
+		srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: model, Store: store, WorkspaceOrigins: []string{wsOrigin}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -425,7 +430,7 @@ func TestCallerRunsCalls(t *testing.T) {
 		t.Skip("no bwrap")
 	}
 	m := &script{steps: []string{"$ shopnexus whoami; shopnexus cancelOrder id=SN-1; shopnexus replyTicket id=T-1; shopnexus refundOrder id=SN-2", "ok"}}
-	srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +463,7 @@ func TestCallWaits(t *testing.T) {
 		t.Skip("no bwrap")
 	}
 	m := &script{steps: []string{`bash {"command":"shopnexus slow","timeout":1}`, "It waits for approval.", "Approved and done."}}
-	srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,7 +516,7 @@ func TestSourceProblems(t *testing.T) {
 
 func TestToolChoice(t *testing.T) {
 	for _, tools := range [][]string{{}, {"write", "edit"}, {"bash", "read"}} {
-		if _, err := New(Config{Model: &script{}, Store: &dirs{}, Tools: tools}); err == nil {
+		if _, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: &script{}, Store: &dirs{}, Tools: tools}); err == nil {
 			t.Errorf("tools %q accepted", tools)
 		}
 	}
@@ -688,7 +693,7 @@ func TestModelPerTurn(t *testing.T) {
 		mu.Unlock()
 		return &script{steps: []string{"ok"}}
 	}
-	srv, _ := New(Config{NewModel: newModel, Store: &dirs{root: t.TempDir()}})
+	srv, _ := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, NewModel: newModel, Store: &dirs{root: t.TempDir()}})
 	hs := httptest.NewServer(srv)
 	defer hs.Close()
 	turn := api.TurnRequest{ConversationID: "c", Instructions: "x", History: []agent.Message{agent.User("go")}}
@@ -963,7 +968,7 @@ func TestSkills(t *testing.T) {
 		"skill report", "$ ls /skills && /skills/report/scripts/run.sh && touch /skills/report/x", "skill renamed", "skill nope", "ok",
 		"$ /skills/report/scripts/run.sh", "ok again",
 	}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
+	srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1017,7 +1022,7 @@ func TestSkills(t *testing.T) {
 	if code, _ := post(t, hs.URL, req); code != api.CodeBadRequest {
 		t.Errorf("a source named %s: code %q", api.SkillSource, code)
 	}
-	none, _ := New(Config{Model: m, Store: &dirs{root: t.TempDir()}})
+	none, _ := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}})
 	hs2 := httptest.NewServer(none)
 	defer hs2.Close()
 	if code, _ := post(t, hs2.URL, turn(first, report)); code != api.CodeBadRequest {
@@ -1039,7 +1044,7 @@ func TestSkillLoadFails(t *testing.T) {
 	denied, _ := skillBundle(t, "denied", "---\nname: denied\ndescription: C.\n---\n", map[string]string{})
 	b := newBucket(t)
 	m := &script{steps: []string{"skill elsewhere", "skill expired", "skill denied", "ok"}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
+	srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1081,7 +1086,7 @@ func TestGroupedSkills(t *testing.T) {
 	report, reportBundle := skillBundle(t, "report", "---\nname: report\ndescription: Monthly reports.\n---\nRun it.\n", map[string]string{})
 	b := newBucket(t, docxBundle, reportBundle)
 	m := &script{steps: []string{"skill office:docx", "$ ls /skills /skills/office && /skills/office/docx/scripts/run.sh", "ok", "ok"}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
+	srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1141,7 +1146,7 @@ func TestSkillCatalogBudget(t *testing.T) {
 // F-SKILL-01 E7.
 func TestSkillsOverBudget(t *testing.T) {
 	report := api.Skill{Name: "report", Digest: "sha256:" + strings.Repeat("a", 64), When: "Monthly reports, for whenever someone asks for one."}
-	srv, err := New(Config{Model: &script{}, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir()}, MaxCatalogBytes: 20})
+	srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: &script{}, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir()}, MaxCatalogBytes: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1162,7 +1167,7 @@ func TestDrain(t *testing.T) {
 		t.Skip("no bwrap")
 	}
 	m := &script{steps: []string{"$ sleep 1", "never reached"}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}})
+	srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1220,7 +1225,7 @@ func TestChosenSkills(t *testing.T) {
 	report, _ := skillBundle(t, "report", "---\nname: report\ndescription: Monthly reports.\n---\nRun it.\n", map[string]string{})
 	gone, _ := skillBundle(t, "gone", "---\nname: gone\ndescription: Needs a command.\nmetadata:\n  requires: no-such-command\n---\n", map[string]string{})
 	m := &script{steps: []string{"ok", "ok"}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir()}})
+	srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir()}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1304,7 +1309,7 @@ func TestTurnLimits(t *testing.T) {
 	}
 	m := &script{steps: []string{"Done."}, wait: make(chan struct{})}
 	store := &failedSave{dirs{root: t.TempDir()}}
-	srv, err := New(withTools(Config{Model: m, Store: store, WorkspaceOrigins: []string{wsOrigin}, MaxTurns: 1}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: store, WorkspaceOrigins: []string{wsOrigin}, MaxTurns: 1}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1333,7 +1338,7 @@ func TestTurnLimits(t *testing.T) {
 // F-CTL-01 3, E1, E2, E3, E4, E5, E6, E7.
 // F-ATT-01 E2.
 func TestControlRefusals(t *testing.T) {
-	srv, err := New(Config{Model: &script{}, Store: &dirs{root: t.TempDir()}})
+	srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: &script{}, Store: &dirs{root: t.TempDir()}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1467,7 +1472,11 @@ func TestNewRefuses(t *testing.T) {
 		"subagent":          {Model: &script{}, Store: store, Subagent: "all"},
 		"fork":              {Model: &script{}, Store: store, Subagent: SubagentTask, SubagentFork: "sometimes"},
 		"fork, no subagent": {Model: &script{}, Store: store, SubagentFork: SubagentForkAlways},
+		"no max inline":     {Model: &script{}, Store: store, Sandbox: sandbox.Config{MaxInline: -1}},
 	} {
+		if cfg.Sandbox.MaxInline == 0 {
+			cfg.Sandbox.MaxInline = testInline
+		}
 		if _, err := New(cfg); err == nil {
 			t.Errorf("%s: no error", name)
 		}

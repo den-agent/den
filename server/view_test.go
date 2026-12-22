@@ -13,6 +13,7 @@ import (
 
 	"github.com/den-agent/den/agent"
 	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/sandbox"
 )
 
 // view shows the model an image file from the sandbox, for a model that
@@ -28,7 +29,8 @@ func TestView(t *testing.T) {
 	m := &script{steps: []string{"view chart.png", "a chart"}}
 	ws := &dirs{root: t.TempDir()}
 	srv, err := New(withTools(Config{
-		Model: m, Store: ws, Vision: true,
+		Sandbox: sandbox.Config{MaxInline: testInline},
+		Model:   m, Store: ws, Vision: true,
 		NewModel: func(string, string) agent.Model { return m },
 	}))
 	if err != nil {

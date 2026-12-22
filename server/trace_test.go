@@ -13,6 +13,7 @@ import (
 	"github.com/den-agent/den/agent"
 	"github.com/den-agent/den/api"
 	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/sandbox"
 	"github.com/den-agent/den/skills"
 	"github.com/den-agent/den/telemetry"
 	"github.com/den-agent/den/telemetry/telemetrytest"
@@ -108,7 +109,7 @@ func TestSkillTrace(t *testing.T) {
 	report, bundle := skillBundle(t, "report", "---\nname: report\ndescription: Monthly reports.\n---\nRun it.\n", map[string]string{})
 	b := newBucket(t, bundle)
 	m := &script{steps: []string{"skill report", "ok"}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
+	srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}, Skills: &skills.Store{Cache: t.TempDir(), Origins: []string{b.URL}}})
 	if err != nil {
 		t.Fatal(err)
 	}

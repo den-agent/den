@@ -9,6 +9,7 @@ import (
 
 	"github.com/den-agent/den/agent"
 	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/sandbox"
 )
 
 // A note may have 200 characters, counted as characters, not bytes.
@@ -66,7 +67,7 @@ func TestMemoryChecked(t *testing.T) {
 			if _, err := exec.LookPath("bwrap"); err != nil && !tc.refused {
 				t.Skip("no bwrap")
 			}
-			srv, err := New(Config{Model: &script{steps: []string{"done"}}, Store: &dirs{root: t.TempDir()}, MaxMemoryBytes: 60})
+			srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: &script{steps: []string{"done"}}, Store: &dirs{root: t.TempDir()}, MaxMemoryBytes: 60})
 			if err != nil {
 				t.Fatal(err)
 			}

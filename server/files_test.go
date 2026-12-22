@@ -23,6 +23,7 @@ import (
 	"github.com/den-agent/den/agent"
 	"github.com/den-agent/den/api"
 	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/sandbox"
 	"github.com/den-agent/den/skills"
 	"github.com/den-agent/den/source"
 	"github.com/den-agent/den/workspace"
@@ -98,7 +99,7 @@ func TestCallFile(t *testing.T) {
 		`echo 'print(1)' > weekly-report/scripts/build.py && printf 'a,b\n1,2\n' > /workspace/report.csv && ` +
 		`portal send name=weekly-report doc=../report.csv`
 	m := &script{steps: []string{"$ " + write, "Sent."}}
-	srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +146,7 @@ func TestCallFileRefused(t *testing.T) {
 	}
 	for _, c := range cases {
 		m := &script{steps: []string{"$ " + c.cmd, "Done."}}
-		srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}, MaxCallFileBytes: 4 << 10}))
+		srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}, MaxCallFileBytes: 4 << 10}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -201,7 +202,7 @@ func TestPathHint(t *testing.T) {
 // whose copy is gone is refused too.
 // F-CALL-03 E1, E2, E3. F-CALL-06 E2, E3, E5.
 func TestCallResultRefused(t *testing.T) {
-	srv, err := New(Config{Model: &script{}, Store: &dirs{root: t.TempDir()}})
+	srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: &script{}, Store: &dirs{root: t.TempDir()}})
 	if err != nil {
 		t.Fatal(err)
 	}

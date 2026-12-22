@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/den-agent/den/api"
+	"github.com/den-agent/den/sandbox"
 	"github.com/den-agent/den/source"
 )
 
@@ -76,6 +77,7 @@ func TestSystemPromptGolden(t *testing.T) {
 		{"prompt-subagent-choose", Config{Subagent: SubagentTask, SubagentFork: SubagentForkChoose}, nil, nil, nil, false, nil},
 	} {
 		c.cfg.Model, c.cfg.Store = &script{}, &dirs{}
+		c.cfg.Sandbox.MaxInline = testInline
 		s, err := New(c.cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -86,14 +88,14 @@ func TestSystemPromptGolden(t *testing.T) {
 	}
 	// A runtime with subagents, on a turn that does not ask for them, reads
 	// as one without.
-	if s, err := New(Config{Model: &script{}, Store: &dirs{}, Subagent: SubagentTask}); err != nil {
+	if s, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: &script{}, Store: &dirs{}, Subagent: SubagentTask}); err != nil {
 		t.Fatal(err)
 	} else if got := s.systemPrompt("x", nil, nil, nil, false, true, nil, false); strings.Contains(got, "agent-run") {
 		t.Fatalf("a turn without subagents is offered agent-run:\n%s", got)
 	}
 	// What a subagent reads: its own harness section, and only the tools
 	// that change nothing.
-	s, err := New(Config{Model: &script{}, Store: &dirs{}, Subagent: SubagentTask})
+	s, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: &script{}, Store: &dirs{}, Subagent: SubagentTask})
 	if err != nil {
 		t.Fatal(err)
 	}

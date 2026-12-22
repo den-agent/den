@@ -2,6 +2,16 @@
 
 Before 1.0, a minor version (0.x.0) may break the API; a patch never does.
 
+## Unreleased
+
+Breaks: `OUTPUT_INLINE_BYTES` is required.
+
+- `OUTPUT_INLINE_BYTES` has no default any more: den does not start without
+  it, and `server.New` and `sandbox.Start` refuse a configuration with no
+  `MaxInline`. It is a cap against a runaway output only, so the operator
+  chooses it rather than running on a number nobody set.
+- The eval takes `-inline-bytes`, required with `-models`.
+
 ## 0.2.5 (2026-12-10)
 
 Images: `ghcr.io/den-agent/den:0.2.5` and `ghcr.io/den-agent/den:0.2.5-office`.

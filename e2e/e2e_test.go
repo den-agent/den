@@ -102,7 +102,7 @@ func startDen(t *testing.T, gateway string) string {
 		Store:             &workspace.Store{Cache: filepath.Join(root, "workspaces")},
 		WorkspaceOrigins:  []string{gateway},
 		ToolCommand:       toolCommand,
-		Sandbox:           sandbox.Config{ReadOnly: []string{filepath.Dir(toolCommand)}},
+		Sandbox:           sandbox.Config{ReadOnly: []string{filepath.Dir(toolCommand)}, MaxInline: 16 << 10},
 		WorkspaceLimit:    1 << 30,
 		Skills:            &skills.Store{Cache: filepath.Join(root, "skills"), Origins: []string{gateway}},
 		AttachmentOrigins: []string{gateway},

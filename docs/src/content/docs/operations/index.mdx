@@ -69,7 +69,7 @@ caller's to decide; den never deletes one.
 | `SANDBOX_MEMORY_BYTES`, `SANDBOX_PIDS`, `SANDBOX_CPUS` | per-sandbox limits, with a cgroup | 2GB, 512, 2 |
 | `SANDBOX_READ_ONLY` | more host paths for the sandbox, `:`-separated | |
 | `TMPDIR` | where each sandbox's `/tmp` and `/dev/shm` go, removed when it closes; it must be on disk, not memory | `/tmp` |
-| `OUTPUT_INLINE_BYTES` | the most of a command's output the model sees whole; longer output is saved to a file and the model sees its start and end | 16KB |
+| `OUTPUT_INLINE_BYTES` | the most of a command's output the model sees whole; longer output is saved to a file and the model sees its start and end. Required: a cap against a runaway output only, which den does not guess | |
 | `MAX_TURNS` | turns running at once; one more is refused as `unavailable` | 16 |
 | `TURN_MAX_DEADLINE` | the longest a turn may run | `60m` |
 | `SHUTDOWN_WAIT` | how long a stopping runtime waits before pausing turns | `2m` |

@@ -59,7 +59,7 @@ type Config struct {
 	// order. One that does not exist yet is looked in once it does.
 	Path []string
 
-	MaxInline int // the most output bytes the model sees in full; 0 means defaultMaxInline. Longer output is saved.
+	MaxInline int // the most output bytes the model sees in full, required: there is no default. Longer output is saved.
 	// NoProgress keeps output out of what a running command shows (Output
 	// and Running), for a turn whose output a caller checks before the
 	// model reads it: a command's result and a job's end are checked, its
@@ -192,10 +192,9 @@ type Sandbox struct {
 }
 
 const (
-	defaultMaxInline = 16 << 10         // Config.MaxInline when it is 0
-	startTimeout     = 10 * time.Second // how long Start waits for the supervisor
-	childWait        = 100 * time.Millisecond
-	killWait         = 5 * time.Second // how long Close waits for PID 1's namespace to empty
+	startTimeout = 10 * time.Second // how long Start waits for the supervisor
+	childWait    = 100 * time.Millisecond
+	killWait     = 5 * time.Second // how long Close waits for PID 1's namespace to empty
 )
 
 // Start starts a sandbox: F-BOX-01. Close it when the turn ends, which
@@ -203,7 +202,7 @@ const (
 func Start(cfg Config) (*Sandbox, error) {
 	// 1.
 	if cfg.MaxInline <= 0 {
-		cfg.MaxInline = defaultMaxInline
+		return nil, fmt.Errorf("sandbox: MaxInline %d: want a positive number of bytes", cfg.MaxInline) // E6
 	}
 	if cfg.Bwrap == "" {
 		cfg.Bwrap = "bwrap"

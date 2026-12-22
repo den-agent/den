@@ -51,6 +51,19 @@ func need(name string) (string, error) {
 	return "", fmt.Errorf("%s is not set", name)
 }
 
+// positive reads a required whole number above zero.
+func positive(name string) (int, error) {
+	v, err := need(name)
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("%s: want a positive whole number, got %q", name, v)
+	}
+	return n, nil
+}
+
 func number[T int | int64 | float64](name string, fallback T) (T, error) {
 	v := os.Getenv(name)
 	if v == "" {
@@ -83,7 +96,7 @@ func run(log *slog.Logger) error {
 	errs = append(errs, err)
 	maxTurns, err := number("MAX_TURNS", 16)
 	errs = append(errs, err)
-	inline, err := number("OUTPUT_INLINE_BYTES", 0)
+	inline, err := positive("OUTPUT_INLINE_BYTES")
 	errs = append(errs, err)
 	deadline, err := time.ParseDuration(env("TURN_MAX_DEADLINE", "60m"))
 	errs = append(errs, err)

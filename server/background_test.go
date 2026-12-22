@@ -12,6 +12,7 @@ import (
 	"github.com/den-agent/den/agent"
 	"github.com/den-agent/den/api"
 	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/sandbox"
 	"github.com/den-agent/den/source"
 )
 
@@ -40,7 +41,7 @@ func TestBackgroundCall(t *testing.T) {
 		t.Skip("no bwrap")
 	}
 	m := &script{steps: []string{"$ shop note", "Answered.", "Noted."}}
-	srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +77,7 @@ func TestBackgroundCallPaused(t *testing.T) {
 		t.Skip("no bwrap")
 	}
 	m := &script{steps: []string{"$ shop note", "Answered."}}
-	srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}}))
 	if err != nil {
 		t.Fatal(err)
 	}

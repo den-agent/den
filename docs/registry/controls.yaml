@@ -111,7 +111,7 @@ flows:
       E3: { at: 3, text: "`WORKSPACE_CACHE_MAX_BYTES` is under `WORKSPACE_MAX_BYTES`, or the cache cannot be created: the runtime exits." }
       E4: { at: 4, text: "The cgroup cannot be prepared: the runtime exits." }
       E5: { at: 5, text: "`SKILLS_MAX_UNPACKED_BYTES` is over half of `SKILLS_CACHE_MAX_BYTES`, or the skill cache cannot be written: the runtime exits." }
-      E6: { at: 7, text: "The configuration is refused: no model and no model builder, no workspace store, tools other than `bash` and optionally `write`, `edit` and `view`, a `SUBAGENT` other than `task` or `request`, a `SUBAGENT_FORK` other than `always` or `choose`, or one without `SUBAGENT`." }
+      E6: { at: 7, text: "The configuration is refused: no model and no model builder, no workspace store, no `Sandbox.MaxInline`, tools other than `bash` and optionally `write`, `edit` and `view`, a `SUBAGENT` other than `task` or `request`, a `SUBAGENT_FORK` other than `always` or `choose`, or one without `SUBAGENT`." }
       E7: { at: 9, text: "It cannot listen on `LISTEN`: the runtime exits." }
 
   - id: F-RUN-02

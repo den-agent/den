@@ -13,6 +13,7 @@ import (
 	"github.com/den-agent/den/agent"
 	"github.com/den-agent/den/api"
 	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/sandbox"
 	"github.com/den-agent/den/source"
 )
 
@@ -40,7 +41,7 @@ func TestPauseWithHeldCall(t *testing.T) {
 		t.Skip("no bwrap")
 	}
 	m := &script{steps: []string{"$ shop refund", "Answered.", "Again."}}
-	srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +81,7 @@ func TestAwaiting(t *testing.T) {
 		t.Skip("no bwrap")
 	}
 	m := &script{steps: []string{"$ shop refund id=SN-7 | wc -c", "It waits for approval."}}
-	srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +151,7 @@ func TestSteerDecisions(t *testing.T) {
 		t.Skip("no bwrap")
 	}
 	m := &script{steps: []string{"$ sleep 1", "Refunded."}}
-	srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}}))
 	if err != nil {
 		t.Fatal(err)
 	}

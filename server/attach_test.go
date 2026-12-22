@@ -20,6 +20,7 @@ import (
 	"github.com/den-agent/den/agent"
 	"github.com/den-agent/den/api"
 	"github.com/den-agent/den/client"
+	"github.com/den-agent/den/sandbox"
 	"github.com/den-agent/den/source"
 )
 
@@ -148,7 +149,7 @@ func TestAttachLink(t *testing.T) {
 // F-ATT-01 E1, E2.
 func TestAttachmentsRefused(t *testing.T) {
 	bucket := newFiles(t, map[string]string{"/r": "receipt"})
-	srv, err := New(Config{Model: &script{steps: []string{"ok"}}, Store: &dirs{root: t.TempDir()}, AttachmentOrigins: []string{bucket.URL}})
+	srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: &script{steps: []string{"ok"}}, Store: &dirs{root: t.TempDir()}, AttachmentOrigins: []string{bucket.URL}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +189,7 @@ func TestAttachments(t *testing.T) {
 	}
 	bucket := newFiles(t, map[string]string{"/note": "hello\n", "/chart": "PNG"})
 	m := &script{steps: []string{"$ cat /workspace/attachments/note.txt; shopnexus chart; cat attachments/chart.png", "ok"}}
-	srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}, AttachmentOrigins: []string{bucket.URL}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}, AttachmentOrigins: []string{bucket.URL}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +232,7 @@ func TestSteerAttachments(t *testing.T) {
 	}
 	bucket := newFiles(t, map[string]string{"/new": "new list\n"})
 	m := &script{steps: []string{"$ sleep 1.5; echo slept", "$ cat /workspace/attachments/list.txt", "ok"}}
-	srv, err := New(withTools(Config{Model: m, Store: &dirs{root: t.TempDir()}, AttachmentOrigins: []string{bucket.URL}}))
+	srv, err := New(withTools(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}, AttachmentOrigins: []string{bucket.URL}}))
 	if err != nil {
 		t.Fatal(err)
 	}

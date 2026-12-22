@@ -458,7 +458,7 @@ func New(cfg Config) (*Server, error) {
 		cfg.WorkspaceLimit = 1 << 30
 	}
 	if cfg.Sandbox.MaxInline <= 0 {
-		cfg.Sandbox.MaxInline = 16 << 10
+		return nil, errors.New("server: Sandbox.MaxInline is required") // E6
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()

@@ -19,9 +19,12 @@ func TestRunRefuses(t *testing.T) {
 		"skill limits":       {map[string]string{"SKILLS_MAX_UNPACKED_BYTES": "2000000000", "SKILLS_CACHE_MAX_BYTES": "1000000000"}, "SKILLS_MAX_UNPACKED_BYTES"},
 		"subagent":           {map[string]string{"SUBAGENT": "all"}, "subagent"},
 		"listen":             {map[string]string{"LISTEN": "127.0.0.1:99999"}, "invalid port"},
+		"no inline":          {map[string]string{"OUTPUT_INLINE_BYTES": ""}, "OUTPUT_INLINE_BYTES is not set"},
+		"bad inline":         {map[string]string{"OUTPUT_INLINE_BYTES": "1.5"}, "OUTPUT_INLINE_BYTES: want a positive whole number"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("MODEL_BASE_URL", "http://127.0.0.1:1/v1")
+			t.Setenv("OUTPUT_INLINE_BYTES", "16384")
 			t.Setenv("WORKSPACE_CACHE", t.TempDir())
 			t.Setenv("SKILLS_CACHE", t.TempDir())
 			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")

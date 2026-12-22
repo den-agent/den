@@ -19,6 +19,7 @@ import (
 	"github.com/den-agent/den/api"
 	"github.com/den-agent/den/client"
 	"github.com/den-agent/den/egress"
+	"github.com/den-agent/den/sandbox"
 )
 
 // egressHosts serves every host the proxy lets through: plain HTTP on
@@ -55,7 +56,7 @@ func TestEgress(t *testing.T) {
 		"$ curl -sSk https://asked.example.com/d && curl -sSk https://nope.example.com/e",
 		"done",
 	}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Egress: true, EgressDial: egressHosts(t)})
+	srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}, Egress: true, EgressDial: egressHosts(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +134,7 @@ func TestEgressRefused(t *testing.T) {
 		"$ curl -sS http://10.1.2.3/",
 		"done",
 	}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Egress: true})
+	srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}, Egress: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +158,7 @@ func TestEgressRefused(t *testing.T) {
 	}
 
 	m2 := &script{steps: []string{"$ env | grep -ci '_proxy='; true", "done"}}
-	srv2, err := New(Config{Model: m2, Store: &dirs{root: t.TempDir()}, Egress: true})
+	srv2, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m2, Store: &dirs{root: t.TempDir()}, Egress: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,11 +176,11 @@ func TestEgressRefused(t *testing.T) {
 
 // F-EGR-01 1, E1, E2, E3, E4.
 func TestEgressChecks(t *testing.T) {
-	on, err := New(Config{Model: &script{}, Store: &dirs{}, Egress: true})
+	on, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: &script{}, Store: &dirs{}, Egress: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	off, err := New(Config{Model: &script{}, Store: &dirs{}})
+	off, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: &script{}, Store: &dirs{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +219,7 @@ func TestEgressClients(t *testing.T) {
 		`$ python3 -c 'import urllib.request; print(urllib.request.urlopen("http://listed.example.com/python").read().decode(), end="")'`,
 		"done",
 	}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Egress: true, EgressDial: egressHosts(t)})
+	srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}, Egress: true, EgressDial: egressHosts(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +345,7 @@ func TestEgressAskFails(t *testing.T) {
 		t.Skip("no bwrap")
 	}
 	m := &script{steps: []string{"$ curl -sSk https://x.example.com/a", "$ curl -sSk https://x.example.com/b", "done"}}
-	srv, err := New(Config{Model: m, Store: &dirs{root: t.TempDir()}, Egress: true, EgressDial: egressHosts(t)})
+	srv, err := New(Config{Sandbox: sandbox.Config{MaxInline: testInline}, Model: m, Store: &dirs{root: t.TempDir()}, Egress: true, EgressDial: egressHosts(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

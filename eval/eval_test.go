@@ -65,6 +65,7 @@ var (
 	subagentMode  = flag.String("subagent", "", "offer agent-run in every sandbox turn: task or request (server.Config.Subagent); empty offers none")
 	subagentModel = flag.String("subagent-model", "", "the model id subagents run on; empty means the trial's model")
 	subagentFork  = flag.String("subagent-fork", "", "with -subagent, offer forks: always or choose (server.Config.SubagentFork)")
+	inlineBytes   = flag.Int("inline-bytes", 0, "the output bytes the model sees whole (server.Config.Sandbox.MaxInline); required with -models")
 )
 
 // The tiers. See docs/src/content/docs/eval/scenarios.mdx.
@@ -368,6 +369,9 @@ func TestEval(t *testing.T) {
 	base := os.Getenv("EVAL_BASE_URL")
 	if base == "" {
 		t.Fatal("EVAL_BASE_URL is not set")
+	}
+	if *inlineBytes <= 0 {
+		t.Fatal("-inline-bytes is not set: give the output bytes the model sees whole")
 	}
 	if _, err := os.Stat(filepath.Join(*outDir, "results.jsonl")); err == nil {
 		t.Fatalf("-out %s holds a run already; give each run a directory of its own", *outDir)
@@ -793,6 +797,7 @@ func runSandbox(ctx context.Context, model agent.Model, sc scenario, history []a
 		AttachmentOrigins: []string{attachments().URL}, CompactAt: sc.compactAt,
 		WorkspaceOrigins: []string{evalWorkspaces},
 		Subagent:         sc.subagentMode, SubagentFork: *subagentFork, SubagentModel: sc.subagent,
+		Sandbox: sandbox.Config{MaxInline: maxInline()},
 	}
 	sources := sc.sources
 	if sc.memoryTool {
@@ -1244,4 +1249,17 @@ func (o *outcome) avoids(words ...string) string {
 		}
 	}
 	return ""
+}
+
+// referenceInline is what the reference solutions run with: a dry run is a
+// test, and its fixture is not a setting.
+const referenceInline = 16 << 10
+
+// maxInline is -inline-bytes on a run with models, which requires it, and
+// the reference's fixture otherwise.
+func maxInline() int {
+	if *models == "" {
+		return referenceInline
+	}
+	return *inlineBytes
 }
