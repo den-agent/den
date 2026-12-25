@@ -3,3 +3,7 @@ Copyright 2026 Khoa Bean
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 Source: https://github.com/den-agent/den
+
+seccomp.json is Docker's default seccomp profile
+(https://github.com/moby/profiles, Copyright the Moby authors, Apache License
+2.0) with one rule added, for the system calls bubblewrap needs.

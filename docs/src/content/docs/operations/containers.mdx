@@ -28,6 +28,10 @@ flowchart TD
   proc -. "bind the pod's /proc instead?" .-> no["No: the sandbox would see every<br/>process and the runtime's environ"]
 ```
 
+The profile of the last two rows is
+[`seccomp.json`](https://github.com/den-agent/den/blob/main/seccomp.json) in
+den's repository: Docker's default, and one rule for the seven calls.
+
 ## Docker and compose
 
 ```yaml

@@ -16,11 +16,14 @@ saved.
 <Steps>
 <Step title="Get the seccomp profile">
 
-bubblewrap needs a few system calls Docker's default profile blocks. Take
-Docker's default profile and add `clone`, `clone3`, `unshare`, `mount`,
-`umount2`, `pivot_root` and `setns` to its allowed calls. Save it as
-`den-seccomp.json`. [Containers and Kubernetes](/operations/containers/)
-explains why.
+bubblewrap needs a few system calls Docker's default profile blocks. den's
+repository has that profile with them allowed:
+
+```sh
+curl -fsSLo den-seccomp.json https://raw.githubusercontent.com/den-agent/den/main/seccomp.json
+```
+
+[Containers and Kubernetes](/operations/containers/) explains why.
 
 </Step>
 <Step title="Run the runtime">

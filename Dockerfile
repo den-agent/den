@@ -5,7 +5,8 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /den ./cmd/den \
     && CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /agent-tool ./cmd/agent-tool \
-    && CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /fetch ./cmd/fetch
+    && CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /fetch ./cmd/fetch \
+    && CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /pack-skills ./cmd/pack-skills
 
 # The runtime image is also the sandbox's system: bwrap mounts its /usr
 # read-only into every sandbox, so the toolchain here is the model's. It is
@@ -34,6 +35,8 @@ COPY --from=build /agent-tool /usr/local/bin/agent-tool
 # main text. It goes through the egress proxy, so it works on a turn that
 # allows the internet.
 COPY --from=build /fetch /usr/local/bin/fetch
+# pack-skills, which a caller not written in Go packs its skills with.
+COPY --from=build /pack-skills /usr/local/bin/pack-skills
 # The license and notice go with every copy of the image (Apache 2.0, 4(a)
 # and 4(d)): a product built FROM it carries them too.
 COPY LICENSE NOTICE /usr/share/doc/den/

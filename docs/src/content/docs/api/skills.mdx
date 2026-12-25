@@ -50,7 +50,9 @@ of the bundle's bytes.
 The same files must give the same digest, or a runtime would keep a copy
 per caller build. The Go package `skills` writes bundles that way
 (`skills.Bundle(dir, w)` returns the digest): entries in a fixed order, no
-timestamps, owners or modes beyond executable.
+timestamps, owners or modes beyond executable. A caller in another language
+uses [`pack-skills`](/guides/skills/#bundles-and-digests), which is in den's
+image.
 
 `SKILL.md` follows the [Agent Skills specification](https://agentskills.io/specification):
 

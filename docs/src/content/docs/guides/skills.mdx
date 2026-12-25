@@ -106,6 +106,33 @@ sk, err := skills.Read("skills/weekly-report")
 ref := sk.Ref(digest) // api.Skill{Name, Digest, When, Requires}, for your database
 ```
 
+A caller not written in Go packs a directory of skills with `pack-skills`,
+which is in den's image:
+
+```sh
+docker run --rm -u "$(id -u)" -v "$PWD:/w" -w /w \
+  --entrypoint pack-skills ghcr.io/den-agent/den:main skills dist/skills
+```
+
+It writes `dist/skills/<hex>.tar.zst` for each skill, and
+`dist/skills/manifest.json`:
+
+```json
+[
+  {
+    "name": "weekly-report",
+    "digest": "sha256:…",
+    "when": "Use when asked for the weekly sales report.",
+    "requires": ["pandoc"],
+    "bytes": 18211
+  }
+]
+```
+
+Each entry but its `bytes` is what a turn's `skills` takes. With Go
+installed, `go run github.com/den-agent/den/cmd/pack-skills@main` does the
+same.
+
 <Flow id="F-SKILL-06" />
 
 <Rules ids={["R-SKILL-10"]} />

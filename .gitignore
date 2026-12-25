@@ -36,6 +36,7 @@
 !/harness.go
 !/harness_test.go
 !/harnesstest/
+!/seccomp.json
 
 # Build and test output inside the tracked directories
 *.test

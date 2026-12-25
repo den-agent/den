@@ -147,9 +147,12 @@ flows:
       1: "`skills.Read` reads the frontmatter of the directory's `SKILL.md`: a name as the spec says, a description, a compatibility and a `metadata.when` within their limits."
       2: "`skills.Bundle` packs the directory into a `tar.zst`, at most {skills.maxPack|bytes} of files, and returns `sha256:` and the bundle's hex sha256."
       3: "`Skill.Ref(digest)` gives what a turn sends for the skill: its name, the digest, its `when` (`metadata.when`, or its description) and its `requires`."
+    alt:
+      A1: { at: 1, text: "`pack-skills` does this for every skill in a directory: it writes each bundle as `<hex>.tar.zst`, then `manifest.json`, which lists what a turn sends for each and its bundle's `bytes`. It passes over files and hidden directories, and removes nothing from the output directory." }
     exc:
       E1: { at: 1, text: "`SKILL.md` is not a regular file, is over {skills.maxSkillFile|bytes}, has no frontmatter, or a field breaks the spec; the error says which." }
       E2: { at: 2, rules: [R-SKILL-10], text: "The files are over the limit." }
+      E3: { at: 1, text: "`pack-skills` finds no skill, or two of one name: it says which, and writes no manifest." }
 
   - id: F-PLUG-01
     status: done

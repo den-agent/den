@@ -14,6 +14,9 @@ Breaks: `OUTPUT_INLINE_BYTES` is required.
 - A pipe whose reader stopped early, as `| head` does, is no longer a
   failure: it ended with exit code 141 under `pipefail` and sent the model
   back to read again. A real failure in any stage still shows.
+- `pack-skills <skills-dir> <out-dir>`, in the image, packs a directory of
+  skills into bundles and a manifest, for a caller not written in Go.
+- `seccomp.json` is the seccomp profile den's container needs.
 
 ## 0.2.5 (2026-12-10)
 
